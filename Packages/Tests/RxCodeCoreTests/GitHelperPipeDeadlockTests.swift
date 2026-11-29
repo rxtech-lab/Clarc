@@ -7,7 +7,8 @@ import Testing
 /// pipes. Output larger than the 64 KB pipe buffer blocked git on write
 /// forever, which wedged the workspace change tracker and every agent stream
 /// started in that workspace (Codex threads spun with no messages).
-@Suite("GitHelper large-output pipes", .timeLimit(.minutes(1)))
+/// Run the deadline checks separately from the 200-process stress test.
+@Suite("GitHelper large-output pipes", .serialized, .timeLimit(.minutes(1)))
 struct GitHelperPipeDeadlockTests {
     private func makeRepo(untrackedFiles: Int) throws -> URL {
         let root = FileManager.default.temporaryDirectory
@@ -81,13 +82,14 @@ struct GitHelperPipeDeadlockTests {
         #expect(completed == 200)
     }
 
-    @Test("a slow Git read releases its caller at the deadline")
-    func boundedReadTimesOut() async throws {
+    // A background helper can keep Git's output pipes open after Git itself exits.
+    @Test("a slow Git read releases its caller at the deadline", arguments: ["!sleep 4", "!sleep 4 &"])
+    func boundedReadTimesOut(alias: String) async throws {
         let repo = try makeRepo(untrackedFiles: 0)
         defer { try? FileManager.default.removeItem(at: repo) }
         let start = ContinuousClock.now
         do {
-            _ = try await GitHelper.readOutput(["-c", "alias.slow=!sleep 4", "slow"], at: repo.path, timeout: 0.1)
+            _ = try await GitHelper.readOutput(["-c", "alias.slow=\(alias)", "slow"], at: repo.path, timeout: 0.1)
             Issue.record("The Git read should have timed out")
         } catch {
             #expect(error.localizedDescription.contains(repo.path))

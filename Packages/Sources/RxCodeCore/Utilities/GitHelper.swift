@@ -4,6 +4,8 @@ import Foundation
 import Darwin
 
 public enum GitHelper {
+    private static let deadlineQueue = DispatchQueue(label: "RxCode.git.deadlines", qos: .userInitiated)
+
     /// Environment for `/usr/bin/git` subprocesses. Augments PATH with the
     /// standard Homebrew and system bin directories so git can locate
     /// auxiliary tools (gpg for signed commits, ssh, credential helpers, etc.)
@@ -72,10 +74,25 @@ public enum GitHelper {
         environment overrides: [String: String] = [:],
         timeout: TimeInterval? = nil
     ) async throws -> ProcessOutput {
+        let deadline = timeout.map { DispatchTime.now() + $0 }
         let environment = gitEnvironment().merging(overrides) { _, override in override }
         return try await withCheckedThrowingContinuation { continuation in
-            start(args, at: path, environment: environment, input: input, timeout: timeout) {
-                continuation.resume(with: $0)
+            let completion = Completion { continuation.resume(with: $0) }
+            let process = Process()
+            // Process.run() is synchronous. Keep launches off the caller's executor
+            // and serialize a timed process's launch with its termination.
+            let launchQueue = deadline == nil ? DispatchQueue.global(qos: .userInitiated)
+                : DispatchQueue(label: "RxCode.git.launch", qos: .userInitiated)
+            if let deadline {
+                deadlineQueue.asyncAfter(deadline: deadline) {
+                    let error = CommandFailure(status: -1, message: "Git timed out while reading \(path).")
+                    guard completion.finish(.failure(error)) else { return }
+                    launchQueue.async { terminateIfRunning(process) }
+                }
+            }
+            launchQueue.async {
+                guard completion.isPending else { return }
+                start(process, args: args, at: path, environment: environment, input: input, completion: completion)
             }
         }
     }
@@ -89,12 +106,27 @@ public enum GitHelper {
         private let lock = NSLock()
         private var handler: ((Result<ProcessOutput, Error>) -> Void)?
         init(_ handler: @escaping (Result<ProcessOutput, Error>) -> Void) { self.handler = handler }
-        func finish(_ result: Result<ProcessOutput, Error>) {
+        var isPending: Bool { lock.withLock { handler != nil } }
+
+        @discardableResult
+        func finish(_ result: Result<ProcessOutput, Error>) -> Bool {
             lock.lock()
             let handler = self.handler
             self.handler = nil
             lock.unlock()
-            handler?(result)
+            guard let handler else { return false }
+            handler(result)
+            return true
+        }
+    }
+
+    private static func terminateIfRunning(_ process: Process) {
+        guard process.isRunning else { return }
+        let pid = process.processIdentifier
+        process.terminate()
+        // A command blocked on a mount or credential helper may ignore SIGTERM.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+            if process.isRunning { kill(pid, SIGKILL) }
         }
     }
 
@@ -109,15 +141,13 @@ public enum GitHelper {
     /// hanging). Pipes are drained with readability sources and exit is
     /// observed through `terminationHandler`, so nothing waits on a thread.
     private static func start(
-        _ args: [String],
+        _ process: Process,
+        args: [String],
         at path: String,
         environment: [String: String],
         input: Data?,
-        timeout: TimeInterval?,
-        completion handler: @escaping (Result<ProcessOutput, Error>) -> Void
+        completion: Completion
     ) {
-        let completion = Completion(handler)
-        let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         // Let Git enter the checkout so a missing or denied directory produces
         // its real error on stderr, and a slow mount is covered by the deadline.
@@ -169,20 +199,6 @@ public enum GitHelper {
 
         group.notify(queue: .global(qos: .userInitiated)) {
             completion.finish(.success(ProcessOutput(status: process.terminationStatus, stdout: out.data, stderr: err.data)))
-        }
-
-        if let timeout {
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
-                guard process.isRunning else { return }
-                completion.finish(.failure(CommandFailure(status: -1, message: "Git timed out while reading \(path).")))
-                process.terminate()
-                // SIGTERM can be ignored (e.g. git blocked on a hung mount or a
-                // credential helper); escalate so the pipes reach EOF.
-                let pid = process.processIdentifier
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
-                    if process.isRunning { kill(pid, SIGKILL) }
-                }
-            }
         }
     }
 

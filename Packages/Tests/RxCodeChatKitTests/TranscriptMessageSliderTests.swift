@@ -3,6 +3,7 @@ import SwiftUI
 import Testing
 @testable import RxCodeChatKit
 
+@Suite(.serialized)
 @MainActor
 struct TranscriptMessageSliderTests {
     @Test func stopsMatchNativeRowsAfterGroupingDeduplicationAndPaging() throws {
@@ -162,6 +163,9 @@ struct TranscriptMessageSliderTests {
         try #require(appeared, "The slider must receive the pointer over the trailing edge after scrolling.")
         let stops = TranscriptMessageStop.stops(in: model.items)
         let target = stops[stops.count / 2].row
+        func selectedRowIsAligned() -> Bool {
+            !model.isAtBottom && abs(clip.bounds.minY - table.rect(ofRow: target).minY) < 2
+        }
         func send(_ type: NSEvent.EventType, at point: CGPoint) throws {
             let event = try #require(NSEvent.mouseEvent(
                 with: type, location: host.convert(point, to: nil), modifierFlags: [],
@@ -176,17 +180,15 @@ struct TranscriptMessageSliderTests {
         #expect(sliderTakesPointer())
         try send(.leftMouseDragged, at: middle)
         try send(.leftMouseUp, at: middle)
-        try #require(await waitForLayout(in: host) {
-            abs(clip.bounds.minY - table.rect(ofRow: target).minY) < 2 && !model.isAtBottom
-        })
+        try #require(await waitForLayout(in: host, until: selectedRowIsAligned))
 
         model.items.append(.message(ChatMessage(role: .assistant, content: "More output")))
-        // The native table includes a trailing spacer row.
-        try #require(await waitForLayout(in: host) { table.numberOfRows == model.items.count + 1 })
-        #expect(abs(clip.bounds.minY - table.rect(ofRow: target).minY) < 2)
+        // Row insertion and the subsequent height measurements run in separate layout passes.
+        try #require(await waitForLayout(in: host) {
+            table.numberOfRows == model.items.count + 1 && selectedRowIsAligned()
+        })
         model.isStreaming = false
-        try #require(await waitForLayout(in: host) { !sliderTakesPointer() })
-        #expect(abs(clip.bounds.minY - table.rect(ofRow: target).minY) < 2)
+        try #require(await waitForLayout(in: host) { !sliderTakesPointer() && selectedRowIsAligned() })
 
         model.items.append(.message(ChatMessage(role: .user, content: "A new turn")))
         model.isStreaming = true
