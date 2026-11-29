@@ -377,7 +377,10 @@ struct PetInteractionTests {
     @Test("Linking verifies account access without enabling the pet player")
     @MainActor
     func musicLinking() async throws {
-        let controller = PetController()
+        let suite = "PetScreenCaptureTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = PetController(defaults: defaults)
         controller.configuration.isEnabled = false
         let player = TestPetMusicPlayer()
         let music = PetMusic(controller: controller, player: player,
@@ -470,7 +473,10 @@ struct PetInteractionTests {
     @Test("Off wins a race with late native playback completion")
     @MainActor
     func latePlaybackCannotRestartAfterOff() async throws {
-        let controller = PetController()
+        let suite = "PetScreenCaptureTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = PetController(defaults: defaults)
         controller.configuration.isEnabled = true
         let player = TestPetMusicPlayer()
         let music = PetMusic(controller: controller, player: player,
@@ -528,8 +534,11 @@ struct PetInteractionTests {
 
     @Test("No matching capture cannot be reported as a visible image")
     @MainActor
-    func missingPhotoIsNotPresentation() async {
-        let controller = PetController()
+    func missingPhotoIsNotPresentation() async throws {
+        let suite = "PetScreenCaptureTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = PetController(defaults: defaults)
         controller.configuration.isEnabled = true
         do {
             _ = try await controller.presentation.showImage(.object([:]))
