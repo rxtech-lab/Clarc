@@ -5,7 +5,16 @@ final class CloudWorkspaceUITests: XCTestCase {
     func testDroppedTaskRefreshKeepsProjectsUsable() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-interrupted-task-refresh"]
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launch()
+
+        // Resolve first-launch permissions before injecting the outage. Returning
+        // to the foreground also refreshes tasks and would consume the fixture's retries.
+        let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons
+            .matching(NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow"])).firstMatch
+        if deny.waitForExistence(timeout: 5) { deny.tap() }
+        app.terminate()
+        app.launchArguments.append("-uitest-interrupted-task-refresh")
         app.launch()
 
         let project = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Cloud Project'")).firstMatch
