@@ -87,7 +87,8 @@ extension AppState {
         let fullPrompt = buildPromptWithAttachments(prompt, attachments: resolvedAttachments)
 
         await sendPrompt(fullPrompt, displayText: prompt, attachments: resolvedAttachments,
-                         tempFilePaths: tempFilePaths, useProjectEffortForNewChat: true, in: window)
+                         tempFilePaths: tempFilePaths, useProjectEffortForNewChat: true,
+                         deliverToActiveTurn: window.generalRoute == .agents, in: window)
     }
 
     /// Slash commands handled natively. Returns true if handled.
@@ -261,6 +262,9 @@ extension AppState {
         includeIDEMCP: Bool = true,
         useProjectEffortForNewChat: Bool = false,
         implementationPlan: CodingPlan? = nil,
+        streamId: UUID = UUID(),
+        voiceProvider: AgentProvider? = nil,
+        deliverToActiveTurn: Bool = false,
         in sourceWindow: WindowState
     ) async -> UUID? {
         let resumeKey = sourceWindow.currentSessionId ?? sourceWindow.newSessionKey
@@ -270,7 +274,7 @@ extension AppState {
             return nil
         }
 
-        let window: WindowState
+        var window: WindowState
         if let id = sourceWindow.currentSessionId, initialMessages == nil,
            sessionStates[id]?.messages.isEmpty != false,
            let summary = allSessionSummaries.first(where: { $0.id == id }) ?? threadStore.fetch(id: id)?.toSummary() {
@@ -287,13 +291,46 @@ extension AppState {
             window = sourceWindow
         }
 
+        if let voiceProvider {
+            guard !Task.isCancelled, let id = window.currentSessionId else { return nil }
+            let state = stateForSession(id)
+            guard (state.agentProvider ?? effectiveModelSelection(in: window).provider) == voiceProvider else { return nil }
+            if state.isStreaming || state.queueDispatchInProgress || !threadStore.loadQueue(sessionKey: id).isEmpty {
+                let queued = QueuedMessage(id: streamId, text: displayText ?? prompt, attachments: attachments, voiceProvider: voiceProvider)
+                threadStore.appendQueued(sessionKey: id, message: queued)
+                appendToWindowQueueMirrors(sessionID: id, message: queued)
+                broadcastMobileSessionStatus(sessionID: id)
+                if !state.isStreaming { await flushNextQueuedMessageIfNeeded(sessionID: id) }
+                return streamId
+            }
+        }
+        if deliverToActiveTurn, let id = window.currentSessionId,
+           let activeStream = sessionStates[id]?.activeStreamId, isStreaming(in: window) {
+            let activeTask = sessionStates[id]?.streamTask
+            if await steerActiveStream(text: displayText ?? prompt, attachments: attachments, preparedPrompt: prompt, in: window) {
+                if !tempFilePaths.isEmpty {
+                    Task {
+                        await activeTask?.value
+                        for path in tempFilePaths { try? FileManager.default.removeItem(atPath: path) }
+                    }
+                }
+                return activeStream
+            }
+            // An agent without live input needs a fresh turn in this same chat.
+            // Navigation during the provider handshake must not redirect it.
+            let resolved = resolveCurrentSessionId(id)
+            if window.currentSessionId != resolved || window.selectedProject?.id != project.id {
+                window = WindowState()
+                window.currentSessionId = resolved
+                window.selectedProject = project
+            }
+        }
         if isStreaming(in: window) {
             // A new prompt interrupts the in-flight stream; the session isn't
             // stopping (a new turn begins now), so skip the session-stop hooks.
             await cancelStreaming(in: window, fireStopHooks: false)
         }
 
-        let streamId = UUID()
         if let debugLogPrefix {
             streamDebugLogPrefixes[streamId] = debugLogPrefix
         }

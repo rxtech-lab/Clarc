@@ -52,7 +52,7 @@ enum UITestRunner {
         }
 
         let server = MockRelayServer(
-            fixtures: .standard(includeToolActivity: additionalLaunchArguments.contains("-uitest-tool-activity"), includePlan: includePlan),
+            fixtures: .standard(includeToolActivity: additionalLaunchArguments.contains("-uitest-tool-activity"), includePlan: includePlan, supportsCalls: additionalLaunchArguments.contains("-uitest-voice-calls")),
             settings: settings
         )
         try server.start()

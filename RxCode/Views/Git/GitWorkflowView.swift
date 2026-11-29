@@ -84,16 +84,18 @@ struct GitWindowRoot: View {
 private struct GitCheckoutView: View {
     let path: String
     let projectPicker: GitProjectPicker
-    @State private var root: String?
-    @State private var resolved = false
+    @State private var repository = RepositoryStatus(includeFileTrees: true)
 
     var body: some View {
         Group {
-            if let root {
-                GitWorkflowView(root: root, projectPicker: projectPicker)
+            if case .ready(let tree) = repository.state {
+                GitWorkflowView(root: tree.root, projectPicker: projectPicker)
+                    .id(tree.root)
             } else {
                 Group {
-                    if resolved {
+                    if case .unavailable(let reason) = repository.state {
+                        RepositoryUnavailableView(path: path, reason: reason)
+                    } else if repository.state == .notRepository {
                         ContentUnavailableView("No Git repository", systemImage: "arrow.triangle.branch",
                                                description: Text(path))
                     } else {
@@ -106,12 +108,8 @@ private struct GitCheckoutView: View {
                 .toolbar { projectPicker }
             }
         }
-        .task {
-            let top = await RepositoryState.gitPath(["--show-toplevel"], at: path)
-            guard !Task.isCancelled else { return }
-            root = top
-            resolved = true
-        }
+        .environment(repository)
+        .task(id: path) { await repository.observe(path) }
     }
 }
 
@@ -209,7 +207,7 @@ private struct GitWorkflowView: View {
     @State private var commitTab: GitCommitDetailTab = .changes
     @State private var pullRequestRefreshCount = 0
     @State private var showsPullRequestTip = false
-    @State private var repository = RepositoryStatus(includeFileTrees: true)
+    @Environment(RepositoryStatus.self) private var repository
     @Environment(AppState.self) private var appState
     @Environment(\.openURL) private var openURL
     private let projectPicker: GitProjectPicker
@@ -240,7 +238,6 @@ private struct GitWorkflowView: View {
         .disabled(store.operation != nil)
         .overlay { GitOperationOverlay(operation: store.operation) }
         .task { ExternalEditorService.shared.detectIfNeeded() }
-        .task { await repository.observe(store.root) }
         .task(id: store.selection) { await store.reloadHistory() }
         .onChange(of: repository.state) { Task { await store.reload() } }
         .task { await store.reload() }
@@ -273,7 +270,6 @@ private struct GitWorkflowView: View {
         .alert("Git operation failed", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
         } message: { Text(store.error ?? "") }
-        .environment(repository)
     }
 
     // MARK: Workspace
@@ -365,7 +361,7 @@ private struct GitWorkflowView: View {
             .disabled(store.snapshot.headCommit == nil)
             Button("Refresh", systemImage: "arrow.clockwise") {
                 Task {
-                    await repository.refresh(at: store.root)
+                    if let path = repository.path { await repository.refresh(at: path) }
                     await store.reload()
                     pullRequestRefreshCount += 1
                 }

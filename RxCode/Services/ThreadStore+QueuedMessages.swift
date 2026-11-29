@@ -46,7 +46,8 @@ extension ThreadStore {
             sessionKey: sessionKey,
             order: nextQueueOrder(sessionKey: sessionKey),
             text: message.text,
-            attachmentsData: QueuedMessageRecord.encodeAttachments(message.attachments)
+            attachmentsData: QueuedMessageRecord.encodeAttachments(message.attachments),
+            voiceProvider: message.voiceProvider
         )
         context.insert(record)
         save()

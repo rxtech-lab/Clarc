@@ -32,13 +32,16 @@ extension MobileAppState {
         return threadSummaries.first { $0.sessionId == resolved }
     }
 
-    func sendUserMessage(_ text: String, sessionID: String, resumeInterruptedTurn: Bool? = nil) async {
-        guard isPaired else { return }
+    @discardableResult
+    func sendUserMessage(_ text: String, sessionID: String, resumeInterruptedTurn: Bool? = nil) async -> Bool {
+        guard isPaired else { return false }
         let payload = UserMessagePayload(sessionID: resolveSessionID(sessionID), text: text, resumeInterruptedTurn: resumeInterruptedTurn)
         do {
             try await client.send(.userMessage(payload), toHex: pairedDesktopPubkey)
+            return true
         } catch {
             logger.error("[Chat] user message send failed session=\(payload.sessionID, privacy: .public) connection=\(String(describing: self.connectionState), privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
@@ -293,6 +296,10 @@ extension MobileAppState {
         let sessionID = resolveSessionID(sessionID)
         sessions.removeAll { $0.id == sessionID }
         messagesBySession.removeValue(forKey: sessionID)
+        restoredAgentSessions.remove(sessionID)
+        dirtyAgentSessions.remove(sessionID)
+        agentHistoryAnchors.removeValue(forKey: sessionID)
+        if isPaired { agentHistoryCache.remove(peer: pairedDesktopPubkey, session: sessionID) }
         sessionsWithMoreMessages.remove(sessionID)
         loadingMoreSessions.remove(sessionID)
         finishLoadingThreadMessages(for: sessionID)
@@ -404,7 +411,7 @@ extension MobileAppState {
         }
     }
 
-    func subscribe(to sessionID: String?) async {
+    func subscribe(to sessionID: String?, cacheAgentHistory: Bool = false) async {
         let sessionID = sessionID.map(resolveSessionID)
         activeSessionID = sessionID
         guard isPaired else {
@@ -418,6 +425,14 @@ extension MobileAppState {
         }
         if sessionID != nil {
             scheduleTimeout(.seconds(30), perform: finishIfPending)
+        }
+        if cacheAgentHistory, let sessionID {
+            let peer = pairedDesktopPubkey
+            await restoreAgentHistory(session: sessionID, peer: peer)
+            guard !Task.isCancelled, pairedDesktopPubkey == peer, activeSessionID == sessionID else {
+                finishIfPending(self)
+                return
+            }
         }
         let payload = SubscribeSessionPayload(sessionID: sessionID)
         do {

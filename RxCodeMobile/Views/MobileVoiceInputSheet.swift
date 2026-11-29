@@ -6,6 +6,13 @@ import SwiftUI
 /// Drives the iMessage-style composer: idle text field → live recording → review before sending.
 @MainActor @Observable
 final class MobileVoiceInputSession {
+    private static weak var recordingSession: MobileVoiceInputSession?
+
+    static func interruptForCall() {
+        recordingSession?.showingSettings = false
+        recordingSession?.interrupt()
+        recordingSession = nil
+    }
     enum Mode { case idle, recording, review }
 
     let speech = MobileSpeechRecognizer()
@@ -29,6 +36,7 @@ final class MobileVoiceInputSession {
     var hasDraft: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     func begin(draft: String, locale: String) {
+        guard MobileCallCoordinator.shared.current == nil else { return }
         MobileHaptics.buttonTap()
         originalDraft = draft
         speech.transcript = ""
@@ -42,6 +50,8 @@ final class MobileVoiceInputSession {
     }
 
     func resume(locale: String) {
+        guard MobileCallCoordinator.shared.current == nil else { return }
+        Self.recordingSession = self
         if let pausedAt {
             startedAt += Date.now.timeIntervalSince(pausedAt)
             self.pausedAt = nil
@@ -268,6 +278,7 @@ struct MobileVoiceMicButton: View {
             session.begin(draft: text, locale: localeIdentifier)
         }
         .accessibilityIdentifier("voice-input-button")
+        .disabled(MobileCallCoordinator.shared.current != nil)
         .contextMenu {
             Button("Recognition Language", systemImage: "globe") { session.openSettings() }
         }

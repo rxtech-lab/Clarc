@@ -1,4 +1,5 @@
 import RxAuthSwift
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
 import SwiftUI
@@ -138,6 +139,7 @@ struct RootView: View {
         // The remote workspace switches the shared task store to the desktop.
         // The covered cloud views must not reload or alert against that data.
         .environment(\.isTaskSyncSuspended, showingRemote)
+        .mobileVoiceCallPresentation(isVisible: !showingRemote)
         .onChange(of: selected) { _, _ in MobileHaptics.buttonTap() }
     }
 
@@ -148,6 +150,8 @@ struct RootView: View {
             MobileAssistantView(onPair: { showingPairing = true }, onShowTools: { showingTools = true })
                 .navigationDestination(for: String.self) { MobileChatView(sessionID: $0) }
         }
+        .environment(\.showsTranscriptMessageSlider, false)
+        .environment(\.isAgentConversation, true)
     }
 
     /// Opens an agent's thread from a notification in the Agent tab: its

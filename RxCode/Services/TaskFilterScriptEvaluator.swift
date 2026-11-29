@@ -163,10 +163,12 @@ actor TaskFilterScriptEvaluator {
 
         try proc.run()
 
-        let outReader = Task.detached { outPipe.fileHandleForReading.readDataToEndOfFile() }
-        let errReader = Task.detached { errPipe.fileHandleForReading.readDataToEndOfFile() }
+        let outReader = Task { await outPipe.fileHandleForReading.readToEndAsync() }
+        let errReader = Task { await errPipe.fileHandleForReading.readToEndAsync() }
         if let stdin {
             let writer = inPipe.fileHandleForWriting
+            // A script that exits without reading stdin must not SIGPIPE the app.
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
             Task.detached {
                 try? writer.write(contentsOf: stdin)
                 try? writer.close()

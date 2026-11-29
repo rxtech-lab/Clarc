@@ -1,0 +1,322 @@
+import CallKit
+import RxCodeSync
+import XCTest
+@testable import RxCodeMobile
+
+@MainActor
+final class MobileCallCoordinatorTests: XCTestCase {
+    private final class System: MobileCallReporting {
+        weak var coordinator: MobileCallCoordinator?
+        var calls: [UUID] = []
+        var ends: [UUID] = []
+        var outgoingStarts: [UUID] = []
+        var connectedCalls: [UUID] = []
+        var delayReport = false
+        var completeReport: ((Error?) -> Void)?
+        func request(_ action: CXCallAction, completion: @escaping (Error?) -> Void) {
+            if action is CXStartCallAction { outgoingStarts.append(action.callUUID) }
+            completion(nil)
+        }
+        func reportIncoming(_ id: UUID, title: String, completion: @escaping (Error?) -> Void) {
+            calls.append(id)
+            if delayReport { completeReport = completion } else { completion(nil) }
+        }
+        func connecting(_ id: UUID, title: String) {}
+        func connected(_ id: UUID) { connectedCalls.append(id) }
+        func ended(_ id: UUID, reason: VoiceCallEndReason) { ends.append(id) }
+    }
+    private final class Audio: MobileCallAudio {
+        var changes: [Bool] = []
+        var checkPermission: () async -> Bool = { true }
+        var preparations = 0
+        func permission() async -> Bool { await checkPermission() }
+        func prepare() throws { preparations += 1 }
+        func enable(_ active: Bool) { changes.append(active) }
+    }
+
+    private func outgoingCall(transmit: @escaping (Payload, String) async throws -> Void) throws
+        -> (MobileAppState, MobileCallCoordinator, System, Audio, VoiceCallInvitation) {
+        let app = MobileAppState()
+        let desktop = PairedDesktop(pubkeyHex: "host", voiceCalls: .init(outgoing: true, incoming: false),
+                                    displayName: "Mac", pairedAt: .now)
+        app.pairedDesktops = [desktop]
+        app.pairedDesktopPubkey = desktop.pubkeyHex
+        let system = System(), audio = Audio()
+        let phone = MobileCallCoordinator(system: system, audio: audio, transmit: transmit)
+        phone.bind(app)
+        phone.dial(.init(conversation: .pet(scope: "workspace"), title: "Pet"), desktop: desktop)
+        let invite = try XCTUnwrap(phone.current?.invitation)
+        XCTAssertEqual(system.outgoingStarts, [invite.id])
+        return (app, phone, system, audio, invite)
+    }
+
+    func testDuplicateOutgoingStartDuringPermissionPromptOnlyDialsOnce() async throws {
+        var dials: [VoiceCallInvitation] = []
+        let sent = expectation(description: "Phone sends a single dial")
+        let (app, phone, system, audio, invite) = try outgoingCall { payload, _ in
+            if case .voiceCall(.dial(let invitation)) = payload { dials.append(invitation); sent.fulfill() }
+        }
+        let prompted = expectation(description: "Waiting for microphone permission")
+        var permission: CheckedContinuation<Bool, Never>?
+        audio.checkPermission = { await withCheckedContinuation { permission = $0; prompted.fulfill() } }
+        var starts: [Bool] = []
+        phone.performStart(invite.id) { starts.append($0) }
+        await fulfillment(of: [prompted], timeout: 2)
+        phone.performStart(invite.id) { starts.append($0) }
+        XCTAssertEqual(starts, [false])
+        phone.activated(true, id: invite.id)
+        XCTAssertTrue(audio.changes.isEmpty)
+        permission?.resume(returning: true)
+        await fulfillment(of: [sent], timeout: 2)
+        XCTAssertEqual(dials, [invite])
+        XCTAssertEqual(starts, [false, true])
+        XCTAssertEqual(audio.preparations, 1)
+
+        var ledger = VoiceCallLedger()
+        _ = ledger.invite(invite)
+        let accepted = try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))
+        phone.receive(.state(accepted), from: invite.host)
+        XCTAssertTrue(audio.changes.isEmpty)
+        phone.mediaConnected(invite.id)
+        phone.mediaConnected(invite.id)
+        XCTAssertEqual(system.connectedCalls, [invite.id])
+        XCTAssertEqual(audio.changes, [true])
+        phone.performEnd(invite.id)
+        phone.activated(true, id: invite.id)
+        XCTAssertEqual(audio.changes, [true, false])
+        XCTAssertEqual(system.ends, [invite.id])
+    }
+
+    func testEndingOutgoingCallDuringPermissionPromptPreventsDial() async throws {
+        var dials = 0
+        let (app, phone, system, audio, invite) = try outgoingCall { payload, _ in
+            if case .voiceCall(.dial) = payload { dials += 1 }
+        }
+        defer { withExtendedLifetime(app) {} }
+        let prompted = expectation(description: "Waiting for microphone permission")
+        var permission: CheckedContinuation<Bool, Never>?
+        audio.checkPermission = { await withCheckedContinuation { permission = $0; prompted.fulfill() } }
+        let failed = expectation(description: "Ended CallKit start fails")
+        phone.performStart(invite.id) { ok in XCTAssertFalse(ok); failed.fulfill() }
+        await fulfillment(of: [prompted], timeout: 2)
+        phone.performEnd(invite.id)
+        permission?.resume(returning: true)
+        await fulfillment(of: [failed], timeout: 2)
+        phone.activated(true, id: invite.id)
+        XCTAssertEqual(system.ends, [invite.id])
+        XCTAssertEqual(dials, 0)
+        XCTAssertEqual(audio.preparations, 0)
+        XCTAssertTrue(audio.changes.isEmpty)
+    }
+    private func setupCall(pushFirst: Bool = false, connectionTimeout: Duration = .seconds(30), transmit: @escaping (Payload, String) async throws -> Void = { _, _ in }) throws
+        -> (MobileAppState, MobileCallCoordinator, System, Audio, VoiceCallInvitation, VoiceCallLedger) {
+        let app = MobileAppState()
+        let system = System(), audio = Audio()
+        let phone = MobileCallCoordinator(system: system, audio: audio, connectionTimeout: connectionTimeout, transmit: transmit)
+        phone.bind(app)
+        app.pairedDesktops = [PairedDesktop(pubkeyHex: "host", voiceCalls: .init(outgoing: true, incoming: true, echoesReconciliationID: true),
+                                            voipRegistrationID: UUID(), voipRegistered: true,
+                                            displayName: "Mac", pairedAt: .now)]
+        let invite = VoiceCallInvitation(origin: .agent, host: "host", endpoints: [app.localPublicKeyHex],
+                                         conversation: .pet(scope: "workspace"), title: "Pet", expiresAt: Date.now.addingTimeInterval(30))
+        var ledger = VoiceCallLedger()
+        let ringing = try XCTUnwrap(ledger.invite(invite))
+        if pushFirst {
+            system.delayReport = true
+            return (app, phone, system, audio, invite, ledger)
+        }
+        phone.receive(.state(ringing), from: "host")
+        phone.receive(.state(ringing), from: "host")
+        XCTAssertEqual(system.calls, [invite.id])
+        return (app, phone, system, audio, invite, ledger)
+    }
+
+    private func push(_ invite: VoiceCallInvitation, app: MobileAppState) throws -> [AnyHashable: Any] {
+        let registration = try XCTUnwrap(app.pairedDesktops.first?.voipRegistrationID)
+        return ["callID": invite.id.uuidString, "registrationID": registration.uuidString,
+                "host": invite.host, "caller": invite.title, "expiresAt": Int(invite.expiresAt.timeIntervalSince1970)]
+    }
+
+    func testPushAndDirectInvitationShareOneReportAndWaitForHostBeforeAnswering() async throws {
+        let answer = expectation(description: "Authenticated Mac receives answer")
+        var answers = 0
+        var (app, phone, system, audio, invite, ledger) = try setupCall(pushFirst: true) { payload, _ in
+            if case .voiceCall(.action(_, .answer, _)) = payload { answers += 1; answer.fulfill() }
+        }
+        let payload = try push(invite, app: app)
+        var completions = 0
+        phone.receivePush(payload) { completions += 1 }
+        phone.receivePush(payload) { completions += 1 }
+        XCTAssertEqual(system.calls, [invite.id])
+        XCTAssertEqual(completions, 0)
+        var accepted: [Bool] = []
+        phone.performAnswer(invite.id) { accepted.append($0) }
+        await Task.yield()
+        XCTAssertEqual(answers, 0)
+        let ringing = try XCTUnwrap(ledger.state(for: invite.id))
+        phone.receive(.state(ringing), from: invite.host)
+        system.completeReport?(nil)
+        XCTAssertEqual(completions, 2)
+        await fulfillment(of: [answer], timeout: 2)
+        let state = try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))
+        phone.receive(.state(state), from: invite.host)
+        phone.mediaConnected(invite.id)
+        XCTAssertEqual(accepted, [true])
+        XCTAssertTrue(audio.changes.isEmpty)
+        phone.activated(true, id: invite.id)
+        XCTAssertEqual(audio.changes, [true])
+        XCTAssertEqual(system.calls, [invite.id])
+        phone.performEnd(invite.id)
+    }
+
+    func testCancellationDuringCallKitReportEndsOnceAndIgnoresLatePushAndAudio() async throws {
+        var (app, phone, system, audio, invite, ledger) = try setupCall(pushFirst: true)
+        let payload = try push(invite, app: app)
+        var completions = 0
+        phone.receivePush(payload) { completions += 1 }
+        var accepted: [Bool] = []
+        phone.performAnswer(invite.id) { accepted.append($0) }
+        let terminal = try XCTUnwrap(ledger.finish(invite.id, reason: .cancelled))
+        phone.receive(.state(terminal), from: invite.host)
+        XCTAssertEqual(accepted, [false])
+        XCTAssertTrue(system.ends.isEmpty)
+        system.completeReport?(nil)
+        phone.activated(true, id: invite.id)
+        phone.mediaConnected(invite.id)
+        phone.receivePush(payload) { completions += 1 }
+        XCTAssertEqual(completions, 2)
+        XCTAssertEqual(system.calls, [invite.id])
+        XCTAssertEqual(system.ends, [invite.id])
+        XCTAssertTrue(audio.changes.isEmpty)
+        XCTAssertNil(phone.current)
+    }
+
+    func testCallKitReportingErrorCompletesPushAndKeepsCaptureIdle() throws {
+        let (app, phone, system, audio, invite, _) = try setupCall(pushFirst: true)
+        var completions = 0
+        phone.receivePush(try push(invite, app: app)) { completions += 1 }
+        system.completeReport?(NSError(domain: "CallKit", code: 1))
+        phone.activated(true, id: invite.id)
+        XCTAssertEqual(completions, 1)
+        XCTAssertNil(phone.current)
+        XCTAssertTrue(audio.changes.isEmpty)
+    }
+
+    func testPushTokenOfferRequiresExplicitMacSupportAndARegistrationID() {
+        let registration = MobileVoicePushRegistration()
+        let app = MobileAppState()
+        app.pairedDesktops = []
+        let token = Data(repeating: 7, count: 32)
+        registration.updated(token, app: app)
+        var desktop = PairedDesktop(pubkeyHex: "host", voiceCalls: .init(outgoing: true, incoming: true),
+                                    voipRegistrationID: UUID(), displayName: "Mac", pairedAt: .now)
+        XCTAssertNil(registration.capabilities(for: desktop).pushToken)
+        desktop.voiceCalls = .init(outgoing: true, incoming: true, canRegisterPhone: true)
+        let offered = registration.capabilities(for: desktop)
+        XCTAssertTrue(offered.supports(.agent))
+        XCTAssertEqual(offered.incomingRegistrationID, desktop.voipRegistrationID)
+        XCTAssertEqual(offered.pushToken?.token, token)
+        desktop.voipRegistrationID = nil
+        XCTAssertNil(registration.capabilities(for: desktop).pushToken)
+        XCTAssertFalse(registration.capabilities(for: desktop).supports(.agent))
+    }
+
+    func testCancellationFirstFailsAnswerAndRejectsLateActivationAndReplay() async throws {
+        var (app, phone, system, audio, invite, ledger) = try setupCall()
+        defer { withExtendedLifetime(app) {} }
+        var results: [Bool] = []
+        phone.performAnswer(invite.id) { results.append($0) }
+        await Task.yield()
+        let ended = try XCTUnwrap(ledger.finish(invite.id, reason: .cancelled))
+        phone.receive(.state(ended), from: invite.host)
+        let answer = try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))
+        phone.receive(.state(answer), from: invite.host)
+        phone.activated(true, id: invite.id)
+        phone.mediaConnected(invite.id)
+        phone.reconcile()
+        phone.receive(.state(ended), from: invite.host)
+        XCTAssertEqual(results, [false])
+        XCTAssertEqual(system.ends, [invite.id])
+        XCTAssertEqual(system.calls, [invite.id])
+        XCTAssertNil(phone.current)
+        XCTAssertTrue(audio.changes.isEmpty)
+    }
+
+    func testAcceptedAnswerFulfillsBeforeActivationAndHangupStopsIO() async throws {
+        var (app, phone, system, audio, invite, ledger) = try setupCall()
+        var results: [Bool] = []
+        phone.performAnswer(invite.id) { results.append($0) }
+        await Task.yield()
+        let accepted = try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))
+        phone.receive(.state(accepted), from: invite.host)
+        phone.mediaConnected(invite.id)
+        XCTAssertEqual(results, [true])
+        XCTAssertTrue(audio.changes.isEmpty)
+        phone.activated(true, id: UUID())
+        XCTAssertTrue(audio.changes.isEmpty)
+        phone.activated(true, id: invite.id)
+        phone.activated(true, id: invite.id)
+        XCTAssertEqual(audio.changes, [true])
+        let ended = try XCTUnwrap(ledger.finish(invite.id, reason: .cancelled))
+        XCTAssertEqual(ended.phase, .ended(.hungUp))
+        phone.receive(.state(ended), from: invite.host)
+        phone.activated(true, id: invite.id)
+        phone.receive(.state(accepted), from: invite.host)
+        XCTAssertEqual(audio.changes, [true, false])
+        XCTAssertEqual(system.ends, [invite.id])
+        XCTAssertNil(phone.current)
+    }
+
+    func testReconnectRestoresCaptureOnlyAfterFreshHostStateAndMedia() async throws {
+        let requested = expectation(description: "Phone requests fresh call state")
+        var requestID: UUID?
+        var (app, phone, system, audio, invite, ledger) = try setupCall(connectionTimeout: .seconds(1)) { payload, _ in
+            if case let .voiceCall(.action(_, .reconcile, id)) = payload {
+                requestID = id
+                requested.fulfill()
+            }
+        }
+        phone.performAnswer(invite.id) { XCTAssertTrue($0) }
+        await Task.yield()
+        let accepted = try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))
+        phone.receive(.state(accepted), from: invite.host)
+        phone.mediaConnected(invite.id)
+        phone.activated(true, id: invite.id)
+        phone.lostConnection()
+        XCTAssertEqual(audio.changes, [true, false])
+        phone.reconcile()
+        await fulfillment(of: [requested], timeout: 1)
+        let confirmation = try XCTUnwrap(requestID)
+        phone.mediaDisconnected(invite.id)
+        phone.receive(.state(accepted), from: invite.host)
+        phone.receive(.state(accepted.replying(to: UUID())), from: invite.host)
+        XCTAssertFalse(phone.current?.hostConfirmed == true)
+        phone.receive(.state(accepted.replying(to: confirmation)), from: invite.host)
+        XCTAssertEqual(audio.changes, [true, false])
+        phone.mediaConnected(invite.id)
+        try await Task.sleep(for: .milliseconds(1150))
+        XCTAssertEqual(audio.changes, [true, false, true])
+        XCTAssertEqual(phone.current?.id, invite.id)
+        XCTAssertTrue(system.ends.isEmpty)
+        phone.performEnd(invite.id)
+    }
+
+    func testUnansweredReconciliationTimesOutAndLateMediaStaysIdle() async throws {
+        var (app, phone, system, audio, invite, ledger) = try setupCall(connectionTimeout: .milliseconds(200))
+        phone.performAnswer(invite.id) { XCTAssertTrue($0) }
+        await Task.yield()
+        let accepted = try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))
+        phone.receive(.state(accepted), from: invite.host)
+        phone.mediaConnected(invite.id)
+        phone.activated(true, id: invite.id)
+        phone.lostConnection()
+        phone.reconcile()
+        try await Task.sleep(for: .milliseconds(350))
+        phone.receive(.state(accepted), from: invite.host)
+        phone.mediaConnected(invite.id)
+        phone.activated(true, id: invite.id)
+        XCTAssertEqual(system.ends, [invite.id])
+        XCTAssertNil(phone.current)
+        XCTAssertEqual(audio.changes, [true, false])
+    }
+}

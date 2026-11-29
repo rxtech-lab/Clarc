@@ -53,6 +53,40 @@ final class InspectorSplitTests: XCTestCase {
         return app
     }
 
+    func testDeniedProjectRecoversToItsDetachedCheckoutWithoutOfferingInitialization() throws {
+        let fm = FileManager.default
+        let project = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        try fm.createDirectory(at: project, withIntermediateDirectories: false)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: project.path)
+            try? fm.removeItem(at: project)
+        }
+        for arguments in [["init", "-b", "main"], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+            "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Fixture"], ["checkout", "--detach", "HEAD"]] {
+            let git = Process()
+            git.executableURL = gitExecutableURL
+            git.arguments = ["-C", project.path] + arguments
+            try git.run()
+            git.waitUntilExit()
+            XCTAssertEqual(git.terminationStatus, 0)
+        }
+        try fm.setAttributes([.posixPermissions: 0o400], ofItemAtPath: project.path)
+        let app = try launchInspector(project: project)
+        let unavailable = app.buttons["Status unavailable"]
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Initialize Git"].exists)
+        unavailable.click()
+        XCTAssertTrue(app.sheets.buttons["Choose Folder…"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.sheets.buttons["Initialize Git"].exists)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: project.path)
+        XCTAssertTrue(app.sheets.textFields["Filter branches"].waitForExistence(timeout: 15))
+        app.sheets.buttons["Close"].click()
+        let branch = app.buttons["sidebar-git-branches"]
+        XCTAssertTrue(branch.waitForExistence(timeout: 5))
+        XCTAssertTrue(branch.label.hasPrefix("Detached at "))
+        XCTAssertFalse(app.buttons["Initialize Git"].exists)
+    }
+
     func testSidebarGitChangesCanReturnToTools() throws {
         continueAfterFailure = false
         let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

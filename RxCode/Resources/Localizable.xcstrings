@@ -269,6 +269,16 @@
     "%@" : {
 
     },
+    "%@\n%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@\n%2$@"
+          }
+        }
+      }
+    },
     "%@ – %@ (%lld variants)" : {
       "localizations" : {
         "en" : {
@@ -3828,6 +3838,9 @@
     "Allow the agent to control your Mac for the rest of this session?" : {
 
     },
+    "Allow this conversation to call the selected phones." : {
+
+    },
     "Allow this copy of RxCode in Privacy & Security → Accessibility to focus windows and perform requested clicks or scrolling. Then retry the action." : {
 
     },
@@ -5533,6 +5546,9 @@
         }
       }
     },
+    "Call" : {
+
+    },
     "Call an external API — define the method, URL, headers, and body once, with {{placeholders}} for project and branch context." : {
       "localizations" : {
         "ko" : {
@@ -5549,6 +5565,12 @@
         }
       }
     },
+    "Call ended" : {
+
+    },
+    "Call Ended" : {
+
+    },
     "Call external API" : {
       "localizations" : {
         "ko" : {
@@ -5564,6 +5586,9 @@
           }
         }
       }
+    },
+    "Call this thread" : {
+
     },
     "Call Voice" : {
 
@@ -5815,6 +5840,9 @@
           }
         }
       }
+    },
+    "Check your Codex sign-in and refresh." : {
+
     },
     "Check your network connection and refresh the registry." : {
 
@@ -7009,6 +7037,9 @@
 
     },
     "Codex Realtime Voice" : {
+
+    },
+    "Codex usage is unavailable. Try refreshing." : {
 
     },
     "Coding Analytics" : {
@@ -8209,6 +8240,9 @@
         }
       }
     },
+    "Couldn’t reopen the project folder" : {
+
+    },
     "Couldn’t save .gitignore" : {
 
     },
@@ -8895,6 +8929,9 @@
           }
         }
       }
+    },
+    "Current Call" : {
+
     },
     "Current engine: %@" : {
 
@@ -13601,6 +13638,9 @@
     "Git" : {
 
     },
+    "Git action failed" : {
+
+    },
     "Git checks the remote branch against your local remote-tracking ref before rewriting it." : {
 
     },
@@ -13860,6 +13900,9 @@
 
     },
     "Grant Screen Recording Access…" : {
+
+    },
+    "Hang Up" : {
 
     },
     "Hard — discard all changes" : {
@@ -14703,6 +14746,12 @@
           }
         }
       }
+    },
+    "Incoming Call Settings…" : {
+
+    },
+    "Incoming Calls" : {
+
     },
     "Index your repositories into a personalized, searchable knowledge base." : {
       "localizations" : {
@@ -15954,7 +16003,7 @@
     "Listen to brief updates from the debate" : {
 
     },
-    "Listening…" : {
+    "Listening" : {
 
     },
     "Live" : {
@@ -16232,6 +16281,9 @@
           }
         }
       }
+    },
+    "Loading usage…" : {
+
     },
     "Loading..." : {
       "localizations" : {
@@ -17640,6 +17692,9 @@
 
     },
     "Moves the branch to %@. Later commits’ changes stay staged." : {
+
+    },
+    "Mute" : {
 
     },
     "Mute Microphone and Speaker" : {
@@ -23970,6 +24025,9 @@
         }
       }
     },
+    "Repository access" : {
+
+    },
     "Repository unavailable" : {
 
     },
@@ -24486,6 +24544,9 @@
 
     },
     "Rewording commit…" : {
+
+    },
+    "Ringing iPhone…" : {
 
     },
     "Role and standing instructions" : {
@@ -27332,6 +27393,9 @@
         }
       }
     },
+    "Show the current call" : {
+
+    },
     "Show the daily activity behind the 7-day depletion forecast." : {
 
     },
@@ -28136,6 +28200,9 @@
     "Speaker" : {
 
     },
+    "Speaking" : {
+
+    },
     "Specific days" : {
       "localizations" : {
         "zh-Hans" : {
@@ -28253,9 +28320,6 @@
       }
     },
     "Start Rebase" : {
-
-    },
-    "Start Voice" : {
 
     },
     "Start Voice Mode" : {
@@ -29504,6 +29568,9 @@
     "The agent's subagent couldn't start." : {
 
     },
+    "The audio connection to the iPhone ended." : {
+
+    },
     "The briefing's HTML is sent as the email body." : {
       "localizations" : {
         "zh-Hans" : {
@@ -29635,6 +29702,12 @@
           }
         }
       }
+    },
+    "The iPhone did not answer in time." : {
+
+    },
+    "The iPhone was unpaired during the call." : {
+
     },
     "The job was cancelled." : {
 
@@ -31117,7 +31190,7 @@
         }
       }
     },
-    "Type a message below to chat with your general agent, or start Voice Mode to speak. Choose your model in Pet Settings → General Agent." : {
+    "Type a message below or use Call in the toolbar to talk with your general agent. Choose your model in Pet Settings → General Agent." : {
 
     },
     "Type your answer…" : {
@@ -31234,6 +31307,9 @@
 
     },
     "Unmerged commits on this branch are deleted too." : {
+
+    },
+    "Unmute" : {
 
     },
     "Unmute Microphone and Speaker" : {

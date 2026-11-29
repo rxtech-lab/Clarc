@@ -57,9 +57,9 @@ extension PetController {
         if let generation, generation != voiceStartGeneration { throw CancellationError() }
     }
 
-    func prepareVoiceHistory(in appState: AppState, generation: UUID? = nil) async throws -> PetVoiceHistoryStore.Archive {
+    func prepareVoiceHistory(in appState: AppState, scope: String? = nil, generation: UUID? = nil) async throws -> PetVoiceHistoryStore.Archive {
+        let scope = scope ?? voiceHistoryScope(in: appState)
         if let voiceStopTask { await voiceStopTask.value }
-        let scope = voiceHistoryScope(in: appState)
         let archive = try await voiceHistoryStore.archive(scope: scope)
         try checkVoiceStartGeneration(generation)
         voiceHistoryBinding = PetVoiceHistoryBinding(scope: scope, conversationID: archive.id)

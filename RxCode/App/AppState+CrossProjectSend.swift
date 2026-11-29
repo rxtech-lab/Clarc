@@ -187,10 +187,11 @@ extension AppState {
             logger.info("[IDE_SEND_THREAD] waiting for session rename pendingKey=\(postSendKey, privacy: .public) stream=\(streamId) timeout=\(String(format: "%.1f", renameTimeout), privacy: .public)s")
             resolvedThreadIdForReturn = await awaitSessionRename(
                 pendingKey: postSendKey,
-                timeout: renameTimeout
+                timeout: renameTimeout,
+                streamId: streamId
             ) ?? postSendKey
             if resolvedThreadIdForReturn == postSendKey {
-                logger.warning("[IDE_SEND_THREAD] session rename timed out pendingKey=\(postSendKey, privacy: .public) stream=\(streamId)")
+                logger.info("[IDE_SEND_THREAD] no native session id available pendingKey=\(postSendKey, privacy: .public) stream=\(streamId)")
             } else {
                 logger.info("[IDE_SEND_THREAD] session rename resolved pendingKey=\(postSendKey, privacy: .public) realThread=\(resolvedThreadIdForReturn, privacy: .public) stream=\(streamId)")
             }

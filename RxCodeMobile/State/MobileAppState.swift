@@ -20,6 +20,9 @@ struct MobileDeepLink: Equatable {
 
 struct PairedDesktop: Codable, Identifiable, Equatable, Hashable {
     var pubkeyHex: String
+    var voiceCalls: VoiceCallCapabilities?
+    var voipRegistrationID: UUID?
+    var voipRegistered: Bool?
     var displayName: String
     var pairedAt: Date
     var lastSeen: Date?
@@ -165,6 +168,12 @@ final class MobileAppState: ObservableObject {
     @Published var ciStatusByProject: [UUID: ProjectCIStatus] = [:]
     @Published var agentHub = AgentHubSnapshot()
     var agentHubSequence: UInt64?
+    var receivedLiveAgentHub = false
+    let agentHistoryCache = MobileAgentHistoryCache()
+    var restoredAgentSessions: Set<String> = []
+    var agentHistoryAnchors: [String: UUID] = [:]
+    var dirtyAgentSessions: Set<String> = []
+    var agentHistorySaveTask: Task<Void, Never>?
     @Published var latestAgentResult: AgentResultPayload?
     let agentScreen = MobileAgentScreen()
     @Published var desktopSettings: MobileSettingsSnapshot?
@@ -326,7 +335,7 @@ final class MobileAppState: ObservableObject {
     @Published var pendingThreadMessageRequest: (id: UUID, sessionID: String)?
     /// Maps an outstanding load-more request ID to its session, so a late
     /// `more_messages` reply lands on the right thread.
-    var pendingLoadMoreRequests: [UUID: String] = [:]
+    var pendingLoadMoreRequests: [UUID: LoadMoreMessagesRequestPayload] = [:]
     /// Messages per history page — must match the desktop's expectation.
     static let messagePageSize = 30
     @Published var activeSessionID: String?
@@ -405,6 +414,7 @@ final class MobileAppState: ObservableObject {
     var pairingTimeoutTask: Task<Void, Never>?
     var apnsTokenHex: String?
     var apnsEnvironment: String?
+    let voicePush = MobileVoicePushRegistration()
     var clientStarted = false
 
     static let pairingTimeoutSeconds: UInt64 = 25
@@ -429,7 +439,7 @@ final class MobileAppState: ObservableObject {
         let initial = URL(string: stored ?? Self.defaultRelayURLString)
             ?? URL(string: Self.defaultRelayURLString)!
         self.relayURL = initial
-        if UITestSupport.isActive {
+        if UITestSupport.isActive || AppSupport.isUnitTesting {
             // UI tests run an unsigned build, where the shared Keychain access
             // group is unavailable and `loadOrCreate` would trap. The mock
             // relay learns the mobile public key from each envelope, so an
@@ -517,8 +527,23 @@ final class MobileAppState: ObservableObject {
 
     func start() {
         Task { @MainActor in
+            guard !clientStarted else { return }
             await startClient()
         }
+    }
+
+    func wakeForVoiceCall(from desktop: PairedDesktop, id: UUID) async {
+        guard MobileCallCoordinator.shared.current?.id == id else { return }
+        if let value = desktop.relayURL, let url = URL(string: value), url != relayURL {
+            await updateRelayForPairingIfNeeded(url)
+        } else if !clientStarted {
+            await startClient()
+        } else if relaySuspendedForBackground || connectionState != .connected {
+            relaySuspendedForBackground = false
+            enqueueLifecycle(label: "incoming voice call") { [client] in await client.start() }
+            await lifecycleTask?.value
+        }
+        if MobileCallCoordinator.shared.current?.id == id { MobileCallCoordinator.shared.reconcile() }
     }
 
     /// Drive the relay connection from the app lifecycle. iOS suspends the
@@ -533,6 +558,8 @@ final class MobileAppState: ObservableObject {
         }
         switch phase {
         case .background:
+            flushAgentHistorySaves()
+            guard MobileCallCoordinator.shared.current == nil else { return }
             logger.info("[Lifecycle] entering background — disconnecting relay")
             relaySuspendedForBackground = true
             if isPaired, !isResumingFromBackground { isResumingFromBackground = true }

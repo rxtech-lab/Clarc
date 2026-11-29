@@ -1,0 +1,16 @@
+purpose:
+  stands_in_for: An MCP resource that serves two accounts at one HTTP endpoint
+  unblocks: Verify account selection in RxCode connection probes and agent relays
+assumptions:
+  - id: named-accounts-at-one-resource
+    status: supported
+    claim: The local fixture returns account-specific tools according to the bearer token on each request.
+    reason: The personal and team grants have distinct credentials and share a resource URL.
+    verification: Two named relays returned different tools. The personal relay refreshed its token and retried a rejected request. After personal sign-out, its relay and probe received HTTP 401. The team relay and probe still returned the team tool.
+    source: RxCodeTests/MCPOAuthTests.swift, postman/mocks/mcp-oauth/default.js
+    updated_at: "2026-11-26"
+fingerprints:
+  - id: named-mcp-accounts
+    date: "2026-11-26"
+    commit: null
+    cli: Postman CLI 1.75.0

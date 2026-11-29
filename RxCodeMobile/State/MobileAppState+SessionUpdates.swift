@@ -154,8 +154,16 @@ extension MobileAppState {
             if sessionsWithMoreMessages.remove(previous) != nil {
                 sessionsWithMoreMessages.insert(update.sessionID)
             }
-            if loadingMoreSessions.remove(previous) != nil {
-                loadingMoreSessions.insert(update.sessionID)
+            loadingMoreSessions.remove(previous)
+            pendingLoadMoreRequests = pendingLoadMoreRequests.filter { $0.value.sessionID != previous }
+            if restoredAgentSessions.remove(previous) != nil {
+                restoredAgentSessions.insert(update.sessionID)
+                if let anchor = agentHistoryAnchors.removeValue(forKey: previous) {
+                    agentHistoryAnchors[update.sessionID] = anchor
+                }
+                dirtyAgentSessions.remove(previous)
+                scheduleAgentHistorySave(session: update.sessionID)
+                agentHistoryCache.remove(peer: pairedDesktopPubkey, session: previous)
             }
             if pendingThreadMessageRequest?.sessionID == previous {
                 pendingThreadMessageRequest?.sessionID = update.sessionID
@@ -190,7 +198,13 @@ extension MobileAppState {
         switch update.kind {
         case .messageAppended:
             if let m = update.message {
+                // A subscription snapshot can already contain this live append.
+                if messagesBySession[update.sessionID]?.contains(where: { $0.id == m.id }) == true { break }
+                if restoredAgentSessions.contains(update.sessionID), messagesBySession[update.sessionID] == nil {
+                    agentHistoryAnchors[update.sessionID] = m.id
+                }
                 messagesBySession[update.sessionID, default: []].append(m)
+                scheduleAgentHistorySave(session: update.sessionID)
             }
         case .messageUpdated:
             if let m = update.message,
@@ -199,6 +213,7 @@ extension MobileAppState {
                list[idx] != m {
                 list[idx] = m
                 messagesBySession[update.sessionID] = list
+                scheduleAgentHistorySave(session: update.sessionID)
             }
         case .streamingFinished:
             setSessionThinking(sessionID: update.sessionID, isThinking: false)

@@ -8,6 +8,8 @@ actor CodexAppServer {
         case binaryNotFound
         case versionCheckFailed(String)
         case spawnFailed(String)
+        case startupFailed(method: String, directory: String, detail: String)
+        case rateLimitsFailed(String)
         case loginFailed(String)
         case logoutFailed(String)
 
@@ -19,6 +21,10 @@ actor CodexAppServer {
                 return "Version check failed: \(detail)"
             case .spawnFailed(let detail):
                 return "Failed to spawn codex app-server: \(detail)"
+            case let .startupFailed(method, directory, detail):
+                return "Codex \(method) failed in \(directory): \(detail)"
+            case .rateLimitsFailed(let detail):
+                return detail
             case .loginFailed(let detail):
                 return "Codex sign-in failed: \(detail)"
             case .logoutFailed(let detail):
@@ -60,6 +66,12 @@ actor CodexAppServer {
     /// Wired once at app init; the `AgentBackend.send(_:)` adapter pulls it
     /// from here so callers don't have to pass it on every turn.
     weak var permissionServer: PermissionServer?
+
+    private let executableURL: URL?
+
+    init(executableURL: URL? = nil) {
+        self.executableURL = executableURL
+    }
 
     func setPermissionServer(_ server: PermissionServer) {
         self.permissionServer = server
@@ -130,6 +142,7 @@ actor CodexAppServer {
     }
 
     func findCodexBinary() async -> String? {
+        if let executableURL { return executableURL.path }
         let fm = FileManager.default
         for path in Self.candidatePaths {
             if path.hasSuffix("/node") {
@@ -144,14 +157,14 @@ actor CodexAppServer {
         }
 
         do {
-            let output = try await runShellCommand("/bin/zsh", arguments: ["-ilc", "whence -p codex"])
+            let output = try await runShellCommand("/usr/bin/which", arguments: ["codex"])
             let path = output.trimmingCharacters(in: .whitespacesAndNewlines)
             if !path.isEmpty, fm.isExecutableFile(atPath: path) {
-                logger.info("Found codex binary via shell at \(path, privacy: .public)")
+                logger.info("Found codex binary on PATH at \(path, privacy: .public)")
                 return path
             }
         } catch {
-            logger.warning("Shell fallback failed while locating codex: \(error.localizedDescription)")
+            logger.warning("PATH lookup failed while locating codex: \(error.localizedDescription)")
         }
         return nil
     }
@@ -212,6 +225,7 @@ actor CodexAppServer {
     }
 
     func finalize(streamId: UUID) {
+        clearActiveTurn(streamId: streamId)
         guard let entry = running.removeValue(forKey: streamId) else { return }
         try? entry.stdin.close()
         if entry.process.isRunning {

@@ -114,6 +114,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", hub.ServeWS)
+	mux.HandleFunc("/voice/turn", voiceTurnHandler(os.Getenv("VOICE_TURN_SHARED_SECRET"), os.Getenv("VOICE_TURN_URLS"), verifyVoiceAccount))
 	mux.HandleFunc("/push", pushHandler(pushSender, fcmSender))
 	mux.HandleFunc("/healthz", healthHandler(hub, pushSender, fcmSender))
 

@@ -151,12 +151,16 @@ private struct MenuBarLabelContent: View {
 struct MenuBarContentView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openWindow) private var openWindow
-    @State private var isRefreshing = false
+    @State private var refreshingProviders: Set<AgentProvider> = []
     @State private var showCreateWorkspaceSheet = false
     @State private var showManageWorkspaceSheet = false
 
     private var selectedUsage: RateLimitUsage? {
         appState.cachedRateLimitUsage(for: appState.selectedAgentProvider)
+    }
+
+    private var isRefreshing: Bool {
+        refreshingProviders.contains(appState.selectedAgentProvider)
     }
 
     private var secondaryLimitLabel: String {
@@ -197,17 +201,21 @@ struct MenuBarContentView: View {
                     MenuBarUsageBar(
                         label: "5-hour limit",
                         percent: selectedUsage?.fiveHourPercent,
-                        resetsAt: selectedUsage?.fiveHourResetsAt,
-                        emptyText: emptyUsageText
+                        resetsAt: selectedUsage?.fiveHourResetsAt
                     )
                 }
 
                 MenuBarUsageBar(
                     label: secondaryLimitLabel,
                     percent: secondaryLimitPercent,
-                    resetsAt: secondaryLimitResetsAt,
-                    emptyText: emptyUsageText
+                    resetsAt: secondaryLimitResetsAt
                 )
+
+                if selectedUsage == nil {
+                    Text(emptyUsageText)
+                        .font(.system(size: ClaudeTheme.size(10)))
+                        .foregroundStyle(ClaudeTheme.textTertiary)
+                }
             }
 
             ClaudeThemeDivider()
@@ -248,12 +256,16 @@ struct MenuBarContentView: View {
             ManageWorkspacesSheet()
                 .environment(appState)
         }
-        .task {
-            await appState.refreshSelectedAgentRateLimitUsage()
+        .task(id: appState.selectedAgentProvider) {
+            await refreshUsage()
         }
-        .onChange(of: appState.selectedAgentProvider) {
-            Task { await appState.refreshSelectedAgentRateLimitUsage() }
-        }
+    }
+
+    private func refreshUsage(forceRefresh: Bool = false) async {
+        let provider = appState.selectedAgentProvider
+        guard refreshingProviders.insert(provider).inserted else { return }
+        defer { refreshingProviders.remove(provider) }
+        await appState.refreshSelectedAgentRateLimitUsage(forceRefresh: forceRefresh)
     }
 
     private var header: some View {
@@ -266,18 +278,15 @@ struct MenuBarContentView: View {
             Spacer()
 
             Button {
-                guard !isRefreshing else { return }
-                isRefreshing = true
-                Task {
-                    await appState.refreshSelectedAgentRateLimitUsage(forceRefresh: true)
-                    isRefreshing = false
-                }
+                Task { await refreshUsage(forceRefresh: true) }
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: ClaudeTheme.size(11), weight: .medium))
                     .symbolEffect(.rotate, options: .repeat(.continuous), isActive: isRefreshing)
             }
             .buttonStyle(.borderless)
+            .disabled(isRefreshing)
+            .accessibilityLabel("Refresh usage")
             .help("Refresh usage")
         }
     }
@@ -371,10 +380,7 @@ struct MenuBarContentView: View {
     private var agentPicker: some View {
         Picker("Client", selection: Binding(
             get: { appState.selectedAgentProvider },
-            set: { provider in
-                appState.setDefaultAgentProvider(provider)
-                Task { await appState.refreshSelectedAgentRateLimitUsage() }
-            }
+            set: { appState.setDefaultAgentProvider($0) }
         )) {
             // These clients report the quota windows shown in this menu.
             ForEach(AppState.rateLimitedProviders, id: \.self) { provider in
@@ -386,9 +392,13 @@ struct MenuBarContentView: View {
     }
 
     private var emptyUsageText: String {
+        if isRefreshing { return String(localized: "Loading usage…") }
         switch appState.selectedAgentProvider {
         case .claudeCode: return "Sign in to Claude Code to see usage"
-        case .codex: return "Sign in to Codex to see usage"
+        case .codex:
+            return appState.codexSignedIn
+                ? String(localized: "Codex usage is unavailable. Try refreshing.")
+                : String(localized: "Check your Codex sign-in and refresh.")
         case .acp: return "Usage tracking not supported by ACP"
         case .localAgent: return "Local models have no usage limits"
         case .flowcy: return "Flowcy usage is unavailable here"
@@ -537,7 +547,6 @@ private struct MenuBarUsageBar: View {
     let label: String
     let percent: Double?
     let resetsAt: Date?
-    let emptyText: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -576,10 +585,6 @@ private struct MenuBarUsageBar: View {
 
             if let resetsAt, percent != nil {
                 Text("Resets \(Self.resetFormatter.localizedString(for: resetsAt, relativeTo: Date()))")
-                    .font(.system(size: ClaudeTheme.size(10)))
-                    .foregroundStyle(ClaudeTheme.textTertiary)
-            } else if percent == nil {
-                Text(emptyText)
                     .font(.system(size: ClaudeTheme.size(10)))
                     .foregroundStyle(ClaudeTheme.textTertiary)
             }

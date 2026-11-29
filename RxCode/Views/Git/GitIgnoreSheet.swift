@@ -131,7 +131,7 @@ struct GitIgnoreSheet: View {
     }
 
     private func save() {
-        guard let file, hasChanges, !saving, !loading else { return }
+        guard let file, let directory = repository.path, hasChanges, !saving, !loading else { return }
         let updatedText = draft
         saving = true
         Task {
@@ -139,7 +139,7 @@ struct GitIgnoreSheet: View {
             do {
                 self.file = try await file.save(updatedText)
                 await refreshIgnoredFiles()
-                await repository.refresh(at: root)
+                await repository.refresh(at: directory)
             } catch {
                 saveError = error.localizedDescription
             }

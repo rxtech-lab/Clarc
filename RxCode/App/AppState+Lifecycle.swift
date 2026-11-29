@@ -108,6 +108,21 @@ extension AppState {
         }
 
         await persistence.migrateSessionsToGlobalStorage()
+        #if DEBUG
+        if AppSupport.isUnitTesting, ProcessInfo.processInfo.environment["RXCODE_UI_TESTING"] == "1",
+           let title = ProcessInfo.processInfo.environment["RXCODE_UI_TEST_CONNECTING_CALL_THREAD"] {
+            let session = ChatSession(id: UUID().uuidString, projectId: Project.globalChatID, title: title,
+                                      messages: [ChatMessage(role: .user, content: "Saved conversation")], origin: .legacyRxCode)
+            try? await persistence.saveSession(session)
+            threadStore.upsert(session.summary)
+            // Keep the call dialing until the UI hangs up, before the system prompts for microphone access.
+            let call = DesktopThreadCall.shared
+            call.connect = { [weak call] _ in
+                guard let call, let id = call.generation else { return }
+                for await generation in Observations({ call.generation }) where generation != id { return }
+            }
+        }
+        #endif
         projects = await loadDeduplicatedProjects()
         seedUITestBriefingIfRequested()
 

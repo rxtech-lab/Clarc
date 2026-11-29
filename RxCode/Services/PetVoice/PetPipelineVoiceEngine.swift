@@ -14,7 +14,7 @@ struct PetStreamingPipelineVoiceEngine: VoiceEngine {
     let displayName = "Local Speech + Custom Agent"
     let capabilities = VoiceEngineCapabilities(canCancel: true, runsTools: true)
 
-    let recognizer: PetLocalSpeechRecognizer
+    let recognizer: any SpeechRecognizing
     let synthesizer: PetLocalSpeechSynthesizer
     let responder: PetCustomAgentResponder
     let readinessCheck: @Sendable () async -> VoiceEngineReadiness
@@ -27,7 +27,7 @@ struct PetStreamingPipelineVoiceEngine: VoiceEngine {
         let queue = SentenceStreamingTTSCoordinator(baseSynthesizer: synthesizer)
         await responder.setSentenceQueue(queue, sessionInstructions: config.instructions)
         let sdkPipeline = PipelineVoiceEngine(
-            recognizer: recognizer.asSDKAdapter(),
+            recognizer: recognizer,
             synthesizer: queue.asSDKAdapter(),
             responder: responder
         )

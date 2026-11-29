@@ -117,7 +117,7 @@ extension PetController {
     }
 
     func previewVoiceSample(_ sampleText: String = "Hi there! I am RxBuddy, your RxCode voice companion.") {
-        guard !isMuted else { return }
+        guard !phoneOwnsAudio, !isMuted else { return }
         voiceDraftPreview?.stop()
         let generation = muteGeneration
         Task {
@@ -171,7 +171,7 @@ extension PetController {
 
     /// Keep background updates in order without replacing a report already playing.
     func startAnnouncementDeliveryIfNeeded() {
-        guard !isMuted, announcementTask == nil, !queuedProactiveSpeech.isEmpty else { return }
+        guard !phoneOwnsAudio, !isMuted, announcementTask == nil, !queuedProactiveSpeech.isEmpty else { return }
         guard announcementRetryAfter.map({ $0 <= Date.now }) ?? true else { return }
         let generation = UUID()
         announcementGeneration = generation
@@ -181,7 +181,7 @@ extension PetController {
                 if self.announcementGeneration == generation { self.announcementTask = nil }
             }
             var quietSince: ContinuousClock.Instant?
-            while !Task.isCancelled, !self.queuedProactiveSpeech.isEmpty {
+            while !Task.isCancelled, !self.phoneOwnsAudio, !self.queuedProactiveSpeech.isEmpty {
                 if let session = self.voiceSession, self.isVoiceActive {
                     // Both voice modes own notification responses. A busy conversation keeps
                     // updates queued; it must never fall back to a separate agent or speaker.

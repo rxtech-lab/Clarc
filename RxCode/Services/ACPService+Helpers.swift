@@ -274,7 +274,7 @@ extension ACPService: AgentBackend {
                 )))
                 c.yield(.result(ResultEvent(
                     durationMs: nil, totalCostUsd: nil,
-                    sessionId: request.sessionId ?? request.clientSessionKey,
+                    sessionId: request.sessionId ?? "",
                     isError: true, totalTurns: nil, usage: nil, contextWindow: nil
                 )))
                 c.finish()

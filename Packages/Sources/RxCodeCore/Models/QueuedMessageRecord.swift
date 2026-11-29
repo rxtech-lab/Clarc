@@ -13,6 +13,7 @@ public final class QueuedMessageRecord {
     public var order: Int
     public var text: String
     public var attachmentsData: Data
+    public var voiceProviderRaw: String?
     public var createdAt: Date
 
     public init(
@@ -21,7 +22,8 @@ public final class QueuedMessageRecord {
         order: Int,
         text: String,
         attachmentsData: Data,
-        createdAt: Date = .now
+        createdAt: Date = .now,
+        voiceProvider: AgentProvider? = nil
     ) {
         self.id = id
         self.sessionKey = sessionKey
@@ -29,6 +31,7 @@ public final class QueuedMessageRecord {
         self.text = text
         self.attachmentsData = attachmentsData
         self.createdAt = createdAt
+        self.voiceProviderRaw = voiceProvider?.rawValue
     }
 }
 
@@ -50,7 +53,8 @@ extension QueuedMessageRecord {
         QueuedMessage(
             id: id,
             text: text,
-            attachments: Self.decodeAttachments(attachmentsData)
+            attachments: Self.decodeAttachments(attachmentsData),
+            voiceProvider: voiceProviderRaw.flatMap(AgentProvider.init(rawValue:))
         )
     }
 }

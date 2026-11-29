@@ -336,7 +336,7 @@ extension ClaudeCodeServer {
 
         try proc.run()
 
-        let output = Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }
+        let output = Task { await pipe.fileHandleForReading.readToEndAsync() }
         // Wait for process exit asynchronously instead of blocking
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             proc.terminationHandler = { _ in

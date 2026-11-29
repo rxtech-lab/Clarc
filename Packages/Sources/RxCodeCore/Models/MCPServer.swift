@@ -257,7 +257,7 @@ public struct MCPConfiguration: Codable, Sendable, Equatable {
     public var version: Int
     public var servers: [MCPServerRecord]
 
-    public init(version: Int = 1, servers: [MCPServerRecord] = []) {
+    public init(version: Int = 2, servers: [MCPServerRecord] = []) {
         self.version = version
         self.servers = servers
     }

@@ -51,6 +51,7 @@ struct RxCodeApp: App {
     private let updateService = UpdateService.shared
 
     init() {
+        ProcessResourceLimits.raiseOpenFileLimit()
         if !AppSupport.isTestProcess {
             AppSupport.migrateSigningPreferencesIfNeeded()
         }
@@ -576,6 +577,7 @@ struct ChatWindowRoot: View {
         ZStack {
             if appState.isInitialized, windowState.isInitialized {
                 GlobalChatView()
+                    .modifier(WindowRepositoryStatus())
                     .fileInspectorSheet(windowState)
                     .hookUI()
                     .environment(workspaceManager)

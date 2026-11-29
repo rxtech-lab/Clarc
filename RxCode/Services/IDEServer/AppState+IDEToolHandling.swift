@@ -1,6 +1,7 @@
 import Foundation
 import os
 import RxCodeCore
+import RxCodeSync
 
 // MARK: - IDEToolHandling Conformance
 //
@@ -20,7 +21,19 @@ extension AppState {
         let caps = await backend(for: provider).capabilities(for: sessionKey)
         // Agents from the Agents tab also get their memory, job, schedule,
         // phone and computer-use tools.
-        return IDEToolRegistry.tools(for: caps, provider: provider) + agentHubTools(forSession: sessionKey)
+        return IDEToolRegistry.tools(for: caps, provider: provider) + agentHubTools(forSession: sessionKey) + voiceCallTools(forSession: sessionKey)
+    }
+
+    private func callConversation(forSession sessionKey: String) -> VoiceCallConversation? {
+        if let scope = PetController.shared.callScope(forSession: sessionKey, in: self) { return .pet(scope: scope) }
+        return DesktopThreadCall.shared.target(for: sessionKey, app: self)?.conversation
+    }
+
+    func voiceCallTools(forSession sessionKey: String) -> [IDETool] {
+        let host = MobileSyncService.shared.voiceCalls
+        guard host.capabilities.supports(.agent), let target = callConversation(forSession: sessionKey),
+              !host.allowedEndpoints(for: target).isEmpty else { return [] }
+        return [IDEToolRegistry.callUserTool]
     }
 
     private func ideAgentProvider(for sessionKey: String) -> AgentProvider {
@@ -54,6 +67,15 @@ extension AppState {
             return try await handleAgentHubTool(name, arguments: arguments, sessionKey: sessionKey)
         }
         switch name {
+        case IDEToolRegistry.callUserTool.name:
+            guard arguments.objectValue?.isEmpty == true else {
+                throw IDEToolError.invalidArguments("The call uses this conversation and its enabled phones. It takes no arguments.")
+            }
+            guard let target = callConversation(forSession: sessionKey),
+                  let invite = MobileSyncService.shared.voiceCalls.inviteAgent(target) else {
+                throw IDEToolError.notSupported("A call is unavailable for this conversation.")
+            }
+            return jsonTextResult(.object(["call_id": .string(invite.id.uuidString), "status": .string("ringing")]))
         case "ide__list_extensions", "ide__create_extension", "ide__reload_extension", "ide__test_extension":
             return try await handleExtensionDevelopmentTool(name, arguments: arguments, sessionKey: sessionKey)
         case "ide__pet_schedule":

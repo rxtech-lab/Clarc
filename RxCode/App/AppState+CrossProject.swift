@@ -36,6 +36,11 @@ extension AppState {
         }
 
         var sessionKey = internalSessionKey
+        guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else { return }
+        updateState(sessionKey) { $0.lastStreamEventDate = streamStart }
+        let watchdogTask = startStreamWatchdog(streamId: streamId, sessionKey: sessionKey,
+                                               agentProvider: agentProvider, projectID: projectId, in: window)
+        defer { watchdogTask.cancel() }
         if includeIDEMCP, permissionMode != .plan, projects.contains(where: { $0.id == projectId }) {
             extensionDevelopmentWorkspaces[streamId] = URL(fileURLWithPath: cwd, isDirectory: true)
         }
@@ -74,11 +79,12 @@ extension AppState {
             Task { await CodingAnalyticsRecorder.shared.finish(turnID: streamId, threadID: finalKey, now: endedAt, usageLimits: limits) }
         }
 
+        guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else { return }
         let stream: AsyncStream<StreamEvent>
         if let earlyStream = preflight.earlyStream {
             stream = earlyStream
         } else {
-            await recordThreadCheckout(sessionId: sessionKey, projectId: projectId, cwd: cwd, streamId: streamId)
+            recordThreadCheckout(sessionId: sessionKey, projectId: projectId, cwd: cwd, streamId: streamId)
             let preflightElapsed = Date().timeIntervalSince(streamStart)
             logger.info("[Stream:UI] backend send starting provider=\(agentProvider.rawValue, privacy: .public) stream=\(streamId) after=\(String(format: "%.2f", preflightElapsed), privacy: .public)s cwd=\(cwd, privacy: .public)")
             if let debugLogPrefix {
@@ -105,6 +111,10 @@ extension AppState {
                 history: history
             )
             stream = await backend(for: agentProvider).send(request)
+            guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else {
+                await backend(for: agentProvider).cancel(streamId: streamId)
+                return
+            }
             let backendReturnedElapsed = Date().timeIntervalSince(streamStart)
             logger.info("[Stream:UI] backend send returned provider=\(agentProvider.rawValue, privacy: .public) stream=\(streamId) after=\(String(format: "%.2f", backendReturnedElapsed), privacy: .public)s")
             if let debugLogPrefix {
@@ -121,19 +131,6 @@ extension AppState {
         }
 
         startFlushTimer(for: sessionKey)
-
-        // Reset the watchdog clock at the start so the first event window is
-        // measured from when we actually began awaiting the stream, not from
-        // an earlier turn that was finalized on this same session state.
-        updateState(sessionKey) { $0.lastStreamEventDate = Date() }
-        let watchdogTask = startStreamWatchdog(
-            streamId: streamId,
-            sessionKey: sessionKey,
-            agentProvider: agentProvider,
-            projectID: projectId,
-            in: window
-        )
-        defer { watchdogTask.cancel() }
 
         // Resume keeps the previous assistant messages after the same user request.
         // Only text produced by this stream can duplicate a consolidated response.

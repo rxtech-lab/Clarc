@@ -23,7 +23,7 @@ extension AppState {
         case .claudeCode:
             fetch = { await RateLimitService.shared.fetchUsage(forceRefresh: forceRefresh) }
         case .codex:
-            guard codexInstalled else { return cachedRateLimitUsage(for: provider) }
+            // The menu can open before startup finishes discovering the installed agents.
             fetch = { [codex] in await codex.fetchRateLimits() }
         case .acp, .localAgent, .flowcy:
             return nil

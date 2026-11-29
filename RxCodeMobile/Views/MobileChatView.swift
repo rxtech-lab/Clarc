@@ -17,6 +17,7 @@ struct MobileChatView: View {
     )
 
     @EnvironmentObject var state: MobileAppState
+    @Environment(\.isAgentConversation) var isAgentConversation
     let sessionID: String
     /// Invoked after the thread is archived or deleted so the parent can pop
     /// this view — the thread is no longer reachable from the active list.
@@ -146,7 +147,18 @@ struct MobileChatView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(title)
-            .toolbar { if showsThreadToolbar { threadActionsToolbar } }
+            .toolbar {
+                if showsThreadToolbar { threadActionsToolbar }
+                if state.isDesktopTaskSyncReady, let desktop = state.activePairedDesktop, desktop.voiceCalls?.supports(.phone) == true,
+                   let session = state.sessions.first(where: { $0.id == resolvedSessionID && !$0.isArchived }),
+                   let provider = session.voiceProvider {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        MobileVoiceCallButton(target: .init(conversation: .thread(projectID: session.projectId, sessionID: session.id,
+                                                                                  provider: provider, workspaceID: session.voiceWorkspaceID),
+                                                            title: session.title), desktop: desktop)
+                    }
+                }
+            }
             .task(id: sessionID) {
                 AnalyticsService.shared.log(.threadOpened, parameters: [
                     "session_id": sessionID,
@@ -155,8 +167,8 @@ struct MobileChatView: View {
             }
             .task(id: resolvedSessionID) {
                 if !MobileDraftSessionID.isDraft(resolvedSessionID) {
-                    await state.subscribe(to: resolvedSessionID)
-                    await refreshDiffBanner()
+                    await state.subscribe(to: resolvedSessionID, cacheAgentHistory: isAgentConversation)
+                    if !isAgentConversation { await refreshDiffBanner() }
                 }
             }
             .onChange(of: isThreadLoadingMessages) { _, isLoading in
@@ -165,7 +177,7 @@ struct MobileChatView: View {
             .onChange(of: isStreaming) { _, streaming in
                 // A finished turn may have edited files — refresh the diff
                 // banner so it reflects the latest thread changes.
-                guard !streaming else { return }
+                guard !isAgentConversation, !streaming else { return }
                 Task { await refreshDiffBanner() }
             }
             .sheet(isPresented: $showingQueueSheet) {
@@ -358,7 +370,7 @@ struct MobileChatView: View {
                     .allowsHitTesting(false)
                 #endif
             }
-            .opacity(isInitialMessageListHidden && !messages.isEmpty ? 0 : 1)
+            .opacity(!isAgentConversation && isInitialMessageListHidden && !messages.isEmpty ? 0 : 1)
             .animation(.easeInOut(duration: 0.18), value: isInitialMessageListHidden)
             .mobileDismissesKeyboardOnScroll(.interactively)
             .onGeometryChange(for: CGRect.self) { proxy in
@@ -432,7 +444,7 @@ struct MobileChatView: View {
             }
 
             VStack(spacing: 0) {
-                if !queuedMessages.isEmpty {
+                if !isAgentConversation, !queuedMessages.isEmpty {
                     queuedPreviewPill
                         .padding(.horizontal, 12)
                         .padding(.bottom, 4)
@@ -456,17 +468,17 @@ struct MobileChatView: View {
                         .padding(.bottom, 4)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                if shouldShowDiffBanner {
+                if !isAgentConversation, shouldShowDiffBanner {
                     diffBanner
                         .padding(.horizontal, 12)
                         .padding(.bottom, 4)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 MobileChatComposer(
-                    isStreaming: isStreaming,
+                    isStreaming: !isAgentConversation && isStreaming,
                     onSend: handleSend,
                     onStop: handleStop,
-                    onResume: state.sessionSummary(sessionID: sessionID)?.isInterrupted == true ? {
+                    onResume: !isAgentConversation && state.sessionSummary(sessionID: sessionID)?.isInterrupted == true ? {
                         Task { await state.sendUserMessage("Resume", sessionID: sessionID, resumeInterruptedTurn: true) }
                     } : nil
                 )
@@ -504,7 +516,7 @@ struct MobileChatView: View {
                 } actions: {
                     Button("Retry") {
                         MobileHaptics.buttonTap()
-                        Task { await state.subscribe(to: resolvedSessionID) }
+                        Task { await state.subscribe(to: resolvedSessionID, cacheAgentHistory: isAgentConversation) }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -534,7 +546,7 @@ struct MobileChatView: View {
         if isLoadingMore {
             items.append(.accessory(.init(id: "mobile-loading-previous", kind: .loadingPrevious)))
         }
-        items += ChatTranscriptListItem.items(for: currentMessages)
+        items += ChatTranscriptListItem.items(for: currentMessages, agentConversation: isAgentConversation)
         if shouldShowEndLoadingIndicator {
             items.append(.accessory(.init(id: "mobile-end-loading-indicator", kind: .loadingNext)))
         }
@@ -547,7 +559,7 @@ struct MobileChatView: View {
     }
 
     private var shouldShowEndLoadingIndicator: Bool {
-        isStreaming || (isThreadLoadingMessages && messages.isEmpty)
+        (!isAgentConversation && isStreaming) || (isThreadLoadingMessages && messages.isEmpty)
     }
 
     var messages: [ChatMessage] {
@@ -714,13 +726,28 @@ struct MobileChatView: View {
 /// Keep draft edits local so typing does not rebuild the transcript or refresh
 /// its collection view cells. MobileInputBar clears the draft before sending.
 private struct MobileChatComposer: View {
+    @Environment(\.isAgentConversation) private var isAgentConversation
     let isStreaming: Bool
-    let onSend: (String) -> Void
+    let onSend: (String) async -> Bool
     let onStop: () -> Void
     let onResume: (() -> Void)?
     @State private var text = ""
+    @State private var deliveryFailed = false
 
     var body: some View {
-        MobileInputBar(text: $text, isStreaming: isStreaming, onSend: onSend, onStop: onStop, onResume: onResume)
+        MobileInputBar(text: $text, isStreaming: isStreaming, onSend: { message in
+            Task {
+                if !(await onSend(message)), isAgentConversation {
+                    text = text.isEmpty ? message : message + "\n" + text
+                    deliveryFailed = true
+                    MobileHaptics.connectionError()
+                }
+            }
+        }, onStop: onStop, onResume: onResume)
+        .alert("Could Not Send Message", isPresented: $deliveryFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Your draft is saved in the composer. Reconnect to your Mac to send it.")
+        }
     }
 }

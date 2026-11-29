@@ -1,4 +1,5 @@
 import Foundation
+import RxAgentSDK
 import os
 
 /// Process-wide resolver for the user's interactive login-shell `PATH`.
@@ -17,7 +18,6 @@ actor ShellPathResolver {
     static let shared = ShellPathResolver()
 
     private static let defaultsKey = "resolvedLoginShellPath"
-    private static let shellExecutable = "/bin/zsh"
 
     private let logger = Logger(subsystem: "com.claudework", category: "ShellPath")
 
@@ -91,30 +91,14 @@ actor ShellPathResolver {
         return value
     }
 
-    private static func readLoginShellPath() async -> String? {
-        await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: shellExecutable)
-            process.arguments = ["-ilc", "print -rn -- $PATH"]
-            let stdout = Pipe()
-            process.standardOutput = stdout
-            process.standardError = FileHandle.nullDevice
-
-            // `terminationHandler` fires on a background queue, so the shell runs
-            // without blocking a cooperative thread. It never fires when `run()`
-            // throws, so exactly one of the two paths resumes the continuation.
-            process.terminationHandler = { _ in
-                let data = stdout.fileHandleForReading.readDataToEndOfFile()
-                let output = String(data: data, encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                continuation.resume(returning: (output?.isEmpty ?? true) ? nil : output)
-            }
-
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(returning: nil)
-            }
-        }
+    static func readLoginShellPath(executable: String = "/bin/zsh", timeout: Duration = .seconds(5)) async -> String? {
+        // A shell profile can print a banner or leave stdout open in a background process.
+        // The SDK drains the pipe up to the deadline. Cache only a fully delimited PATH.
+        guard let output = try? await ShellEnvironment.shared.run(
+            executable, arguments: ["-ilc", #"printf '\0%s\0' "$PATH""#], timeout: timeout
+        ) else { return nil }
+        let fields = output.split(separator: "\0", maxSplits: 2, omittingEmptySubsequences: false)
+        guard fields.count == 3, !fields[1].isEmpty else { return nil }
+        return String(fields[1])
     }
 }

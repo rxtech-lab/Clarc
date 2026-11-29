@@ -36,6 +36,7 @@ public struct JSONUIToolCard: View {
     let toolCall: ToolCall
     let isStreaming: Bool
     @Environment(\.openJSONUIDialog) private var openDialog
+    @Environment(\.isAgentConversation) private var isAgentConversation
     @State private var showsDetails = false
 
     public init(toolCall: ToolCall, isStreaming: Bool = false) {
@@ -52,17 +53,19 @@ public struct JSONUIToolCard: View {
                     .foregroundStyle(ClaudeTheme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                Button {
-                    showsDetails = true
-                } label: {
-                    Image(systemName: "curlybraces")
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
+                if !isAgentConversation {
+                    Button {
+                        showsDetails = true
+                    } label: {
+                        Image(systemName: "curlybraces")
+                            .frame(minWidth: 28, minHeight: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(ClaudeTheme.textTertiary)
+                    .help(String(localized: "Show View JSON", bundle: .module))
+                    .accessibilityLabel(String(localized: "Show View JSON", bundle: .module))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(ClaudeTheme.textTertiary)
-                .help(String(localized: "Show View JSON", bundle: .module))
-                .accessibilityLabel(String(localized: "Show View JSON", bundle: .module))
             }
             content(payload)
         }

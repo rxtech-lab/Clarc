@@ -9,9 +9,17 @@ final class TranscriptScrollSurface: NSObject {
     private let onUserScroll: (Int, Bool) -> Void
     private weak var table: NSTableView?
     private var liveScrolling = false
+    private var lastOffsetY: CGFloat = 0
 
     init(onUserScroll: @escaping (Int, Bool) -> Void) {
         self.onUserScroll = onUserScroll
+    }
+
+    /// The native table keeps space for a short reply in its last, spacer row.
+    var reservedTailHeight: CGFloat {
+        guard let table, table.numberOfRows > 0 else { return 0 }
+        let height = table.rect(ofRow: table.numberOfRows - 1).height
+        return height > 1 ? height : 0
     }
 
     func attach(to table: NSTableView) {
@@ -20,6 +28,7 @@ final class TranscriptScrollSurface: NSObject {
         center.removeObserver(self)
         self.table = table
         liveScrolling = false
+        lastOffsetY = scroll.contentView.bounds.minY
         center.addObserver(self, selector: #selector(started), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
         center.addObserver(self, selector: #selector(ended), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
         center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -29,8 +38,11 @@ final class TranscriptScrollSurface: NSObject {
     @objc private func ended() { liveScrolling = false }
 
     @objc private func scrolled() {
-        guard let table, let clip = table.enclosingScrollView?.contentView,
-              table.bounds.height > clip.bounds.height,
+        guard let table, let clip = table.enclosingScrollView?.contentView else { return }
+        let offset = clip.bounds.minY
+        guard offset != lastOffsetY else { return }
+        lastOffsetY = offset
+        guard table.bounds.height > clip.bounds.height,
               liveScrolling || hasWheelInput(in: clip) else { return }
         let visible = clip.documentVisibleRect
         let row = table.row(at: CGPoint(x: visible.midX, y: max(0, visible.minY)))
@@ -97,10 +109,13 @@ final class TranscriptScrollSurface {
         self.onUserScroll = onUserScroll
     }
 
+    var reservedTailHeight: CGFloat { collection?.contentInset.bottom ?? 0 }
+
     func attach(to collection: UICollectionView) {
         guard self.collection !== collection else { return }
         self.collection = collection
-        observation = collection.observe(\.contentOffset, options: [.new]) { [weak self] list, _ in
+        observation = collection.observe(\.contentOffset, options: [.old, .new]) { [weak self] list, change in
+            guard change.oldValue?.y != change.newValue?.y else { return }
             MainActor.assumeIsolated {
                 guard list.isTracking || list.isDragging || list.isDecelerating else { return }
                 let top = list.contentOffset.y + list.adjustedContentInset.top

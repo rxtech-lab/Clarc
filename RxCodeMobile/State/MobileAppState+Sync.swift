@@ -94,19 +94,24 @@ extension MobileAppState {
         guard isPaired,
               sessionsWithMoreMessages.contains(sessionID),
               !loadingMoreSessions.contains(sessionID),
-              let oldest = messagesBySession[sessionID]?.first
+              let anchor = agentHistoryAnchors[sessionID] ?? messagesBySession[sessionID]?.first?.id
         else { return false }
 
         let requestID = UUID()
         loadingMoreSessions.insert(sessionID)
-        pendingLoadMoreRequests[requestID] = sessionID
 
         let payload = LoadMoreMessagesRequestPayload(
             clientRequestID: requestID,
             sessionID: sessionID,
-            beforeMessageID: oldest.id,
+            beforeMessageID: anchor,
             limit: Self.messagePageSize
         )
+        pendingLoadMoreRequests[requestID] = payload
+        scheduleTimeout(.seconds(30)) { state in
+            if state.pendingLoadMoreRequests.removeValue(forKey: requestID) != nil {
+                state.loadingMoreSessions.remove(sessionID)
+            }
+        }
         do {
             try await client.send(.loadMoreMessages(payload), toHex: pairedDesktopPubkey)
         } catch {
@@ -118,12 +123,19 @@ extension MobileAppState {
 
     /// Fold an older page returned by the desktop into the local window.
     func applyMoreMessages(_ page: MoreMessagesPayload) {
-        guard let sessionID = pendingLoadMoreRequests[page.clientRequestID] else { return }
+        guard let request = pendingLoadMoreRequests[page.clientRequestID], request.sessionID == page.sessionID else { return }
+        let sessionID = request.sessionID
+        if restoredAgentSessions.contains(sessionID) {
+            pendingLoadMoreRequests.removeValue(forKey: page.clientRequestID)
+            loadingMoreSessions.remove(sessionID)
+            applyAgentHistoryPage(page.messages, hasMore: page.hasMore, session: sessionID, before: request.beforeMessageID)
+            return
+        }
         Task { @MainActor [weak self] in
             guard let self else { return }
             // Keep the request pending until preparation and publication finish.
             // Live tokens may arrive while the worker prepares the older page.
-            while pendingLoadMoreRequests[page.clientRequestID] == sessionID {
+            while pendingLoadMoreRequests[page.clientRequestID]?.sessionID == sessionID {
                 let current = messagesBySession[sessionID] ?? []
                 let worker = Task.detached(priority: .userInitiated) {
                     var known = Set(current.map(\.id))
@@ -131,7 +143,7 @@ extension MobileAppState {
                     return fresh + current
                 }
                 let merged = await worker.value
-                guard pendingLoadMoreRequests[page.clientRequestID] == sessionID else { return }
+                guard pendingLoadMoreRequests[page.clientRequestID]?.sessionID == sessionID else { return }
                 // Never overwrite a streaming update or refreshed snapshot with
                 // the window captured before the suspension point.
                 guard (messagesBySession[sessionID] ?? []) == current else { continue }
@@ -515,12 +527,11 @@ extension MobileAppState {
         guard pairedDesktops.contains(where: { $0.id == desktop.id }) else { return }
         // Allow switching even to the same pubkey if it's a different relay pairing
         guard desktop.id != activePairedDesktop?.id else { return }
-        clearDesktopMirror()
         // Switch to the relay this pairing uses, then set the active desktop
         if let relayString = desktop.relayURL, let relayURL = URL(string: relayString) {
             await updateRelayForPairingIfNeeded(relayURL)
         }
-        setActiveDesktop(pubkeyHex: desktop.pubkeyHex)
+        setActiveDesktop(pubkeyHex: desktop.pubkeyHex, resetMirror: true)
         savePairedDesktops()
         try? await client.addPeer(desktop.pubkeyHex)
         await requestSnapshot()
@@ -528,6 +539,8 @@ extension MobileAppState {
     }
 
     func removePairedDesktop(_ desktop: PairedDesktop) async {
+        voicePush.remove(desktop, app: self)
+        MobileCallCoordinator.shared.unpair(desktop.pubkeyHex)
         let wasActive = desktop.id == activePairedDesktop?.id
         let pubkeyHex = desktop.pubkeyHex
 
@@ -535,8 +548,7 @@ extension MobileAppState {
         pairedDesktops.removeAll { $0.id == desktop.id }
 
         if wasActive {
-            clearDesktopMirror()
-            setActiveDesktop(pubkeyHex: pairedDesktops.first?.pubkeyHex)
+            setActiveDesktop(pubkeyHex: pairedDesktops.first?.pubkeyHex, resetMirror: true)
         } else {
             setActiveDesktop(pubkeyHex: pairedDesktopPubkey)
         }
@@ -561,6 +573,11 @@ extension MobileAppState {
     }
 
     func clearDesktopMirror() {
+        flushAgentHistorySaves()
+        restoredAgentSessions.removeAll()
+        agentHistoryAnchors.removeAll()
+        receivedLiveAgentHub = false
+        sessionIDRedirects.removeAll()
         logger.info("[MobileSync] clearing desktop mirror desktopKey=\(String(self.pairedDesktopPubkey.prefix(12)), privacy: .public)")
         hasReceivedInitialSnapshot = false
         isResumingFromBackground = false

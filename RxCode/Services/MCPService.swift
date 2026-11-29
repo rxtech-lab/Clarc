@@ -13,7 +13,8 @@ actor MCPService {
 
     private let baseURL: URL
     private let claudeService: ClaudeService
-    private let oauth: MCPOAuthService
+    let oauth: MCPOAuthService
+    private var checkedOAuthMigration = false
     private let logger = Logger(subsystem: "com.claudework", category: "MCPService")
     private var oauthRelays: [String: (record: MCPServerRecord, relay: MCPOAuthRelay)] = [:]
     // Connection health belongs to the connection definition, not the active
@@ -80,6 +81,7 @@ actor MCPService {
     // MARK: - Mutations
 
     func add(spec: MCPServerSpec, scope: MCPScope, projectPath: String?) async throws {
+        try await migrateOAuthIfNeeded()
         var config = try loadConfig()
         let name = spec.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw MCPError.parseFailure("Server name is required.") }
@@ -126,6 +128,7 @@ actor MCPService {
     }
 
     func remove(name: String, scope: MCPScope) async throws {
+        try await migrateOAuthIfNeeded()
         var config = try loadConfig()
         config.servers.removeAll { $0.name == name }
         try saveConfig(config)
@@ -316,16 +319,16 @@ actor MCPService {
     }
 
     private func authorizedRecord(_ record: MCPServerRecord) async throws -> MCPServerRecord {
-        guard record.transport != .stdio, let resource = record.url,
-              let url = URL(string: resource),
-              try await oauth.hasCredential(for: resource) else { return record }
-        // Fail early if renewal is already impossible; the relay owns subsequent refreshes.
-        _ = try await oauth.accessToken(for: resource)
+        guard let account = record.oauthAccount else { return record }
+        try await migrateOAuthIfNeeded()
+        let signedIn = try await oauth.accessToken(for: account) != nil
         let localURL: URL
         if let existing = oauthRelays[record.name], existing.record == record {
+            // Keep a signed-out managed connection on its named relay until it is reconfigured.
             localURL = try await existing.relay.start()
         } else {
-            let relay = MCPOAuthRelay(resource: url, headers: record.headers, oauth: oauth)
+            guard signedIn else { return record }
+            let relay = MCPOAuthRelay(account: account, headers: record.headers, oauth: oauth)
             let old = oauthRelays.updateValue((record, relay), forKey: record.name)
             if let old { await old.relay.stop() }
             localURL = try await relay.start()
@@ -358,7 +361,10 @@ actor MCPService {
             headers["Authorization"] = "Bearer \(token)"
         }
         let generation: UUID?
-        if let resource = detail.url { generation = await oauth.authorizationGeneration(for: resource) } else { generation = nil }
+        if let account = record.oauthAccount {
+            try await migrateOAuthIfNeeded()
+            generation = await oauth.authorizationGeneration(for: account)
+        } else { generation = nil }
         let connection = MCPAppConnection(detail: MCPServerDetail(name: detail.name, scope: detail.scope, transport: detail.transport,
             url: detail.url, command: detail.command, args: detail.args, env: env, headers: headers,
             projectPath: record.cwd ?? projectPath), oauth: oauth) { [self] in
@@ -369,7 +375,7 @@ actor MCPService {
     }
 
     private func validateAppOrigin(record: MCPServerRecord, projectPath: String?, authorization: UUID?) async throws {
-        if let resource = record.url, await oauth.authorizationGeneration(for: resource) != authorization {
+        if let account = record.oauthAccount, await oauth.authorizationGeneration(for: account) != authorization {
             throw MCPError.probeFailed("MCP authorization changed. Reopen the App.")
         }
         guard let current = try loadConfig().servers.first(where: { $0.name == record.name }),
@@ -445,6 +451,26 @@ actor MCPService {
     }
 
     // MARK: - RxCode Config
+
+    func oauthAccount(name: String, resource: URL) async throws -> MCPOAuthService.Account {
+        try await migrateOAuthIfNeeded()
+        return .init(serverName: name, resource: resource)
+    }
+
+    /// Resolve old URL-only grants against the complete configuration before membership can change.
+    private func migrateOAuthIfNeeded() async throws {
+        guard !checkedOAuthMigration else { return }
+        let config = try loadConfig()
+        if config.version == 1 {
+            try await oauth.migrateLegacyCredentials(for: config.servers.compactMap(\.oauthAccount))
+            var latest = try loadConfig()
+            if latest.version == 1 {
+                latest.version = 2
+                try saveConfig(latest)
+            }
+        }
+        checkedOAuthMigration = true
+    }
 
     private func configURL() -> URL {
         baseURL.appendingPathComponent("mcp.json")
@@ -526,20 +552,45 @@ actor MCPService {
         }
 
         let stdinHandle = stdinPipe.fileHandleForWriting
-        let stdoutHandle = stdoutPipe.fileHandleForReading
+        // A server that exits early must not SIGPIPE the whole app on write.
+        _ = fcntl(stdinHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
+        // Read stdout through a Dispatch readability source instead of a
+        // blocking `availableData` call. The old blocking read pinned a
+        // cooperative thread forever when a server never answered, and because
+        // `withTaskGroup` waits for every child, the 10 s timeout never
+        // returned either: the probe (which repeats every 5 minutes) leaked
+        // its child process, pipes, and a Swift concurrency thread each time
+        // until the app ran out of threads and descriptors.
+        let lines = stdoutPipe.fileHandleForReading.lineStream()
+        // Drain stderr so a chatty server can't block on a full pipe.
+        stderrPipe.fileHandleForReading.readabilityHandler = { handle in
+            if handle.availableData.isEmpty { handle.readabilityHandler = nil }
+        }
 
         let initializeJSON = initializeRequest(id: 1)
         let initializedJSON = initializedNotification()
         let toolsListJSON = toolsListRequest(id: 2)
 
         let result = await withTimeout(seconds: 10) { [self] () -> MCPProbeResult in
+            // `AsyncStream` iteration ends with nil when the timeout cancels
+            // this task, so the probe always unwinds.
+            var iterator = lines.makeAsyncIterator()
+            func nextResponse(id: Int) async -> [String: Any]? {
+                while let line = await iterator.next() {
+                    guard let object = Self.parseJSONObject(line) else { continue }
+                    // Skip log lines, notifications, and server-initiated requests.
+                    if (object["id"] as? Int) == id, object["method"] == nil { return object }
+                }
+                return nil
+            }
+
             do {
                 try Self.writeJSONRPC(initializeJSON, to: stdinHandle)
             } catch {
                 return MCPProbeResult(ok: false, error: "stdin write failed: \(error.localizedDescription)")
             }
 
-            guard let initReply = await Self.readJSONLine(from: stdoutHandle) else {
+            guard let initReply = await nextResponse(id: 1) else {
                 return MCPProbeResult(ok: false, error: "No response to initialize.")
             }
             let (serverName, serverVersion) = self.parseInitializeResponse(initReply)
@@ -551,7 +602,7 @@ actor MCPService {
                 return MCPProbeResult(ok: false, error: "stdin write failed: \(error.localizedDescription)")
             }
 
-            guard let toolsReply = await Self.readJSONLine(from: stdoutHandle) else {
+            guard let toolsReply = await nextResponse(id: 2) else {
                 return MCPProbeResult(
                     ok: true,
                     serverName: serverName,
@@ -569,15 +620,15 @@ actor MCPService {
             )
         }
 
+        try? stdinHandle.close()
         if proc.isRunning {
             proc.terminate()
             let pid = proc.processIdentifier
-            Task {
+            Task.detached {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 if proc.isRunning { kill(pid, SIGKILL) }
             }
         }
-        try? stdinHandle.close()
         return result ?? MCPProbeResult(ok: false, error: MCPError.probeTimeout.errorDescription)
     }
 
@@ -653,22 +704,17 @@ actor MCPService {
     }
 
     private nonisolated static func writeJSONRPC(_ object: [String: Any], to handle: FileHandle) throws {
-        let data = try JSONSerialization.data(withJSONObject: object)
-        handle.write(data)
-        handle.write(Data("\n".utf8))
+        var data = try JSONSerialization.data(withJSONObject: object)
+        data.append(0x0A)
+        // The throwing API reports EPIPE as an error; the legacy `write(_:)`
+        // raises an Objective-C exception that crashes the app.
+        try handle.write(contentsOf: data)
     }
 
-    private nonisolated static func readJSONLine(from handle: FileHandle) async -> [String: Any]? {
-        await Task.detached {
-            let data = handle.availableData
-            guard !data.isEmpty,
-                  let text = String(data: data, encoding: .utf8),
-                  let line = text.split(whereSeparator: \.isNewline).first else {
-                return nil
-            }
-            let lineData = Data(String(line).utf8)
-            return (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any]
-        }.value
+    nonisolated static func parseJSONObject(_ line: String) -> [String: Any]? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     private func withTimeout<T: Sendable>(

@@ -256,7 +256,7 @@ private struct MobileAgentConversationView: View {
             case .messages: MobileAgentMessagesView(agentID: agent.id)
             }
         }
-        .sheet(isPresented: $showingScreen) { MobileAgentScreenView().environmentObject(state) }
+        .fullScreenCover(isPresented: $showingScreen) { MobileAgentScreenView().environmentObject(state) }
         .onChange(of: agent.primarySessionId) { _, id in
             if id != nil { startedSessionID = nil }
         }

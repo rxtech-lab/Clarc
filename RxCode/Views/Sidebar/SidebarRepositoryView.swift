@@ -7,7 +7,11 @@ extension AppState {
         guard let project = window.selectedProject, !project.isGlobalChat else { return nil }
         guard window.generalRoute == nil || window.generalRoute == .chat else { return project.path }
         guard let id = window.currentSessionId else { return window.pendingWorktreePath ?? project.path }
-        return allSessionSummaries.first { $0.id == id && $0.projectId == project.id }?.worktreePath ?? project.path
+        if let summary = allSessionSummaries.first(where: { $0.id == id }) {
+            return summary.projectId == project.id ? summary.worktreePath ?? project.path : project.path
+        }
+        // A pending thread can own its worktree before its summary is published.
+        return sessionStates[id]?.worktreePath ?? project.path
     }
 }
 
@@ -125,9 +129,12 @@ struct SidebarRepositoryView: View {
                     Label("Set up Git…", systemImage: "arrow.triangle.branch")
                 }
                 .buttonStyle(.link)
-            case .unavailable:
+            case .unavailable(let reason):
                 HStack {
-                    Label("Status unavailable", systemImage: "exclamationmark.triangle")
+                    Button { showsBranches = true } label: {
+                        Label("Status unavailable", systemImage: "exclamationmark.triangle")
+                    }
+                    .buttonStyle(.plain)
                     Spacer()
                     Button("Retry") {
                         if let path { Task { await repository.refresh(at: path) } }
@@ -135,6 +142,7 @@ struct SidebarRepositoryView: View {
                     .buttonStyle(.link)
                 }
                 .font(.caption)
+                .help([path, reason].compactMap { $0 }.joined(separator: "\n"))
             }
         }
         .foregroundStyle(ClaudeTheme.textPrimary)

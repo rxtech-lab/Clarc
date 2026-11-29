@@ -3,10 +3,27 @@ import CryptoKit
 import Security
 import RxCodeCore
 
-/// Credentials are keyed by the full resource URL, never by a display name.
+extension MCPServerRecord {
+    nonisolated var oauthAccount: MCPOAuthService.Account? {
+        guard transport != .stdio, let resource = url.flatMap(URL.init(string:)),
+              let scheme = resource.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
+        return .init(serverName: name, resource: resource)
+    }
+}
+
 actor MCPOAuthService {
     static let shared = MCPOAuthService()
     static let redirectURI = "rxcode://mcp/oauth/callback"
+
+    /// The name identifies a configured account. Only the resource URL goes on the wire.
+    struct Account: Hashable, Sendable {
+        let serverName: String
+        let resource: URL
+
+        var storageKey: String {
+            "server:\(Data(serverName.precomposedStringWithCanonicalMapping.utf8).base64EncodedString()):\(resource.absoluteString)"
+        }
+    }
 
     struct Credential: Codable, Sendable {
         var accessToken: String
@@ -23,7 +40,8 @@ actor MCPOAuthService {
         let verifier: String
         let clientID: String
         let tokenEndpoint: URL
-        let resource: String
+        let account: Account
+        var generation: UUID?
         var redirectURI: String = MCPOAuthService.redirectURI
     }
 
@@ -42,7 +60,7 @@ actor MCPOAuthService {
 
     struct CredentialStorage: Sendable {
         var read: @Sendable (String) throws -> Credential?
-        var write: @Sendable (Credential) throws -> Void
+        var write: @Sendable (Credential, String) throws -> Void
         var delete: @Sendable (String) throws -> Void
     }
 
@@ -50,8 +68,8 @@ actor MCPOAuthService {
         let id: UUID
         let task: Task<Credential, Error>
     }
-    private var refreshes: [String: Refresh] = [:]
-    private var generations: [String: UUID] = [:]
+    private var refreshes: [Account: Refresh] = [:]
+    private var generations: [Account: UUID] = [:]
     private let storage: CredentialStorage?
     private let session: URLSession
     private let requestURL: @Sendable (URL) -> URL
@@ -64,7 +82,9 @@ actor MCPOAuthService {
 
     private let service = "com.rxlab.RxCode.mcp.oauth"
 
-    func begin(resource: URL, clientID: String?, redirectURI: String = MCPOAuthService.redirectURI) async throws -> Authorization {
+    func begin(for account: Account, clientID: String?, redirectURI: String = MCPOAuthService.redirectURI) async throws -> Authorization {
+        let resource = account.resource
+        let generation = generations[account]
         try Self.validate(resource)
         // Discover from the challenge first, then the path-aware RFC 9728 URL.
         var request = URLRequest(url: requestURL(resource))
@@ -149,21 +169,25 @@ actor MCPOAuthService {
         if let scope, !scope.isEmpty { items.append(URLQueryItem(name: "scope", value: scope)) }
         components.queryItems = (components.queryItems ?? []) + items
         return Authorization(url: components.url!, state: state, verifier: verifier,
-                             clientID: resolvedClientID, tokenEndpoint: tokenEndpoint, resource: resource.absoluteString, redirectURI: redirectURI)
+                             clientID: resolvedClientID, tokenEndpoint: tokenEndpoint, account: account, generation: generation, redirectURI: redirectURI)
     }
 
     func complete(_ authorization: Authorization, callback: URL) async throws {
         let code = try Self.callbackCode(authorization, callback: callback)
+        let account = authorization.account
+        let resource = account.resource.absoluteString
+        guard generations[account] == authorization.generation else { throw CancellationError() }
         let token = try await exchange(endpoint: authorization.tokenEndpoint, fields: [
             "grant_type": "authorization_code", "code": code, "code_verifier": authorization.verifier,
-            "redirect_uri": authorization.redirectURI, "client_id": authorization.clientID, "resource": authorization.resource
+            "redirect_uri": authorization.redirectURI, "client_id": authorization.clientID, "resource": resource
         ])
         let credential = try credential(from: token, clientID: authorization.clientID,
-                                        endpoint: authorization.tokenEndpoint, resource: authorization.resource)
+                                        endpoint: authorization.tokenEndpoint, resource: resource)
         try Task.checkCancellation()
-        refreshes.removeValue(forKey: authorization.resource)?.task.cancel()
-        generations[authorization.resource] = UUID()
-        try store(credential)
+        guard generations[account] == authorization.generation else { throw CancellationError() }
+        try store(credential, key: account.storageKey)
+        refreshes.removeValue(forKey: account)?.task.cancel()
+        generations[account] = UUID()
     }
 
     nonisolated static func callbackCode(_ authorization: Authorization, callback: URL) throws -> String {
@@ -190,9 +214,9 @@ actor MCPOAuthService {
 
     /// Refresh early, or after a server rejects the exact token used by a request.
     /// A late 401 must not rotate a token that another request already renewed.
-    func accessToken(for resource: String, rejecting rejectedToken: String? = nil) async throws -> String? {
-        guard let saved = try read(resource) else { return nil }
-        if let pending = refreshes[resource] { return try await pending.task.value.accessToken }
+    func accessToken(for account: Account, rejecting rejectedToken: String? = nil) async throws -> String? {
+        guard let saved = try read(account.storageKey) else { return nil }
+        if let pending = refreshes[account] { return try await pending.task.value.accessToken }
         let rejected = rejectedToken != nil && saved.accessToken == rejectedToken
         let expiring = saved.expiresAt.map { $0 <= Date().addingTimeInterval(60) } ?? false
         guard rejected || expiring else { return saved.accessToken }
@@ -202,7 +226,8 @@ actor MCPOAuthService {
             throw AuthError.invalid("Sign in again to renew MCP access.")
         }
         let id = UUID()
-        let generation = generations[resource]
+        let generation = generations[account]
+        let resource = account.resource.absoluteString
         let pending = Task {
             let token = try await exchange(endpoint: saved.tokenEndpoint, fields: [
                 "grant_type": "refresh_token", "refresh_token": refresh,
@@ -211,40 +236,40 @@ actor MCPOAuthService {
             var renewed = try credential(from: token, clientID: saved.clientID, endpoint: saved.tokenEndpoint, resource: resource)
             renewed.refreshToken = renewed.refreshToken ?? saved.refreshToken
             try Task.checkCancellation()
-            guard generations[resource] == generation else { throw CancellationError() }
-            try store(renewed)
+            guard generations[account] == generation else { throw CancellationError() }
+            try store(renewed, key: account.storageKey)
             return renewed
         }
-        refreshes[resource] = Refresh(id: id, task: pending)
+        refreshes[account] = Refresh(id: id, task: pending)
         defer {
-            if refreshes[resource]?.id == id { refreshes.removeValue(forKey: resource) }
+            if refreshes[account]?.id == id { refreshes.removeValue(forKey: account) }
         }
         return try await pending.value.accessToken
     }
 
     /// Only retry explicit authentication rejection; transport failures can be ambiguous writes.
-    func data(for request: URLRequest, resource: String) async throws -> (Data, URLResponse) {
+    func data(for request: URLRequest, account: Account) async throws -> (Data, URLResponse) {
         var authorized = request
-        let token = try await accessToken(for: resource)
+        let token = try await accessToken(for: account)
         if let token { authorized.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         let response = try await session.data(for: authorized)
         guard (response.1 as? HTTPURLResponse)?.statusCode == 401, let token,
-              let renewed = try await accessToken(for: resource, rejecting: token) else { return response }
+              let renewed = try await accessToken(for: account, rejecting: token) else { return response }
         authorized.setValue("Bearer \(renewed)", forHTTPHeaderField: "Authorization")
         return try await session.data(for: authorized)
     }
 
-    func bytes(for request: URLRequest, resource: String,
+    func bytes(for request: URLRequest, account: Account,
                beforeSend: @Sendable () async throws -> Void = {}) async throws -> (URLSession.AsyncBytes, URLResponse) {
         var authorized = request
-        let token = try await accessToken(for: resource)
+        let token = try await accessToken(for: account)
         if let token { authorized.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         try await beforeSend()
         try Task.checkCancellation()
         let response = try await session.bytes(for: authorized)
         guard (response.1 as? HTTPURLResponse)?.statusCode == 401, let token else { return response }
         response.0.task.cancel()
-        guard let renewed = try await accessToken(for: resource, rejecting: token) else {
+        guard let renewed = try await accessToken(for: account, rejecting: token) else {
             throw AuthError.invalid("Sign in again to renew MCP access.")
         }
         authorized.setValue("Bearer \(renewed)", forHTTPHeaderField: "Authorization")
@@ -254,15 +279,30 @@ actor MCPOAuthService {
     }
 
     /// Changes on sign-in or sign-out. Refreshing a token preserves the open App's authorization.
-    func authorizationGeneration(for resource: String) -> UUID? { generations[resource] }
+    func authorizationGeneration(for account: Account) -> UUID? { generations[account] }
 
-    func hasCredential(for resource: String) throws -> Bool { try read(resource) != nil }
+    func signOut(_ account: Account) throws {
+        try delete(account.storageKey)
+        generations[account] = UUID()
+        refreshes.removeValue(forKey: account)?.task.cancel()
+    }
 
-    func signOut(resource: String) throws {
-        generations[resource] = UUID()
-        refreshes.removeValue(forKey: resource)?.task.cancel()
-        if let storage { try storage.delete(resource); return }
-        let status = SecItemDelete(query(resource) as CFDictionary)
+    /// The old URL-only entry has no owner when multiple configured servers share it.
+    func migrateLegacyCredentials(for accounts: [Account]) throws {
+        for (resource, owners) in Dictionary(grouping: Set(accounts), by: { $0.resource.absoluteString }) {
+            if owners.count == 1, let owner = owners.first {
+                guard let legacy = try read(resource) else { continue }
+                if legacy.resource == resource, try read(owner.storageKey) == nil {
+                    try store(legacy, key: owner.storageKey)
+                }
+            }
+            try delete(resource)
+        }
+    }
+
+    private func delete(_ key: String) throws {
+        if let storage { try storage.delete(key); return }
+        let status = SecItemDelete(query(key) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw AuthError.invalid("Could not remove MCP credentials from Keychain.")
         }
@@ -336,13 +376,13 @@ actor MCPOAuthService {
         }
     }
 
-    private func query(_ resource: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: resource]
+    private func query(_ key: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: key]
     }
 
-    private func read(_ resource: String) throws -> Credential? {
-        if let storage { return try storage.read(resource) }
-        var fields = query(resource)
+    private func read(_ key: String) throws -> Credential? {
+        if let storage { return try storage.read(key) }
+        var fields = query(key)
         fields[kSecReturnData as String] = true
         fields[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
@@ -354,10 +394,10 @@ actor MCPOAuthService {
         return try JSONDecoder().decode(Credential.self, from: data)
     }
 
-    private func store(_ credential: Credential) throws {
-        if let storage { try storage.write(credential); return }
+    private func store(_ credential: Credential, key: String) throws {
+        if let storage { try storage.write(credential, key); return }
         let data = try JSONEncoder().encode(credential)
-        let fields = query(credential.resource)
+        let fields = query(key)
         let status = SecItemUpdate(fields as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
             var addition = fields
@@ -387,7 +427,14 @@ private extension Data {
 
 /// Never forward OAuth codes, refresh tokens, or registration bodies through redirects.
 nonisolated final class MCPOAuthHTTP: NSObject, URLSessionTaskDelegate, Sendable {
-    static let session = URLSession(configuration: .ephemeral, delegate: MCPOAuthHTTP(), delegateQueue: nil)
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration, delegate: MCPOAuthHTTP(), delegateQueue: nil)
+    }()
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {

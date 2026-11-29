@@ -8,6 +8,7 @@ import SwiftUI
 struct MobileTasksDashboardView: View {
     @Environment(MobileCloudState.self) private var cloud
     @EnvironmentObject private var state: MobileAppState
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.isTaskSyncSuspended) private var isTaskSyncSuspended
     /// Opens a chat thread in the host.
@@ -23,6 +24,8 @@ struct MobileTasksDashboardView: View {
     @State private var creatingProject = false
     @State private var isLoading = false
     @State private var loadID = UUID()
+    @State private var refreshRequest = 0
+    @State private var refreshInterrupted = false
     @State private var errorMessage: String?
     @AppStorage("mobile.tasks.projectOrder") private var savedProjectOrder = Data()
 
@@ -78,6 +81,13 @@ struct MobileTasksDashboardView: View {
         .overlay {
             if !hasLoadedAny && isLoading {
                 ProgressView("Loading tasks…")
+            } else if refreshInterrupted && !isLoading && state.isTaskSyncReady && !isTaskSyncSuspended {
+                MobileTaskRefreshStatus(hasContent: !state.taskProjects.isEmpty) { refreshRequest += 1 }
+                    .task(id: scenePhase) {
+                        guard scenePhase == .active else { return }
+                        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                        refreshRequest += 1
+                    }
             } else if state.taskProjects.isEmpty && (!state.usesCloudTasks || cloud.isSignedIn) {
                 ContentUnavailableView(
                     "No Projects",
@@ -135,11 +145,10 @@ struct MobileTasksDashboardView: View {
                 .mobileSheetPresentation()
         }
         .onReceive(NotificationCenter.default.publisher(for: .flowcyDashboardChanged)) { _ in
-            guard !isTaskSyncSuspended else { return }
-            Task { await load() }
+            refreshRequest += 1
         }
-        .task(id: "\(state.taskSyncReloadKey)|\(cloud.isSignedIn)|\(isTaskSyncSuspended)") {
-            guard !isTaskSyncSuspended else { return }
+        .task(id: "\(state.taskSyncReloadKey)|\(cloud.isSignedIn)|\(isTaskSyncSuspended)|\(scenePhase)|\(refreshRequest)") {
+            guard !isTaskSyncSuspended, scenePhase == .active else { return }
             await state.restoreCloudTaskCacheIfNeeded()
             guard state.isTaskSyncReady else { return }
             await load()
@@ -296,9 +305,10 @@ struct MobileTasksDashboardView: View {
         loadID = current
         isLoading = true
         defer { if loadID == current { isLoading = false } }
-        let error = await state.loadAllTaskBoards()
+        let failure = await state.loadAllTaskBoards()
         guard loadID == current, !Task.isCancelled else { return }
-        errorMessage = error
+        refreshInterrupted = failure == .connectionInterrupted
+        if case .failed(let message) = failure { errorMessage = message }
     }
 }
 

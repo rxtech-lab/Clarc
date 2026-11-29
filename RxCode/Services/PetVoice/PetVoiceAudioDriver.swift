@@ -66,6 +66,9 @@ class PetVoiceAudioDriver: VoiceAudioDriver {
         outputDeviceUID: String? = nil
     ) {
         self.meters = meters
+        #if DEBUG
+        LocalCallAudioMetrics.record(.driver)
+        #endif
         self.suppressesCaptureDuringPlayback = suppressesCaptureDuringPlayback
         self.inputDeviceUID = inputDeviceUID
         self.outputDeviceUID = outputDeviceUID
@@ -307,6 +310,9 @@ class PetVoiceAudioDriver: VoiceAudioDriver {
     }
 
     static func requestMicrophoneAccess() async -> Bool {
+        #if DEBUG
+        LocalCallAudioMetrics.record(.microphoneRequest)
+        #endif
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             return true
@@ -439,6 +445,9 @@ private nonisolated final class PetVoiceAudioHardware: @unchecked Sendable {
                     next.inputEngine.prepare()
                     try next.inputEngine.start()
                     engine.prepare()
+                    #if DEBUG
+                    LocalCallAudioMetrics.record(.hardwareStart)
+                    #endif
                     try engine.start()
                     if realtimeDevice == nil, let envelope {
                         let latency = engine.outputNode.outputPresentationLatency

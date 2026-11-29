@@ -17,6 +17,8 @@ extension Payload: Codable {
         case pushToken = "push_token"
         case liveActivityToken = "live_activity_token"
         case requestSnapshot = "request_snapshot"
+        case voiceCallMedia = "voice_call_media_v1"
+        case voiceCall = "voice_call_v1"
         case snapshot
         case settingsUpdate = "settings_update"
         case sessionUpdate = "session_update"
@@ -108,6 +110,8 @@ extension Payload: Codable {
         case .pushToken: self = .pushToken(try container.decode(PushTokenPayload.self, forKey: .data))
         case .liveActivityToken: self = .liveActivityToken(try container.decode(LiveActivityTokenPayload.self, forKey: .data))
         case .requestSnapshot: self = .requestSnapshot(try container.decode(RequestSnapshotPayload.self, forKey: .data))
+        case .voiceCallMedia: self = .voiceCallMedia(try container.decode(VoiceCallMedia.self, forKey: .data))
+        case .voiceCall: self = .voiceCall(try container.decode(VoiceCallControl.self, forKey: .data))
         case .snapshot: self = .snapshot(try container.decode(SnapshotPayload.self, forKey: .data))
         case .settingsUpdate: self = .settingsUpdate(try container.decode(MobileSettingsUpdatePayload.self, forKey: .data))
         case .sessionUpdate: self = .sessionUpdate(try container.decode(SessionUpdatePayload.self, forKey: .data))
@@ -195,6 +199,8 @@ extension Payload: Codable {
         case .pushToken(let p): try container.encode(TypeKey.pushToken.rawValue, forKey: .type); try container.encode(p, forKey: .data)
         case .liveActivityToken(let p): try container.encode(TypeKey.liveActivityToken.rawValue, forKey: .type); try container.encode(p, forKey: .data)
         case .requestSnapshot(let p): try container.encode(TypeKey.requestSnapshot.rawValue, forKey: .type); try container.encode(p, forKey: .data)
+        case .voiceCallMedia(let p): try container.encode(TypeKey.voiceCallMedia.rawValue, forKey: .type); try container.encode(p, forKey: .data)
+        case .voiceCall(let p): try container.encode(TypeKey.voiceCall.rawValue, forKey: .type); try container.encode(p, forKey: .data)
         case .snapshot(let p): try container.encode(TypeKey.snapshot.rawValue, forKey: .type); try container.encode(p, forKey: .data)
         case .settingsUpdate(let p): try container.encode(TypeKey.settingsUpdate.rawValue, forKey: .type); try container.encode(p, forKey: .data)
         case .sessionUpdate(let p): try container.encode(TypeKey.sessionUpdate.rawValue, forKey: .type); try container.encode(p, forKey: .data)

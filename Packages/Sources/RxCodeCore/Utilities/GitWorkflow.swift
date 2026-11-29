@@ -170,7 +170,7 @@ public enum GitRepositoryLoader {
 
     public static func workingLineChanges(staged: Bool, at root: String) async -> [String: GitLineChanges] {
         let args = ["--no-optional-locks", "diff", "--no-ext-diff", "--numstat", "-z", "-M"]
-        let raw = await GitHelper.run(args + (staged ? ["--cached"] : []) + ["--"], at: root)
+        let raw = await GitHelper.run(args + (staged ? ["--cached"] : []) + ["--"], at: root, timeout: 60)
         return GitLineChanges.parseNumstat(raw ?? "")
     }
 

@@ -69,14 +69,23 @@ final class PetController {
     @ObservationIgnored var voiceHistoryBinding: PetVoiceHistoryBinding?
     @ObservationIgnored var realtimeNotifications: PetRealtimeVoiceNotifications?
     var activeVoiceMode: PetVoiceModeKind?
+    var voiceConversationTitle: String?
+    var voiceCallFailure: String?
+    private var startingVoice: UUID?
+    private(set) var remoteVoiceCallID: UUID?
+    @ObservationIgnored weak var pairedVoiceAudio: PairedVoiceAudioDriver?
+    var phoneOwnsAudio: Bool {
+        remoteVoiceCallID != nil || DesktopThreadCall.shared.usesPhoneAudio || MobileSyncService.shared.voiceCalls.active != nil
+    }
+    var hasVoiceSession: Bool { startingVoice != nil || remoteVoiceCallID != nil || isVoiceActive }
     var livePartialUserText: String = ""
     var isLocalUserSpeaking = false
     var toolActivity = PetToolActivity()
     @ObservationIgnored var realtimeToolCueMute: (@Sendable (Bool) -> Void)?
     @ObservationIgnored var toolSoundTask: Task<Void, Never>?
     @ObservationIgnored var toolExpiryTask: Task<Void, Never>?
-    @ObservationIgnored var toolSounds = PetToolSoundPlayer()
-    @ObservationIgnored var voiceConnectingSounds = PetToolSoundPlayer(loadingSoundName: "Submarine")
+    @ObservationIgnored lazy var toolSounds = PetToolSoundPlayer()
+    @ObservationIgnored lazy var voiceConnectingSounds = PetToolSoundPlayer(loadingSoundName: "Submarine")
     @ObservationIgnored var voiceConnectedSound: NSSound?
     var activeToolDescription: String?
     var isTakingPhoto = false
@@ -140,7 +149,8 @@ final class PetController {
                     self?.isLocalUserSpeaking = speaking
                     if speaking {
                         self?.hidePreviousToolCalls()
-                        self?.standaloneSpeaker.stop()
+                        self?.pairedVoiceAudio?.userBeganSpeaking()
+                        if let self, !self.phoneOwnsAudio { self.standaloneSpeaker.stop() }
                     }
                     self?.lastInteractionAt = .now
                     self?.refreshPetState()
@@ -163,23 +173,11 @@ final class PetController {
         return config
     }
 
-    @ObservationIgnored lazy var customAgentResponder = PetCustomAgentResponder(
-        buildTurnSetup: { [weak self] text, _, resumeID in
-            guard let self else { throw VoiceError.invalidState }
-            return try await self.prepareCustomAgentTurn(
-                userText: text,
-                resumeSessionID: resumeID
-            )
-        },
-        onToolEvent: { [weak self] event in
-            await self?.handlePetToolEvent(event)
-        }
-    )
-
     @ObservationIgnored weak var currentHardwareAudioDriver: PetVoiceAudioDriver? {
         didSet { currentHardwareAudioDriver?.setOutputMuted(isMuted) }
     }
     @ObservationIgnored var activePipelineSessionKey: String?
+    @ObservationIgnored weak var voiceAppState: AppState?
     @ObservationIgnored var stateSyncTask: Task<Void, Never>?
     @ObservationIgnored var schedulerTask: Task<Void, Never>?
     @ObservationIgnored var bubbleDismissTask: Task<Void, Never>?
@@ -251,9 +249,9 @@ final class PetController {
                 voiceSession?.meters.input = 0
                 voiceSession?.meters.output = 0
                 discardSpokenAnnouncements()
-                standaloneSpeaker.stop()
+                if !phoneOwnsAudio { standaloneSpeaker.stop() }
                 voiceDraftPreview?.stop()
-                voiceConnectingSounds.update(isRunning: false, didFinish: false)
+                if !phoneOwnsAudio { voiceConnectingSounds.update(isRunning: false, didFinish: false) }
                 voiceConnectedSound?.stop()
             }
         }
@@ -271,7 +269,7 @@ final class PetController {
                 }
             } else {
                 Task { await stopVoice() }
-                standaloneSpeaker.stop()
+                if !phoneOwnsAudio { standaloneSpeaker.stop() }
                 panelController.hide()
             }
         }
@@ -297,7 +295,6 @@ final class PetController {
             || old.conversationLanguageIdentifier != new.conversationLanguageIdentifier {
             textResumeSessionID = nil
             textConversationID = UUID()
-            Task { await customAgentResponder.resetConversation() }
         }
     }
 
@@ -314,7 +311,7 @@ final class PetController {
 
     func toggleVoice() {
         Task {
-            if isVoiceActive {
+            if hasVoiceSession {
                 await stopVoice()
             } else {
                 await startVoice()
@@ -324,8 +321,21 @@ final class PetController {
 
     func startVoice(mode overrideMode: PetVoiceModeKind? = nil) async {
         guard !AppSupport.isTestProcess else { return }
+        guard !phoneOwnsAudio else { DesktopCallWindowPresenter.shared.show(); return }
+        guard DesktopThreadCall.shared.target == nil else {
+            alertErrorMessage = "End the thread call before calling your pet."
+            return
+        }
+        guard let boundApp = appState else { return }
+        let scope = voiceHistoryScope(in: boundApp)
+        let project = resolveTargetProject(in: boundApp)
+        let title = character.displayName + " · " + (configuration.pinnedProjectId == nil ? boundApp.activeWorkspace.name : project?.name ?? boundApp.activeWorkspace.name)
         voiceDraftPreview?.stop()
         let generation = UUID()
+        startingVoice = generation
+        voiceCallFailure = nil
+        DesktopThreadCall.shared.clearFailure()
+        defer { if startingVoice == generation { startingVoice = nil } }
         voiceStartGeneration = generation
         lastInteractionAt = .now
         if let overrideMode, configuration.voiceMode != overrideMode {
@@ -335,6 +345,9 @@ final class PetController {
         if targetMode == .localPipeline { prepareLocalVoiceIfNeeded() }
         await stopVoice(drainAnnouncements: false, invalidatePendingStart: false)
         guard voiceStartGeneration == generation else { return }
+        voiceConversationTitle = title
+        voiceAppState = boundApp
+        DesktopCallWindowPresenter.shared.show()
         standaloneSpeaker.stop()
 
         if !configuration.isEnabled {
@@ -342,7 +355,7 @@ final class PetController {
         }
 
         actionStatusOverlayMessage = "Connecting \(targetMode.shortTitle)…"
-        voiceConnectingSounds.update(isRunning: targetMode == .codexRealtime && !isMuted, didFinish: false, outputDeviceUID: configuration.speakerDeviceUID)
+        voiceConnectingSounds.update(isRunning: !isMuted, didFinish: false, outputDeviceUID: configuration.speakerDeviceUID)
         activeToolDescription = nil
         livePartialUserText = ""
         isLocalUserSpeaking = false
@@ -350,7 +363,8 @@ final class PetController {
         petState.mood = .focused
 
         do {
-            let session = try await buildVoiceSession(for: targetMode, generation: generation)
+            let session = try await buildVoiceSession(for: targetMode, audio: makeLocalCallAudio(for: targetMode),
+                                                      appState: boundApp, targetProject: project, scope: scope, generation: generation)
             guard voiceStartGeneration == generation else {
                 await session.stop()
                 return
@@ -380,6 +394,7 @@ final class PetController {
             voiceConnectingSounds.update(isRunning: false, didFinish: false)
             actionStatusOverlayMessage = nil
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            voiceCallFailure = message
             alertErrorMessage = message
             petState.status = .failed
             petState.mood = .concerned
@@ -400,6 +415,36 @@ final class PetController {
         await startVoice(mode: configuration.voiceMode)
     }
 
+    func startPairedVoice(id: UUID, scope: String, title: String, app: AppState,
+                          audio: PairedVoiceAudioDriver, recognizer: (any SpeechRecognizing)? = nil) async throws -> VoiceSession {
+        guard !hasVoiceSession, voiceStopTask == nil, voiceHistoryScope(in: app) == scope else { throw VoiceError.invalidState }
+        remoteVoiceCallID = id
+        pairedVoiceAudio = audio
+        voiceStartGeneration = id
+        voiceAppState = app
+        voiceConversationTitle = title
+        voiceCallFailure = nil
+        announcementTask?.cancel()
+        announcementTask = nil
+        let mode = configuration.voiceMode
+        do {
+            let session = try await buildVoiceSession(for: mode, audio: audio, appState: app,
+                                                      targetProject: resolveTargetProject(in: app), scope: scope, generation: id,
+                                                      recognizer: recognizer)
+            try checkVoiceStartGeneration(id)
+            voiceSession = session
+            activeVoiceMode = mode
+            session.setMuted(isMuted)
+            try await session.start()
+            try checkVoiceStartGeneration(id)
+            startVoiceStateSyncLoop(for: session)
+            return session
+        } catch {
+            if remoteVoiceCallID == id { await stopVoice(drainAnnouncements: false) }
+            throw error
+        }
+    }
+
     func stopVoice(drainAnnouncements: Bool = true, invalidatePendingStart: Bool = true) async {
         if invalidatePendingStart { voiceStartGeneration = UUID() }
         // Disable capture before any disk or transport await; preserve the user's mute preference.
@@ -412,7 +457,7 @@ final class PetController {
     }
 
     private func finishStoppingVoice(drainAnnouncements: Bool) async {
-        voiceConnectingSounds.update(isRunning: false, didFinish: false)
+        if !phoneOwnsAudio { voiceConnectingSounds.update(isRunning: false, didFinish: false) }
         screenCapture.cancel()
         desktopActions.cancel()
         speechPlayback.reset()
@@ -434,6 +479,7 @@ final class PetController {
         let session = voiceSession
         let binding = voiceHistoryBinding
         voiceSession = nil
+        voiceConversationTitle = nil
         activeVoiceMode = nil
         voiceHistoryBinding = nil
         realtimeNotifications = nil
@@ -441,10 +487,11 @@ final class PetController {
             await session.stop()
             if let binding { await persistVoiceHistory(for: session, binding: binding) }
         }
-        if let pipelineKey = activePipelineSessionKey, let ideMCP = appState?.ideMCPServer {
+        if let pipelineKey = activePipelineSessionKey, let ideMCP = voiceAppState?.ideMCPServer {
             activePipelineSessionKey = nil
             await ideMCP.release(sessionKey: pipelineKey)
         }
+        voiceAppState = nil
         await localSynthesizer.cancelAll()
         if drainAnnouncements, !queuedProactiveSpeech.isEmpty {
             if configuration.isEnabled {
@@ -452,6 +499,8 @@ final class PetController {
             }
         }
         refreshPetState()
+        remoteVoiceCallID = nil
+        pairedVoiceAudio = nil
     }
 
     func toggleMute() {
@@ -463,11 +512,17 @@ final class PetController {
         screenCapture.cancel()
         desktopActions.cancel()
         speechPlayback.reset()
-        standaloneSpeaker.stop()
+        if !phoneOwnsAudio { standaloneSpeaker.stop() }
         voiceDraftPreview?.stop()
         voiceSession?.interrupt()
         Task { await localSynthesizer.cancelAll() }
         refreshPetState()
+    }
+
+    func callScope(forSession sessionKey: String, in app: AppState) -> String? {
+        guard appState === app, isSendingText, sessionKey == "pet-chat-\(textConversationID.uuidString.lowercased())",
+              let archive = displayedHistory, archive.id == textHistoryID, archive.scope == voiceHistoryScope(in: app) else { return nil }
+        return archive.scope
     }
 
     func sendTextMessage(_ text: String) async {

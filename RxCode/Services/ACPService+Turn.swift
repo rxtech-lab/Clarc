@@ -318,7 +318,7 @@ extension ACPService {
             // returned) and the agent session id for the error result.
             let key = streamToKey[streamId]
             let sessionId = key.flatMap { sessions[$0]?.agentSessionId }
-                ?? incomingSessionId ?? clientSessionKey
+                ?? incomingSessionId ?? ""
             // Put the real failure text into the session's stderr buffer —
             // the `.result(isError:)` UI path renders `consumeStderr` output
             // as the error bubble instead of a generic "returned an error".

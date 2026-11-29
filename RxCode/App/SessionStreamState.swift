@@ -25,6 +25,8 @@ struct SessionStreamState {
     var isThinking = false
     var needsNewMessage = false // After receiving .user(tool result), the next block starts a new ChatMessage
     var activeStreamId: UUID?
+    /// A branch lookup may finish after the turn or after the thread receives its permanent ID.
+    var checkoutLookupStreamID: UUID?
     /// Bound to the stream that negotiated experimental ACP steering.
     var acpSteeringStreamId: UUID?
     /// A queued send owns its messages until the wire acknowledges the action.

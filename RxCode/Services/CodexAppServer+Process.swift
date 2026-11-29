@@ -12,37 +12,62 @@ extension CodexAppServer {
             let streamId = UUID()
             let handles = try await spawnAppServer(binary: binary, streamId: streamId, cwd: nil)
             defer { finalize(streamId: streamId) }
-            try Self.writeJSONLine(Self.request(id: 1, method: "initialize", params: initializeParams()), to: handles.stdin)
-            try Self.writeJSONLine(Self.notification(method: "initialized", params: [:]), to: handles.stdin)
-            try Self.writeJSONLine(Self.request(id: 2, method: "account/rateLimits/read", params: .null), to: handles.stdin)
-
-            for await line in handles.stdout.fileHandleForReading.lineStream() {
-                guard let object = Self.decodeObject(line) else { continue }
-
-                if let requestId = Self.idString(object["id"]), object["method"] != nil {
-                    try Self.writeJSONLine(Self.response(id: requestId, result: [:]), to: handles.stdin)
-                    continue
-                }
-
-                if Self.idString(object["id"]) == "2", let result = object["result"] {
-                    let usage = Self.parseCodexRateLimits(from: result)
-                    if let usage {
-                        logger.info("Codex rate limits 5h=\(usage.fiveHourPercent)% 7d=\(usage.sevenDayPercent)%")
-                    } else {
-                        logger.warning("Codex account/rateLimits/read returned no parseable limits")
-                    }
-                    return usage
-                }
-
-                if object["method"]?.stringValue == "account/rateLimits/updated",
-                   let params = object["params"] {
-                    return Self.parseCodexRateLimits(from: params)
-                }
-            }
+            let usage = try await readRateLimits(stdin: handles.stdin, stdout: handles.stdout.fileHandleForReading)
+            logger.info("Codex rate limits 5h=\(usage.fiveHourPercent)% 7d=\(usage.sevenDayPercent)%")
+            return usage
+        } catch is CancellationError {
+            return nil
         } catch {
             logger.warning("Codex rate-limit fetch failed: \(error.localizedDescription)")
+            return nil
         }
-        return nil
+    }
+
+    func readRateLimits(stdin: FileHandle, stdout: FileHandle, timeout: Duration = .seconds(15)) async throws -> RateLimitUsage {
+        try await withThrowingTaskGroup(of: RateLimitUsage.self) { group in
+            group.addTask { try await self.requestRateLimits(stdin: stdin, stdout: stdout) }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw CodexError.rateLimitsFailed("The app server timed out.")
+            }
+            defer { group.cancelAll() }
+            guard let usage = try await group.next() else { throw CancellationError() }
+            return usage
+        }
+    }
+
+    private func requestRateLimits(stdin: FileHandle, stdout: FileHandle) async throws -> RateLimitUsage {
+        try Task.checkCancellation()
+        try Self.writeJSONLine(Self.request(id: 1, method: "initialize", params: initializeParams()), to: stdin)
+        var pendingID = "1"
+        for await line in stdout.lineStream() {
+            try Task.checkCancellation()
+            // Rolling notifications can be sparse or describe a different quota bucket.
+            guard let object = Self.decodeObject(line), let id = Self.idString(object["id"]) else { continue }
+            if object["method"] != nil {
+                try Self.writeJSONLine(Self.response(id: id, result: [:]), to: stdin)
+                continue
+            }
+            guard id == pendingID else { continue }
+            if let error = object["error"] {
+                throw CodexError.rateLimitsFailed(error.objectValue?["message"]?.stringValue ?? "The app server rejected the request.")
+            }
+            guard let result = object["result"], !result.isNull else {
+                throw CodexError.rateLimitsFailed("The app server returned no result.")
+            }
+            if id == "1" {
+                try Self.writeJSONLine(Self.notification(method: "initialized", params: [:]), to: stdin)
+                try Self.writeJSONLine(Self.request(id: 2, method: "account/rateLimits/read", params: .null), to: stdin)
+                pendingID = "2"
+            } else {
+                guard let usage = Self.parseCodexRateLimits(from: result) else {
+                    throw CodexError.rateLimitsFailed("The account returned no usage windows.")
+                }
+                return usage
+            }
+        }
+        try Task.checkCancellation()
+        throw CodexError.rateLimitsFailed("The app server closed before replying.")
     }
 
     func fetchModelsFromDebugCommand(binary: String) async -> [AgentModel] {
@@ -89,7 +114,7 @@ extension CodexAppServer {
         do {
             try process.run()
         } catch {
-            throw CodexError.spawnFailed(error.localizedDescription)
+            throw CodexError.spawnFailed([cwd, error.localizedDescription].compactMap { $0 }.joined(separator: "\n"))
         }
         let elapsed = Date().timeIntervalSince(launchStartedAt)
         logger.info("[CodexAppServer] process launched pid=\(process.processIdentifier) stream=\(streamId) after=\(String(format: "%.2f", elapsed), privacy: .public)s binary=\(binary, privacy: .public)")
@@ -235,8 +260,8 @@ extension CodexAppServer {
         // seconds of an agent CLI starting up.
         let exited = Self.terminationSignal(for: process)
         try process.run()
-        let output = Task.detached { stdout.fileHandleForReading.readDataToEndOfFile() }
-        let errors = Task.detached { stderr.fileHandleForReading.readDataToEndOfFile() }
+        let output = Task { await stdout.fileHandleForReading.readToEndAsync() }
+        let errors = Task { await stderr.fileHandleForReading.readToEndAsync() }
         await exited.value
         let out = String(decoding: await output.value, as: UTF8.self)
         if process.terminationStatus != 0 {

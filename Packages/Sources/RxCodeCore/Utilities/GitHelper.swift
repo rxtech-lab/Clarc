@@ -1,6 +1,8 @@
 import Foundation
 
 #if os(macOS)
+import Darwin
+
 public enum GitHelper {
     /// Environment for `/usr/bin/git` subprocesses. Augments PATH with the
     /// standard Homebrew and system bin directories so git can locate
@@ -48,6 +50,12 @@ public enum GitHelper {
         var data = Data()
     }
 
+    private struct CommandFailure: LocalizedError {
+        let status: Int32
+        let message: String
+        var errorDescription: String? { message }
+    }
+
     /// Runs `/usr/bin/git` off the caller's executor and drains stdout/stderr
     /// *concurrently* with the process (and feeds `input` on its own thread).
     ///
@@ -57,30 +65,63 @@ public enum GitHelper {
     /// never exits, so the await never returns — which wedged every caller
     /// queued behind it (e.g. the workspace change tracker actor, and with it
     /// every new agent stream in that workspace).
-    static func execute(
+    private static func executeReportingErrors(
         _ args: [String],
         at path: String,
         input: Data? = nil,
-        environment overrides: [String: String] = [:]
-    ) async -> ProcessOutput? {
+        environment overrides: [String: String] = [:],
+        timeout: TimeInterval? = nil
+    ) async throws -> ProcessOutput {
         let environment = gitEnvironment().merging(overrides) { _, override in override }
-        return await withCheckedContinuation { (continuation: CheckedContinuation<ProcessOutput?, Never>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: executeBlocking(args, at: path, environment: environment, input: input))
+        return try await withCheckedThrowingContinuation { continuation in
+            start(args, at: path, environment: environment, input: input, timeout: timeout) {
+                continuation.resume(with: $0)
             }
         }
     }
 
-    private static func executeBlocking(
+    static func execute(_ args: [String], at path: String, input: Data? = nil) async -> ProcessOutput? {
+        try? await executeReportingErrors(args, at: path, input: input)
+    }
+
+    /// Resumes its continuation exactly once, whichever of exit or deadline wins.
+    private final class Completion: @unchecked Sendable {
+        private let lock = NSLock()
+        private var handler: ((Result<ProcessOutput, Error>) -> Void)?
+        init(_ handler: @escaping (Result<ProcessOutput, Error>) -> Void) { self.handler = handler }
+        func finish(_ result: Result<ProcessOutput, Error>) {
+            lock.lock()
+            let handler = self.handler
+            self.handler = nil
+            lock.unlock()
+            handler?(result)
+        }
+    }
+
+    /// Launches git without parking any thread while it runs.
+    ///
+    /// The previous version blocked a `DispatchQueue.global` worker on a
+    /// `DispatchGroup` while dispatching its pipe readers to that same pool.
+    /// With ~64 git calls in flight (many projects polling status/branch/CI),
+    /// every worker became a waiter, the readers were never scheduled, git
+    /// output was never drained, and the exhausted pool starved the whole app
+    /// (Source Control stuck on "Checking repository…", tools and new chats
+    /// hanging). Pipes are drained with readability sources and exit is
+    /// observed through `terminationHandler`, so nothing waits on a thread.
+    private static func start(
         _ args: [String],
         at path: String,
         environment: [String: String],
-        input: Data?
-    ) -> ProcessOutput? {
+        input: Data?,
+        timeout: TimeInterval?,
+        completion handler: @escaping (Result<ProcessOutput, Error>) -> Void
+    ) {
+        let completion = Completion(handler)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = args
-        process.currentDirectoryURL = URL(fileURLWithPath: path)
+        // Let Git enter the checkout so a missing or denied directory produces
+        // its real error on stderr, and a slow mount is covered by the deadline.
+        process.arguments = ["-C", path] + args
         process.environment = environment
 
         let outPipe = Pipe()
@@ -88,47 +129,106 @@ public enum GitHelper {
         let inPipe = input == nil ? nil : Pipe()
         process.standardOutput = outPipe
         process.standardError = errPipe
-        if let inPipe {
-            process.standardInput = inPipe
-        } else {
-            process.standardInput = FileHandle.nullDevice
-        }
-
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
+        process.standardInput = inPipe ?? FileHandle.nullDevice
 
         let group = DispatchGroup()
         let out = DataBox()
         let err = DataBox()
-        let readQueue = DispatchQueue.global(qos: .userInitiated)
-        group.enter()
-        readQueue.async {
-            out.data = outPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
+        for (pipe, box) in [(outPipe, out), (errPipe, err)] {
+            group.enter()
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    group.leave()
+                } else {
+                    box.data.append(chunk)
+                }
+            }
         }
         group.enter()
-        readQueue.async {
-            err.data = errPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
+        process.terminationHandler = { _ in group.leave() }
+
+        do {
+            try process.run()
+        } catch {
+            outPipe.fileHandleForReading.readabilityHandler = nil
+            errPipe.fileHandleForReading.readabilityHandler = nil
+            completion.finish(.failure(error))
+            return
         }
+
         if let inPipe, let input {
-            readQueue.async {
-                try? inPipe.fileHandleForWriting.write(contentsOf: input)
-                try? inPipe.fileHandleForWriting.close()
+            // A blocking write may wait on git; keep it off the shared pool.
+            let writer = inPipe.fileHandleForWriting
+            Thread.detachNewThread {
+                try? writer.write(contentsOf: input)
+                try? writer.close()
             }
         }
 
-        group.wait()
-        process.waitUntilExit()
-        return ProcessOutput(status: process.terminationStatus, stdout: out.data, stderr: err.data)
+        group.notify(queue: .global(qos: .userInitiated)) {
+            completion.finish(.success(ProcessOutput(status: process.terminationStatus, stdout: out.data, stderr: err.data)))
+        }
+
+        if let timeout {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+                guard process.isRunning else { return }
+                completion.finish(.failure(CommandFailure(status: -1, message: "Git timed out while reading \(path).")))
+                process.terminate()
+                // SIGTERM can be ignored (e.g. git blocked on a hung mount or a
+                // credential helper); escalate so the pipes reach EOF.
+                let pid = process.processIdentifier
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                    if process.isRunning { kill(pid, SIGKILL) }
+                }
+            }
+        }
     }
 
-    public static func run(_ args: [String], at path: String, environment: [String: String] = [:]) async -> String? {
-        guard let output = await execute(args, at: path, environment: environment), output.status == 0 else { return nil }
-        return String(data: output.stdout, encoding: .utf8)
+    public static func run(_ args: [String], at path: String, environment: [String: String] = [:], timeout: TimeInterval? = nil) async -> String? {
+        try? await readOutput(args, at: path, environment: environment, timeout: timeout)
+    }
+
+    public static func readOutput(_ args: [String], at path: String, environment: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> String {
+        let output = try await executeReportingErrors(args, at: path, environment: environment, timeout: timeout)
+        guard output.status == 0 else {
+            let detail = output.combinedTrimmed
+            throw CommandFailure(status: output.status, message: detail.isEmpty ? "Git exited with status \(output.status)." : detail)
+        }
+        guard let text = String(data: output.stdout, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        return text
+    }
+
+    /// Returns nil only for an accessible directory outside a working tree.
+    @concurrent public static func workingTreeRoot(at path: String) async throws -> String? {
+        do {
+            let raw = try await readOutput(["rev-parse", "--show-toplevel"], at: path, environment: ["LC_ALL": "C"], timeout: 5)
+            return raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
+        } catch let failure as CommandFailure {
+            guard failure.status == 128,
+                  failure.message.hasPrefix("fatal: not a git repository (or any of the parent directories)") ||
+                  failure.message.hasPrefix("fatal: not a git repository (or any parent up to mount point")
+            else { throw failure }
+
+            // Git can give the same diagnostic for unreadable or broken metadata.
+            // Check directory enumeration and distinguish a missing marker from a failed lookup.
+            guard let directory = opendir(path) else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            defer { closedir(directory) }
+            errno = 0
+            if readdir(directory) == nil, errno != 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            var folder = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+            while true {
+                let marker = folder.appendingPathComponent(".git").path
+                var attributes = stat()
+                if lstat(marker, &attributes) == 0 {
+                    throw CommandFailure(status: failure.status, message: "Git could not read the repository metadata at \(marker).\n\(failure.message)")
+                }
+                guard errno == ENOENT else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+                if folder.path == "/" { return nil }
+                folder.deleteLastPathComponent()
+            }
+        }
     }
 
     static func checkIgnoredPaths(_ paths: Set<String>, at gitRoot: String) async -> Set<String>? {
@@ -164,23 +264,34 @@ public enum GitHelper {
     }
 
     public static func currentBranch(at path: String) async -> String? {
-        guard let result = await run(["symbolic-ref", "--short", "HEAD"], at: path) else {
-            return nil
+        try? await readBranch(at: path)
+    }
+
+    private static func readBranch(at path: String) async throws -> String? {
+        do {
+            return try await readOutput(["symbolic-ref", "--quiet", "--short", "HEAD"], at: path, timeout: 5)
+                .trimmingCharacters(in: .newlines)
+        } catch let failure as CommandFailure where failure.status == 1 {
+            return nil // Detached HEAD.
         }
-        let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// Returns the checked-out commit ID, or nil before the first commit.
     public static func headCommit(at path: String) async -> String? {
-        await run(["rev-parse", "--verify", "--quiet", "HEAD"], at: path)?
+        await run(["rev-parse", "--verify", "--quiet", "HEAD"], at: path, timeout: 5)?
             .trimmingCharacters(in: .newlines)
     }
 
-    /// Runs `git init` at `path`. Returns nil on success or the combined git
-    /// output on failure.
+    /// Initializes an accessible folder outside a working tree. All entry points,
+    /// including requests from a paired device, recheck immediately before writing.
     public static func initRepository(at path: String) async -> String? {
-        await runWithError(["init"], at: path)
+        do {
+            guard try await workingTreeRoot(at: path) == nil else { return nil }
+            try Task.checkCancellation()
+            return await runWithError(["init"], at: path)
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     /// Checks out an existing branch at `path`. Returns the combined git output
@@ -238,9 +349,9 @@ public enum GitHelper {
         at path: String,
         environment: [String: String] = [:]
     ) async -> String? {
-        guard let output = await execute(args, at: path, environment: environment) else {
-            return "Failed to launch git \(args.first ?? "")"
-        }
+        let output: ProcessOutput
+        do { output = try await executeReportingErrors(args, at: path, environment: environment) }
+        catch { return error.localizedDescription }
         if output.status == 0 { return nil }
         let trimmed = output.combinedTrimmed
         return trimmed.isEmpty ? "git \(args.first ?? "") exited \(output.status)" : trimmed
@@ -264,11 +375,16 @@ public enum GitHelper {
     /// Inspects the current branch's relationship to its tracked upstream and
     /// the configured remotes. Returns nil when the repository can't be read.
     public static func upstreamStatus(at repoPath: String) async -> UpstreamStatus? {
-        guard let branch = await currentBranch(at: repoPath) else { return nil }
+        try? await readUpstreamStatus(at: repoPath)
+    }
+
+    /// A detached HEAD has no upstream status. A failure to read HEAD is an error.
+    public static func readUpstreamStatus(at repoPath: String) async throws -> UpstreamStatus? {
+        guard let branch = try await readBranch(at: repoPath) else { return nil }
 
         let upstreamRaw = await run(
             ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-            at: repoPath
+            at: repoPath, timeout: 5
         )?.trimmingCharacters(in: .whitespacesAndNewlines)
         let upstream = (upstreamRaw?.isEmpty == false) ? upstreamRaw : nil
 
@@ -277,7 +393,7 @@ public enum GitHelper {
         if upstream != nil,
            let counts = await run(
                ["rev-list", "--left-right", "--count", "@{u}...HEAD"],
-               at: repoPath
+               at: repoPath, timeout: 15
            )?.trimmingCharacters(in: .whitespacesAndNewlines)
         {
             let parts = counts.split(whereSeparator: { $0 == "\t" || $0 == " " })
@@ -287,7 +403,7 @@ public enum GitHelper {
             }
         }
 
-        let remotesRaw = await run(["remote"], at: repoPath) ?? ""
+        let remotesRaw = await run(["remote"], at: repoPath, timeout: 5) ?? ""
         let remotes = remotesRaw
             .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

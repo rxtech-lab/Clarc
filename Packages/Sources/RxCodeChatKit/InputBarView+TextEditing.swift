@@ -22,7 +22,7 @@ extension InputBarView {
             onTab: { handleTab() == .handled },
             onEscape: handleEscapeKey,
             onPasteCommandV: handlePaste,
-            onTextViewReady: { [inputEditor] in inputEditor.textView = $0 }
+            onTextViewReady: { [inputEditor, serverNames] in inputEditor.attach(to: $0, serverNames: serverNames) }
         )
         AttachmentTextField(editor: editor, attachments: windowState.attachments, editorHeight: clampedInputHeight,
                             showsFilePicker: false, onAdd: { attachment, source in
@@ -39,7 +39,11 @@ extension InputBarView {
         .id(textFieldLayoutID)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-input")
+        .onChange(of: serverNames) { _, names in
+            inputEditor.mentionChips?.mentions = MCPServerMentions(names: names)
+        }
         .onChange(of: windowState.inputText) { oldValue, newValue in
+            inputEditor.mentionChips?.needsDisplay = true
             handleInputTextChange(oldValue: oldValue, newValue: newValue)
         }
         .background(InputHeightMeasurer(text: windowState.inputText, measuredHeight: $measuredInputHeight))
@@ -274,7 +278,7 @@ extension InputBarView {
             withAnimation(.easeOut(duration: 0.15)) { showSlashPopup = false }
             return true
         }
-        if chatBridge.isStreaming {
+        if !isAgentConversation, chatBridge.isStreaming {
             Task { await chatBridge.cancelStreaming() }
             return true
         }

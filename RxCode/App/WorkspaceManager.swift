@@ -136,6 +136,7 @@ final class WorkspaceManager {
         mobileSyncOwnerID = workspaceID
 
         if !didStartMobileSync {
+            MobileSyncService.shared.voiceCalls.install(workspaces: self)
             MobileSyncService.shared.start()
             didStartMobileSync = true
         }

@@ -18,8 +18,9 @@ final class FlowcyProductionUITests: XCTestCase {
             SessionSummary(id: id, projectId: profile.id, title: profile.name, updatedAt: .now, isPinned: false, isArchived: false)
         }
         let savedMessage = ChatMessage(role: .user, content: "Saved agent conversation")
+        let earlierMessages = (1...24).map { ChatMessage(role: .user, content: "Earlier agent message \($0)") }
         let fixtures = MockFixtures(projects: [], sessions: sessions, branchBriefings: [], briefingPlans: [],
-                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [savedID: [savedMessage]],
+                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [savedID: earlierMessages + [savedMessage]],
                                     agentHub: AgentHubSnapshot(agents: agents))
         let server = MockRelayServer(fixtures: fixtures)
         try server.start()
@@ -36,6 +37,15 @@ final class FlowcyProductionUITests: XCTestCase {
         picker.tap()
         app.buttons[saved.name].tap()
         XCTAssertTrue(app.staticTexts[savedMessage.content].firstMatch.waitForExistence(timeout: 10))
+
+        let transcript = app.descendants(matching: .any)["chat-message-list"].firstMatch
+        let firstMessage = app.staticTexts[earlierMessages[0].content].firstMatch
+        XCTAssertFalse(firstMessage.isHittable)
+        for _ in 0..<5 where !firstMessage.isHittable {
+            transcript.swipeDown()
+        }
+        XCTAssertTrue(firstMessage.isHittable)
+        XCTAssertFalse(app.descendants(matching: .any)["user-message-slider"].exists)
 
         picker.tap()
         app.buttons[missing.name].tap()

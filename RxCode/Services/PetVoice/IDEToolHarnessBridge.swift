@@ -58,10 +58,11 @@ nonisolated struct IDEToolHarnessBridge: HarnessTool {
 
     static func makeAllTools(
         capabilities: CapabilitySet = RxCodeCore.AgentProvider.localAgent.staticCapabilities,
+        additionalTools: [IDETool] = [],
         sessionKeyProvider: @escaping @Sendable () async -> String,
         callHandler: @escaping @Sendable (String, RxCodeCore.JSONValue, String) async throws -> RxCodeCore.JSONValue
     ) -> [any HarnessTool] {
-        IDEToolRegistry.tools(for: capabilities).map { ideTool in
+        (IDEToolRegistry.tools(for: capabilities) + additionalTools).map { ideTool in
             IDEToolHarnessBridge(
                 tool: ideTool,
                 sessionKeyProvider: sessionKeyProvider,

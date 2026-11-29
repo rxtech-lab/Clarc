@@ -86,10 +86,12 @@ extension AppState {
         let hasQueuedFollowups = !threadStore.loadQueue(sessionKey: sessionKey).isEmpty
 
         var failureText: String?
+        var backendError: String?
         if resultEvent.isError {
             let errText = await consumeAgentStderr(agentProvider: agentProvider, streamId: streamId)
                 ?? reportedError ?? "\(agentProvider.displayNameText) returned an error."
             guard stateForSession(sessionKey).activeStreamId == streamId else { return sessionKey }
+            backendError = errText
             flushPendingUpdates(for: sessionKey, forceText: true)
             failureText = stateForSession(sessionKey).messages.suffix(2).map(\.content).joined(separator: "\n") + "\n" + errText
             updateState(sessionKey) { $0.messages.append(ChatMessage(role: .assistant, content: errText, isError: true)) }
@@ -110,8 +112,10 @@ extension AppState {
                 state.cacheReadTokens += usage.cacheReadInputTokens
             }
         }
+        let messages = stateForSession(sessionKey).messages
+        let turnStart = messages.lastIndex(where: { $0.role == .user }).map { $0 + 1 } ?? 0
+        let finalAssistantText = lastAssistantResponseText(in: Array(messages[turnStart...]))
         await awaitPendingShellDetections(for: sessionKey)
-        let finalAssistantText = lastAssistantResponseText(in: stateForSession(sessionKey).messages)
 
         // Release cross-thread MCP callers as soon as the model turn
         // is finalized. Session-end hooks can run follow-up work and
@@ -121,7 +125,7 @@ extension AppState {
             streamId: streamId,
             sessionId: sessionKey,
             assistantText: finalAssistantText,
-            error: resultEvent.isError ? "Agent reported an error result." : nil
+            error: backendError
         )
 
         // Whether this turn was the synthetic commit/push follow-up the

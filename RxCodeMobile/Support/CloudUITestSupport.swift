@@ -9,6 +9,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var tasks: [[String: Any]] = []
     nonisolated(unsafe) private static var stories: [[String: Any]] = []
+    nonisolated(unsafe) private static var interruptedActivityReads = 0
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "cloud-ui.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -30,6 +31,13 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
             object = ["title": "Support offline work", "details": "## Acceptance criteria\nBoard data remains available offline."]
         } else if path.hasSuffix("/board-views"), request.httpMethod == "GET" {
             object = ["views": [], "revision": 0]
+        } else if path.hasSuffix("/activity"), request.httpMethod == "GET" {
+            if ProcessInfo.processInfo.arguments.contains("-uitest-interrupted-task-refresh"), Self.interruptedActivityReads < 2 {
+                Self.interruptedActivityReads += 1
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+                return
+            }
+            object = ["items": []]
         } else if path == "/api/v1/devices" {
             object = [["id": "cf8c1089-8a5d-47f9-bcd2-bcfe4c0a1691", "name": "Offline Work Mac"]]
         } else if path == "/api/v1/docs/repositories" {

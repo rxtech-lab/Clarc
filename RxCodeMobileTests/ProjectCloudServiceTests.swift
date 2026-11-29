@@ -74,6 +74,66 @@ final class ProjectCloudServiceTests: XCTestCase {
         XCTAssertEqual(projects.map(\.id), ["one", "two"])
     }
 
+    func testDroppedConnectionRetriesTheReadAndDoesNotReplayAWrite() async throws {
+        var methods: [String] = []
+        CloudURLProtocol.handler = { request in
+            methods.append(try XCTUnwrap(request.httpMethod))
+            if methods == ["GET", "GET"] { return (200, #"{"items":[{"id":"one","name":"One"}]}"#) }
+            throw URLError(.networkConnectionLost)
+        }
+        let api = service()
+        let projects = try await api.listProjects()
+        XCTAssertEqual(projects.map(\.id), ["one"])
+
+        do {
+            _ = try await api.createProject(name: "New project")
+            XCTFail("An interrupted write must report its failure")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .networkConnectionLost)
+        }
+        XCTAssertEqual(methods, ["GET", "GET", "POST"])
+    }
+
+    func testTaskRefreshDistinguishesConnectivityFromActionableErrors() {
+        XCTAssertEqual(MobileTaskRefreshFailure(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)), .connectionInterrupted)
+        XCTAssertEqual(MobileTaskRefreshFailure(URLError(.notConnectedToInternet)), .connectionInterrupted)
+        XCTAssertEqual(MobileTaskRefreshFailure(RelayError.notConnected), .connectionInterrupted)
+        XCTAssertNil(MobileTaskRefreshFailure(URLError(.cancelled)))
+        let denied = AutopilotService.ServiceError.apiError(403, "Project access denied")
+        XCTAssertEqual(MobileTaskRefreshFailure(denied), .failed(denied.localizedDescription))
+    }
+
+    func testOfflineProjectDiscoveryPreservesTheLastSuccessfulDashboard() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.arguments.contains("-uitest-cloud"), "Requires the signed-in fixture account")
+        let state = MobileAppState()
+        let cloud = MobileCloudState(service: service())
+        state.taskCloud = cloud
+        state.usesCloudTasks = true
+        CloudURLProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
+        let cold = await state.loadAllTaskBoards()
+        XCTAssertEqual(cold, .connectionInterrupted)
+        XCTAssertTrue(state.taskProjects.isEmpty)
+
+        CloudURLProtocol.handler = { request in
+            switch request.url?.lastPathComponent {
+            case "repositories": return (200, #"{"items":[{"id":"project","name":"Cached project"}]}"#)
+            case "tasks": return (200, #"{"tasks":[{"id":"task","title":"Cached task"}],"stories":[]}"#)
+            case "board-views": return (200, #"{"views":[],"revision":0}"#)
+            case "activity": return (200, #"{"items":[]}"#)
+            default: throw URLError(.badURL)
+            }
+        }
+        let recovered = await state.loadAllTaskBoards()
+        XCTAssertNil(recovered)
+        let projectID = try XCTUnwrap(state.taskProjects.first?.id)
+
+        CloudURLProtocol.handler = { _ in throw URLError(.networkConnectionLost) }
+        let interrupted = await state.loadAllTaskBoards()
+        XCTAssertEqual(interrupted, .connectionInterrupted)
+        XCTAssertEqual(state.taskProjects.map(\.id), [projectID])
+        XCTAssertEqual(state.taskSnapshots[projectID]?.board.tasks.first?.title, "Cached task")
+    }
+
     func testRepeated401FailsWithoutInfiniteRetry() async throws {
         var tokens = 0
         let api = service { _ in tokens += 1; return "rejected" }

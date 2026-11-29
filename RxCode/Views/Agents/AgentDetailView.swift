@@ -145,6 +145,7 @@ struct AgentDetailView: View {
                     ComputerUsePreviewBanner()
                 }
             })
+            .environment(\.showsTranscriptMessageSlider, false)
             .modifier(ChatDetailModifiers())
         }
     }

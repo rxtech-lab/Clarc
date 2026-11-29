@@ -2,6 +2,26 @@ import XCTest
 
 final class CloudWorkspaceUITests: XCTestCase {
     @MainActor
+    func testDroppedTaskRefreshKeepsProjectsUsable() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-interrupted-task-refresh"]
+        app.launch()
+
+        let project = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Cloud Project'")).firstMatch
+        let retry = app.buttons["Retry Task Refresh"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15))
+        XCTAssertTrue(project.isHittable)
+        XCTAssertFalse(app.alerts["Task Board Error"].exists)
+
+        retry.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        project.tap()
+        XCTAssertTrue(app.buttons["task-board-add"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.alerts["Task Board Error"].exists)
+    }
+
+    @MainActor
     func testOfflineTasksReuseBoardAndForms() {
         continueAfterFailure = false
         let app = XCUIApplication()

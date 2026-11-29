@@ -44,13 +44,14 @@ public actor DirectoryWatcher {
     /// Begin watching `url`. Re-registering the same URL is a no-op; replacing
     /// the handler requires `unwatch` first. Returns silently if the directory
     /// does not exist (caller can retry later).
-    public func watch(url: URL, onChange: @Sendable @escaping () -> Void) {
+    @discardableResult
+    public func watch(url: URL, onChange: @Sendable @escaping () -> Void) -> Bool {
         let key = url.standardizedFileURL
-        if entries[key] != nil { return }
+        if entries[key] != nil { return true }
 
         guard FileManager.default.fileExists(atPath: key.path) else {
             logger.debug("Watch skipped (no such directory) for \(key.path, privacy: .public)")
-            return
+            return false
         }
 
         let context = StreamContext(watcher: self, url: key)
@@ -97,14 +98,20 @@ public actor DirectoryWatcher {
         ) else {
             Unmanaged<StreamContext>.fromOpaque(info).release()
             logger.error("FSEventStreamCreate failed for \(key.path, privacy: .public)")
-            return
+            return false
         }
 
         FSEventStreamSetDispatchQueue(stream, queue)
-        FSEventStreamStart(stream)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            Unmanaged<StreamContext>.fromOpaque(info).release()
+            return false
+        }
 
         entries[key] = Entry(stream: stream, info: info, onChange: onChange)
         logger.debug("Watching \(key.path, privacy: .public)")
+        return true
     }
 
     public func unwatch(url: URL) {

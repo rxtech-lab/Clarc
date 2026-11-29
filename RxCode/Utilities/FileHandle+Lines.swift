@@ -40,4 +40,31 @@ extension FileHandle {
             }
         }
     }
+
+    /// Collect everything written to this handle until EOF without blocking a
+    /// thread.
+    ///
+    /// `Task.detached { readDataToEndOfFile() }` parks a Swift concurrency
+    /// thread for the child's whole lifetime. The cooperative pool has only
+    /// one thread per CPU core, so a few slow or hung children (a login shell,
+    /// `claude -p`, a user script) starve every other async task in the app.
+    /// A readability handler waits on a Dispatch source instead.
+    nonisolated func readToEndAsync() async -> Data {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Data, Never>) in
+            // Touched only from the readabilityHandler, which Dispatch serializes.
+            nonisolated(unsafe) var buffer = Data()
+            nonisolated(unsafe) var finished = false
+            readabilityHandler = { fh in
+                guard !finished else { return }
+                let chunk = fh.availableData
+                if chunk.isEmpty {
+                    finished = true
+                    fh.readabilityHandler = nil
+                    continuation.resume(returning: buffer)
+                } else {
+                    buffer.append(chunk)
+                }
+            }
+        }
+    }
 }

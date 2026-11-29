@@ -16,24 +16,25 @@ extension AppState {
         return backend.supportsSteering
     }
 
-    func steerActiveStream(text: String, attachments: [Attachment], in window: WindowState) async -> Bool {
+    func steerActiveStream(text: String, attachments: [Attachment], preparedPrompt: String? = nil, in window: WindowState) async -> Bool {
         guard let project = window.selectedProject else { return false }
         return await steerActiveStream(
             text: text, attachments: attachments, sessionID: queueKey(for: window), projectID: project.id,
-            fallbackProvider: effectiveModelSelection(in: window).provider
+            fallbackProvider: effectiveModelSelection(in: window).provider, preparedPrompt: preparedPrompt
         )
     }
 
     private func steerActiveStream(
-        text: String, attachments: [Attachment], sessionID: String, projectID: UUID, fallbackProvider: AgentProvider
+        text: String, attachments: [Attachment], sessionID: String, projectID: UUID, fallbackProvider: AgentProvider,
+        preparedPrompt: String? = nil
     ) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let state = stateForSession(sessionID)
         guard state.isStreaming, let streamId = state.activeStreamId,
               !trimmed.isEmpty || !attachments.isEmpty else { return false }
-        let resolved = AttachmentFactory.resolvingClipboardImages(attachments).resolved
+        let resolved = preparedPrompt == nil ? AttachmentFactory.resolvingClipboardImages(attachments).resolved : attachments
         let message = ChatMessage(role: .user, content: text, attachments: resolved)
-        let prompt = buildPromptWithAttachments(trimmed, attachments: resolved)
+        let prompt = preparedPrompt ?? buildPromptWithAttachments(trimmed, attachments: resolved)
         let provider = state.agentProvider ?? fallbackProvider
         let backend = backend(for: provider)
 
@@ -54,6 +55,9 @@ extension AppState {
         let key = resolveCurrentSessionId(sessionID)
         flushPendingUpdates(for: key, forceText: true)
         updateState(key) { state in
+            if state.messages.last?.role == .assistant, state.messages.last?.isStreaming == true {
+                state.messages[state.messages.count - 1].isStreaming = false
+            }
             state.messages.append(message)
             if state.activeStreamId == streamId {
                 state.needsNewMessage = true

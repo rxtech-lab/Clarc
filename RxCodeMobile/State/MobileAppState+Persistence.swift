@@ -68,13 +68,14 @@ extension MobileAppState {
         pruneTaskCache()
     }
 
-    func setActiveDesktop(pubkeyHex: String?) {
+    func setActiveDesktop(pubkeyHex: String?, resetMirror: Bool = false) {
         let resolved = pubkeyHex.flatMap { requested in
             pairedDesktops.first { $0.pubkeyHex == requested }
         } ?? pairedDesktops.first
 
         let previousKey = pairedDesktopPubkey
         let newKey = resolved?.pubkeyHex ?? ""
+        if resetMirror { clearDesktopMirror() }
         pairedDesktopPubkey = newKey
         pairedDesktopName = resolved?.displayName ?? ""
         isPaired = resolved != nil
@@ -96,6 +97,9 @@ extension MobileAppState {
             let existing = pairedDesktops[index]
             pairedDesktops[index] = PairedDesktop(
                 pubkeyHex: desktop.pubkeyHex,
+                voiceCalls: desktop.voiceCalls ?? existing.voiceCalls,
+                voipRegistrationID: existing.voipRegistrationID,
+                voipRegistered: existing.voipRegistered,
                 displayName: desktop.displayName,
                 pairedAt: existing.pairedAt,
                 lastSeen: desktop.lastSeen ?? existing.lastSeen,
@@ -128,6 +132,8 @@ extension MobileAppState {
     }
 
     func removePairedDesktopAfterRemoteUnpair(_ desktop: PairedDesktop) async {
+        voicePush.remove(desktop, app: self)
+        MobileCallCoordinator.shared.unpair(desktop.pubkeyHex)
         let wasActive = desktop.pubkeyHex == pairedDesktopPubkey
         pairedDesktops.removeAll { $0.id == desktop.id }
         // Only remove the crypto peer if no other pairings use the same pubkey

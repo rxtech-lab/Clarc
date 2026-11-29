@@ -24,15 +24,26 @@ nonisolated enum MessageListViewScrollPolicy {
 /// at the bottom, so reading older messages is not interrupted by streaming
 /// deltas or the streaming-to-settled handoff.
 struct MessageListView: View {
+    @Environment(\.isAgentConversation) private var isAgentConversation
     @Environment(ChatBridge.self) private var chatBridge
     @Environment(WindowState.self) private var windowState
     @Environment(\.chatTranscriptEndActions) private var transcriptEndActions
-    @State private var settledItems: [ChatMessage] = []
-    /// Pre-grouped rows for `settledItems`. Streaming deltas re-evaluate this
-    /// view frequently, so rebuilding every historical row from `settledItems`
-    /// in `body` makes long threads do work proportional to their full history
-    /// for every delta.
-    @State private var settledTranscriptItems: [ChatTranscriptListItem] = []
+    private struct SettledTranscript {
+        let source: [ChatMessage]?
+        let messages: [ChatMessage]
+        let rows: [ChatTranscriptListItem]
+        let agentConversation: Bool
+
+        init(source: [ChatMessage]? = nil, messages: [ChatMessage] = [], agentConversation: Bool = false) {
+            self.source = source
+            self.messages = messages
+            self.agentConversation = agentConversation
+            rows = ChatTranscriptListItem.items(for: messages, agentConversation: agentConversation)
+        }
+    }
+
+    @State private var settled = SettledTranscript()
+    private var settledItems: [ChatMessage] { settled.messages }
     /// Owns the debounced content-growth scroll.
     @State private var scrollTask: Task<Void, Never>?
     /// Owns the multi-frame "settle at the bottom" sweep used on session open
@@ -170,6 +181,7 @@ struct MessageListView: View {
             }
             .onChange(of: chatBridge.interruptedSessionID) { rebuildSettledItems() }
             .onChange(of: windowState.focusMode) { rebuildSettledItems() }
+            .onChange(of: isAgentConversation) { rebuildSettledItems() }
             .onChange(of: chatBridge.messages.last?.id) { _, _ in
                 handleLastMessageChange()
             }
@@ -185,6 +197,9 @@ struct MessageListView: View {
             .onChange(of: chatBridge.messages.last?.content) { _, _ in
                 guard isSessionReady else { return }
                 requestScrollToBottomIfAtBottom()
+            }
+            .onChange(of: chatBridge.isStreaming ? nil : chatBridge.messages) { _, messages in
+                if let messages, settled.source != messages { rebuildSettledItems() }
             }
             .onChange(of: isSessionReady) { _, new in
                 PerformanceDiagnostics.increment(new ? "chat.session_ready.true" : "chat.session_ready.false")
@@ -286,7 +301,7 @@ struct MessageListView: View {
             // snapped the offset. An animated correction on top of that reads as a
             // visible "scroll up, then glide back to the end" jump; snapping puts
             // the bottom back in the same beat as the reflow.
-            requestScrollToBottom(animated: false)
+            requestScrollToBottomIfAtBottom(wasAtBottom, animated: false)
         }
     }
 
@@ -301,12 +316,25 @@ struct MessageListView: View {
         var items: [ChatTranscriptListItem] = [
             .accessory(.init(id: "desktop-top-padding", kind: .topPadding)),
         ]
-        items += settledTranscriptItems
+        // The bridge stops streaming before onChange refreshes the settled
+        // cache. Dropping the live rows in that frame clamps AppKit's scroll
+        // position to the end of a temporarily shorter document.
+        let messages = chatBridge.messages
+        var displayed = settled
+        if messages.last?.isStreaming != true,
+           settled.source != messages || settled.agentConversation != isAgentConversation {
+            displayed = SettledTranscript(
+                source: messages,
+                messages: settledOnlyMessages(from: messages),
+                agentConversation: isAgentConversation
+            )
+        }
+        items += displayed.rows
 
         if !windowState.focusMode {
             let activeMessages = activeResponseMessages(from: chatBridge.messages)
             let transientMinSize = activeMessages.contains(where: \.isStreaming) ? 1 : 2
-            items += ChatTranscriptListItem.items(for: activeMessages, transientGroupMinSize: transientMinSize)
+            items += ChatTranscriptListItem.items(for: activeMessages, transientGroupMinSize: transientMinSize, agentConversation: isAgentConversation)
         }
 
         if shouldShowEndLoadingIndicator {
@@ -314,7 +342,7 @@ struct MessageListView: View {
         }
 
         if !chatBridge.isStreaming, !chatBridge.isLoadingFromDisk,
-           settledItems.last?.role == .assistant, transcriptEndActions != nil {
+           displayed.messages.last?.role == .assistant, transcriptEndActions != nil {
             items.append(.accessory(.init(id: "desktop-end-actions", kind: .endActions)))
         }
         return items
@@ -322,7 +350,7 @@ struct MessageListView: View {
 
     private var shouldShowEndLoadingIndicator: Bool {
         (chatBridge.isLoadingFromDisk && chatBridge.messages.isEmpty)
-            || (chatBridge.isStreaming && !chatBridge.hasPendingPlanDecision)
+            || (!isAgentConversation && chatBridge.isStreaming && !chatBridge.hasPendingPlanDecision)
     }
 
     @ViewBuilder
@@ -359,17 +387,17 @@ struct MessageListView: View {
 
     private func rebuildSettledItems() {
         PerformanceDiagnostics.increment("chat.settled_rebuild.total")
-        let messages = settledOnlyMessages(from: chatBridge.messages)
-        guard messages != settledItems else {
+        let source = chatBridge.messages
+        let settledSource = source.last?.isStreaming == true ? nil : source
+        let messages = settledOnlyMessages(from: source)
+        guard messages != settledItems || settled.source != settledSource || settled.agentConversation != isAgentConversation else {
             PerformanceDiagnostics.increment("chat.settled_rebuild.skipped_unchanged")
             return
         }
-        let transcriptItems = ChatTranscriptListItem.items(for: messages)
         var t = Transaction()
         t.animation = nil
         withTransaction(t) {
-            settledItems = messages
-            settledTranscriptItems = transcriptItems
+            settled = SettledTranscript(source: settledSource, messages: messages, agentConversation: isAgentConversation)
         }
         PerformanceDiagnostics.increment("chat.settled_rebuild.applied")
     }
@@ -399,21 +427,14 @@ struct MessageListView: View {
         activeTurnMaxMeasuredHeight = 0
     }
 
-    private func requestScrollToBottom(animated: Bool = true) {
-        // Coalesce: streaming fires this once per token via the `content`
-        // onChange. Cancelling and reallocating the task — plus toggling
-        // `shouldScrollToBottom` false→true — on every token is pure per-token
-        // churn. If a request with the same animation intent is already in
-        // flight, let it land instead of rebuilding it; only a differing intent
-        // (e.g. the non-animated stream-end re-assert) supersedes it.
-        let coalesced = scrollRequestTask != nil && scrollToBottomAnimated == animated
+    private func requestScrollToBottom(animated: Bool = true, whileFollowing: Bool = false) {
+        // Coalesce live updates. A session-open request always takes priority.
+        let coalesced = whileFollowing && scrollRequestTask != nil && scrollToBottomAnimated == animated
         PerformanceDiagnostics.increment("chat.scroll_request.total")
         if coalesced { PerformanceDiagnostics.increment("chat.scroll_request.coalesced") }
         if chatBridge.isStreaming { PerformanceDiagnostics.increment("chat.scroll_request.streaming") }
         if animated { PerformanceDiagnostics.increment("chat.scroll_request.animated") }
-        if scrollRequestTask != nil, scrollToBottomAnimated == animated {
-            return
-        }
+        if coalesced { return }
         cancelScrollRequest()
         shouldScrollToBottom = false
         scrollToBottomAnimated = animated
@@ -421,6 +442,7 @@ struct MessageListView: View {
             try? await Task.sleep(for: .milliseconds(10))
             guard !Task.isCancelled else { return }
             scrollRequestTask = nil
+            guard !whileFollowing || isAtBottom else { return }
             shouldScrollToBottom = true
         }
     }
@@ -439,7 +461,7 @@ struct MessageListView: View {
             logScrollState("scrollToBottom.skippedNotAtBottom")
             return
         }
-        requestScrollToBottom(animated: animated)
+        requestScrollToBottom(animated: animated, whileFollowing: true)
     }
 
     /// Returns the last consecutive assistant sequence (including streaming turn) while streaming.

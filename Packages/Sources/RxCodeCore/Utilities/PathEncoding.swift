@@ -35,7 +35,7 @@ public enum CLIProjectsDirectory {
     }
 
     /// Resolved directory for a given working-directory path. Existence not guaranteed.
-    public static func directory(forCwd cwd: String) -> URL {
-        url.appendingPathComponent(cwd.cliProjectDirName(), isDirectory: true)
+    public static func directory(forCwd cwd: String, in root: URL = CLIProjectsDirectory.url) -> URL {
+        root.appendingPathComponent(cwd.cliProjectDirName(), isDirectory: true)
     }
 }

@@ -29,9 +29,10 @@ http.createServer(async (req, res) => {
   }
   if (['/mcp', '/messages'].includes(path)) {
     const rotation = (await pm.state.get(stateKey)) || 0;
+    const team = req.headers.authorization === 'Bearer fixture-team-access';
     // Reject the first issued token once, simulating early invalidation even
     // though expires_in says the token is still valid for an hour.
-    if (rotation < 2 || req.headers.authorization !== `Bearer fixture-access-${rotation}`) {
+    if (!team && (rotation < 2 || req.headers.authorization !== `Bearer fixture-access-${rotation}`)) {
       res.writeHead(401, { 'WWW-Authenticate': 'Bearer error="invalid_token"' });
       return res.end();
     }
@@ -41,7 +42,11 @@ http.createServer(async (req, res) => {
       return setTimeout(() => res.end('event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{}}\n\n'), 25);
     }
     if (req.headers['x-fixture-header'] !== 'preserved') return send(400, { error: 'missing_header' });
-    return send(200, { jsonrpc: '2.0', id: req.body?.id ?? 7, result: { accepted: true } });
+    const account = team ? 'team' : 'personal';
+    const result = req.body?.method === 'initialize'
+      ? { serverInfo: { name: account, version: '1' }, capabilities: {}, protocolVersion: '2025-11-25' }
+      : { accepted: true, tools: [{ name: account, inputSchema: { type: 'object' } }] };
+    return send(200, { jsonrpc: '2.0', id: req.body?.id ?? 7, result });
   }
   return send(501, { error: 'Endpoint not modeled by this fixture' });
 }).listen(process.env.PORT || 49491);

@@ -173,11 +173,10 @@ extension AppState {
         Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
 
-            let resolvedURL = await self.cliStore.resolveExistingJsonlURL(sid: sessionId, cwd: cwd)
-            let fallbackURL = await self.cliStore.directory(forCwd: cwd).appendingPathComponent("\(sessionId).jsonl")
-            let url = resolvedURL ?? fallbackURL
-            let currentSize: UInt64? = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int)
-                .flatMap(UInt64.init(exactly:))
+            let url = await self.cliStore.resolveExistingJsonlURL(sid: sessionId, cwd: cwd, recheckMissing: true)
+            let currentSize = url.flatMap { url in
+                ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.uint64Value
+            }
             if let lastSize, let currentSize, currentSize <= lastSize { return }
 
             guard let full = await self.persistence.loadFullSession(summary: summary, cwd: cwd) else { return }

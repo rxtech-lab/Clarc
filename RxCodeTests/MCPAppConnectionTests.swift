@@ -1,4 +1,3 @@
-import Synchronization
 import XCTest
 import RxCodeCore
 @testable import RxCode
@@ -98,10 +97,8 @@ private final class MCPFormFixture {
         let credential = MCPOAuthService.Credential(accessToken: "first", refreshToken: "rotate-me", expiresAt: .distantFuture,
             clientID: "native-fixture", tokenEndpoint: endpoint.deletingLastPathComponent().appendingPathComponent("token"),
             resource: endpoint.absoluteString)
-        let stored = Mutex<MCPOAuthService.Credential?>(credential)
-        oauth = MCPOAuthService(storage: .init(read: { resource in
-            stored.withLock { $0?.resource == resource ? $0 : nil }
-        }, write: { newValue in stored.withLock { $0 = newValue } }, delete: { _ in stored.withLock { $0 = nil } }))
+        let account = MCPOAuthService.Account(serverName: "weather", resource: endpoint)
+        oauth = MCPOAuthService(storage: OAuthMemoryStorage([account.storageKey: credential]).storage)
         spec = MCPServerSpec(name: "weather", transport: .http, url: endpoint.absoluteString,
                              headers: [.init(key: "X-Project-Header", value: "weather")])
         try JSONEncoder().encode(MCPConfiguration()).write(to: root.appendingPathComponent("mcp.json"))
@@ -249,6 +246,8 @@ extension MCPAppConnectionTests {
             XCTFail("A duplicate submit reached approval.")
         } catch { XCTAssertTrue(error.localizedDescription.contains("already pending")) }
         XCTAssertFalse(try fixture.events().contains("tools/call"))
+        let otherAccount = MCPOAuthService.Account(serverName: "weather-team", resource: try XCTUnwrap(URL(string: fixture.spec.url)))
+        try await fixture.oauth.signOut(otherAccount)
         fixture.app.resolveAgentConfirmation(id: prompt.id, confirmed: true)
         let result = try await task.value
         XCTAssertEqual(result, fixture.example["response"])
@@ -273,7 +272,8 @@ extension MCPAppConnectionTests {
                 var replacement = fixture.spec
                 replacement.url += "/changed"
                 try await fixture.app.mcp.add(spec: replacement, scope: .project, projectPath: fixture.project)
-            case "signed-out": try await fixture.oauth.signOut(resource: fixture.spec.url)
+            case "signed-out":
+                try await fixture.oauth.signOut(.init(serverName: fixture.spec.name, resource: XCTUnwrap(URL(string: fixture.spec.url))))
             default: break
             }
             fixture.app.resolveAgentConfirmation(id: prompt.id, confirmed: change != "deny")
