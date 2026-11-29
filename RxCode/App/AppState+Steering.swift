@@ -24,7 +24,7 @@ extension AppState {
         )
     }
 
-    private func steerActiveStream(
+    func steerActiveStream(
         text: String, attachments: [Attachment], sessionID: String, projectID: UUID, fallbackProvider: AgentProvider,
         preparedPrompt: String? = nil
     ) async -> Bool {

@@ -128,6 +128,36 @@ final class AgentPromptDispatchTests: XCTestCase {
         XCTAssertTrue(state.threadStore.loadQueue(sessionKey: session).isEmpty)
     }
 
+    func testAgentFollowupStartsOneTurnInTheSameChatWhenLiveInputIsDeclined() async throws {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let backend = MockAgentBackend(provider: .claudeCode)
+        state.agentBackendOverrides[.claudeCode] = backend
+        var agent = AgentProfile(name: "Calendar")
+        agent.workingDirectory = NSTemporaryDirectory()
+        let session = UUID().uuidString
+        state.agentProfiles = [agent]
+        state.allSessionSummaries = [.init(id: session, projectId: agent.id, title: agent.name,
+                                           createdAt: .now, updatedAt: .now, isPinned: false, agentProvider: .claudeCode)]
+        state.updateState(session) {
+            $0.agentProvider = .claudeCode
+            $0.isStreaming = true
+            $0.activeStreamId = UUID()
+            $0.messages = [.init(role: .assistant, content: "Checking", isStreaming: true)]
+        }
+
+        let linked = try await state.sendMessageToAgent(agent.id, text: "Check next week", displayText: "Next week")
+        await state.sessionStates[linked]?.streamTask?.value
+
+        let requests = await backend.receivedRequests
+        let declined = await backend.declinedSteerCount
+        XCTAssertEqual(declined, 1)
+        XCTAssertEqual(linked, session)
+        XCTAssertEqual(requests.map(\.sessionId), [session])
+        XCTAssertTrue(requests.first?.prompt.hasSuffix("Check next week") == true)
+        XCTAssertEqual(state.sessionStates[session]?.messages.filter { $0.role == .user }.map(\.content), ["Next week"])
+        XCTAssertTrue(state.threadStore.loadQueue(sessionKey: session).isEmpty)
+    }
+
     func testClaudeTodoInstructionsFollowBridgeAvailability() async throws {
         let appState = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let project = Project(name: "Todos", path: NSTemporaryDirectory())
