@@ -6,6 +6,7 @@ struct GitRefBadges: View {
     let refs: [GitRef]
     let snapshot: GitRepositorySnapshot
     var branchColor = ClaudeTheme.accent
+    var focusedBranch: GitSidebarItem?
     let onCheckout: (GitSidebarItem) -> Void
 
     private struct Entry: Identifiable {
@@ -34,7 +35,7 @@ struct GitRefBadges: View {
             if matches.isEmpty, let local {
                 // A branch can have a remote even when their tips have diverged.
                 localRemotes[ref] = snapshot.remoteBranches(for: local).map {
-                    GitRef(kind: .remoteBranch, name: local.upstream ?? $0.refName)
+                    GitRef(kind: .remoteBranch, name: upstream ?? $0.refName)
                 }
             } else {
                 localRemotes[ref] = matches
@@ -56,12 +57,12 @@ struct GitRefBadges: View {
             HStack(spacing: 2) {
                 if entry.ref.kind == .localBranch, let remote = entry.remotes.first {
                     GitRefBadge(ref: remote, title: nil, remoteChoices: entry.remotes,
-                                branchColor: branchColor, onCheckout: onCheckout)
+                                branchColor: branchColor, focusedBranch: focusedBranch, onCheckout: onCheckout)
                 }
                 GitRefBadge(ref: entry.ref, title: entry.title,
                             remoteChoices: entry.ref.kind == .remoteBranch ? entry.remotes : [],
                             showsLocalSymbol: entry.remotes.isEmpty,
-                            branchColor: branchColor, onCheckout: onCheckout)
+                            branchColor: branchColor, focusedBranch: focusedBranch, onCheckout: onCheckout)
             }
         }
     }
@@ -73,6 +74,7 @@ private struct GitRefBadge: View {
     var remoteChoices: [GitRef] = []
     var showsLocalSymbol = false
     let branchColor: Color
+    let focusedBranch: GitSidebarItem?
     let onCheckout: (GitSidebarItem) -> Void
 
     private var branch: GitSidebarItem? {
@@ -86,10 +88,19 @@ private struct GitRefBadge: View {
     private var style: (symbol: String?, color: Color) {
         switch ref.kind {
         case .head: ("location.fill", ClaudeTheme.statusWarning)
+        case .localBranch where ref.isCurrent: ("checkmark", branchColor)
         case .localBranch: (showsLocalSymbol ? "arrow.triangle.branch" : nil, branchColor)
         case .remoteBranch: (nil, branchColor)
         case .tag: ("tag", ClaudeTheme.statusSuccess)
         case .other: ("bookmark", ClaudeTheme.textSecondary)
+        }
+    }
+
+    private var isEmphasized: Bool {
+        switch focusedBranch {
+        case .branch(let name): ref.kind == .localBranch && ref.name == name
+        case .remoteBranch(let name): ref.kind == .remoteBranch && remoteChoices.contains { $0.name == name }
+        default: ref.isCurrent
         }
     }
 
@@ -143,17 +154,17 @@ private struct GitRefBadge: View {
 
     private func chip(padding: CGFloat, @ViewBuilder content: () -> some View) -> some View {
         let isBranch = ref.kind == .localBranch || ref.kind == .remoteBranch
-        let background = ClaudeTheme.surfacePrimary.mix(with: style.color, by: ref.isCurrent ? 0.22 : 0.12)
+        let background = ClaudeTheme.surfacePrimary.mix(with: style.color, by: isEmphasized ? 0.28 : 0.12)
         let shape = RoundedRectangle(cornerRadius: 4)
         return content()
-            .font(.system(size: ClaudeTheme.size(isBranch ? 11 : 10), weight: ref.isCurrent ? .bold : .medium))
+            .font(.system(size: ClaudeTheme.size(isBranch ? 11 : 10), weight: isEmphasized ? .bold : .medium))
             .lineLimit(1)
             .padding(.horizontal, padding)
             .frame(height: ClaudeTheme.size(17))
             .foregroundStyle(isBranch ? ClaudeTheme.textPrimary : ClaudeTheme.semanticForeground(style.color, on: background))
             .background(background, in: shape)
             .overlay {
-                if isBranch { shape.strokeBorder(style.color, lineWidth: 1) }
+                if isBranch { shape.strokeBorder(style.color, lineWidth: isEmphasized ? 1.5 : 1) }
             }
             .fixedSize()
     }

@@ -13,6 +13,16 @@
     "·" : {
 
     },
+    "%@\n\nAlready deleted on the remote\n%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@\n\nAlready deleted on the remote\n%2$@"
+          }
+        }
+      }
+    },
     "%@ · %@" : {
       "localizations" : {
         "en" : {
@@ -252,6 +262,16 @@
     "Concise" : {
 
     },
+    "Couldn’t delete “%@”.\n\n%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Couldn’t delete “%1$@”.\n\n%2$@"
+          }
+        }
+      }
+    },
     "Couldn’t list ignored files." : {
 
     },
@@ -290,16 +310,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已延期 ×%lld"
-          }
-        }
-      }
-    },
-    "Deleted “%@” from the remote. Git could not delete the local branch “%@”.\n\n%@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Deleted “%1$@” from the remote. Git could not delete the local branch “%2$@”.\n\n%3$@"
           }
         }
       }
@@ -412,6 +422,9 @@
 
     },
     "Friendly" : {
+
+    },
+    "Git could not read the local branches." : {
 
     },
     "High" : {
@@ -726,6 +739,9 @@
 
     },
     "Scheduled task finished" : {
+
+    },
+    "Select a local branch to delete." : {
 
     },
     "Send message" : {

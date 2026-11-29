@@ -210,6 +210,7 @@ private struct GitWorkflowView: View {
     @Environment(RepositoryStatus.self) private var repository
     @Environment(AppState.self) private var appState
     @Environment(\.openURL) private var openURL
+    @Environment(\.openWindow) private var openWindow
     private let projectPicker: GitProjectPicker
 
     init(root: String, projectPicker: GitProjectPicker) {
@@ -231,8 +232,8 @@ private struct GitWorkflowView: View {
         .navigationTitle((store.root as NSString).lastPathComponent)
         .toolbar(removing: .title)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if let pending = store.snapshot.pendingOperation {
-                GitPendingOperationBanner(operation: pending, store: store)
+            if store.snapshot.pendingOperation != nil || store.snapshot.hasUnmergedFiles {
+                GitPendingOperationBanner(store: store, fixConflicts: fixConflictsWithAgent)
             }
         }
         .disabled(store.operation != nil)
@@ -267,9 +268,38 @@ private struct GitWorkflowView: View {
         } message: { confirmation in
             Text(confirmationMessage(confirmation))
         }
-        .alert("Git operation failed", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
-            Button("OK") { store.error = nil }
-        } message: { Text(store.error ?? "") }
+        .sheet(isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
+            if let error = store.error {
+                GitOperationFailureView(output: error, fixConflicts: conflictAction) { store.error = nil }
+                    .appThemeForeground()
+            }
+        }
+    }
+
+    private var conflictAction: (() -> Void)? {
+        guard store.snapshot.hasUnmergedFiles else { return nil }
+        return { fixConflictsWithAgent() }
+    }
+
+    private func fixConflictsWithAgent() {
+        let checkout = projectPicker.checkout
+        store.sheet = nil
+        store.error = nil
+        store.perform("Starting agent…") {
+            guard let project = appState.projects.first(where: { $0.id == checkout.projectID })
+                    ?? appState.projects.first(where: { $0.path == checkout.path }) else {
+                return String(localized: "The project for this checkout is no longer available.")
+            }
+            do {
+                let threadID = try await store.startConflictResolution(for: project, using: appState)
+                openWindow(id: "chat-window", value: ChatWindowValue(
+                    instanceId: UUID(), workspaceID: appState.activeWorkspace.id, sessionId: threadID
+                ))
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
     }
 
     // MARK: Workspace
@@ -457,7 +487,7 @@ private struct GitWorkflowView: View {
                 GitWindowCommitSheet(tree: tree, store: store, amend: amend)
             }
         case .pull:
-            GitPullSheet(store: store)
+            GitPullSheet(store: store, fixConflicts: fixConflictsWithAgent)
         case .push(.branch(let branch)):
             GitPushSheet(store: store, initialBranch: branch)
         case .push(.tag(let tag)):
@@ -466,14 +496,14 @@ private struct GitWorkflowView: View {
             GitCreateBranchSheet(store: store, startPoint: start, label: label)
         case .renameBranch(let name):
             GitRenameBranchSheet(store: store, branch: name)
-        case .deleteBranch(let branch):
-            GitDeleteBranchSheet(store: store, branch: branch)
+        case .deleteBranches(let branches, let remotes):
+            GitDeleteBranchesSheet(store: store, branches: branches, remotes: remotes)
         case .createTag(let target, let label):
             GitCreateTagSheet(store: store, target: target, label: label)
         case .reword(let commit):
             GitRewordSheet(store: store, commit: commit)
         case .interactiveRebase(let base, let steps):
-            GitInteractiveRebaseSheet(store: store, base: base, steps: steps)
+            GitInteractiveRebaseSheet(store: store, base: base, steps: steps, fixConflicts: fixConflictsWithAgent)
         case .stash:
             GitStashSheet(store: store)
         case .editGitIgnore(let patterns):

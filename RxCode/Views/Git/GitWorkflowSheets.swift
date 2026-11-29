@@ -1,24 +1,62 @@
 import RxCodeCore
 import SwiftUI
 
+struct GitOperationFailureView: View {
+    var title: LocalizedStringResource = "Git operation failed"
+    let output: String
+    var fixConflicts: (() -> Void)? = nil
+    let close: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(verbatim: output)
+                    .font(.body.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle(Text(title))
+            .toolbar {
+                if let fixConflicts {
+                    ToolbarItem {
+                        Button("Fix with Agent", action: fixConflicts)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("OK", action: close)
+                }
+            }
+        }
+        .frame(minWidth: 400, idealWidth: 540, maxWidth: 680, minHeight: 200, idealHeight: 320, maxHeight: 420)
+    }
+}
+
 /// Runs a sheet action, keeps the sheet open on failure, and refreshes the Git window.
 struct GitSheetOperation<Content: View>: View {
     let store: GitWorkflowStore
     let progressTitle: LocalizedStringResource
     let action: () async -> String?
+    var fixPullConflicts: (() -> Void)? = nil
     @ViewBuilder let content: (_ submit: @escaping () -> Void) -> Content
     @Environment(\.dismiss) private var dismiss
     @State private var running = false
     @State private var error: String?
 
     var body: some View {
-        content(run)
-            .disabled(running)
-            .interactiveDismissDisabled(running)
-            .overlay { GitOperationOverlay(operation: running ? progressTitle : nil) }
-            .alert("Git operation failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                Button("OK") { error = nil }
-            } message: { Text(error ?? "") }
+        if let error {
+            if let fixPullConflicts, store.snapshot.hasUnmergedFiles {
+                GitOperationFailureView(title: "Pull stopped with conflicts", output: error, fixConflicts: fixPullConflicts) { dismiss() }
+            } else {
+                GitOperationFailureView(output: error) { self.error = nil }
+            }
+        } else {
+            content(run)
+                .disabled(running)
+                .interactiveDismissDisabled(running)
+                .overlay { GitOperationOverlay(operation: running ? progressTitle : nil) }
+        }
     }
 
     private func run() {
@@ -45,11 +83,12 @@ private struct GitFormSheet<Content: View>: View {
     var confirmRole: ButtonRole? = nil
     let store: GitWorkflowStore
     let action: () async -> String?
+    var fixPullConflicts: (() -> Void)? = nil
     @ViewBuilder let content: () -> Content
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        GitSheetOperation(store: store, progressTitle: progressTitle, action: action) { submit in
+        GitSheetOperation(store: store, progressTitle: progressTitle, action: action, fixPullConflicts: fixPullConflicts) { submit in
             NavigationStack {
                 Form { content() }
                     .formStyle(.grouped)
@@ -72,6 +111,7 @@ private struct GitFormSheet<Content: View>: View {
 
 struct GitPullSheet: View {
     let store: GitWorkflowStore
+    let fixConflicts: () -> Void
     @State private var strategy: GitWorkflow.PullStrategy = .fastForwardOnly
 
     var body: some View {
@@ -82,7 +122,8 @@ struct GitPullSheet: View {
             progressTitle: "Pulling…",
             canConfirm: branch?.upstream != nil,
             store: store,
-            action: { await GitWorkflow.pull(strategy, at: store.root) }
+            action: { await GitWorkflow.pull(strategy, at: store.root) },
+            fixPullConflicts: fixConflicts
         ) {
             if let branch {
                 LabeledContent("Branch", value: branch.name)
@@ -159,7 +200,13 @@ struct GitCreateBranchSheet: View {
             progressTitle: "Creating branch…",
             canConfirm: isValidRefName(name),
             store: store,
-            action: { await GitWorkflow.createBranch(name, at: startPoint, checkout: checkout, root: store.root) }
+            action: {
+                if let failure = await GitWorkflow.createBranch(name, at: startPoint, checkout: checkout, root: store.root) {
+                    return failure
+                }
+                if checkout { store.selection = .branch(name) }
+                return nil
+            }
         ) {
             LabeledContent("Starting point", value: label)
             TextField("Branch name", text: $name, prompt: Text("feature/my-change"))
@@ -194,47 +241,56 @@ struct GitRenameBranchSheet: View {
     }
 }
 
-struct GitDeleteBranchSheet: View {
+struct GitDeleteBranchesSheet: View {
     let store: GitWorkflowStore
-    let branch: GitLocalBranch
-    @State private var selectedRemoteID: String?
-    @State private var remoteToDelete: GitRemoteBranch?
+    let branches: [GitLocalBranch]
+    let remotes: [GitRemoteBranch]
+    @State private var excludedRemotes = Set<String>()
 
     var body: some View {
-        let targets = store.snapshot.remoteBranches(for: branch)
-        let target = targets.first { $0.id == selectedRemoteID } ?? targets.first
+        // A retry uses the originally reviewed tips and omits deletions that already succeeded.
+        let localNames = Set(store.snapshot.localBranches.map(\.name))
+        let remaining = branches.filter { localNames.contains($0.name) }
+        let remoteIDs = Set(remaining.flatMap(store.snapshot.remoteBranches(for:)).map(\.id))
+        let targets = remotes.filter { remoteIDs.contains($0.id) }
+        let selectedRemotes = targets.filter { !excludedRemotes.contains($0.id) }
         GitFormSheet(
-            title: "Delete Branch",
-            confirmTitle: remoteToDelete == nil ? "Delete Local Branch" : "Delete Both Branches",
-            progressTitle: "Deleting branch…",
-            canConfirm: store.snapshot.localBranches.contains { $0.name == branch.name && !$0.isCurrent },
+            title: branches.count == 1 ? "Delete Branch" : "Delete Branches",
+            confirmTitle: "Delete",
+            progressTitle: branches.count == 1 ? "Deleting branch…" : "Deleting branches…",
+            canConfirm: !remaining.isEmpty && !remaining.contains { $0.name == store.snapshot.currentBranch },
             confirmRole: .destructive,
             store: store,
-            action: { await GitWorkflow.deleteBranch(branch, alsoDelete: remoteToDelete, at: store.root) }
+            action: { await GitWorkflow.deleteBranches(remaining, alsoDelete: selectedRemotes, at: store.root) }
         ) {
             Section {
-                LabeledContent("Local branch", value: branch.name)
-            } footer: {
-                Text("Unmerged commits on this branch are deleted too.")
-            }
-            if let target {
-                Section {
-                    if targets.count > 1 {
-                        Picker("Remote branch", selection: Binding(get: { target.id }, set: { selectedRemoteID = $0 })) {
-                            ForEach(targets) { Text($0.refName).tag($0.id) }
-                        }
-                    }
-                    Toggle("Also delete “\(target.refName)” from the remote", isOn: Binding(
-                        get: { remoteToDelete != nil },
-                        set: { remoteToDelete = $0 ? target : nil }
-                    ))
-                    .toggleStyle(.checkbox)
-                } footer: {
-                    Text("Deleting the remote branch removes it for everyone using that remote.")
+                ForEach(remaining) { branch in
+                    Label(branch.name, systemImage: "arrow.triangle.branch")
                 }
+            } header: {
+                Text(remaining.count == 1 ? "Local branch" : "Local branches")
+            } footer: {
+                Text("Deleting a local branch can discard unmerged commits.")
             }
+            Section {
+                if targets.isEmpty {
+                    Toggle("Also delete corresponding remote branches", isOn: .constant(false))
+                        .disabled(true)
+                }
+                ForEach(targets) { target in
+                    Toggle("Also delete “\(target.refName)” from the remote", isOn: Binding(
+                        get: { !excludedRemotes.contains(target.id) },
+                        set: { included in
+                            if included { excludedRemotes.remove(target.id) }
+                            else { excludedRemotes.insert(target.id) }
+                        }
+                    ))
+                }
+            } footer: {
+                if !targets.isEmpty { Text("Deleting a remote branch removes it for everyone using that remote.") }
+            }
+            .toggleStyle(.checkbox)
         }
-        .onChange(of: target?.id) { remoteToDelete = nil }
     }
 }
 
@@ -416,15 +472,17 @@ struct GitAddRemoteSheet: View {
 struct GitInteractiveRebaseSheet: View {
     let store: GitWorkflowStore
     let base: GitCommit
+    let fixConflicts: () -> Void
     @State private var steps: [GitRebaseStep]
     @State private var path: [String] = []
     @State private var running = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(store: GitWorkflowStore, base: GitCommit, steps: [GitRebaseStep]) {
+    init(store: GitWorkflowStore, base: GitCommit, steps: [GitRebaseStep], fixConflicts: @escaping () -> Void) {
         self.store = store
         self.base = base
+        self.fixConflicts = fixConflicts
         // Newest first, matching the history graph; the plan runs oldest first.
         _steps = State(initialValue: steps.reversed())
     }
@@ -433,6 +491,15 @@ struct GitInteractiveRebaseSheet: View {
     private var validation: GitRebasePlan.ValidationError? { GitRebasePlan.validate(plan) }
 
     var body: some View {
+        if let error {
+            GitOperationFailureView(title: "Rebase stopped", output: error,
+                                    fixConflicts: store.snapshot.hasUnmergedFiles ? fixConflicts : nil) { dismiss() }
+        } else {
+            rebaseForm
+        }
+    }
+
+    private var rebaseForm: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 List {
@@ -478,9 +545,6 @@ struct GitInteractiveRebaseSheet: View {
         .disabled(running)
         .interactiveDismissDisabled(running)
         .overlay { GitOperationOverlay(operation: running ? "Rebasing…" : nil) }
-        .alert("Rebase stopped", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK") { error = nil; dismiss() }
-        } message: { Text(error ?? "") }
     }
 
     private func message(for error: GitRebasePlan.ValidationError) -> String {

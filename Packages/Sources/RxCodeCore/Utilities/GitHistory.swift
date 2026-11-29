@@ -131,6 +131,7 @@ public struct GitLocalBranch: Identifiable, Hashable, Sendable {
     public let upstream: String?
     public let upstreamRemote: String?
     public let upstreamRef: String?
+    public let isRemoteUpstreamGone: Bool
     public let ahead: Int
     public let behind: Int
     public let isCurrent: Bool
@@ -144,12 +145,14 @@ public struct GitLocalBranch: Identifiable, Hashable, Sendable {
         isCurrent: Bool,
         tip: String,
         upstreamRemote: String? = nil,
-        upstreamRef: String? = nil
+        upstreamRef: String? = nil,
+        isRemoteUpstreamGone: Bool = false
     ) {
         self.name = name
         self.upstream = upstream
         self.upstreamRemote = upstreamRemote
         self.upstreamRef = upstreamRef
+        self.isRemoteUpstreamGone = isRemoteUpstreamGone
         self.ahead = ahead
         self.behind = behind
         self.isCurrent = isCurrent
@@ -324,6 +327,7 @@ public enum GitHistoryParser {
             let fields = line.split(separator: fieldSeparator, omittingEmptySubsequences: false).map(String.init)
             guard fields.count >= 5, !fields[0].isEmpty else { return nil }
             let counts = parseTrack(fields[3])
+            let remote = fields.count > 5 && !fields[5].isEmpty ? fields[5] : nil
             return GitLocalBranch(
                 name: fields[0],
                 upstream: fields[1].isEmpty ? nil : fields[1],
@@ -331,8 +335,9 @@ public enum GitHistoryParser {
                 behind: counts.behind,
                 isCurrent: fields[2] == "*",
                 tip: fields[4],
-                upstreamRemote: fields.count > 5 && !fields[5].isEmpty ? fields[5] : nil,
-                upstreamRef: fields.count > 6 && !fields[6].isEmpty ? fields[6] : nil
+                upstreamRemote: remote,
+                upstreamRef: fields.count > 6 && !fields[6].isEmpty ? fields[6] : nil,
+                isRemoteUpstreamGone: fields[3] == "[gone]" && remote != nil && remote != "."
             )
         }
     }

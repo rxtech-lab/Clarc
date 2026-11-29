@@ -166,6 +166,16 @@
     "“%@” is pushed but has no pull request. Create one with an agent-drafted title and description." : {
 
     },
+    "“%@” no longer exists on the remote. Your local branch “%@” is still available." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” no longer exists on the remote. Your local branch “%2$@” is still available."
+          }
+        }
+      }
+    },
     "\"%@\" will be archived. Archived chats are hidden from the active list and can be restored from Archived." : {
       "localizations" : {
         "ko" : {
@@ -3870,6 +3880,9 @@
 
     },
     "Also delete “%@” from the remote" : {
+
+    },
+    "Also delete corresponding remote branches" : {
 
     },
     "Always" : {
@@ -9610,6 +9623,9 @@
     "Delete %@" : {
 
     },
+    "Delete %lld Branches…" : {
+
+    },
     "Delete after" : {
       "localizations" : {
         "ko" : {
@@ -9714,10 +9730,10 @@
     "Delete all user-global memories shared by pets and workspaces on this Mac, plus this workspace's project and pet memories? Other workspaces' project memories and voice transcripts are unchanged. This action cannot be undone." : {
 
     },
-    "Delete Both Branches" : {
+    "Delete Branch" : {
 
     },
-    "Delete Branch" : {
+    "Delete Branches" : {
 
     },
     "Delete Briefing" : {
@@ -9815,9 +9831,6 @@
           }
         }
       }
-    },
-    "Delete Local Branch" : {
-
     },
     "Delete Local Voice Model?" : {
 
@@ -10116,16 +10129,22 @@
     "Deleting %@…" : {
 
     },
+    "Deleting a local branch can discard unmerged commits." : {
+
+    },
+    "Deleting a remote branch removes it for everyone using that remote." : {
+
+    },
     "Deleting branch…" : {
+
+    },
+    "Deleting branches…" : {
 
     },
     "Deleting remote branch…" : {
 
     },
     "Deleting tag…" : {
-
-    },
-    "Deleting the remote branch removes it for everyone using that remote." : {
 
     },
     "Deleting…" : {
@@ -13016,6 +13035,9 @@
           }
         }
       }
+    },
+    "Fix with Agent" : {
+
     },
     "Fixup" : {
 
@@ -22508,6 +22530,9 @@
     "Pull request #%lld" : {
 
     },
+    "Pull stopped with conflicts" : {
+
+    },
     "Pull…" : {
 
     },
@@ -23447,7 +23472,10 @@
     "Remote Access" : {
 
     },
-    "Remote branch" : {
+    "Remote branch “%@” is gone" : {
+
+    },
+    "Remote branch is gone" : {
 
     },
     "Remote branches" : {
@@ -24173,7 +24201,7 @@
     "Resetting…" : {
 
     },
-    "Resolve conflicts and stage the files in Local Changes, then continue." : {
+    "Resolve the conflicts and stage the files in Local Changes." : {
 
     },
     "Resources" : {
@@ -24454,6 +24482,9 @@
           }
         }
       }
+    },
+    "Review the staged changes, then continue." : {
+
     },
     "Review working tree changes" : {
 
@@ -28331,6 +28362,9 @@
     "Started" : {
 
     },
+    "Starting agent…" : {
+
+    },
     "Starting download…" : {
 
     },
@@ -29880,6 +29914,9 @@
     "The preview uses the latest saved usage. Widget layouts adapt to the widget size." : {
 
     },
+    "The project for this checkout is no longer available." : {
+
+    },
     "The project was added on this Mac, but it couldn't be synced to the cloud: %@" : {
       "localizations" : {
         "ko" : {
@@ -29931,6 +29968,9 @@
           }
         }
       }
+    },
+    "The remote branch “%@” is gone." : {
+
     },
     "The request is missing %@." : {
       "localizations" : {
@@ -30176,6 +30216,9 @@
       }
     },
     "There are no uncommitted changes." : {
+
+    },
+    "There are no unresolved conflicts in this checkout." : {
 
     },
     "There is unsent content in the follow-up field. Are you sure you want to discard it?" : {
@@ -31306,9 +31349,6 @@
     "Unload" : {
 
     },
-    "Unmerged commits on this branch are deleted too." : {
-
-    },
     "Unmute" : {
 
     },
@@ -31338,6 +31378,9 @@
       }
     },
     "Unread threads: %lld" : {
+
+    },
+    "Unresolved Git conflicts" : {
 
     },
     "Unstage" : {

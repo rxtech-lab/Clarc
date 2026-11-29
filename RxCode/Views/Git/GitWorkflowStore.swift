@@ -10,13 +10,28 @@ enum GitSidebarItem: Hashable {
     case tag(String)
     case stash(String)
 
-    /// Ref whose history the content column shows, or nil for every ref.
+    /// Tags have their own history. Branches are highlighted in the shared graph.
     var historyRef: String? {
         switch self {
-        case .branch(let name): "refs/heads/\(name)"
-        case .remoteBranch(let name): "refs/remotes/\(name)"
         case .tag(let name): "refs/tags/\(name)"
-        case .allCommits, .localChanges, .stash: nil
+        default: nil
+        }
+    }
+
+    func branchTip(in snapshot: GitRepositorySnapshot) -> String? {
+        switch self {
+        case .branch(let name): snapshot.localBranches.first { $0.name == name }?.tip
+        case .remoteBranch(let name): snapshot.remoteBranches.first { $0.refName == name }?.tip
+        default: nil
+        }
+    }
+
+    func exists(in snapshot: GitRepositorySnapshot) -> Bool {
+        switch self {
+        case .branch, .remoteBranch: branchTip(in: snapshot) != nil
+        case .tag(let name): snapshot.tags.contains { $0.name == name }
+        case .stash(let selector): snapshot.stashes.contains { $0.selector == selector }
+        case .allCommits, .localChanges: true
         }
     }
 
@@ -57,7 +72,7 @@ enum GitSheet: Identifiable {
     case push(GitPushSource)
     case createBranch(startPoint: String, label: String)
     case renameBranch(String)
-    case deleteBranch(GitLocalBranch)
+    case deleteBranches([GitLocalBranch], remotes: [GitRemoteBranch])
     case createTag(target: String, label: String)
     case reword(GitCommit)
     case interactiveRebase(base: GitCommit, steps: [GitRebaseStep])
@@ -75,7 +90,7 @@ enum GitSheet: Identifiable {
         case .push(.tag(let tag)): "push-tag-\(tag.name)"
         case .createBranch(let start, _): "branch-\(start)"
         case .renameBranch(let name): "rename-\(name)"
-        case .deleteBranch(let branch): "delete-branch-\(branch.name)"
+        case .deleteBranches(let branches, _): "delete-branches-\(branches.map(\.name).joined(separator: " "))"
         case .createTag(let target, _): "tag-\(target)"
         case .reword(let commit): "reword-\(commit.id)"
         case .interactiveRebase(let base, _): "rebase-\(base.id)"
@@ -146,9 +161,20 @@ final class GitWorkflowStore {
     /// Commits on the current branch within the loaded history, used to decide
     /// which history-editing actions apply.
     private(set) var headAncestors: Set<String> = []
+    private(set) var highlightedCommits: Set<String>?
     private(set) var limit = GitWorkflowStore.pageSize
-    var selection: GitSidebarItem = .allCommits {
-        didSet { if oldValue != selection { selectedCommitID = nil; limit = Self.pageSize } }
+    var sidebarSelection: Set<GitSidebarItem> = [.allCommits] {
+        didSet {
+            let previous = oldValue.count == 1 ? oldValue.first : .allCommits
+            guard previous != selection else { return }
+            if previous?.historyRef != selection.historyRef { limit = Self.pageSize }
+            selectedCommitID = loadedBranchTip(in: commits)
+            updateBranchHighlight()
+        }
+    }
+    var selection: GitSidebarItem {
+        get { sidebarSelection.count == 1 ? sidebarSelection.first ?? .allCommits : .allCommits }
+        set { sidebarSelection = [newValue] }
     }
     var selectedCommitID: String?
     var operation: LocalizedStringResource?
@@ -188,6 +214,13 @@ final class GitWorkflowStore {
         sheet = .createBranch(startPoint: "HEAD", label: headTargetLabel)
     }
 
+    func presentDeleteBranches(_ branches: [GitLocalBranch]) {
+        guard !branches.isEmpty, !branches.contains(where: \.isCurrent) else { return }
+        var seen = Set<GitRemoteBranch>()
+        let remotes = branches.flatMap(snapshot.remoteBranches(for:)).filter { seen.insert($0).inserted }
+        sheet = .deleteBranches(branches, remotes: remotes)
+    }
+
     func presentCreateTagAtHead() {
         let target = snapshot.headCommit ?? "HEAD"
         let label: String
@@ -215,7 +248,7 @@ final class GitWorkflowStore {
     /// request yet — the cue for the toolbar and sidebar "Create PR" prompts.
     var pullRequestSuggestion: GitPullRequestTarget? {
         guard let checkout = gitHubCheckout, let branch = checkout.branch,
-              let local = currentBranch, local.upstream != nil,
+              let local = currentBranch, local.upstream != nil, !local.isRemoteUpstreamGone,
               pullRequestPresence == .missing,
               branch != checkout.defaultBranch else { return nil }
         return GitPullRequestTarget(
@@ -231,17 +264,27 @@ final class GitWorkflowStore {
     }
 
     func checkout(_ item: GitSidebarItem) {
+        let name: String
+        let switchBranch: () async -> String?
         switch item {
-        case .branch(let name):
-            guard snapshot.localBranches.contains(where: { $0.name == name && !$0.isCurrent }) else { return }
-            perform("Switching branch…") { await GitWorkflow.checkout(name, at: self.root) }
+        case .branch(let local):
+            guard snapshot.localBranches.contains(where: { $0.name == local && !$0.isCurrent }) else { return }
+            name = local
+            switchBranch = { await GitWorkflow.checkout(local, at: self.root) }
         case .remoteBranch(let ref):
             guard let remote = snapshot.remoteBranches.first(where: { $0.refName == ref }) else { return }
-            perform("Switching branch…") {
+            name = remote.name
+            switchBranch = {
                 await GitWorkflow.checkout(remote: remote, localBranches: self.snapshot.localBranches, at: self.root)
             }
         default:
-            break
+            return
+        }
+        perform("Switching branch…") {
+            if let failure = await switchBranch() { return failure }
+            self.selection = .branch(name)
+            self.selectedCommitID = nil
+            return nil
         }
     }
 
@@ -275,9 +318,8 @@ final class GitWorkflowStore {
     }
 
     func reload() async {
-        async let refs: Void = reloadSnapshot()
-        async let history: Void = reloadHistory()
-        _ = await (refs, history)
+        await reloadSnapshot()
+        await reloadHistory()
     }
 
     private func reloadSnapshot() async {
@@ -288,15 +330,22 @@ final class GitWorkflowStore {
         let newGitHubCheckout = await loadGitHubCheckout(in: newSnapshot)
         guard token == snapshotToken, !Task.isCancelled else { return }
         if snapshot != newSnapshot {
+            let followedBranch = snapshot.currentBranch.map { selection == .branch($0) } == true
+            let previousTip = selection.branchTip(in: snapshot)
             snapshot = newSnapshot
             headAncestors = ancestors(of: newSnapshot.headCommit, in: commits)
-            switch selection {
-            case .branch(let name) where !newSnapshot.localBranches.contains(where: { $0.name == name }),
-                 .remoteBranch(let name) where !newSnapshot.remoteBranches.contains(where: { $0.refName == name }):
-                selection = .allCommits
-            default:
-                break
+            if followedBranch, let current = newSnapshot.currentBranch, selection != .branch(current) {
+                selection = .branch(current)
+            } else {
+                let remaining = sidebarSelection.filter { $0.exists(in: newSnapshot) }
+                if remaining != sidebarSelection {
+                    sidebarSelection = remaining.isEmpty ? [.allCommits] : remaining
+                }
             }
+            if selectedCommitID == previousTip, previousTip != selection.branchTip(in: newSnapshot) {
+                selectedCommitID = nil
+            }
+            updateBranchHighlight()
         }
         if gitHubCheckout != newGitHubCheckout { gitHubCheckout = newGitHubCheckout }
     }
@@ -345,21 +394,42 @@ final class GitWorkflowStore {
         }
         isLoadingHistory = true
         defer { if token == historyToken { isLoadingHistory = false } }
-        let newCommits = await GitRepositoryLoader.history(at: root, ref: selection.historyRef, limit: limit)
-        guard token == historyToken, !Task.isCancelled else { return }
+        let item = selection
+        let newCommits = await GitRepositoryLoader.history(
+            at: root, ref: item.historyRef, limit: limit, including: item.branchTip(in: snapshot)
+        )
+        guard token == historyToken, selection == item, !Task.isCancelled else { return }
+        limit = max(limit, newCommits.count)
         apply(newCommits)
     }
 
     private func apply(_ newCommits: [GitCommit]) {
         canLoadMore = newCommits.count >= limit
         if !newCommits.contains(where: { $0.id == selectedCommitID }) {
-            selectedCommitID = newCommits.first?.id
+            switch selection {
+            case .branch, .remoteBranch:
+                selectedCommitID = loadedBranchTip(in: newCommits)
+            default:
+                selectedCommitID = newCommits.first?.id
+            }
         }
         guard newCommits != commits else { return }
         commits = newCommits
         rows = GitGraphLayout.layout(newCommits)
         graphWidth = max(1, rows.map(\.width).max() ?? 1)
         headAncestors = ancestors(of: snapshot.headCommit, in: newCommits)
+        updateBranchHighlight()
+    }
+
+    private func loadedBranchTip(in commits: [GitCommit]) -> String? {
+        guard let tip = selection.branchTip(in: snapshot), commits.contains(where: { $0.id == tip }) else { return nil }
+        return tip
+    }
+
+    private func updateBranchHighlight() {
+        highlightedCommits = selection.branchTip(in: snapshot).map { tip in
+            tip == snapshot.headCommit ? headAncestors : ancestors(of: tip, in: commits)
+        }
     }
 
     private func ancestors(of head: String?, in commits: [GitCommit]) -> Set<String> {
@@ -390,8 +460,27 @@ final class GitWorkflowStore {
         }
     }
 
-    /// Runs a mutating git command behind the window's progress overlay, then
-    /// reloads. Failures surface in the window's alert.
+    func startConflictResolution(for project: Project, using appState: AppState) async throws -> String {
+        guard await GitRepositoryLoader.hasUnmergedFiles(at: root) else {
+            throw AppError.streamFailed(String(localized: "There are no unresolved conflicts in this checkout."))
+        }
+        let projectDirectory = URL(fileURLWithPath: project.path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+        let checkout = URL(fileURLWithPath: root, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+        let worktree: (path: String, branch: String?)? = checkout == projectDirectory
+            ? nil : (root, await GitHelper.currentBranch(at: root))
+        let prompt = """
+        Resolve the Git conflicts in this checkout. Inspect the unmerged files and reconcile the changes from both sides. \
+        Preserve unrelated edits and stage only the resolved files. Verify that no unmerged entries remain, then leave \
+        the resolutions staged for me to review and continue in RxCode.
+        """
+        let result = try await appState.sendCrossProject(
+            projectId: project.id, threadId: nil, prompt: prompt, newThreadWorktree: worktree, waitForResponse: false
+        )
+        if let error = result.error { throw AppError.streamFailed(error) }
+        return result.threadId
+    }
+
+    /// Runs an operation behind the window's progress overlay, then reloads.
     func perform(_ label: LocalizedStringResource, action: @escaping () async -> String?) {
         guard operation == nil else { return }
         operation = label

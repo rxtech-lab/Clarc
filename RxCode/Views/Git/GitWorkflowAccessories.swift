@@ -5,15 +5,16 @@ import SwiftUI
 // MARK: - Pending operation banner
 
 struct GitPendingOperationBanner: View {
-    let operation: GitPendingOperation
     let store: GitWorkflowStore
+    let fixConflicts: () -> Void
 
     private var title: LocalizedStringResource {
-        switch operation {
+        switch store.snapshot.pendingOperation {
         case .rebase: "Rebase in progress"
         case .merge: "Merge in progress"
         case .cherryPick: "Cherry-pick in progress"
         case .revert: "Revert in progress"
+        case nil: "Unresolved Git conflicts"
         }
     }
 
@@ -23,19 +24,26 @@ struct GitPendingOperationBanner: View {
                 .foregroundStyle(ClaudeTheme.statusWarning)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: ClaudeTheme.size(12), weight: .semibold))
-                Text("Resolve conflicts and stage the files in Local Changes, then continue.")
+                Text(store.snapshot.hasUnmergedFiles
+                     ? "Resolve the conflicts and stage the files in Local Changes."
+                     : "Review the staged changes, then continue.")
                     .font(.caption)
                     .foregroundStyle(ClaudeTheme.textSecondary)
             }
             Spacer()
             Button("Local Changes") { store.selection = .localChanges }
-            if operation.supportsSkip {
-                Button("Skip") { resolve(.skip, "Skipping…") }
+            if store.snapshot.hasUnmergedFiles {
+                Button("Fix with Agent", action: fixConflicts)
             }
-            Button("Abort") { resolve(.abort, "Aborting…") }
-            Button("Continue") { resolve(.continue, "Continuing…") }
-                .buttonStyle(.borderedProminent)
-                .tint(ClaudeTheme.accent)
+            if let operation = store.snapshot.pendingOperation {
+                if operation.supportsSkip {
+                    Button("Skip") { resolve(operation, .skip, "Skipping…") }
+                }
+                Button("Abort") { resolve(operation, .abort, "Aborting…") }
+                Button("Continue") { resolve(operation, .continue, "Continuing…") }
+                    .buttonStyle(.borderedProminent)
+                    .tint(ClaudeTheme.accent)
+            }
         }
         .controlSize(.small)
         .padding(.horizontal, 12)
@@ -44,7 +52,7 @@ struct GitPendingOperationBanner: View {
         .overlay(alignment: .bottom) { ClaudeThemeDivider() }
     }
 
-    private func resolve(_ action: GitWorkflow.Continuation, _ label: LocalizedStringResource) {
+    private func resolve(_ operation: GitPendingOperation, _ action: GitWorkflow.Continuation, _ label: LocalizedStringResource) {
         store.perform(label) { await GitWorkflow.resolve(operation, action, at: store.root) }
     }
 }

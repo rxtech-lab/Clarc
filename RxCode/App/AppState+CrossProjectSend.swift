@@ -36,6 +36,7 @@ extension AppState {
         prompt: String,
         displayText: String? = nil,
         attachments: [Attachment] = [],
+        newThreadWorktree: (path: String, branch: String?)? = nil,
         agentProvider: AgentProvider? = nil,
         model: String? = nil,
         effort: String? = nil,
@@ -50,9 +51,9 @@ extension AppState {
     ) async throws -> CrossProjectSendResult {
         // An agent has one endless conversation: a "new thread" sent to it
         // (from another agent, a hook or a tool) continues that conversation.
-        // Teammate reply threads are the exception and stay separate.
+        // Teammate replies and requests for a specific worktree need their own threads.
         var threadId = threadId
-        if threadId == nil, let projectId, threadLabel != AgentJob.collaborationThreadLabel,
+        if threadId == nil, newThreadWorktree == nil, let projectId, threadLabel != AgentJob.collaborationThreadLabel,
            let owner = agentOwning(projectId: projectId), owner.role == .conversation,
            let summary = agentConversationSummary(owner.agent) {
             let sessionId = resolveCurrentSessionId(summary.id)
@@ -137,6 +138,8 @@ extension AppState {
             }
         } else {
             // Carry over per-session overrides for a new thread.
+            window.pendingWorktreePath = newThreadWorktree?.path
+            window.pendingWorktreeBranch = newThreadWorktree?.branch
             if let agentProvider {
                 window.sessionAgentProvider = agentProvider
             }

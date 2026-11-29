@@ -191,7 +191,7 @@ struct GitLocalBranchContextMenu: View {
             }
         }
         Button("Rename…") { store.sheet = .renameBranch(branch.name) }
-        Button("Delete…", role: .destructive) { store.sheet = .deleteBranch(branch) }
+        Button("Delete…", role: .destructive) { store.presentDeleteBranches([branch]) }
             .disabled(branch.isCurrent)
     }
 }
