@@ -246,7 +246,7 @@ actor AgentRuntimeInstaller {
         // Cancelling ends npm, which closes its output and ends the wait.
         let running = process
         let data = await withTaskCancellationHandler {
-            let data = await Task.detached { output.fileHandleForReading.readDataToEndOfFile() }.value
+            let data = await output.fileHandleForReading.readToEndAsync()
             for await _ in completion { break }
             return data
         } onCancel: {

@@ -1,5 +1,6 @@
 import RxCodeCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RepositoryContent<Content: View>: View {
     @Environment(AppState.self) private var appState
@@ -13,12 +14,8 @@ struct RepositoryContent<Content: View>: View {
                 switch path == repository.path ? repository.state : .loading {
                 case .loading:
                     ProgressView("Checking repository…").controlSize(.small)
-                case .unavailable:
-                    ContentUnavailableView {
-                        Label("Repository unavailable", systemImage: "exclamationmark.triangle")
-                    } actions: {
-                        Button("Retry") { Task { await repository.refresh(at: path) } }
-                    }
+                case .unavailable(let reason):
+                    RepositoryUnavailableView(path: path, reason: reason)
                 case .notRepository:
                     GitSetupView(path: path)
                 case .ready(let tree):
@@ -30,6 +27,37 @@ struct RepositoryContent<Content: View>: View {
         } else {
             InspectorEmptyState(title: "No project selected", message: "Select a project to use source control.")
         }
+    }
+}
+
+struct RepositoryUnavailableView: View {
+    let path: String
+    let reason: String
+    @Environment(RepositoryStatus.self) private var repository
+    @State private var choosingFolder = false
+    @State private var selectionError: String?
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Repository unavailable", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(verbatim: "\(path)\n\(reason)").textSelection(.enabled)
+        } actions: {
+            Button("Retry") { Task { await repository.refresh(at: path) } }
+            Button("Choose Folder…") { choosingFolder = true }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            switch result {
+            case .success(let url): Task { selectionError = await repository.reopen(url, for: path) }
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { selectionError = error.localizedDescription }
+            }
+        }
+        .fileDialogDefaultDirectory(URL(fileURLWithPath: path).deletingLastPathComponent())
+        .alert("Couldn’t reopen the project folder", isPresented: Binding(get: { selectionError != nil }, set: { if !$0 { selectionError = nil } })) {
+            Button("OK") { selectionError = nil }
+        } message: { Text(selectionError ?? "") }
     }
 }
 
@@ -48,8 +76,7 @@ private struct GitSetupView: View {
             Button("Initialize Git") {
                 initializing = true
                 Task {
-                    error = await GitHelper.initRepository(at: path)
-                    await repository.refresh(at: path)
+                    error = await repository.initialize(at: path)
                     initializing = false
                 }
             }

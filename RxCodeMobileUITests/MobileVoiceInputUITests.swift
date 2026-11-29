@@ -1,3 +1,4 @@
+import RxCodeSync
 import XCTest
 
 final class MobileVoiceInputUITests: XCTestCase {
@@ -51,6 +52,7 @@ final class MobileVoiceInputUITests: XCTestCase {
         robot.tap(robot.projectsTab, "Projects tab")
         robot.tap(robot.anyProjectRow, "Project")
         robot.tap(robot.anyThreadRow, "Thread")
+        XCTAssertFalse(session.app.buttons["mobile-voice-call"].exists)
         XCTAssertFalse(session.app.buttons["send-button"].exists)
         robot.tap(session.app.buttons["voice-input-button"], "Voice input")
         let stop = session.app.buttons["voice-input-stop"]
@@ -66,5 +68,37 @@ final class MobileVoiceInputUITests: XCTestCase {
         XCTAssertTrue(session.app.buttons["voice-input-button"].waitForExistence(timeout: 5))
         XCTAssertEqual(session.app.textFields["chat-input"].value as? String, "Message…")
         robot.assertExists(robot.chatScreen, "Chat after voice send")
+    }
+
+    @MainActor
+    func testCapableThreadHasCallInToolbarAndWaveformInComposer() throws {
+        let session = try UITestRunner.launch(.phone, on: self, additionalLaunchArguments: [
+            "-uitest-voice-calls", "-uitest-voice-input", "-uitest-call-provider"
+        ])
+        let robot = session.robot
+        robot.tap(robot.projectsTab, "Projects tab")
+        robot.tap(robot.anyProjectRow, "Project")
+        robot.tap(robot.anyThreadRow, "Thread")
+        let call = session.app.navigationBars.buttons["mobile-voice-call"].firstMatch
+        XCTAssertTrue(call.waitForExistence(timeout: 10))
+        XCTAssertTrue(call.label.hasPrefix("Call "))
+        robot.tap(session.app.buttons["voice-input-button"], "Dictate before calling")
+        robot.tap(session.app.buttons["voice-input-stop"], "Review the draft")
+        let title = String(call.label.dropFirst("Call ".count))
+        call.tap()
+        let target = session.app.staticTexts["mobile-voice-call-target"]
+        XCTAssertTrue(target.waitForExistence(timeout: 8))
+        XCTAssertEqual(target.label, title)
+        robot.tap(session.app.buttons["mobile-call-hang-up"], "End the call")
+        XCTAssertTrue(target.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(session.app.buttons["voice-input-transcript"].label.contains("Dictated test message"))
+        let controls = session.server.receivedCallControls
+        guard let first = controls.first, case .dial(let invitation) = first else {
+            return XCTFail("The paired Mac did not receive a dial request.")
+        }
+        XCTAssertEqual(invitation.title, title)
+        XCTAssertEqual(invitation.host, session.server.desktopPublicKeyHex)
+        XCTAssertTrue(controls.contains(.action(id: invitation.id, action: .end)))
+        XCTAssertTrue(session.server.receivedUserMessages.isEmpty)
     }
 }

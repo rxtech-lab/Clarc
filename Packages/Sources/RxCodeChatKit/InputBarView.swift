@@ -9,12 +9,13 @@ public extension EnvironmentValues {
     @Entry var offersCodingPlan = false
 }
 
-@MainActor
-final class ChatInputEditor {
-    weak var textView: NSTextView?
+private struct MCPMentionLookup: Equatable {
+    let directory: String?
+    let pickerOpen: Bool
 }
 
 struct InputBarView<Accessory: View, TopAccessory: View>: View {
+    @Environment(\.isAgentConversation) var isAgentConversation
     @Environment(\.offersCodingPlan) private var offersCodingPlan
     @Environment(ChatBridge.self) private var environmentChatBridge: ChatBridge?
     @Environment(WindowState.self) private var environmentWindowState: WindowState?
@@ -35,7 +36,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     @State private var isDragOver = false
     @State var showAtPopup = false
     @State var atSelectedIndex = 0
-    @State private var serverNames: [String] = []
+    @State private var loadedServers: (directory: String, names: [String])?
     @State private var shortcuts: [ChatShortcut] = []
     @State var historyIndex: Int = -1
     @State var textFieldLayoutID = 0
@@ -85,7 +86,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                 .padding(.horizontal, 16)
             }
 
-            if !windowState.messageQueue.isEmpty {
+            if !isAgentConversation, !windowState.messageQueue.isEmpty {
                 queuedMessagePreviews
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -177,12 +178,12 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
             }
             shortcuts = ChatShortcutRegistry.currentShortcuts
         }
-        .task(id: mcpMentionDirectory) {
-            serverNames = []
+        .task(id: MCPMentionLookup(directory: mcpMentionDirectory, pickerOpen: showAtPopup)) {
             guard let directory = mcpMentionDirectory else { return }
+            guard showAtPopup || loadedServers?.directory != directory else { return }
             let names = await chatBridge.mcpMentionNamesHandler?(directory) ?? []
             guard !Task.isCancelled else { return }
-            serverNames = names
+            loadedServers = (directory, names)
         }
         .onReceive(NotificationCenter.default.publisher(for: .chatShortcutsDidChange)) { _ in
             shortcuts = ChatShortcutRegistry.currentShortcuts
@@ -250,7 +251,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     @ViewBuilder
     private var sendOrStopControls: some View {
         HStack(spacing: 8) {
-            if let id = chatBridge.interruptedSessionID {
+            if !isAgentConversation, let id = chatBridge.interruptedSessionID {
                 Button {
                     Task { await chatBridge.resumeInterruptedTurnHandler?(id) }
                 } label: {
@@ -262,7 +263,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
             }
             // While streaming, show the send button only when the user has typed
             // something to enqueue. When idle, always show send (disabled when empty).
-            if (!chatBridge.isStreaming && chatBridge.interruptedSessionID == nil) || hasComposerContent {
+            if isAgentConversation || (!chatBridge.isStreaming && chatBridge.interruptedSessionID == nil) || hasComposerContent {
                 if !showSlashPopup {
                     ClaudeSendButton(
                         isEnabled: hasComposerContent,
@@ -274,7 +275,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                 }
             }
 
-            if chatBridge.isStreaming {
+            if !isAgentConversation, chatBridge.isStreaming {
                 ClaudeStopButton(action: stopGeneration)
                     .transition(.scale.combined(with: .opacity))
             }
@@ -462,9 +463,14 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     }
 
     private var mcpMentionDirectory: String? {
-        guard showAtPopup, chatBridge.agentProvider.staticCapabilities.contains(.mcpServers),
+        guard windowState.inputText.contains("@"), chatBridge.agentProvider.staticCapabilities.contains(.mcpServers),
               !chatBridge.studioKind.isStudio else { return nil }
         return chatBridge.workingDirectory ?? windowState.selectedProject?.path
+    }
+
+    var serverNames: [String] {
+        guard let loadedServers, loadedServers.directory == mcpMentionDirectory else { return [] }
+        return loadedServers.names
     }
 
     private var atServerMatches: [String] {
@@ -583,7 +589,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
             windowState.inputText = request.messageText
         }
 
-        if chatBridge.isStreaming || chatBridge.queueDispatchInProgress {
+        if !isAgentConversation && (chatBridge.isStreaming || chatBridge.queueDispatchInProgress) {
             // Sending mid-turn queues by default: the message goes out when the
             // current response finishes. The queued row is where the user
             // overrides that — steering it into the running turn, or

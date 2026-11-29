@@ -108,6 +108,13 @@ extension IDEToolRegistry {
         ], required: ["message"])
     )
 
+    public static let callUserTool = IDETool(
+        name: "ide__call_user",
+        description: "Invite the user to a voice call in this conversation on the iPhones they have enabled for it.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: .object(["type": .string("object"), "properties": .object([:]), "additionalProperties": .bool(false)])
+    )
+
     public static let computerScreenshotTool = IDETool(
         name: "ide__computer_screenshot",
         description: "Take a screenshot of one of the Mac's displays. Returns the image and its pixel size; ide__computer_action coordinates use this pixel space. Lists the displays when there are several.",

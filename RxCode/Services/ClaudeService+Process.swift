@@ -82,7 +82,7 @@ extension ClaudeCodeServer {
                     log.error("[Stream] spawn failed: \(error.localizedDescription)")
                     let description: String
                     if case ClaudeError.spawnFailed(let msg) = error {
-                        description = "Failed to start Claude CLI: \(msg)"
+                        description = "Failed to start Claude CLI in \(cwd): \(msg)"
                     } else if case ClaudeError.binaryNotFound = error {
                         description = "Claude CLI binary not found."
                     } else {
@@ -95,7 +95,7 @@ extension ClaudeCodeServer {
                     )))
                     continuation.yield(.result(ResultEvent(
                         durationMs: nil, totalCostUsd: nil,
-                        sessionId: sessionId ?? streamId.uuidString,
+                        sessionId: sessionId ?? "",
                         isError: true, totalTurns: nil, usage: nil, contextWindow: nil
                     )))
                     continuation.finish()

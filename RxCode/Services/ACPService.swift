@@ -318,6 +318,7 @@ actor ACPService {
 
 enum ACPError: LocalizedError {
     case streamClosed
+    case spawnFailed(client: String, directory: String, detail: String)
     case protocolMismatch(String)
     case agentError(code: Int, message: String)
     case processExited(code: Int32)
@@ -331,6 +332,7 @@ enum ACPError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .streamClosed: return "ACP stream closed"
+        case let .spawnFailed(client, directory, detail): return "Failed to start \(client) in \(directory): \(detail)"
         case .protocolMismatch(let msg): return "ACP protocol mismatch: \(msg)"
         case .agentError(let code, let msg): return "ACP agent error \(code): \(msg)"
         case .processExited(let code): return "ACP agent exited (code \(code))"

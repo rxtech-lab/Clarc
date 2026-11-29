@@ -31,6 +31,8 @@ struct MobileTaskBoardView: View {
     @State private var editingView: MobileViewEditorPayload?
     @State var searchText = ""
     @State private var isLoading = false
+    @State private var loadID = UUID()
+    @State private var refreshInterrupted = false
     @State var errorMessage: String?
     @State var editingTask: ProjectTask?
     @State var editingStory: ProjectStory?
@@ -147,7 +149,9 @@ struct MobileTaskBoardView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: Text("Filter tasks"))
         .overlay {
-            if !hasLoaded {
+            if refreshInterrupted && !isLoading && state.isTaskSyncReady {
+                MobileTaskRefreshStatus(hasContent: hasLoaded) { Task { await load() } }
+            } else if !hasLoaded {
                 boardStatusContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -464,12 +468,18 @@ struct MobileTaskBoardView: View {
     }
 
     private func load() async {
+        let current = UUID()
+        loadID = current
         isLoading = true
-        defer { isLoading = false }
+        defer { if loadID == current { isLoading = false } }
         do {
             try await state.loadTaskBoard(projectID: projectID)
+            guard loadID == current, !Task.isCancelled else { return }
+            refreshInterrupted = false
         } catch {
-            if !Task.isCancelled { errorMessage = error.localizedDescription }
+            guard loadID == current, let failure = MobileTaskRefreshFailure(error) else { return }
+            refreshInterrupted = failure == .connectionInterrupted
+            if case .failed(let message) = failure { errorMessage = message }
         }
     }
 

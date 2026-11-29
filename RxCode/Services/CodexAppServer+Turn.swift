@@ -17,6 +17,7 @@ extension CodexAppServer {
         continuation: AsyncStream<StreamEvent>.Continuation
     ) async {
         let turnReceivedAt = Date()
+        var activeThreadId = threadId
         do {
             guard let binary = await findCodexBinary() else { throw CodexError.binaryNotFound }
             let handles = try await spawnAppServer(binary: binary, streamId: streamId, cwd: cwd, configOverrides: mcpConfigOverrides)
@@ -25,7 +26,6 @@ extension CodexAppServer {
             // Surface the IDE tools blurb as developer instructions only when
             // the `rxcode-ide` MCP bridge is wired into this turn's overrides.
             let ideInstructions = !isEphemeral && Self.includesIDEServer(mcpConfigOverrides) ? Self.ideToolsDeveloperInstructions : nil
-            var activeThreadId = threadId
             var turnStarted = false
             var turnCompleted = false
             var finalUsage: UsageInfo?
@@ -52,8 +52,19 @@ extension CodexAppServer {
                 guard let object = Self.decodeObject(line) else { continue }
 
                 if let id = Self.idString(object["id"]), object["method"] == nil {
+                    func result(for method: String) throws -> JSONValue {
+                        if let error = object["error"], error != .null {
+                            let detail = error.objectValue?["message"]?.stringValue ?? error.stringValue ?? error.description
+                            throw CodexError.startupFailed(method: method, directory: cwd, detail: detail)
+                        }
+                        guard let result = object["result"], !result.isNull else {
+                            throw CodexError.startupFailed(method: method, directory: cwd, detail: "The app server returned no result.")
+                        }
+                        return result
+                    }
                     switch id {
                     case "1":
+                        _ = try result(for: "initialize")
                         try Self.writeJSONLine(Self.notification(method: "initialized", params: [:]), to: handles.stdin)
                         let method = activeThreadId == nil ? "thread/start" : "thread/resume"
                         let params = method == "thread/start"
@@ -61,24 +72,22 @@ extension CodexAppServer {
                             : threadParams(threadId: activeThreadId, cwd: cwd)
                         try Self.writeJSONLine(Self.request(id: 2, method: method, params: params), to: handles.stdin)
                     case "2":
-                        if let result = object["result"] {
-                            activeThreadId = Self.threadId(from: result) ?? activeThreadId ?? UUID().uuidString
-                            continuation.yield(.system(SystemEvent(
-                                subtype: "init",
-                                sessionId: activeThreadId,
-                                tools: nil,
-                                model: model,
-                                claudeCodeVersion: nil
-                            )))
+                        let method = threadId == nil ? "thread/start" : "thread/resume"
+                        let reply = try result(for: method)
+                        guard let resolvedID = Self.threadId(from: reply) ?? activeThreadId, !resolvedID.isEmpty else {
+                            throw CodexError.startupFailed(method: method, directory: cwd, detail: "The app server returned no thread ID.")
                         }
-                        if let activeThreadId, !turnStarted {
-                            var params = turnParams(threadId: activeThreadId, prompt: prompt, cwd: cwd, model: model, permissionMode: permissionMode, planMode: planMode)
+                        activeThreadId = resolvedID
+                        continuation.yield(.system(SystemEvent(subtype: "init", sessionId: resolvedID, tools: nil,
+                                                               model: model, claudeCodeVersion: nil)))
+                        if !turnStarted {
+                            var params = turnParams(threadId: resolvedID, prompt: prompt, cwd: cwd, model: model, permissionMode: permissionMode, planMode: planMode)
                             if isEphemeral { params["approvalPolicy"] = .string("never") }
                             try Self.writeJSONLine(Self.request(id: 3, method: "turn/start", params: params), to: handles.stdin)
                             turnStarted = true
                         }
                     case "3":
-                        break
+                        _ = try result(for: "turn/start")
                     default:
                         break
                     }
@@ -157,7 +166,7 @@ extension CodexAppServer {
                 finalUsage = Self.usageDelta(from: usageBaseline, to: latestTotalUsage)
             }
 
-            let sid = activeThreadId ?? threadId ?? UUID().uuidString
+            let sid = activeThreadId ?? ""
             let duration = Date().timeIntervalSince(startedAt) * 1000
             continuation.yield(.result(ResultEvent(
                 durationMs: duration,
@@ -170,7 +179,7 @@ extension CodexAppServer {
             )))
         } catch {
             await appendStderr("\n\(error.localizedDescription)", streamId: streamId)
-            let sid = threadId ?? "codex-\(streamId.uuidString)"
+            let sid = activeThreadId ?? ""
             continuation.yield(.result(ResultEvent(
                 durationMs: nil,
                 totalCostUsd: nil,

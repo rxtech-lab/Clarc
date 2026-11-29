@@ -107,7 +107,7 @@ extension MobileChatView {
 
     // MARK: - Send / Stop
 
-    func handleSend(_ trimmed: String) {
+    func handleSend(_ trimmed: String) async -> Bool {
         // The sent message round-trips through the desktop; when it comes back
         // it is pinned to the top. Suppress bottom-follow so the streaming
         // reply fills the space below the question instead of yanking past it.
@@ -119,9 +119,9 @@ extension MobileChatView {
         isPinningLatestTurnToTop = false
         canReleasePinnedTurnByScroll = false
         autoScrollEnabled = false
-        Task {
-            await state.sendUserMessage(trimmed, sessionID: sessionID)
-        }
+        let sent = await state.sendUserMessage(trimmed, sessionID: sessionID)
+        if !sent { awaitingSentUserMessage = false }
+        return sent
     }
 
     // MARK: - Pin to top

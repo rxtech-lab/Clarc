@@ -65,15 +65,8 @@ extension AppState {
 
     static func mcpMentionContext(in prompt: String, names: [String]) -> String {
         guard prompt.contains("@") else { return "" }
-        // Match a whole mention, leaving email addresses and longer file paths alone.
-        let alternatives = Set(names).filter { !$0.isEmpty }.sorted { $0.count > $1.count }
-            .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
-        guard !alternatives.isEmpty,
-              let regex = try? NSRegularExpression(
-                pattern: #"(?<!\S)@("# + alternatives + #")(?=[.,:;!?]?(?:\s|$))"#
-              ) else { return "" }
-        let matches = regex.matches(in: prompt, range: NSRange(prompt.startIndex..., in: prompt))
-        let mentioned = matches.compactMap { Range($0.range(at: 1), in: prompt).map { String(prompt[$0]) } }
+        let text = prompt as NSString
+        let mentioned = MCPServerMentions(names: names).ranges(in: prompt).map { text.substring(with: $0).dropFirst() }
         guard !mentioned.isEmpty else { return "" }
         return "Use the appropriate tools from the MCP servers addressed in the user's request: "
             + Set(mentioned).sorted().joined(separator: ", ") + "."
@@ -114,7 +107,7 @@ extension AppState {
                     earlyStream: AsyncStream { continuation in
                         continuation.yield(.user(UserMessage(toolUseId: nil, content: message, isError: true)))
                         continuation.yield(.result(ResultEvent(
-                            durationMs: nil, totalCostUsd: nil, sessionId: cliSessionId ?? sessionKey,
+                            durationMs: nil, totalCostUsd: nil, sessionId: cliSessionId ?? "",
                             isError: true, totalTurns: nil, usage: nil, contextWindow: nil
                         )))
                         continuation.finish()
@@ -333,7 +326,7 @@ extension AppState {
                     )))
                     c.yield(.result(ResultEvent(
                         durationMs: nil, totalCostUsd: nil,
-                        sessionId: cliSessionId ?? sessionKey,
+                        sessionId: cliSessionId ?? "",
                         isError: true, totalTurns: nil, usage: nil, contextWindow: nil
                     )))
                     c.finish()
@@ -366,7 +359,7 @@ extension AppState {
                     )))
                     c.yield(.result(ResultEvent(
                         durationMs: nil, totalCostUsd: nil,
-                        sessionId: cliSessionId ?? sessionKey,
+                        sessionId: cliSessionId ?? "",
                         isError: true, totalTurns: nil, usage: nil, contextWindow: nil
                     )))
                     c.finish()

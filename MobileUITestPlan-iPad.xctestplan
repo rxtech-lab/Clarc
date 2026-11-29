@@ -15,6 +15,7 @@
   "testTargets" : [
     {
       "selectedTests" : [
+        "MobileAgentScreenUITests/testFullScreenViewerForwardsKeyboardAndPointerInput()",
         "MobileNativeReorderingUITests/testOnlyDeliberateHoldLiftsTaskCard()",
         "TaskDetailSheetUITests/testTaskAndStoryCardsOpenDismissibleDetailSheets()",
         "FlowcyProductionUITests/testDashboardWithoutPairingAndRootNavigation()",

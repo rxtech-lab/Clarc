@@ -463,6 +463,7 @@ final class AppState: IDEToolHandling {
     /// Recorded branches by session ID, so thread rows can find their PR without
     /// querying Git or SwiftData during rendering.
     var ciBranchesBySessionId: [String: [String]] = [:]
+    @ObservationIgnored var checkoutBranchLookup: @Sendable (String) async -> String? = { await GitHelper.currentBranch(at: $0) }
 
     @ObservationIgnored let threadPullRequestMatcher = ThreadPullRequestMatcher()
     @ObservationIgnored var ciStatusRequestID: UUID?

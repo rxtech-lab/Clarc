@@ -214,11 +214,22 @@ extension MobileSyncService {
             }
             pairedDevices[idx].lastSeen = .now
             savePairedDevices()
+        case .voiceCallMedia(let media):
+            guard isPairedPeer(inbound.fromHex), let call = voiceCalls.active else { return }
+            voiceCalls.media?.receive(media, from: inbound.fromHex, state: call)
+        case .voiceCall(let control):
+            guard acceptPairedOnlyPayload(from: inbound.fromHex, type: inbound.payload.logName) else { return }
+            voiceCalls.receive(control, from: inbound.fromHex)
         case .agentRequest, .screenShareRequest, .screenFrameAck, .remoteInput:
             guard acceptPairedOnlyPayload(from: inbound.fromHex, type: inbound.payload.logName) else { return }
             Task { await agentPayloadHandler?(inbound.payload, inbound.fromHex) }
         case .requestSnapshot(let req):
             guard acceptPairedOnlyPayload(from: inbound.fromHex, type: "request_snapshot") else { return }
+            if let index = pairedDevices.firstIndex(where: { $0.pubkeyHex == inbound.fromHex }),
+               pairedDevices[index].voiceCalls != req.voiceCalls {
+                pairedDevices[index].voiceCalls = req.voiceCalls
+                savePairedDevices()
+            }
             logger.info("[MobileSync] snapshot requested by mobileKey=\(String(inbound.fromHex.prefix(12)), privacy: .public) activeSession=\(req.activeSessionID ?? "<nil>", privacy: .public)")
             // AppState owns the data; it observes pendingSnapshotRequests
             // and replies. Stub for now — wired up by AppState bridge.
@@ -514,6 +525,7 @@ extension MobileSyncService {
             return
         }
 
+        voiceCalls.removeEndpoint(pubkeyHex)
         pairedDevices.removeAll { $0.pubkeyHex == pubkeyHex }
         savePairedDevices()
         subscribedSessions.removeValue(forKey: pubkeyHex)

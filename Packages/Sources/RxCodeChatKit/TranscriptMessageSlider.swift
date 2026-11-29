@@ -27,28 +27,50 @@ final class TranscriptMessageNavigation {
 
     private(set) var isVisible = false
     private(set) var visibleRow = 0
-    private var browsingLatestID: String?
+    struct ReadingPosition: Equatable {
+        let latestUserID: String?
+        let reservedTailHeight: CGFloat
+        let releasesPin: Bool
+    }
+    private var readingPosition: ReadingPosition?
+    @ObservationIgnored private var latestUserID: String?
+    @ObservationIgnored private var bottomBinding: Binding<Bool>?
+    @ObservationIgnored var showsSlider = true
     @ObservationIgnored private var isInteracting = false
     @ObservationIgnored private var hideTimer: Timer?
 
     func userDidScroll(to row: Int, atBottom: Bool) {
         guard !isInteracting else { return }
-        if atBottom { followLatest() }
+        // A deliberate scroll away from the end releases bottom-follow even
+        // inside the native list's near-bottom tolerance.
+        if atBottom {
+            followLatest()
+        } else if readingPosition == nil {
+            // Keep the existing scroll range when releasing a short turn's
+            // pin. Removing its spacer would clamp the reader back to the end.
+            let inset = surface.reservedTailHeight
+            readingPosition = ReadingPosition(latestUserID: latestUserID, reservedTailHeight: inset, releasesPin: inset > 0)
+        }
+        if let bottomBinding, bottomBinding.wrappedValue != atBottom {
+            bottomBinding.wrappedValue = atBottom
+        }
+        guard showsSlider else { return }
         visibleRow = atBottom ? .max : row
         isVisible = true
         scheduleHide()
     }
 
-    func isReadingHistory(latestUserID: String?) -> Bool {
-        browsingLatestID != nil && browsingLatestID == latestUserID
+    func readingPosition(for latestUserID: String?) -> ReadingPosition? {
+        guard readingPosition?.latestUserID == latestUserID else { return nil }
+        return readingPosition
     }
 
     func followLatest() {
-        browsingLatestID = nil
+        readingPosition = nil
     }
 
     func select(row: Int, latestUserID: String) -> Bool {
-        browsingLatestID = latestUserID
+        readingPosition = ReadingPosition(latestUserID: latestUserID, reservedTailHeight: 0, releasesPin: true)
         visibleRow = row
         scheduleHide()
         return surface.scroll(toRow: row)
@@ -64,12 +86,14 @@ final class TranscriptMessageNavigation {
         }
     }
 
-    func reset() {
+    func reset(latestUserID: String? = nil, isAtBottom: Binding<Bool>? = nil) {
         hideTimer?.invalidate()
         hideTimer = nil
         isInteracting = false
         isVisible = false
         visibleRow = 0
+        self.latestUserID = latestUserID
+        bottomBinding = isAtBottom
         followLatest()
     }
 

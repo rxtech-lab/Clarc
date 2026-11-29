@@ -388,7 +388,8 @@ final class ProjectCloudService {
     }
 
     private func performData(method: String, url: URL, body: Data?) async throws -> Data {
-        func build(_ token: String) -> URLRequest {
+        let account = accountID()
+        func send(_ token: String) async throws -> (Data, URLResponse) {
             var request = URLRequest(url: url)
             request.httpMethod = method
             request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -397,17 +398,23 @@ final class ProjectCloudService {
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.httpBody = body
             }
-            return request
+            do {
+                return try await session.data(for: request)
+            } catch let error as URLError where method == "GET" && error.code == .networkConnectionLost {
+                // A dropped connection can be reopened for this page without replaying board edits.
+                try await Task.sleep(for: .milliseconds(500))
+                guard account == accountID() else { throw CancellationError() }
+                return try await session.data(for: request)
+            }
         }
 
-        let account = accountID()
         if let expected = Self.syncAccount, account != expected { throw CancellationError() }
         try Task.checkCancellation()
         guard let token = await tokenProvider(false) else {
             throw AutopilotService.ServiceError.notAuthenticated
         }
         guard account == accountID() else { throw CancellationError() }
-        var (data, response) = try await session.data(for: build(token))
+        var (data, response) = try await send(token)
         guard account == accountID() else { throw CancellationError() }
         if (response as? HTTPURLResponse)?.statusCode == 401 {
             guard let refreshed = await tokenProvider(true) else {
@@ -415,7 +422,7 @@ final class ProjectCloudService {
                 throw AutopilotService.ServiceError.notAuthenticated
             }
             guard account == accountID() else { throw CancellationError() }
-            (data, response) = try await session.data(for: build(refreshed))
+            (data, response) = try await send(refreshed)
         }
         try Task.checkCancellation()
         guard account == accountID() else { throw CancellationError() }

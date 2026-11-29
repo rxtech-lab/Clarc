@@ -1,4 +1,5 @@
 import UIKit
+import PushKit
 import UserNotifications
 import CryptoKit
 import RxCodeSync
@@ -10,7 +11,9 @@ import SDWebImageSVGCoder
 
 /// Bridges UIKit's APNs registration into `MobileAppState`. The state object
 /// forwards the device token to the paired desktop over the encrypted relay.
-final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, @preconcurrency PKPushRegistryDelegate {
+    lazy var pairedState = MobileAppState()
+    private var voipRegistry: PKPushRegistry?
     weak var mobileState: MobileAppState? {
         didSet {
             guard let target = pendingNotificationDeepLink, let state = mobileState else { return }
@@ -42,6 +45,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         FirebaseBootstrap.configure()
+        mobileState = pairedState
+        MobileCallCoordinator.shared.bind(pairedState)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let registry = PKPushRegistry(queue: .main)
+            voipRegistry = registry
+            registry.delegate = self
+            registry.desiredPushTypes = [.voIP]
+        }
         #if canImport(SDWebImageSVGCoder)
         // ACP registry icons are monochrome SVGs; register the coder so
         // SDWebImage can decode them for `MobileACPIconView`.
@@ -62,6 +73,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             }
         }
         return true
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
+        if type == .voIP { pairedState.voicePush.updated(pushCredentials.token, app: pairedState) }
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        if type == .voIP { pairedState.voicePush.invalidated(app: pairedState) }
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType,
+                      completion: @escaping () -> Void) {
+        guard type == .voIP else { completion(); return }
+        MobileCallCoordinator.shared.receivePush(payload.dictionaryPayload, completion: completion)
     }
 
     func application(_ application: UIApplication,

@@ -101,13 +101,14 @@ final class MCPOAuthTests: XCTestCase {
     }
 
     private let resource = "https://refresh-fixture.example/mcp"
+    private var account: MCPOAuthService.Account { .init(serverName: "oauth", resource: URL(string: resource)!) }
 
     private func refreshFixture(expiry: Date? = nil, refreshToken: String? = "refresh-original") -> (MCPOAuthService, OAuthMemoryStorage) {
         let saved = MCPOAuthService.Credential(
             accessToken: "original", refreshToken: refreshToken, expiresAt: expiry,
             clientID: "rxcode", tokenEndpoint: URL(string: "https://refresh-fixture.example/token")!, resource: resource
         )
-        let storage = OAuthMemoryStorage(saved)
+        let storage = OAuthMemoryStorage([account.storageKey: saved])
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [OAuthFixtureProtocol.self]
         return (MCPOAuthService(session: URLSession(configuration: configuration), storage: storage.storage), storage)
@@ -115,23 +116,24 @@ final class MCPOAuthTests: XCTestCase {
 
     func testExpiredTokenRefreshesAndPersistsRotation() async throws {
         let (service, storage) = refreshFixture(expiry: .distantPast)
-        let token = try await service.accessToken(for: resource)
+        let token = try await service.accessToken(for: account)
         XCTAssertEqual(token, "renewed")
-        XCTAssertEqual(storage.credential?.refreshToken, "refresh-rotated")
+        XCTAssertEqual(storage.credential(for: account)?.refreshToken, "refresh-rotated")
         XCTAssertEqual(storage.writes, 1)
-        XCTAssertGreaterThan(try XCTUnwrap(storage.credential?.expiresAt).timeIntervalSinceNow, 3500)
+        XCTAssertGreaterThan(try XCTUnwrap(storage.credential(for: account)?.expiresAt).timeIntervalSinceNow, 3500)
     }
 
     func testConcurrentRefreshesShareOneRotationAndLateRejectionUsesCurrentToken() async throws {
         let (service, storage) = refreshFixture(expiry: .distantPast)
+        let account = self.account
         let tokens = try await withThrowingTaskGroup(of: String?.self) { group in
-            for _ in 0..<20 { group.addTask { try await service.accessToken(for: "https://refresh-fixture.example/mcp") } }
+            for _ in 0..<20 { group.addTask { try await service.accessToken(for: account) } }
             var tokens: [String?] = []
             for try await token in group { tokens.append(token) }
             return tokens
         }
         XCTAssertTrue(tokens.allSatisfy { $0 == "renewed" })
-        let current = try await service.accessToken(for: resource, rejecting: "original")
+        let current = try await service.accessToken(for: account, rejecting: "original")
         XCTAssertEqual(current, "renewed")
         XCTAssertEqual(storage.writes, 1)
     }
@@ -142,7 +144,7 @@ final class MCPOAuthTests: XCTestCase {
         request.httpMethod = "POST"
         request.httpBody = Data("original-request".utf8)
         request.setValue("session-123", forHTTPHeaderField: "Mcp-Session-Id")
-        let (data, response) = try await service.data(for: request, resource: resource)
+        let (data, response) = try await service.data(for: request, account: account)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         XCTAssertEqual(String(decoding: data, as: UTF8.self), "{\"accepted\":true}")
         XCTAssertEqual(storage.writes, 1)
@@ -152,7 +154,7 @@ final class MCPOAuthTests: XCTestCase {
         for path in ["/forbidden", "/always-unauthorized"] {
             let (service, storage) = refreshFixture()
             let request = URLRequest(url: URL(string: "https://refresh-fixture.example" + path)!)
-            let (_, response) = try await service.data(for: request, resource: resource)
+            let (_, response) = try await service.data(for: request, account: account)
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, path == "/forbidden" ? 403 : 401)
             XCTAssertEqual(storage.writes, path == "/forbidden" ? 0 : 1)
         }
@@ -160,17 +162,17 @@ final class MCPOAuthTests: XCTestCase {
 
     func testRefreshResponseWithoutRefreshTokenPreservesExistingOne() async throws {
         let (service, storage) = refreshFixture(expiry: .distantPast, refreshToken: "keep-existing")
-        _ = try await service.accessToken(for: resource)
-        XCTAssertEqual(storage.credential?.refreshToken, "keep-existing")
+        _ = try await service.accessToken(for: account)
+        XCTAssertEqual(storage.credential(for: account)?.refreshToken, "keep-existing")
     }
 
     func testTokenWithoutRefreshCredentialRemainsUsableUntilExpiry() async throws {
         let (service, storage) = refreshFixture(expiry: Date().addingTimeInterval(30), refreshToken: nil)
-        let token = try await service.accessToken(for: resource)
+        let token = try await service.accessToken(for: account)
         XCTAssertEqual(token, "original")
         XCTAssertEqual(storage.writes, 0)
         do {
-            _ = try await service.accessToken(for: resource, rejecting: "original")
+            _ = try await service.accessToken(for: account, rejecting: "original")
             XCTFail("A rejected token without refresh credentials requires sign-in")
         } catch is MCPOAuthService.AuthError {}
     }
@@ -179,25 +181,60 @@ final class MCPOAuthTests: XCTestCase {
         let (service, storage) = refreshFixture(expiry: .distantPast, refreshToken: "fail-refresh")
         for _ in 0..<2 {
             do {
-                _ = try await service.accessToken(for: resource)
+                _ = try await service.accessToken(for: account)
                 XCTFail("Refresh should fail")
             } catch is MCPOAuthService.AuthError {}
         }
-        XCTAssertEqual(storage.credential?.accessToken, "original")
+        XCTAssertEqual(storage.credential(for: account)?.accessToken, "original")
         XCTAssertEqual(storage.writes, 0)
     }
 
     func testSignOutCancelsRefreshWithoutRestoringCredentials() async throws {
         let (service, storage) = refreshFixture(expiry: .distantPast, refreshToken: "slow-refresh")
-        let pending = Task { try await service.accessToken(for: resource) }
+        let pending = Task { [account] in try await service.accessToken(for: account) }
         try await Task.sleep(for: .milliseconds(30))
-        try await service.signOut(resource: resource)
+        try await service.signOut(account)
         do {
             _ = try await pending.value
             XCTFail("Signed-out credentials must not be restored")
         } catch {}
-        XCTAssertNil(storage.credential)
+        XCTAssertNil(storage.credential(for: account))
         XCTAssertEqual(storage.writes, 0)
+    }
+
+    func testNamedAccountsIndependentlySignInRefreshPersistAndSignOut() async throws {
+        let url = URL(string: "https://oauth-fixture.example/mcp")!
+        let personal = MCPOAuthService.Account(serverName: "Notion", resource: url)
+        let team = MCPOAuthService.Account(serverName: "NotionTeam", resource: url)
+        let memory = OAuthMemoryStorage()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [OAuthFixtureProtocol.self]
+        let oauth = MCPOAuthService(session: URLSession(configuration: configuration), storage: memory.storage)
+        let personalLogin = try await oauth.begin(for: personal, clientID: "fixture")
+        let teamLogin = try await oauth.begin(for: team, clientID: "fixture")
+        func complete(_ login: MCPOAuthService.Authorization, code: String) async throws {
+            let callback = URL(string: "\(login.redirectURI)?state=\(login.state)&code=\(code)")!
+            try await oauth.complete(login, callback: callback)
+        }
+        try await complete(personalLogin, code: "personal")
+        let unsigned = try await oauth.accessToken(for: team)
+        XCTAssertNil(unsigned)
+        try await complete(teamLogin, code: "team")
+        async let personalRenewal = oauth.accessToken(for: personal, rejecting: "access-personal")
+        async let teamRenewal = oauth.accessToken(for: team, rejecting: "access-team")
+        let renewed = try await [personalRenewal, teamRenewal]
+        XCTAssertEqual(renewed, ["renewed-personal", "renewed-team"])
+        let teamGeneration = await oauth.authorizationGeneration(for: team)
+        try await oauth.signOut(personal)
+        let unchanged = await oauth.authorizationGeneration(for: team)
+        XCTAssertEqual(unchanged, teamGeneration)
+        let reopened = MCPOAuthService(storage: memory.storage)
+        let teamToken = try await reopened.accessToken(for: team)
+        let personalToken = try await reopened.accessToken(for: personal)
+        let changedURL = try await reopened.accessToken(for: .init(serverName: team.serverName, resource: url.appending(path: "other")))
+        XCTAssertEqual(teamToken, "renewed-team")
+        XCTAssertNil(personalToken)
+        XCTAssertNil(changedURL)
     }
 
     /// Run the repository's Postman simulation on port 49491 to enable this check.
@@ -218,7 +255,13 @@ final class MCPOAuthTests: XCTestCase {
         let saved = MCPOAuthService.Credential(accessToken: "fixture-expired", refreshToken: "fixture-refresh",
             expiresAt: .distantPast, clientID: "rxcode-fixture", tokenEndpoint: base.appendingPathComponent("token"),
             resource: resource.absoluteString)
-        let storage = OAuthMemoryStorage(saved)
+        let personal = MCPOAuthService.Account(serverName: "oauth", resource: resource)
+        let team = MCPOAuthService.Account(serverName: "oauth-team", resource: resource)
+        var teamGrant = saved
+        teamGrant.accessToken = "fixture-team-access"
+        teamGrant.expiresAt = .distantFuture
+        teamGrant.refreshToken = nil
+        let storage = OAuthMemoryStorage([personal.storageKey: saved, team.storageKey: teamGrant])
         let oauth = MCPOAuthService(storage: storage.storage)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -228,9 +271,13 @@ final class MCPOAuthTests: XCTestCase {
         var spec = MCPServerSpec(name: "oauth", transport: .http, url: resource.absoluteString)
         spec.headers = [MCPKeyValue(key: "X-Fixture-Header", value: "preserved")]
         try await mcp.add(spec: spec, scope: .user, projectPath: nil)
+        spec.name = team.serverName
+        try await mcp.add(spec: spec, scope: .user, projectPath: nil)
         let records = await mcp.enabledServerRecords(projectPath: nil)
-        let record = try XCTUnwrap(records.first)
+        let record = try XCTUnwrap(records.first { $0.name == personal.serverName })
         let local = try XCTUnwrap(record.url.flatMap(URL.init(string:)))
+        let teamLocal = try XCTUnwrap(records.first { $0.name == team.serverName }?.url.flatMap(URL.init(string:)))
+        XCTAssertNotEqual(teamLocal, local)
         XCTAssertEqual(local.host, "127.0.0.1")
         XCTAssertNotEqual(local, resource)
         XCTAssertTrue(record.headers.isEmpty)
@@ -250,7 +297,7 @@ final class MCPOAuthTests: XCTestCase {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let (body, response) = try await session.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertTrue(String(decoding: body, as: UTF8.self).contains("accepted"))
+        XCTAssertTrue(String(decoding: body, as: UTF8.self).contains("personal"))
         XCTAssertEqual(storage.writes, 2, "Early invalidation must trigger one refresh after the initial expiry refresh")
         let (events, eventResponse) = try await session.data(from: local)
         XCTAssertEqual((eventResponse as? HTTPURLResponse)?.value(forHTTPHeaderField: "Mcp-Session-Id"), "fixture-session")
@@ -273,14 +320,31 @@ final class MCPOAuthTests: XCTestCase {
         request.url = URL(string: "http://127.0.0.1:\(local.port!)/mcp")!
         let (_, unknownRoute) = try await session.data(for: request)
         XCTAssertEqual((unknownRoute as? HTTPURLResponse)?.statusCode, 502)
+        let personalProbe = await mcp.probe(name: personal.serverName, projectPath: nil)
+        XCTAssertEqual(personalProbe.tools.map(\.name), ["personal"])
+        try await oauth.signOut(personal)
+        let afterSignOut = await mcp.enabledServerRecords(projectPath: nil)
+        XCTAssertEqual(afterSignOut.first { $0.name == personal.serverName }?.url, local.absoluteString)
+        request.url = local
+        let (_, rejected) = try await session.data(for: request)
+        XCTAssertEqual((rejected as? HTTPURLResponse)?.statusCode, 401)
+        let signedOut = await mcp.probe(name: personal.serverName, projectPath: nil)
+        XCTAssertTrue(signedOut.requiresAuthentication)
+        let teamProbe = await mcp.probe(name: team.serverName, projectPath: nil)
+        XCTAssertEqual(teamProbe.tools.map(\.name), ["team"])
+        request.url = teamLocal
+        let (teamBody, teamResponse) = try await session.data(for: request)
+        XCTAssertEqual((teamResponse as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertTrue(String(decoding: teamBody, as: UTF8.self).contains("team"))
         try await mcp.remove(name: "oauth", scope: .user)
+        try await mcp.remove(name: team.serverName, scope: .user)
     }
 
     private func authorization(redirect: String) -> MCPOAuthService.Authorization {
         MCPOAuthService.Authorization(
             url: URL(string: "https://auth.example/authorize")!, state: "expected-state", verifier: "verifier",
             clientID: "rxcode", tokenEndpoint: URL(string: "https://auth.example/token")!,
-            resource: "https://mcp.example/mcp", redirectURI: redirect
+            account: .init(serverName: "fixture", resource: URL(string: "https://mcp.example/mcp")!), redirectURI: redirect
         )
     }
 
@@ -290,7 +354,7 @@ final class MCPOAuthTests: XCTestCase {
         let service = MCPOAuthService(session: URLSession(configuration: configuration))
         let redirect = "http://127.0.0.1:54321/oauth/callback"
         let authorization = try await service.begin(
-            resource: URL(string: "https://oauth-fixture.example/mcp")!, clientID: nil, redirectURI: redirect
+            for: .init(serverName: "fixture", resource: URL(string: "https://oauth-fixture.example/mcp")!), clientID: nil, redirectURI: redirect
         )
         XCTAssertEqual(authorization.redirectURI, redirect)
         let items = URLComponents(url: authorization.url, resolvingAgainstBaseURL: false)?.queryItems
@@ -383,7 +447,7 @@ final class MCPOAuthTests: XCTestCase {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [OAuthFixtureProtocol.self]
         let service = MCPOAuthService(session: URLSession(configuration: configuration))
-        let authorization = try await service.begin(resource: URL(string: "https://oauth-fixture.example/mcp")!, clientID: nil)
+        let authorization = try await service.begin(for: .init(serverName: "fixture", resource: URL(string: "https://oauth-fixture.example/mcp")!), clientID: nil)
         let items = try XCTUnwrap(URLComponents(url: authorization.url, resolvingAgainstBaseURL: false)?.queryItems)
         func item(_ name: String) -> String? { items.first(where: { $0.name == name })?.value }
         XCTAssertEqual(item("client_id"), "registered-client")
@@ -403,7 +467,7 @@ final class MCPOAuthTests: XCTestCase {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [OAuthFixtureProtocol.self]
         let service = MCPOAuthService(session: URLSession(configuration: configuration))
-        let authorization = try await service.begin(resource: URL(string: "https://oidc-fixture.example/mcp")!, clientID: "native-client")
+        let authorization = try await service.begin(for: .init(serverName: "fixture", resource: URL(string: "https://oidc-fixture.example/mcp")!), clientID: "native-client")
         XCTAssertEqual(authorization.url.host, "oidc-fixture.example")
         XCTAssertEqual(authorization.url.path, "/authorize")
     }
@@ -413,16 +477,13 @@ final class MCPOAuthTests: XCTestCase {
         configuration.protocolClasses = [OAuthFixtureProtocol.self]
         let service = MCPOAuthService(session: URLSession(configuration: configuration))
         do {
-            _ = try await service.begin(resource: URL(string: "https://no-pkce.example/mcp")!, clientID: "registered")
+            _ = try await service.begin(for: .init(serverName: "fixture", resource: URL(string: "https://no-pkce.example/mcp")!), clientID: "registered")
             XCTFail("Authorization must fail when PKCE S256 is not advertised")
         } catch { XCTAssertTrue(error.localizedDescription.contains("PKCE S256")) }
     }
 
     func testRejectsForgedCallbackBeforeTokenExchange() async throws {
-        let authorization = MCPOAuthService.Authorization(
-            url: URL(string: "https://auth.example/authorize")!, state: "expected-state", verifier: "verifier",
-            clientID: "rxcode", tokenEndpoint: URL(string: "https://auth.example/token")!, resource: "https://mcp.example/mcp"
-        )
+        let authorization = authorization(redirect: MCPOAuthService.redirectURI)
         let service = MCPOAuthService()
         for callback in ["rxcode://mcp/oauth/callback?state=wrong&code=secret", "rxcode://other/oauth/callback?state=expected-state&code=secret"] {
             do {
@@ -445,19 +506,7 @@ nonisolated private final class OAuthFixtureProtocol: URLProtocol, @unchecked Se
         let status: Int
         var headers = ["Content-Type": "application/json"]
         if url.host == "refresh-fixture.example" {
-            let formData = request.httpBody ?? request.httpBodyStream.map { stream in
-                stream.open()
-                defer { stream.close() }
-                var data = Data()
-                var buffer = [UInt8](repeating: 0, count: 4096)
-                while stream.hasBytesAvailable {
-                    let count = stream.read(&buffer, maxLength: buffer.count)
-                    if count <= 0 { break }
-                    data.append(contentsOf: buffer.prefix(count))
-                }
-                return data
-            } ?? Data()
-            let form = String(decoding: formData, as: UTF8.self)
+            let form = requestBody()
             if url.path == "/token" {
                 guard form.contains("grant_type=refresh_token"), form.contains("client_id=rxcode"),
                       form.contains("resource=https%3A%2F%2Frefresh-fixture.example%2Fmcp") else {
@@ -487,6 +536,15 @@ nonisolated private final class OAuthFixtureProtocol: URLProtocol, @unchecked Se
             return
         }
         switch url.path {
+        case "/token":
+            let form = requestBody()
+            guard let owner = ["personal", "team"].first(where: { form.contains("code=\($0)") || form.contains("refresh_token=refresh-\($0)") }),
+                  form.contains("resource=https%3A%2F%2Foauth-fixture.example%2Fmcp") else {
+                respond(status: 400, body: [:]); return
+            }
+            let prefix = form.contains("grant_type=refresh_token") ? "renewed" : "access"
+            body = ["access_token": "\(prefix)-\(owner)", "refresh_token": "refresh-\(owner)", "expires_in": 3600, "token_type": "Bearer"]
+            status = 200
         case "/mcp":
             body = [:]
             status = 401
@@ -515,6 +573,20 @@ nonisolated private final class OAuthFixtureProtocol: URLProtocol, @unchecked Se
         client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: body))
         client?.urlProtocolDidFinishLoading(self)
     }
+    private func requestBody() -> String {
+        if let data = request.httpBody { return String(decoding: data, as: UTF8.self) }
+        guard let stream = request.httpBodyStream else { return "" }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
     private func respond(status: Int, body: [String: Any]) {
         respond(status: status, data: try! JSONSerialization.data(withJSONObject: body, options: .sortedKeys))
     }
@@ -540,18 +612,25 @@ nonisolated private final class UsageOAuthMemoryStorage: Sendable {
     }
 }
 
-nonisolated private final class OAuthMemoryStorage: Sendable {
+nonisolated final class OAuthMemoryStorage: Sendable {
     private struct State {
-        var credential: MCPOAuthService.Credential?
+        var credentials: [String: MCPOAuthService.Credential]
         var writes = 0
     }
     private let state: Mutex<State>
-    init(_ credential: MCPOAuthService.Credential) { state = Mutex(State(credential: credential)) }
-    var credential: MCPOAuthService.Credential? { state.withLock { $0.credential } }
+
+    init(_ credentials: [String: MCPOAuthService.Credential] = [:]) {
+        state = Mutex(State(credentials: credentials))
+    }
+
+    func credential(for account: MCPOAuthService.Account) -> MCPOAuthService.Credential? {
+        state.withLock { $0.credentials[account.storageKey] }
+    }
+
     var writes: Int { state.withLock { $0.writes } }
     var storage: MCPOAuthService.CredentialStorage {
-        .init(read: { [self] resource in state.withLock { $0.credential?.resource == resource ? $0.credential : nil } },
-              write: { [self] credential in state.withLock { $0.credential = credential; $0.writes += 1 } },
-              delete: { [self] _ in state.withLock { $0.credential = nil } })
+        .init(read: { [self] key in state.withLock { $0.credentials[key] } },
+              write: { [self] credential, key in state.withLock { $0.credentials[key] = credential; $0.writes += 1 } },
+              delete: { [self] key in state.withLock { $0.credentials[key] = nil } })
     }
 }

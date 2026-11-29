@@ -36,9 +36,9 @@
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>RxCode captures windows for live previews and takes screenshots when you ask the desktop pet to look at your screen.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>RxCode uses the microphone so you can talk to the desktop pet in voice mode.</string>
+	<string>RxCode uses your microphone during voice calls with your pet or an agent thread.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>RxCode transcribes your speech on device so the desktop pet can hear and answer you locally.</string>
+	<string>RxCode transcribes your speech during voice calls with your pet or an agent thread.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_rxcode-sync._tcp</string>

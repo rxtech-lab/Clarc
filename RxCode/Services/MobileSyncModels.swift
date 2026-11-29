@@ -32,6 +32,9 @@ struct PairedDevice: Codable, Identifiable, Sendable, Hashable {
     var pushToken: String?
     var apnsToken: String?
     var apnsEnvironment: String?
+    var voiceCalls: VoiceCallCapabilities?
+    /// Local consent belongs to this pairing. Removing or replacing it drops all grants.
+    var allowedCallConversations: Set<VoiceCallConversation>?
     /// Device-wide Live Activity push-to-start token (iOS 17.2+). Lets the
     /// desktop spawn a job Live Activity remotely. Optional for wire/forward
     /// compatibility with paired-device files written before Live Activities.
@@ -75,6 +78,8 @@ struct PairedDevice: Codable, Identifiable, Sendable, Hashable {
         case pushToken
         case apnsToken
         case apnsEnvironment
+        case voiceCalls
+        case allowedCallConversations
         case liveActivityStartToken
         case liveActivityTokens
         case pairedAt

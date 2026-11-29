@@ -8,6 +8,7 @@ import os
 public actor CLISessionStore {
 
     private let metaStore: SessionMetaStore
+    private let projectsRoot: URL
     private let logger = Logger(subsystem: "com.claudework", category: "CLISessionStore")
 
     private static let titleSniffLineLimit = 400
@@ -21,10 +22,14 @@ public actor CLISessionStore {
     private var cwdIndex: [String: URL] = [:]
     private var cwdIndexBuiltAt: Date?
 
-    /// Per-sid resolved URL cache. Populated lazily when `jsonlURL` falls back
+    /// Per-sid resolved URL cache. Populated lazily when a lookup falls back
     /// to a cross-directory scan (worktree sessions, moved projects, etc.) so
     /// the scan only happens once per session per process.
     private var sidURLCache: [String: URL] = [:]
+
+    /// A stale summary can be requested by several windows and background services.
+    /// A different project path or fresh evidence of the transcript permits another lookup.
+    private var missingSessionDirectories: [String: Set<URL>] = [:]
 
     /// Per-sid cache of jsonl sniff results, keyed by sid and invalidated by
     /// file mtime. Avoids re-reading the first ~400 lines of every jsonl every
@@ -62,8 +67,9 @@ public actor CLISessionStore {
         throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(value)")
     }
 
-    public init(metaStore: SessionMetaStore) {
+    public init(metaStore: SessionMetaStore, projectsRoot: URL = CLIProjectsDirectory.url) {
         self.metaStore = metaStore
+        self.projectsRoot = projectsRoot
     }
 
     // MARK: - Discovery
@@ -75,7 +81,7 @@ public actor CLISessionStore {
     public func directory(forCwd cwd: String) async -> URL {
         await ensureCwdIndex()
         if let url = cwdIndex[cwd.standardizedCwd()] { return url }
-        return CLIProjectsDirectory.directory(forCwd: cwd)
+        return CLIProjectsDirectory.directory(forCwd: cwd, in: projectsRoot)
     }
 
     public func sessionFiles(forCwd cwd: String) async -> [URL] {
@@ -87,9 +93,16 @@ public actor CLISessionStore {
         ) else {
             return []
         }
-        return urls
+        let files = urls
             .filter { $0.pathExtension == "jsonl" }
             .sorted { (mtime(of: $0) ?? .distantPast) > (mtime(of: $1) ?? .distantPast) }
+        for file in files {
+            let sid = file.deletingPathExtension().lastPathComponent
+            if missingSessionDirectories.removeValue(forKey: sid) != nil {
+                sidURLCache[sid] = file
+            }
+        }
+        return files
     }
 
     private func ensureCwdIndex() async {
@@ -97,7 +110,6 @@ public actor CLISessionStore {
            Date().timeIntervalSince(builtAt) < Self.cwdIndexTTL {
             return
         }
-        let projectsRoot = CLIProjectsDirectory.url
         guard let dirs = try? FileManager.default.contentsOfDirectory(
             at: projectsRoot,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -359,14 +371,7 @@ public actor CLISessionStore {
         cwd: String,
         projectId: UUID
     ) async -> ChatSession? {
-        let url = await jsonlURL(sid: sid, cwd: cwd)
-        // A summary can outlive its jsonl (CLI cleanup, deleted project dir).
-        // That's an expected state, not a read failure — bail quietly instead
-        // of logging an error for every background caller that probes it.
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            logger.debug("[LoadFullSession] missing jsonl sid=\(sid, privacy: .public) url=\(url.path, privacy: .public)")
-            return nil
-        }
+        guard let url = resolveExistingJsonlURL(sid: sid, cwd: cwd) else { return nil }
         logger.debug("[LoadFullSession] sid=\(sid, privacy: .public) cwd=\(cwd, privacy: .public) url=\(url.path, privacy: .public)")
 
         var lines: [CLISessionLine] = []
@@ -453,10 +458,10 @@ public actor CLISessionStore {
     // MARK: - Picker exposure
 
     /// Rewrite the session's jsonl so it appears in the `claude --resume` picker.
-    /// Delegates to ``PickerExposer``; uses the cwd index for accurate URL resolution.
     public func exposeToPicker(sid: String, cwd: String) async {
 #if os(macOS)
-        await PickerExposer.normalize(jsonlAt: await jsonlURL(sid: sid, cwd: cwd))
+        guard let url = resolveExistingJsonlURL(sid: sid, cwd: cwd, recheckMissing: true) else { return }
+        await PickerExposer.normalize(jsonlAt: url)
 #endif
     }
 
@@ -464,82 +469,70 @@ public actor CLISessionStore {
 
     /// Remove the CLI-owned jsonl for a session.
     public func deleteSession(sid: String, cwd: String) async {
-        let url = await jsonlURL(sid: sid, cwd: cwd)
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: url.path) else { return }
+        guard let url = resolveExistingJsonlURL(sid: sid, cwd: cwd, recheckMissing: true) else { return }
         do {
-            try fm.removeItem(at: url)
+            try FileManager.default.removeItem(at: url)
             logger.debug("Deleted CLI session jsonl \(sid, privacy: .public)")
         } catch {
             logger.error("Failed to delete CLI session jsonl \(sid, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 
-    /// Resolve a session's on-disk jsonl URL, including the worktree fallback.
-    /// Returns nil only when no matching `{sid}.jsonl` exists anywhere under
-    /// `~/.claude/projects/`. Public so callers outside this actor (e.g.
-    /// disk-reconcile size checks) can route to the same physical file.
-    public func resolveExistingJsonlURL(sid: String, cwd: String) async -> URL? {
-        let url = await jsonlURL(sid: sid, cwd: cwd)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    /// Ordinary reads reuse a confirmed miss. A completed CLI turn can explicitly
+    /// recheck because the CLI may have created the transcript since the last read.
+    public func resolveExistingJsonlURL(sid: String, cwd: String, recheckMissing: Bool = false) -> URL? {
+        let directory = CLIProjectsDirectory.directory(forCwd: cwd, in: projectsRoot)
+        guard recheckMissing || missingSessionDirectories[sid]?.contains(directory) != true else { return nil }
+
+        let expectedURL = directory.appendingPathComponent("\(sid).jsonl")
+        do {
+            if let url = try findJsonl(sid: sid, expectedURL: expectedURL) {
+                missingSessionDirectories.removeValue(forKey: sid)
+                return url
+            }
+        } catch {
+            missingSessionDirectories.removeValue(forKey: sid)
+            logger.error("[JsonlURL] lookup failed sid=\(sid, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+        if missingSessionDirectories[sid, default: []].insert(directory).inserted {
+            logger.debug("[LoadFullSession] missing jsonl sid=\(sid, privacy: .public) url=\(expectedURL.path, privacy: .public)")
+        }
+        return nil
     }
 
-    private func jsonlURL(sid: String, cwd: String) async -> URL {
-        // Fast path: most cwds round-trip cleanly through forward encoding, so
-        // the jsonl is sitting at the predictable path. Probe that first and
-        // return immediately if found. The cwd-index rebuild (which scans every
-        // CLI project directory and sniff-reads its newest jsonl line-by-line)
-        // can stall for seconds when the 60s TTL has expired and the user has
-        // many projects — we don't want to pay that on every session click.
-        let forwardURL = CLIProjectsDirectory.directory(forCwd: cwd)
-            .appendingPathComponent("\(sid).jsonl")
-        if FileManager.default.fileExists(atPath: forwardURL.path) {
-            return forwardURL
-        }
-        let indexedURL = await directory(forCwd: cwd).appendingPathComponent("\(sid).jsonl")
-        if FileManager.default.fileExists(atPath: indexedURL.path) {
-            return indexedURL
-        }
-        // Worktree fallback: the session may live under a sibling project
-        // directory (e.g. the CLI ran inside a git worktree whose cwd doesn't
-        // match the RxCode project's `path`). Sids are UUIDs, so scanning every
-        // CLI project subdirectory for `{sid}.jsonl` is unambiguous. Result is
-        // memoized per-sid so repeat clicks are O(1).
-        if let resolved = await resolveByScan(sid: sid) {
-            return resolved
-        }
-        // Nothing found — return the forward path so the existing "not found"
-        // diagnostic logging continues to show the expected location.
-        return forwardURL
-    }
-
-    /// Locate a session's jsonl by sid, regardless of which project directory
-    /// the CLI wrote it under. Used as a worktree-aware fallback when the
-    /// caller's cwd doesn't match the session's recorded cwd.
-    private func resolveByScan(sid: String) async -> URL? {
+    /// Search by filename when the CLI wrote the transcript under a different worktree.
+    private func findJsonl(sid: String, expectedURL: URL) throws -> URL? {
+        if FileManager.default.fileExists(atPath: expectedURL.path) { return expectedURL }
         if let cached = sidURLCache[sid],
            FileManager.default.fileExists(atPath: cached.path) {
             return cached
         }
-        let projectsRoot = CLIProjectsDirectory.url
-        guard let dirs = try? FileManager.default.contentsOfDirectory(
-            at: projectsRoot,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: .skipsHiddenFiles
-        ) else {
+        let dirs: [URL]
+        do {
+            dirs = try FileManager.default.contentsOfDirectory(
+                at: projectsRoot, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles
+            )
+        } catch CocoaError.fileReadNoSuchFile {
             return nil
         }
         let filename = "\(sid).jsonl"
+        var lookupError: Error?
         for dir in dirs {
-            let isDir = (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-            guard isDir else { continue }
             let candidate = dir.appendingPathComponent(filename)
-            if FileManager.default.fileExists(atPath: candidate.path) {
+            do {
+                guard try dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true,
+                      try candidate.checkResourceIsReachable() else { continue }
                 sidURLCache[sid] = candidate
                 logger.info("[JsonlURL] resolved-by-scan sid=\(sid, privacy: .public) dir=\(dir.lastPathComponent, privacy: .public)")
                 return candidate
+            } catch CocoaError.fileReadNoSuchFile {
+                continue
+            } catch {
+                lookupError = error
             }
         }
+        if let lookupError { throw lookupError }
         return nil
     }
 
@@ -555,7 +548,7 @@ public actor CLISessionStore {
         cwd: String,
         withinSeconds window: TimeInterval
     ) -> Bool {
-        let url = CLIProjectsDirectory.directory(forCwd: cwd)
+        let url = CLIProjectsDirectory.directory(forCwd: cwd, in: projectsRoot)
             .appendingPathComponent("\(sid).jsonl")
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let mtime = attrs[.modificationDate] as? Date else {

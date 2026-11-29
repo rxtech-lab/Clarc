@@ -180,9 +180,8 @@ extension AppState {
         if let mode = config.permissionMode { setSessionPermissionMode(mode, in: window) }
     }
 
-    /// Sends `text` to the agent's ongoing conversation: queued behind a
-    /// running turn, otherwise sent now, starting the conversation when there
-    /// is none yet. Returns the thread id.
+    /// Delivers a message to the agent's running turn when possible, or starts
+    /// a new turn in its ongoing conversation. Returns the thread ID.
     @discardableResult
     func sendMessageToAgent(
         _ agentId: UUID,
@@ -195,14 +194,14 @@ extension AppState {
         try await ensureAgentWorkingDirectory(agent)
 
         if let summary = agentConversationSummary(agent) {
+            let delivered = await steerActiveStream(
+                text: displayText ?? prompt, attachments: [], sessionID: resolveCurrentSessionId(summary.id),
+                projectID: agent.id, fallbackProvider: summary.agentProvider ?? selectedAgentProvider,
+                preparedPrompt: prompt
+            )
+            // The thread may acquire its native ID while the backend handles the follow-up.
             let sessionId = resolveCurrentSessionId(summary.id)
-            if sessionStates[sessionId]?.isStreaming == true {
-                let queued = QueuedMessage(text: prompt, attachments: [])
-                threadStore.appendQueued(sessionKey: sessionId, message: queued)
-                appendToWindowQueueMirrors(sessionID: sessionId, message: queued)
-                broadcastMobileSessionStatus(sessionID: sessionId)
-                return sessionId
-            }
+            if delivered { return sessionId }
             let result = try await sendCrossProject(
                 projectId: agent.id, threadId: sessionId, prompt: prompt,
                 displayText: displayText ?? prompt, waitForResponse: false

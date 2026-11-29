@@ -3,52 +3,75 @@ import RxCodeCore
 
 // MARK: - BranchPickerChip
 
-/// Sits below the input bar. Shows current branch (or "Work locally") and opens
-/// `CreateBranchSheet` so a chat can switch into its own Git worktree.
+/// Shows the chat checkout and lets the user switch branches or create a worktree.
 struct BranchPickerChip: View {
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var windowState
+    @Environment(RepositoryStatus.self) private var repository
     @State private var showCreateSheet = false
-    @State private var currentBranch: String?
+    @State private var showRecovery = false
     @State private var branches: [String] = []
     @State private var switchingTo: String?
-    @State private var refreshTask: Task<Void, Never>?
     @State private var isInitializingGit = false
+    @State private var error: String?
 
     var body: some View {
-        Group {
-            if shouldShowInitGit {
-                initGitButton
-            } else {
-                branchMenu
+        if let path = appState.sourceControlPath(in: windowState) {
+            Group {
+                switch repository.path == path ? repository.state : .loading {
+                case .loading:
+                    ProgressView().controlSize(.mini).accessibilityLabel("Checking repository…")
+                case .notRepository:
+                    initGitButton(path: path)
+                case .unavailable(let reason):
+                    Button { showRecovery = true } label: {
+                        Label("Repository unavailable", systemImage: "exclamationmark.triangle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("\(path)\n\(reason)")
+                    .sheet(isPresented: $showRecovery) {
+                        NavigationStack {
+                            RepositoryUnavailableView(path: path, reason: reason)
+                                .navigationTitle("Repository access")
+                                .toolbar {
+                                    ToolbarItem(placement: .cancellationAction) {
+                                        Button("Close") { showRecovery = false }.keyboardShortcut(.cancelAction)
+                                    }
+                                }
+                        }
+                        .frame(minWidth: 420, minHeight: 360)
+                    }
+                case .ready(let tree):
+                    branchMenu(tree: tree)
+                        .help(path)
+                        .task(id: tree.head) {
+                            let list = await GitHelper.listLocalBranches(at: tree.root)
+                            if !Task.isCancelled { branches = list }
+                        }
+                        .sheet(isPresented: $showCreateSheet) {
+                            CreateBranchSheet(currentBranch: tree.head) {
+                                Task { await repository.refresh(at: path) }
+                            }
+                        }
+                }
             }
+            .id(path)
+            .alert("Git action failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK") { error = nil }
+            } message: { Text(error ?? "") }
         }
-        .help(workingDirectoryHint)
-        .sheet(isPresented: $showCreateSheet) {
-            CreateBranchSheet(currentBranch: currentBranch) {
-                refresh()
-            }
-        }
-        .task(id: refreshKey) {
-            await refreshNow()
-        }
-        .onChange(of: refreshKey) { _, _ in refresh() }
     }
 
-    private var shouldShowInitGit: Bool {
-        sessionWorktreeBranch == nil && currentBranch == nil
-    }
-
-    private var branchMenu: some View {
+    private func branchMenu(tree: GitWorkingTree) -> some View {
         Menu {
             if !branches.isEmpty {
                 Section("Switch branch") {
                     ForEach(branches, id: \.self) { name in
                         Button {
-                            switchToBranch(name)
+                            switchToBranch(name, currentBranch: tree.upstream?.branch)
                         } label: {
                             HStack {
-                                if name == activeBranch {
+                                if name == tree.upstream?.branch {
                                     Image(systemName: "checkmark")
                                 } else {
                                     Image(systemName: "arrow.triangle.branch")
@@ -70,7 +93,7 @@ struct BranchPickerChip: View {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: ClaudeTheme.size(10)))
-                Text(displayName)
+                Text(tree.isDetached ? String(localized: "Detached at \(tree.head)") : tree.head)
                     .font(.system(size: ClaudeTheme.size(12), weight: .medium))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
@@ -86,17 +109,20 @@ struct BranchPickerChip: View {
         .fixedSize()
     }
 
-    private var initGitButton: some View {
+    private func initGitButton(path: String) -> some View {
         Button {
-            initializeGit()
+            guard !isInitializingGit else { return }
+            isInitializingGit = true
+            Task {
+                error = await repository.initialize(at: path)
+                isInitializingGit = false
+            }
         } label: {
             HStack(spacing: 4) {
-                if isInitializingGit {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "plus.circle")
-                        .font(.system(size: ClaudeTheme.size(10)))
-                }
+                Image(systemName: "plus.circle")
+                    .font(.system(size: ClaudeTheme.size(10)))
+                    .opacity(isInitializingGit ? 0 : 1)
+                    .overlay { if isInitializingGit { ProgressView().controlSize(.mini) } }
                 Text(isInitializingGit ? "Initializing…" : "Initialize Git")
                     .font(.system(size: ClaudeTheme.size(12), weight: .medium))
                     .lineLimit(1)
@@ -111,87 +137,17 @@ struct BranchPickerChip: View {
         .disabled(isInitializingGit)
     }
 
-    private func initializeGit() {
-        guard !isInitializingGit else { return }
-        guard let path = sessionWorktreePath ?? windowState.selectedProject?.path else { return }
-        isInitializingGit = true
-        Task {
-            _ = await GitHelper.initRepository(at: path)
-            isInitializingGit = false
-            refresh()
-        }
-    }
-
-    private var activeBranch: String? {
-        sessionWorktreeBranch ?? currentBranch
-    }
-
-    private func switchToBranch(_ branch: String) {
-        guard switchingTo == nil, branch != activeBranch else { return }
+    private func switchToBranch(_ branch: String, currentBranch: String?) {
+        guard switchingTo == nil, branch != currentBranch else { return }
         switchingTo = branch
         Task {
             do {
                 try await appState.switchToExistingBranch(branch, in: windowState)
             } catch {
-                // Surface failures through the existing logging path; the chip
-                // simply reverts to the prior state on the next refresh.
+                self.error = (error as? GitWorktreeService.WorktreeError)?.description ?? error.localizedDescription
             }
             switchingTo = nil
-            refresh()
-        }
-    }
-
-    private var refreshKey: String {
-        let project = windowState.selectedProject?.path ?? ""
-        let session = windowState.currentSessionId ?? "__new__"
-        return project + "|" + session
-    }
-
-    private var sessionWorktreePath: String? {
-        if let sid = windowState.currentSessionId {
-            return appState.sessionStates[sid]?.worktreePath
-                ?? appState.allSessionSummaries.first(where: { $0.id == sid })?.worktreePath
-        }
-        return windowState.pendingWorktreePath
-    }
-
-    private var sessionWorktreeBranch: String? {
-        if let sid = windowState.currentSessionId {
-            return appState.sessionStates[sid]?.worktreeBranch
-                ?? appState.allSessionSummaries.first(where: { $0.id == sid })?.worktreeBranch
-        }
-        return windowState.pendingWorktreeBranch
-    }
-
-    private var displayName: String {
-        if let b = sessionWorktreeBranch { return b }
-        if let b = currentBranch { return b }
-        return ""
-    }
-
-    private var workingDirectoryHint: String {
-        if let p = sessionWorktreePath { return "Worktree: \(p)" }
-        return "Working in project root. Click to create a worktree."
-    }
-
-    private func refresh() {
-        refreshTask?.cancel()
-        refreshTask = Task { await refreshNow() }
-    }
-
-    private func refreshNow() async {
-        let path = sessionWorktreePath ?? windowState.selectedProject?.path
-        guard let path else {
-            currentBranch = nil
-            branches = []
-            return
-        }
-        let branch = await GitHelper.currentBranch(at: path)
-        let listPath = windowState.selectedProject?.path ?? path
-        let list = await GitHelper.listLocalBranches(at: listPath)
-        if !Task.isCancelled {
-            currentBranch = branch
-            branches = list
+            if let path = appState.sourceControlPath(in: windowState) { await repository.refresh(at: path) }
         }
     }
 }

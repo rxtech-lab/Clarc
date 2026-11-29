@@ -7,6 +7,119 @@ import XCTest
 /// workspace file change detection across multi-message / parallel `exec-*` turns.
 final class CodexTokenUsageTests: XCTestCase {
 
+    func testStartupRejectionsFinishTheTurnWhileTheServerIsStillOpen() async throws {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: directory) }
+        let errorMessage = "Workspace access denied"
+        let nativeID = UUID().uuidString
+        for (requestID, method, resumeID) in [(1, "initialize", nil as String?), (2, "thread/start", nil),
+                                              (2, "thread/resume", nativeID), (3, "turn/start", nil)] {
+            let executable = directory.appending(path: "server")
+            var script = ["#!/bin/zsh", "IFS= read -r request || exit 1"]
+            if requestID >= 2 {
+                script += [#"echo '{"id":1,"result":{}}'"#, "IFS= read -r notification || exit 1", "IFS= read -r request || exit 1"]
+            }
+            if requestID == 3 {
+                script += [#"echo '{"id":2,"result":{"thread":{"id":"\#(nativeID)"}}}'"#, "IFS= read -r request || exit 1"]
+            }
+            script += [#"echo '{"id":\#(requestID),"error":{"code":-32000,"message":"\#(errorMessage)"}}'"#,
+                       "while IFS= read -r -t 5 request; do :; done"]
+            try script.joined(separator: "\n").write(to: executable, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+            let server = CodexAppServer(executableURL: executable)
+            let streamID = UUID()
+            let events = await server.send(streamId: streamID, prompt: "Hello", cwd: directory.path,
+                                           threadId: resumeID, model: nil, permissionMode: .default,
+                                           planMode: false, permissionServer: PermissionServer())
+            var results: [ResultEvent] = []
+            for await event in events {
+                if case .result(let result) = event { results.append(result) }
+            }
+            XCTAssertEqual(results.count, 1)
+            XCTAssertEqual(results.first?.isError, true)
+            XCTAssertEqual(results.first?.sessionId, requestID == 3 || resumeID != nil ? nativeID : "")
+            let stderr = await server.consumeStderr(for: streamID)
+            XCTAssertEqual(stderr, "Codex \(method) failed in \(directory.path): \(errorMessage)")
+            let pid = await server.rootPid(for: streamID)
+            XCTAssertNil(pid)
+        }
+    }
+
+    func testRateLimitReadWaitsForTheAccountResponse() async throws {
+        let usage = try await readRateLimits(replies: [
+            #"{"id":1,"result":{}}"#,
+            #"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":null,"secondary":null}}}"#,
+            #"{"id":99,"error":{"message":"unrelated"}}"#,
+            #"{"id":"2","result":{"rateLimitsByLimitId":{"codex":{"secondary":{"usedPercent":37,"windowDurationMins":10080,"resetsAt":2000000000}}}}}"#
+        ])
+        XCTAssertEqual(usage.sevenDayPercent, 37)
+        XCTAssertFalse(usage.hasFiveHourLimit)
+    }
+
+    func testRateLimitReadFinishesOnHandshakeAndAccountErrorsWithStdoutStillOpen() async throws {
+        for id in [1, 2] {
+            var replies = id == 1 ? [] : [#"{"id":1,"result":{}}"#]
+            replies.append(#"{"id":\#(id),"error":{"code":-32000,"message":"Request rejected"}}"#)
+            do {
+                _ = try await readRateLimits(replies: replies, expectedMethods: id == 1
+                    ? ["initialize"] : ["initialize", "initialized", "account/rateLimits/read"])
+                XCTFail("Expected the error for request \(id)")
+            } catch CodexAppServer.CodexError.rateLimitsFailed(let detail) {
+                XCTAssertEqual(detail, "Request rejected")
+            }
+        }
+    }
+
+    func testRateLimitReadTimesOutWhenTheServerStaysSilent() async throws {
+        do {
+            _ = try await readRateLimits(replies: [], expectedMethods: ["initialize"], timeout: .milliseconds(100))
+            XCTFail("Expected the usage request to time out")
+        } catch CodexAppServer.CodexError.rateLimitsFailed(let detail) {
+            XCTAssertEqual(detail, "The app server timed out.")
+        }
+    }
+
+    func testUsageLaunchCanReadPathWhenTheShellKeepsStdoutOpen() async throws {
+        let shell = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: shell) }
+        let script = """
+        #!/bin/sh
+        echo 'Loading shell profile'
+        export PATH='/Example Tools/bin:/usr/bin:/bin'
+        /bin/sh -c "$2"
+        exec /bin/sleep 10
+        """
+        try script.write(to: shell, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        let start = ContinuousClock.now
+        let path = await ShellPathResolver.readLoginShellPath(executable: shell.path, timeout: .seconds(1))
+        XCTAssertEqual(path, "/Example Tools/bin:/usr/bin:/bin")
+        XCTAssertLessThan(start.duration(to: .now), .seconds(5))
+    }
+
+    private func readRateLimits(
+        replies: [String],
+        expectedMethods: [String] = ["initialize", "initialized", "account/rateLimits/read"],
+        timeout: Duration = .seconds(2)
+    ) async throws -> RateLimitUsage {
+        let stdin = Pipe(), stdout = Pipe()
+        for reply in replies {
+            try stdout.fileHandleForWriting.write(contentsOf: Data((reply + "\n").utf8))
+        }
+        defer {
+            try? stdout.fileHandleForWriting.close()
+            try? stdin.fileHandleForWriting.close()
+            let requests = String(decoding: stdin.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let methods = requests.split(separator: "\n").compactMap { CodexAppServer.decodeObject(String($0))?["method"]?.stringValue }
+            XCTAssertEqual(methods, expectedMethods)
+        }
+        return try await CodexAppServer().readRateLimits(
+            stdin: stdin.fileHandleForWriting, stdout: stdout.fileHandleForReading, timeout: timeout
+        )
+    }
+
     func testGeneratedImageOutputPreservesSavedPathWithoutBase64() throws {
         let output = CodexAppServer.imageGenerationOutput(from: [
             "type": .string("imageGeneration"), "savedPath": .string("/tmp/generated image.png"),

@@ -3,21 +3,24 @@
 ## Authentication
 
 In Settings → MCP Servers, open a remote server's menu and choose **Authentication…**.
-Use **Sign In** to discover the authorization server and open the system authentication
-browser. Supply a registered public OAuth client ID if the server does not support
-dynamic registration. The redirect URI is `rxcode://mcp/oauth/callback`.
+Use **Sign In** to discover the authorization server and open a private browser
+session for that connection. Supply a registered public OAuth client ID if the
+server requires one. The default callback is `rxcode://mcp/oauth/callback`.
+Providers that require an HTTP callback can use the loopback sign-in flow.
 
 RxCode validates the resource and issuer, requires PKCE S256, and checks callback
-state. Access and refresh tokens are stored in the macOS Keychain, keyed by the full
-MCP resource URL. OAuth requests do not follow redirects. Remote endpoints must use
-HTTPS; HTTP is accepted for loopback servers.
+state. The macOS Keychain stores access and refresh tokens for each server name
+and full resource URL. To use two accounts at one endpoint, give each server
+a different name and sign in to each separately. In the chat composer, type
+`@` and choose the server name to insert its chip.
 
-Credentials are refreshed before use and supplied to Claude Code, Codex, and ACP
-clients when preparing their MCP configuration. They are not saved in the server
-record. Generated Claude configuration files are restricted to the current user.
-An already running agent receives updated credentials on its next launch; sign in
-again if the service revokes access. **Sign Out…** removes local saved credentials;
-it does not revoke the authorization grant at the provider.
+When upgrading from URL-only storage, a URL with one configured server keeps
+its sign-in. If several servers already share a URL, sign in once for each name.
+
+RxCode supplies a local relay URL to agent clients and refreshes the named
+server's credentials before forwarding requests. **Sign Out…** removes that
+server's saved grant from this Mac. Provider-side revocation is managed by the
+provider. OAuth requests block redirects and require HTTPS except on loopback.
 
 ## Apps
 

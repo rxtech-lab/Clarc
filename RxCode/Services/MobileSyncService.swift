@@ -30,6 +30,7 @@ final class MobileSyncService: ObservableObject {
     var additionalClients: [UUID: SyncClient] = [:]
     var additionalEventTasks: [UUID: Task<Void, Never>] = [:]
     var subscribedSessions: [String: String] = [:]
+    lazy var voiceCalls = DesktopVoiceCallHost(sync: self)
     var eventTask: Task<Void, Never>?
     /// Periodically pings paired peers we believe to be offline so an idle
     /// mobile that has come back online is detected without waiting for it to
@@ -392,6 +393,7 @@ final class MobileSyncService: ObservableObject {
 
     /// Remove a paired device and notify it before forgetting its pubkey.
     func unpair(_ device: PairedDevice) async {
+        voiceCalls.removeEndpoint(device.pubkeyHex)
         let pubkeyHex = device.pubkeyHex
 
         // Optimistically remove from UI first for immediate feedback

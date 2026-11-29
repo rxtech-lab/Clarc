@@ -239,7 +239,8 @@ actor MCPAppConnection {
         request.setValue("2025-11-25", forHTTPHeaderField: "MCP-Protocol-Version")
         if let sessionID { request.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id") }
         request.httpBody = data
-        let (bytes, response) = try await oauth.bytes(for: request, resource: url.absoluteString, beforeSend: validateOrigin)
+        let account = MCPOAuthService.Account(serverName: detail.name, resource: url)
+        let (bytes, response) = try await oauth.bytes(for: request, account: account, beforeSend: validateOrigin)
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw failure("MCP App request failed. Test the connection or sign in again in Settings.")

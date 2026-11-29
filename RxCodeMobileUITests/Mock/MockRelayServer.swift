@@ -53,8 +53,25 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     private var dynamicMessagesBySession: [String: [ChatMessage]] = [:]
     private var newSessionRequest: NewSessionRequestPayload?
     var latestNewSessionRequest: NewSessionRequestPayload? { queue.sync { newSessionRequest } }
+    private var userMessages: [UserMessagePayload] = []
+    var receivedUserMessages: [UserMessagePayload] { queue.sync { userMessages } }
+    private var callControls: [VoiceCallControl] = []
+    var receivedCallControls: [VoiceCallControl] { queue.sync { callControls } }
     private var newSessionCounter = 0
     private var confirmationDecisions: [String: Bool] = [:]
+    private var screenRequests: [ScreenShareRequestPayload] = []
+    private var screenInputs: [RemoteInputPayload] = []
+
+    var receivedScreenRequests: [ScreenShareRequestPayload] { queue.sync { screenRequests } }
+    var receivedScreenInputs: [RemoteInputPayload] { queue.sync { screenInputs } }
+
+    func sendScreenState(_ state: ScreenShareStatePayload, frame: ScreenFramePayload? = nil) {
+        queue.sync {
+            guard let connection else { return }
+            send(.screenShareState(state), on: connection)
+            if let frame { send(.screenFrame(frame), on: connection) }
+        }
+    }
 
     func sendConfirmations(_ prompts: [PendingConfirmationPayload]) {
         queue.sync {
@@ -192,6 +209,12 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
         else { return }
 
         switch payload {
+        case .voiceCall(let control):
+            callControls.append(control)
+        case .screenShareRequest(let request):
+            screenRequests.append(request)
+        case .remoteInput(let event):
+            screenInputs.append(event)
         case .confirmationDecision(let decision):
             confirmationDecisions[decision.id] = decision.confirmed
             send(.confirmationQueue(.init(confirmations: [])), on: connection)
@@ -201,6 +224,8 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
                  on: connection)
         case .agentRequest(let request) where request.operation == .refresh:
             sendAgentHub(on: connection)
+        case .userMessage(let message):
+            userMessages.append(message)
         case .subscribeSession(let request):
             send(.snapshot(currentSnapshot(activeSessionID: request.sessionID)),
                  on: connection)
@@ -262,7 +287,8 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
             hostMetrics: nil,
             runProfiles: nil,
             runTasks: nil,
-            webProxy: nil
+            webProxy: nil,
+            voiceCalls: baseFixtures.voiceCalls
         )
     }
 

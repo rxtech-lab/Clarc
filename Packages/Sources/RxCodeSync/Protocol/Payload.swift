@@ -14,6 +14,8 @@ public enum Payload: Sendable {
     case pushToken(PushTokenPayload)
     case liveActivityToken(LiveActivityTokenPayload)
     case requestSnapshot(RequestSnapshotPayload)
+    case voiceCallMedia(VoiceCallMedia)
+    case voiceCall(VoiceCallControl)
     case snapshot(SnapshotPayload)
     case settingsUpdate(MobileSettingsUpdatePayload)
     case sessionUpdate(SessionUpdatePayload)
@@ -105,6 +107,8 @@ public extension Payload {
         case .pushToken: return "push_token"
         case .liveActivityToken: return "live_activity_token"
         case .requestSnapshot: return "request_snapshot"
+        case .voiceCallMedia: return "voice_call_media_v1"
+        case .voiceCall: return "voice_call_v1"
         case .snapshot: return "snapshot"
         case .settingsUpdate: return "settings_update"
         case .sessionUpdate: return "session_update"
@@ -292,8 +296,10 @@ public struct LiveActivityTokenPayload: Codable, Sendable {
 
 public struct RequestSnapshotPayload: Codable, Sendable {
     public let activeSessionID: String?
-    public init(activeSessionID: String? = nil) {
+    public let voiceCalls: VoiceCallCapabilities?
+    public init(activeSessionID: String? = nil, voiceCalls: VoiceCallCapabilities? = nil) {
         self.activeSessionID = activeSessionID
+        self.voiceCalls = voiceCalls
     }
 }
 
@@ -376,6 +382,7 @@ public struct HostMetricsSnapshot: Codable, Sendable, Equatable {
 }
 
 public struct SnapshotPayload: Codable, Sendable {
+    public let voiceCalls: VoiceCallCapabilities?
     public let projects: [Project]
     public let sessions: [SessionSummary]
     public let branchBriefings: [MobileBranchBriefing]?
@@ -443,8 +450,10 @@ public struct SnapshotPayload: Codable, Sendable {
         runProfiles: [MobileProjectRunProfiles]? = nil,
         runTasks: [MobileRunTaskSnapshot]? = nil,
         webProxy: MobileWebProxyInfo? = nil,
-        seq: UInt64? = nil
+        seq: UInt64? = nil,
+        voiceCalls: VoiceCallCapabilities? = nil
     ) {
+        self.voiceCalls = voiceCalls
         self.projects = projects
         self.sessions = sessions
         self.branchBriefings = branchBriefings
@@ -469,7 +478,7 @@ public struct SnapshotPayload: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case projects, sessions, branchBriefings, briefingPlans, briefingDocuments, usageDashboard, threadSummaries, ciStatuses, settings
         case activeSessionID, activeSessionMessages, activeSessionHasMore, projectBranches
-        case usage, hostMetrics, runProfiles, runTasks, webProxy, seq
+        case usage, hostMetrics, runProfiles, runTasks, webProxy, seq, voiceCalls
     }
 
     public init(from decoder: Decoder) throws {
@@ -493,6 +502,7 @@ public struct SnapshotPayload: Codable, Sendable {
         runTasks = try c.decodeIfPresent([MobileRunTaskSnapshot].self, forKey: .runTasks)
         webProxy = try c.decodeIfPresent(MobileWebProxyInfo.self, forKey: .webProxy)
         seq = try c.decodeIfPresent(UInt64.self, forKey: .seq)
+        voiceCalls = try? c.decode(VoiceCallCapabilities.self, forKey: .voiceCalls)
     }
 }
 

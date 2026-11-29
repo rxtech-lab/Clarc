@@ -171,14 +171,21 @@ extension AppState {
         return nil
     }
 
-    func recordThreadCheckout(sessionId: String, projectId: UUID, cwd: String, streamId: UUID) async {
-        guard projectId != Project.globalChatID,
-              sessionStates[sessionId]?.worktreeBranch == nil,
-              let branch = await GitHelper.currentBranch(at: cwd),
-              !Task.isCancelled, sessionStates[sessionId]?.activeStreamId == streamId else { return }
-        threadStore.setCheckoutBranch(sessionId: sessionId, branch: branch)
-        if ciBranchesBySessionId[sessionId]?.first != branch {
-            ciBranchesBySessionId[sessionId] = [branch]
+    @discardableResult
+    func recordThreadCheckout(sessionId: String, projectId: UUID, cwd: String, streamId: UUID) -> Task<Void, Never>? {
+        guard projectId != Project.globalChatID, sessionStates[sessionId]?.activeStreamId == streamId,
+              sessionStates[sessionId]?.worktreeBranch == nil else { return nil }
+        sessionStates[sessionId]?.checkoutLookupStreamID = streamId
+        return Task { [weak self, checkoutBranchLookup] in
+            let branch = await checkoutBranchLookup(cwd)
+            guard let self else { return }
+            let key = resolveCurrentSessionId(sessionId)
+            guard let state = sessionStates[key], state.checkoutLookupStreamID == streamId else { return }
+            sessionStates[key]?.checkoutLookupStreamID = nil
+            guard let branch, state.worktreeBranch == nil,
+                  state.activeStreamId == nil || state.activeStreamId == streamId else { return }
+            threadStore.setCheckoutBranch(sessionId: key, branch: branch)
+            if ciBranchesBySessionId[key]?.first != branch { ciBranchesBySessionId[key] = [branch] }
         }
     }
 

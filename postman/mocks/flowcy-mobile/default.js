@@ -19,6 +19,12 @@ http.createServer(async (req, res) => {
     if (req.headers.authorization === 'Bearer slow-board') await new Promise(resolve => setTimeout(resolve, 500));
     return json(200, {stories:[],tasks:[{id:'task',title:'Loaded task'}]});
   }
+  if (req.method === 'GET' && path.endsWith('/api/v1/docs/repositories/project/board-views')) {
+    return json(200, {views:[],revision:0});
+  }
+  if (req.method === 'GET' && path.endsWith('/api/v1/docs/repositories/project/activity')) {
+    return json(200, {items:[]});
+  }
   if (req.method === 'GET' && path.endsWith('/api/v1/devices')) return json(200, []);
   if (req.url.endsWith('/api/v1/simulation/rejected-feature')) return json(401, {error:'Account bearer not supported by this deployment'});
   if (req.url.endsWith('/api/v1/notifications/devices')) {

@@ -56,6 +56,15 @@ actor IDEMCPServer {
 
     private static let basePort: UInt16 = 19847
     private static let maxPort: UInt16 = 19946
+    /// A session listener with no open agent connection for this long is
+    /// reclaimed. Nothing releases chat-thread allocations explicitly, so
+    /// without this every thread run during the app's lifetime kept a port
+    /// and a socket forever: after ~100 threads new sessions got no IDE tools,
+    /// and the leaked sockets pushed the process toward its descriptor limit.
+    static let idleAllocationTTL: TimeInterval = 10 * 60
+    /// When the port pool is exhausted, idle listeners older than this are
+    /// reclaimed immediately so a new session can still get IDE tools.
+    static let exhaustedPoolIdleTTL: TimeInterval = 30
     static let memoryAPIDefaultPort = 19846
     static let memoryAPIEnabledDefaultsKey = "memoryMCPServerEnabled"
     static let memoryAPIPortDefaultsKey = "memoryMCPServerPort"
@@ -88,6 +97,9 @@ actor IDEMCPServer {
         let sessionHandler: (any IDEToolHandling)?
         var toolExposures: [ToolExposure]?
         var connections: [UUID: NWConnection] = [:]
+        /// Last time an agent connected or disconnected (or the listener was
+        /// created). Used to reclaim listeners no running agent is using.
+        var lastActivity = Date()
     }
     private var allocations: [String: Allocation] = [:]
     private var startingListeners: [String: Task<UInt16?, Never>] = [:]
@@ -131,10 +143,19 @@ actor IDEMCPServer {
     /// should be embedded in the MCP server `args` (`["127.0.0.1", "<port>"]`).
     /// If the session is already allocated, returns the existing port.
     func allocate(sessionKey: String, capabilities: CapabilitySet, handler: (any IDEToolHandling)? = nil) async -> UInt16? {
-        if let existing = allocations[sessionKey] { return existing.port }
+        if allocations[sessionKey] != nil {
+            allocations[sessionKey]?.lastActivity = Date()
+            return allocations[sessionKey]?.port
+        }
         if let starting = startingListeners[sessionKey] { return await starting.value }
-        let starting = Task {
+        reapIdleAllocations(olderThan: Self.idleAllocationTTL)
+        let starting = Task<UInt16?, Never> {
             defer { if !Task.isCancelled { startingListeners.removeValue(forKey: sessionKey) } }
+            if let port = await startListener(sessionKey: sessionKey, capabilities: capabilities, handler: handler) {
+                return port
+            }
+            // Pool exhausted: reclaim listeners without a live agent and retry once.
+            guard reapIdleAllocations(olderThan: Self.exhaustedPoolIdleTTL) > 0, !Task.isCancelled else { return nil }
             return await startListener(sessionKey: sessionKey, capabilities: capabilities, handler: handler)
         }
         startingListeners[sessionKey] = starting
@@ -191,8 +212,32 @@ actor IDEMCPServer {
         return nil
     }
 
+    /// Tear down session listeners that have had no open agent connection for
+    /// at least `ttl` seconds. An agent process holds its bridge connection for
+    /// its whole lifetime, so a connection-free listener is not serving anyone;
+    /// the next turn in that session simply allocates a fresh port.
+    @discardableResult
+    func reapIdleAllocations(olderThan ttl: TimeInterval, now: Date = Date()) -> Int {
+        let idle = allocations.values.filter {
+            $0.connections.isEmpty && now.timeIntervalSince($0.lastActivity) >= ttl
+        }
+        for alloc in idle {
+            releaseAllocation(sessionKey: alloc.sessionKey)
+        }
+        if !idle.isEmpty {
+            Self.logger.info("[IDE] reclaimed \(idle.count) idle session listener(s); active=\(self.allocations.count)")
+        }
+        return idle.count
+    }
+
+    var allocationCount: Int { allocations.count }
+
     func release(sessionKey: String) async {
         startingListeners.removeValue(forKey: sessionKey)?.cancel()
+        releaseAllocation(sessionKey: sessionKey)
+    }
+
+    private func releaseAllocation(sessionKey: String) {
         guard let alloc = allocations.removeValue(forKey: sessionKey) else { return }
         portIndex.removeValue(forKey: alloc.port)
         alloc.listener.cancel()
@@ -335,6 +380,7 @@ actor IDEMCPServer {
         let toolExposures = allocations[sessionKey]?.toolExposures
         let id = UUID()
         allocations[sessionKey]?.connections[id] = connection
+        allocations[sessionKey]?.lastActivity = Date()
         connection.stateUpdateHandler = { state in
             Self.logger.info("[IDE.conn] conn=\(id.uuidString.prefix(8), privacy: .public) session=\(sessionKey, privacy: .public) state=\(String(describing: state), privacy: .public)")
         }
@@ -351,6 +397,7 @@ actor IDEMCPServer {
 
         connection.cancel()
         allocations[sessionKey]?.connections.removeValue(forKey: id)
+        allocations[sessionKey]?.lastActivity = Date()
         Self.logger.info("[IDE] closed connection id=\(id.uuidString, privacy: .public)")
     }
 

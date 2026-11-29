@@ -9,8 +9,15 @@ final class MobileAgentScreen {
     var watching = false
     private var frameSequence: UInt64 = 0
     private var inputSequence: UInt64 = 0
+    @ObservationIgnored private var inputQueue: AsyncStream<RemoteInputPayload>.Continuation?
+    @ObservationIgnored private var inputSender: Task<Void, Never>?
+
+    var hasControl: Bool {
+        watching && status?.status == .active && status?.controlGranted == true && status?.sessionID != nil
+    }
 
     func reset() {
+        stopSendingInput()
         watching = false
         status = nil
         image = nil
@@ -28,6 +35,19 @@ final class MobileAgentScreen {
         if let id = status?.sessionID, next.sessionID != id { return }
         status = next
         if next.status != .active { image = nil }
+        if !hasControl {
+            stopSendingInput()
+        } else if inputQueue == nil {
+            // The Mac discards out-of-order sequence numbers. Send taps and keystrokes in one stream.
+            let (events, queue) = AsyncStream<RemoteInputPayload>.makeStream()
+            inputQueue = queue
+            inputSender = Task { [client = state.client, peer = state.pairedDesktopPubkey] in
+                for await event in events {
+                    guard !Task.isCancelled else { return }
+                    try? await client.send(.remoteInput(event), toHex: peer)
+                }
+            }
+        }
     }
 
     func receive(_ frame: ScreenFramePayload, state: MobileAppState) {
@@ -37,12 +57,33 @@ final class MobileAgentScreen {
         Task { try? await state.sendAgentPayload(.screenFrameAck(.init(sessionID: frame.sessionID, seq: frame.seq))) }
     }
 
-    func input(_ kind: RemoteInputPayload.Kind, x: Double? = nil, y: Double? = nil, text: String? = nil,
-               key: String? = nil, state: MobileAppState) {
-        guard watching, status?.controlGranted == true, let id = status?.sessionID else { return }
+    private func stopSendingInput() {
+        inputSender?.cancel()
+        inputQueue?.finish()
+        inputSender = nil
+        inputQueue = nil
+    }
+
+    func input(_ kind: RemoteInputPayload.Kind, x: Double? = nil, y: Double? = nil,
+               text: String? = nil, key: String? = nil) {
+        guard hasControl, let id = status?.sessionID, let inputQueue else { return }
         inputSequence += 1
         let event = RemoteInputPayload(sessionID: id, seq: inputSequence, kind: kind, x: x, y: y, text: text, key: key)
-        Task { try? await state.sendAgentPayload(.remoteInput(event)) }
+        inputQueue.yield(event)
+    }
+
+    func insertText(_ text: String) {
+        switch text {
+        case "\n", "\r", "\r\n": input(.key, key: "return")
+        case "\t": input(.key, key: "tab")
+        default:
+            var remaining = text[...]
+            while !remaining.isEmpty {
+                let chunk = remaining.prefix(RemoteInputPayload.textLimit)
+                input(.text, text: String(chunk))
+                remaining = remaining[chunk.endIndex...]
+            }
+        }
     }
 }
 
@@ -50,55 +91,35 @@ struct MobileAgentScreenView: View {
     @EnvironmentObject private var state: MobileAppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @State private var text = ""
+    @State private var showingKeyboard = false
     @State private var error: String?
     private var screen: MobileAgentScreen { state.agentScreen }
 
     var body: some View {
-        NavigationStack {
-            VStack {
-                if let image = screen.image {
-                    Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-                        .overlay {
-                            GeometryReader { geo in
-                                Color.clear.contentShape(Rectangle()).onTapGesture { point in
-                                    if screen.status?.controlGranted == true {
-                                        MobileHaptics.buttonTap()
-                                        screen.input(.click, x: point.x / geo.size.width, y: point.y / geo.size.height, state: state)
-                                    }
-                                }
-                            }
-                        }
-                } else if let message = error ?? screen.status?.message {
-                    ContentUnavailableView("Screen Unavailable", systemImage: "display", description: Text(message))
-                } else if screen.status?.status == .stopped {
-                    ContentUnavailableView("Screen Sharing Ended", systemImage: "display")
-                } else { ProgressView("Connecting to Mac…") }
-                if screen.status?.controlGranted == true {
-                    HStack {
-                        TextField("Type on Mac", text: $text).textFieldStyle(.roundedBorder)
-                        Button("Type") { screen.input(.text, text: text, state: state); text = "" }
-                            .disabled(text.isEmpty || text.count > RemoteInputPayload.textLimit)
-                        Button("Return") { screen.input(.key, key: "return", state: state) }
-                    }.padding()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("Mac Screen").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                if state.agentHub.remoteAccess.allowsControl, screen.status?.status == .active {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(screen.status?.controlGranted == true ? "Release Control" : "Control") {
-                            MobileHaptics.buttonTap()
-                            let request = ScreenShareRequestPayload(action: screen.status?.controlGranted == true ? .releaseControl : .requestControl,
-                                sessionID: screen.status?.sessionID)
-                            Task { try? await state.sendAgentPayload(.screenShareRequest(request)) }
-                        }
-                    }
-                }
+        ZStack {
+            Color.black.ignoresSafeArea()
+            screenContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea(.container)
+        }
+        .overlay(alignment: .top) { controls }
+        .background {
+            if screen.hasControl && showingKeyboard {
+                MobileRemoteKeyboard(
+                    onText: screen.insertText,
+                    onDelete: { screen.input(.key, key: "delete") },
+                    onDismiss: { showingKeyboard = false }
+                )
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("remote-mac-viewer")
+        .preferredColorScheme(.dark)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .onChange(of: screen.hasControl) { _, granted in showingKeyboard = granted }
         .task {
             screen.reset()
             screen.watching = true
@@ -119,5 +140,67 @@ struct MobileAgentScreenView: View {
             screen.reset()
             if let id { Task { try? await state.client.send(.screenShareRequest(.init(action: .stop, sessionID: id)), toHex: peer) } }
         }
+    }
+
+    @ViewBuilder
+    private var screenContent: some View {
+        if let image = screen.image {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .accessibilityLabel("Mac Screen")
+                .overlay {
+                    if screen.hasControl {
+                        GeometryReader { geometry in
+                            Color.clear.contentShape(Rectangle()).onTapGesture { point in
+                                MobileHaptics.buttonTap()
+                                screen.input(.click, x: point.x / geometry.size.width, y: point.y / geometry.size.height)
+                            }
+                        }
+                    }
+                }
+        } else if let message = screen.status?.message ?? error {
+            ContentUnavailableView("Screen Unavailable", systemImage: "display", description: Text(message))
+        } else {
+            switch screen.status?.status {
+            case .stopped: ContentUnavailableView("Screen Sharing Ended", systemImage: "display")
+            case .denied, .failed: ContentUnavailableView("Screen Unavailable", systemImage: "display")
+            default: ProgressView("Connecting to Mac…")
+            }
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 8) {
+            Button("Close Mac Screen", systemImage: "xmark") {
+                MobileHaptics.buttonTap()
+                dismiss()
+            }
+            .labelStyle(.iconOnly)
+            .buttonBorderShape(.circle)
+            Spacer()
+            if screen.hasControl {
+                Button(showingKeyboard ? "Hide Keyboard" : "Show Keyboard",
+                       systemImage: showingKeyboard ? "keyboard.chevron.compact.down" : "keyboard") {
+                    MobileHaptics.buttonTap()
+                    showingKeyboard.toggle()
+                }
+                .labelStyle(.iconOnly)
+                .buttonBorderShape(.circle)
+            }
+            if screen.status?.status == .active && (screen.hasControl || state.agentHub.remoteAccess.allowsControl) {
+                Button(screen.hasControl ? "Release Control" : "Control",
+                       systemImage: screen.hasControl ? "hand.raised" : "cursorarrow.click") {
+                    MobileHaptics.buttonTap()
+                    let request = ScreenShareRequestPayload(action: screen.hasControl ? .releaseControl : .requestControl,
+                                                            sessionID: screen.status?.sessionID)
+                    Task { try? await state.sendAgentPayload(.screenShareRequest(request)) }
+                }
+            }
+        }
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
     }
 }

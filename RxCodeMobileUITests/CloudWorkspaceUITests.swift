@@ -2,6 +2,35 @@ import XCTest
 
 final class CloudWorkspaceUITests: XCTestCase {
     @MainActor
+    func testDroppedTaskRefreshKeepsProjectsUsable() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launch()
+
+        // Resolve first-launch permissions before injecting the outage. Returning
+        // to the foreground also refreshes tasks and would consume the fixture's retries.
+        let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons
+            .matching(NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow"])).firstMatch
+        if deny.waitForExistence(timeout: 5) { deny.tap() }
+        app.terminate()
+        app.launchArguments.append("-uitest-interrupted-task-refresh")
+        app.launch()
+
+        let project = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Cloud Project'")).firstMatch
+        let retry = app.buttons["Retry Task Refresh"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15))
+        XCTAssertTrue(project.isHittable)
+        XCTAssertFalse(app.alerts["Task Board Error"].exists)
+
+        retry.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        project.tap()
+        XCTAssertTrue(app.buttons["task-board-add"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.alerts["Task Board Error"].exists)
+    }
+
+    @MainActor
     func testOfflineTasksReuseBoardAndForms() {
         continueAfterFailure = false
         let app = XCUIApplication()

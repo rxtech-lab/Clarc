@@ -32,8 +32,8 @@ nonisolated struct GitChangesSnapshot: Equatable, Sendable {
     var trees: Trees?
 }
 
-@concurrent func loadAllChangedFiles(at projectPath: String, includeFileTrees: Bool) async -> GitChangesSnapshot? {
-    guard let raw = await GitHelper.run(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"], at: projectPath) else { return nil }
+@concurrent func loadAllChangedFiles(at projectPath: String, includeFileTrees: Bool) async throws -> GitChangesSnapshot {
+    let raw = try await GitHelper.readOutput(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"], at: projectPath, timeout: 60)
     let files = parsePorcelainZ(raw, projectPath: projectPath)
     guard includeFileTrees else { return GitChangesSnapshot(unstaged: files.unstaged, staged: files.staged) }
     async let stagedCounts = files.staged.isEmpty ? [:] : GitRepositoryLoader.workingLineChanges(staged: true, at: projectPath)
@@ -125,36 +125,32 @@ nonisolated struct GitWorkingTree: Sendable, Equatable {
 }
 
 nonisolated enum RepositoryState: Sendable, Equatable {
-    case loading, notRepository, unavailable
+    case loading, notRepository
+    case unavailable(String)
     case ready(GitWorkingTree)
 
     @concurrent static func load(at path: String, includeFileTrees: Bool = false) async -> Self {
-        guard let root = await gitPath(["--show-toplevel"], at: path) else {
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue,
-                  FileManager.default.isReadableFile(atPath: path),
-                  !FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent(".git"))
-            else { return .unavailable }
-            return .notRepository
+        do {
+            guard let root = try await GitHelper.workingTreeRoot(at: path) else { return .notRepository }
+            async let changes = loadAllChangedFiles(at: root, includeFileTrees: includeFileTrees)
+            async let tracking = GitHelper.readUpstreamStatus(at: root)
+            async let revision = GitHelper.headCommit(at: root)
+            let (files, upstream, headCommit) = try await (changes, tracking, revision)
+            let head: String
+            if let upstream {
+                head = upstream.branch
+            } else {
+                head = try await GitHelper.readOutput(["rev-parse", "--short", "HEAD"], at: root, timeout: 5)
+                    .trimmingCharacters(in: .newlines)
+            }
+            return .ready(GitWorkingTree(root: root, head: head, headCommit: headCommit, upstream: upstream, changes: files))
+        } catch {
+            return .unavailable(error.localizedDescription)
         }
-        async let changes = loadAllChangedFiles(at: root, includeFileTrees: includeFileTrees)
-        async let tracking = GitHelper.upstreamStatus(at: root)
-        async let revision = GitHelper.headCommit(at: root)
-        let (files, upstream, headCommit) = await (changes, tracking, revision)
-        guard let files else { return .unavailable }
-        let head: String
-        if let upstream {
-            head = upstream.branch
-        } else if let commit = await gitPath(["--short", "HEAD"], at: root) {
-            head = commit
-        } else {
-            return .unavailable
-        }
-        return .ready(GitWorkingTree(root: root, head: head, headCommit: headCommit, upstream: upstream, changes: files))
     }
 
     static func gitPath(_ args: [String], at path: String) async -> String? {
-        guard let raw = await GitHelper.run(["rev-parse"] + args, at: path), !raw.isEmpty else { return nil }
+        guard let raw = try? await GitHelper.readOutput(["rev-parse"] + args, at: path, timeout: 5), !raw.isEmpty else { return nil }
         return raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
     }
 }
@@ -162,7 +158,19 @@ nonisolated enum RepositoryState: Sendable, Equatable {
 /// Window-scoped so the sidebar and inspector share a snapshot of the same checkout.
 @MainActor @Observable
 final class RepositoryStatus {
+    private final class SelectedFolderAccess {
+        let url: URL
+
+        init?(_ url: URL) {
+            guard url.startAccessingSecurityScopedResource() else { return nil }
+            self.url = url
+        }
+
+        deinit { url.stopAccessingSecurityScopedResource() }
+    }
+
     private let includeFileTrees: Bool
+    @ObservationIgnored private var selectedFolderAccess: SelectedFolderAccess?
     private(set) var path: String?
     private(set) var state: RepositoryState = .loading
     @ObservationIgnored private var nextRequest = 0
@@ -170,6 +178,25 @@ final class RepositoryStatus {
 
     init(includeFileTrees: Bool = false) {
         self.includeFileTrees = includeFileTrees
+    }
+
+    func reopen(_ url: URL, for directory: String) async -> String? {
+        guard path == directory else { return nil }
+        let access = SelectedFolderAccess(url)
+        let expected = URL(fileURLWithPath: directory, isDirectory: true)
+        guard url.resolvingSymlinksInPath().standardizedFileURL.path == expected.resolvingSymlinksInPath().standardizedFileURL.path else {
+            return "Choose the project folder at \(directory)."
+        }
+        if let access { selectedFolderAccess = access }
+        await refresh(at: directory)
+        return nil
+    }
+
+    func initialize(at directory: String) async -> String? {
+        guard path == directory, state == .notRepository else { return nil }
+        let failure = await GitHelper.initRepository(at: directory)
+        await refresh(at: directory)
+        return failure.map { "\(directory)\n\($0)" }
     }
 
     func refresh(at directory: String) async {
@@ -186,26 +213,53 @@ final class RepositoryStatus {
 
     func observe(_ directory: String?) async {
         guard !Task.isCancelled else { return }
+        if path != directory { selectedFolderAccess = nil }
         path = directory
         state = .loading
         lastAppliedRequest = nextRequest
         guard let directory else { return }
         let watcher = DirectoryWatcher()
         let (events, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        async let root = RepositoryState.gitPath(["--show-toplevel"], at: directory)
-        async let metadata = RepositoryState.gitPath(["--path-format=absolute", "--git-common-dir"], at: directory)
-        let (rootPath, gitDirectory) = await (root, metadata)
-        let worktree = URL(fileURLWithPath: rootPath ?? directory).standardizedFileURL
-        await watcher.watch(url: worktree) { continuation.yield(()) }
-        // A linked worktree's index and HEAD live outside its working directory.
-        if let gitDirectory, !gitDirectory.hasPrefix(worktree.path + "/") {
-            await watcher.watch(url: URL(fileURLWithPath: gitDirectory)) { continuation.yield(()) }
-        }
-        continuation.yield(())
+        let notify: @Sendable () -> Void = { continuation.yield(()) }
+        var root: String?
+        var externalGitDirectory: URL?
+        var retry: Task<Void, Never>?
+        await watcher.watch(url: URL(fileURLWithPath: directory), onChange: notify)
+        notify()
         for await _ in events {
             guard !Task.isCancelled else { break }
             await refresh(at: directory)
+            guard !Task.isCancelled, path == directory else { break }
+            let newRoot: String? = if case .ready(let tree) = state { tree.root } else { nil }
+            let rootChanged = root != newRoot
+            if rootChanged {
+                await watcher.unwatchAll()
+                root = newRoot
+                externalGitDirectory = nil
+                if let root, let metadata = await RepositoryState.gitPath(["--path-format=absolute", "--git-common-dir"], at: root),
+                   !metadata.hasPrefix(root + "/") {
+                    externalGitDirectory = URL(fileURLWithPath: metadata)
+                }
+            }
+            // Re-register after a root event. A missing mount may produce no further events.
+            var watching = await watcher.watch(url: URL(fileURLWithPath: root ?? directory), onChange: notify)
+            if let externalGitDirectory {
+                let watchingMetadata = await watcher.watch(url: externalGitDirectory, onChange: notify)
+                watching = watching && watchingMetadata
+            }
+            retry?.cancel()
+            if case .unavailable = state { watching = false }
+            if !watching {
+                retry = Task {
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    notify()
+                }
+            } else if rootChanged {
+                // Include changes made while moving the watch to the discovered checkout.
+                notify()
+            }
         }
+        retry?.cancel()
         continuation.finish()
         await watcher.unwatchAll()
     }

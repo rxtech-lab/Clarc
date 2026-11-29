@@ -22,6 +22,8 @@ extension MobileAppState {
             triggerConnectionFeedback(from: previous, to: state)
             switch state {
             case .connected:
+                voicePush.refresh(self)
+                MobileCallCoordinator.shared.reconcile()
                 if isPaired { Task { await self.requestSnapshot(reason: "relay_connected") } }
             case .connecting:
                 // Transient: keep showing the last snapshot while the socket
@@ -31,12 +33,14 @@ extension MobileAppState {
                 // We stopped the relay ourselves on backgrounding.
                 break
             case .disconnected, .reconnecting:
+                MobileCallCoordinator.shared.lostConnection()
                 if !desktopTaskUnavailable {
                     logger.warning("[MobileSync] desktop marked unavailable: relay state=\(String(describing: state), privacy: .public) previous=\(String(describing: previous), privacy: .public)")
                 }
                 desktopTaskUnavailable = true
             }
         case .deliveryFailed(let toHex):
+            if MobileCallCoordinator.shared.current?.host == toHex { MobileCallCoordinator.shared.lostConnection() }
             if toHex == pairedDesktopPubkey {
                 if !desktopTaskUnavailable {
                     logger.warning("[MobileSync] desktop marked unavailable: relay could not deliver to active desktop")
@@ -53,6 +57,10 @@ extension MobileAppState {
             logger.info("[Direct] active path for desktopKey=\(String(peerHex.prefix(12)), privacy: .public) is now \(String(describing: path), privacy: .public) previous=\(String(describing: previousPath), privacy: .public)")
             if previousPath != path { activePathByDesktop[peerHex] = path }
             if directRTTByDesktop[peerHex] != rttMillis { directRTTByDesktop[peerHex] = rttMillis }
+            if previousPath != path, MobileCallCoordinator.shared.current?.host == peerHex {
+                MobileCallCoordinator.shared.lostConnection()
+                MobileCallCoordinator.shared.reconcile()
+            }
             // Re-sync only on a real path switch: data in flight on the old
             // path may have been lost.
             if peerHex == pairedDesktopPubkey, previousPath != path, !relaySuspendedForBackground {
@@ -78,6 +86,7 @@ extension MobileAppState {
                 )
                 setActiveDesktop(pubkeyHex: inbound.fromHex)
                 pairingStatus = .idle
+                voicePush.refresh(self)
                 logger.info("[Pairing] accepted desktop=\(ack.desktopName, privacy: .public) desktopKey=\(String(inbound.fromHex.prefix(12)), privacy: .public) mobileKey=\(String(self.identity.publicKeyHex.prefix(12)), privacy: .public) relay=\(self.relayURL.absoluteString, privacy: .public)")
                 MobileHaptics.connected()
                 savePairedDesktops()
@@ -99,6 +108,10 @@ extension MobileAppState {
                 currentRelay: relayURL.absoluteString
             ) else { return }
             Task { await self.removePairedDesktopAfterRemoteUnpair(desktop) }
+        case .voiceCall(let control):
+            MobileCallCoordinator.shared.receive(control, from: inbound.fromHex)
+        case .voiceCallMedia(let media):
+            MobileCallCoordinator.shared.receive(media, from: inbound.fromHex)
         case .snapshot(let snap):
             guard acceptsActiveDesktopPayload(from: inbound.fromHex, type: "snapshot") else { return }
             // Drop out-of-order snapshots so a delayed older snapshot doesn't
@@ -112,6 +125,13 @@ extension MobileAppState {
                 }
                 lastAppliedSnapshotSeq = incoming
             }
+            if let id = activePairedDesktop?.id, let index = pairedDesktops.firstIndex(where: { $0.id == id }),
+               pairedDesktops[index].voiceCalls != snap.voiceCalls {
+                pairedDesktops[index].voiceCalls = snap.voiceCalls
+                savePairedDesktops()
+                voicePush.refresh(self)
+            }
+            MobileCallCoordinator.shared.hostReachable(inbound.fromHex)
             let profileProjectCount = snap.runProfiles?.count ?? 0
             let profileTotal = snap.runProfiles?.reduce(0) { $0 + $1.profiles.count } ?? 0
             logger.info("[MobileSync] applying snapshot seq=\(snap.seq ?? 0, privacy: .public) projects=\(snap.projects.count, privacy: .public) sessions=\(snap.sessions.count, privacy: .public) runProfileProjects=\(profileProjectCount, privacy: .public) runProfileTotal=\(profileTotal, privacy: .public) runTasks=\(snap.runTasks?.count ?? 0, privacy: .public) from desktopKey=\(String(inbound.fromHex.prefix(12)), privacy: .public)")
@@ -175,7 +195,9 @@ extension MobileAppState {
                     // common stale-snapshot case; this is a belt-and-suspenders
                     // guard for any future code path that might send [].)
                     let existing = messagesBySession[active]?.count ?? 0
-                    if !messages.isEmpty || existing == 0 {
+                    if restoredAgentSessions.contains(active) {
+                        applyAgentHistoryPage(messages, hasMore: snap.activeSessionHasMore == true, session: active)
+                    } else if !messages.isEmpty || existing == 0 {
                         if messagesBySession[active] != messages {
                             messagesBySession[active] = messages
                             changedFields.append("activeSessionMessages")
@@ -433,7 +455,11 @@ extension MobileAppState {
             guard isPaired, inbound.fromHex == pairedDesktopPubkey else { return }
             if let seq = update.seq, let previous = agentHubSequence, seq <= previous { return }
             agentHubSequence = update.seq
-            agentHub = update.snapshot
+            if !receivedLiveAgentHub || agentHub != update.snapshot {
+                agentHub = update.snapshot
+                agentHistoryCache.save(update.snapshot, peer: inbound.fromHex)
+            }
+            receivedLiveAgentHub = true
         case .agentResult(let result):
             guard isPaired, inbound.fromHex == pairedDesktopPubkey else { return }
             latestAgentResult = result
@@ -486,7 +512,7 @@ extension MobileAppState {
             }
         }
         lastSnapshotRequestAt = Date()
-        let payload = RequestSnapshotPayload(activeSessionID: activeSessionID)
+        let payload = RequestSnapshotPayload(activeSessionID: activeSessionID, voiceCalls: voicePush.capabilities(for: activePairedDesktop))
         do {
             try await client.send(.requestSnapshot(payload), toHex: pairedDesktopPubkey)
             logger.info("[MobileSync] requested snapshot reason=\(reason, privacy: .public) activeSession=\(self.activeSessionID ?? "<nil>", privacy: .public) desktopKey=\(String(self.pairedDesktopPubkey.prefix(12)), privacy: .public)")

@@ -22,6 +22,9 @@ extension AppState {
             logger.info("[IDE_SEND_THREAD] ignoring duplicate stream completion stream=\(streamId) session=\(sessionId, privacy: .public)")
             return
         }
+        if sessionId.hasPrefix("pending-") {
+            sessionIdRenameWaiters.removeValue(forKey: sessionId)?.resume(with: nil)
+        }
         logger.info("[IDE_SEND_THREAD] record stream completion stream=\(streamId) session=\(sessionId, privacy: .public) error=\(error ?? "<nil>", privacy: .public) assistantChars=\(assistantText.count, privacy: .public)")
         if error == nil {
             reconcileTaskCompletionLabel(sessionId: sessionId, assistantText: assistantText)
@@ -244,16 +247,17 @@ extension AppState {
     /// Wait up to `timeout` seconds for `pendingKey` to be renamed to the
     /// CLI's real `session_id`. Fast-paths the answer if the rename already
     /// landed. Returns `nil` on timeout.
-    func awaitSessionRename(pendingKey: String, timeout: TimeInterval) async -> String? {
+    func awaitSessionRename(pendingKey: String, timeout: TimeInterval, streamId: UUID? = nil) async -> String? {
         if let real = sessionIdRedirect[pendingKey] {
             logger.info("[IDE_SEND_THREAD] consumed existing session redirect pendingKey=\(pendingKey, privacy: .public) realSession=\(real, privacy: .public)")
             return real
         }
+        if let streamId, recordedStreamCompletionIds.contains(streamId) { return nil }
 
         logger.info("[IDE_SEND_THREAD] registering session rename waiter pendingKey=\(pendingKey, privacy: .public) timeout=\(String(format: "%.1f", timeout), privacy: .public)s")
         let timeoutTask = Task { [weak self] in
             let nanos = UInt64(max(0, timeout) * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: nanos)
+            do { try await Task.sleep(nanoseconds: nanos) } catch { return }
             guard let self else { return }
             await MainActor.run {
                 if let waiter = self.sessionIdRenameWaiters.removeValue(forKey: pendingKey) {
@@ -268,6 +272,8 @@ extension AppState {
             if let real = sessionIdRedirect[pendingKey] {
                 logger.info("[IDE_SEND_THREAD] consumed session redirect during waiter install pendingKey=\(pendingKey, privacy: .public) realSession=\(real, privacy: .public)")
                 waiter.resume(with: real)
+            } else if let streamId, recordedStreamCompletionIds.contains(streamId) {
+                waiter.resume(with: nil)
             } else {
                 sessionIdRenameWaiters[pendingKey] = waiter
             }

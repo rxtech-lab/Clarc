@@ -1,0 +1,120 @@
+import RxAgentVoice
+import SwiftUI
+import RxCodeCore
+import RxCodeSync
+
+struct ThreadCallButton: View {
+    let target: DesktopThreadCall.Target
+    @Environment(AppState.self) private var app
+    private let call = DesktopThreadCall.shared
+
+    private var hasCall: Bool {
+        call.target != nil || PetController.shared.hasVoiceSession || MobileSyncService.shared.voiceCalls.active != nil
+    }
+
+    var body: some View {
+        ConversationCallButton(target: .init(conversation: target.conversation, title: target.title), hasCall: hasCall) {
+            if hasCall {
+                DesktopCallWindowPresenter.shared.show()
+            } else {
+                Task {
+                    guard !hasCall else { DesktopCallWindowPresenter.shared.show(); return }
+                    let audio = PetController.shared.makeLocalCallAudio(for: .localPipeline)
+                    await call.start(target, app: app, audio: audio) {
+                        PetController.shared.voiceCallFailure = nil
+                        DesktopCallWindowPresenter.shared.show()
+                    }
+                }
+            }
+        }
+        .help(hasCall ? "Show the current call" : "Call this thread")
+        .accessibilityIdentifier("thread-voice-call")
+    }
+}
+
+struct ConversationCallButton: View {
+    let target: VoiceCallTarget
+    let hasCall: Bool
+    let action: () -> Void
+    @ObservedObject private var sync = MobileSyncService.shared
+    @State private var settings: Settings?
+
+    private struct Settings: Identifiable {
+        let target: VoiceCallTarget
+        let phones: [PairedDevice]
+        var id: VoiceCallConversation { target.conversation }
+    }
+
+    private var phones: [PairedDevice] {
+        sync.pairedDevices.filter {
+            ($0.voiceCalls?.supports(.agent) == true && sync.voiceCalls.capabilities.supports(.agent)) ||
+            sync.voiceCalls.hasPermission(for: target.conversation, on: $0)
+        }
+    }
+
+    private var label: some View {
+        Label(hasCall ? "Current Call" : "Call", systemImage: hasCall ? "phone.fill" : "phone")
+    }
+
+    var body: some View {
+        Group {
+            if phones.isEmpty { Button(action: action) { label } }
+            else {
+                Menu {
+                    Button("Incoming Call Settings…") { settings = Settings(target: target, phones: phones) }
+                } label: { label } primaryAction: { action() }
+            }
+        }
+        .sheet(item: $settings) { selection in
+            IncomingCallSettings(target: selection.target, phones: selection.phones)
+        }
+    }
+}
+
+private struct IncomingCallSettings: View {
+    let target: VoiceCallTarget
+    let phones: [PairedDevice]
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<String>
+
+    init(target: VoiceCallTarget, phones: [PairedDevice]) {
+        self.target = target
+        self.phones = phones
+        _selected = State(initialValue: Set(phones.filter {
+            MobileSyncService.shared.voiceCalls.hasPermission(for: target.conversation, on: $0)
+        }.map(\.pubkeyHex)))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(phones) { phone in
+                        Toggle(phone.displayName, isOn: Binding(get: { selected.contains(phone.id) }, set: { allowed in
+                            if allowed { selected.insert(phone.id) } else { selected.remove(phone.id) }
+                        }))
+                    }
+                } header: { Text(target.title) } footer: {
+                    Text("Allow this conversation to call the selected phones.")
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Incoming Calls")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        for phone in phones {
+                            let allowed = selected.contains(phone.id)
+                            if allowed != MobileSyncService.shared.voiceCalls.hasPermission(for: target.conversation, on: phone) {
+                                MobileSyncService.shared.voiceCalls.setPermission(allowed, for: target.conversation, on: phone)
+                            }
+                        }
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .frame(minWidth: 380, idealWidth: 440, minHeight: 300, idealHeight: 400, maxHeight: .infinity)
+    }
+}

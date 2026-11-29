@@ -99,6 +99,7 @@ struct RemoteWorkspaceView: View {
                 .environmentObject(state)
         }
         .mobileDismissesKeyboardOnScroll()
+        .mobileVoiceCallPresentation()
     }
 
     private func openOfflineTasks() {

@@ -248,6 +248,37 @@ struct MobileTaskActions: ViewModifier {
     }
 }
 
+struct MobileTaskRefreshStatus: View {
+    let hasContent: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        if hasContent {
+            VStack {
+                Spacer()
+                Button("Retry Task Refresh", systemImage: "arrow.clockwise", action: retryRefresh)
+                    .buttonStyle(.glass)
+                    .padding()
+            }
+        } else {
+            ContentUnavailableView {
+                Label("Tasks Unavailable", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text("Check your connection and try again.")
+            } actions: {
+                Button("Retry", action: retryRefresh)
+                    .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func retryRefresh() {
+        MobileHaptics.buttonTap()
+        retry()
+    }
+}
+
 extension View {
     /// Keeps a card's content clear of its `MobileCardMenu`.
     func mobileCardMenuInset() -> some View {

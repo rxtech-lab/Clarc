@@ -9,17 +9,21 @@ import RxCodeCore
 // MARK: - Voice Engine Construction, State Sync & Background Monitor
 
 extension PetController {
-    func buildVoiceSession(for mode: PetVoiceModeKind, generation: UUID? = nil) async throws -> VoiceSession {
-        guard let appState else {
-            throw VoiceError.unavailable("No active RxCode workspace is open.")
-        }
+    func makeLocalCallAudio(for mode: PetVoiceModeKind) -> PetVoiceAudioDriver {
+        PetVoiceAudioDriver(suppressesCaptureDuringPlayback: mode == .localPipeline,
+                            inputDeviceUID: configuration.microphoneDeviceUID,
+                            outputDeviceUID: configuration.speakerDeviceUID)
+    }
 
-        let targetProject = resolveTargetProject(in: appState)
-        var instructions = Self.buildVoiceSystemInstructions(appState: appState, targetProject: targetProject, configuration: configuration)
+    func buildVoiceSession(for mode: PetVoiceModeKind, audio: any VoiceAudioDriver,
+                           appState: AppState, targetProject: Project?, scope: String,
+                           generation: UUID? = nil, recognizer: (any SpeechRecognizing)? = nil) async throws -> VoiceSession {
+        let hwAudio = audio as? PetVoiceAudioDriver
+        let baseInstructions = Self.buildVoiceSystemInstructions(appState: appState, targetProject: targetProject, configuration: configuration)
         let memoryContext = await petMemoryContext(in: appState)
-        instructions += "\n\n" + memoryContext
+        var instructions = baseInstructions + "\n\n" + memoryContext
         try checkVoiceStartGeneration(generation)
-        let history = try await prepareVoiceHistory(in: appState, generation: generation)
+        let history = try await prepareVoiceHistory(in: appState, scope: scope, generation: generation)
         instructions += "\n\n" + history.context
 
         switch mode {
@@ -29,16 +33,10 @@ extension PetController {
             )
             let notifications = PetRealtimeVoiceNotifications()
             realtimeNotifications = notifications
-            let transport = configuration.codexTransport
+            let transport = hwAudio == nil ? .websocket : configuration.codexTransport
             let useWebRTC = transport == .webRTC
             let realtimeDevice = useWebRTC ? PetRTCDevice() : nil
-            let hwAudio = PetVoiceAudioDriver(
-                suppressesCaptureDuringPlayback: false,
-                inputDeviceUID: configuration.microphoneDeviceUID,
-                outputDeviceUID: configuration.speakerDeviceUID
-            )
-
-            hwAudio.realtimeDevice = realtimeDevice
+            hwAudio?.realtimeDevice = realtimeDevice
             var sessionRef: VoiceSession?
             let historyBinding = voiceHistoryBinding
             var engine = PetCodexRealtimeEngine(
@@ -63,8 +61,8 @@ extension PetController {
                         }
                     }
                 },
-                onConnected: { [weak self] in
-                    await self?.playVoiceConnectedSound()
+                onConnected: { [weak self, weak hwAudio] in
+                    if hwAudio != nil { await self?.playVoiceConnectedSound() }
                 },
                 onToolEvent: { [weak self] event in
                     await self?.handlePetToolEvent(event)
@@ -72,7 +70,7 @@ extension PetController {
                 bindWebRTCMuteHandler: { [weak self] muteSetter in
                     Task { @MainActor [weak self] in
                         self?.realtimeToolCueMute = muteSetter
-                        hwAudio.captureDidChange = { enabled in
+                        hwAudio?.captureDidChange = { enabled in
                             muteSetter(!enabled)
                         }
                     }
@@ -94,29 +92,39 @@ extension PetController {
             try checkVoiceStartGeneration(generation)
             let session = VoiceSession(
                 engine: engine,
-                audio: hwAudio,
+                audio: audio,
                 config: VoiceSessionConfig(instructions: instructions)
             )
-            hwAudio.meters = session.meters
-            hwAudio.speechPlayback = speechPlayback
+            hwAudio?.meters = session.meters
+            hwAudio?.speechPlayback = speechPlayback
             sessionRef = session
             currentHardwareAudioDriver = hwAudio
             return session
 
         case .localPipeline:
-            await customAgentResponder.resetConversation()
-            let hwAudio = PetVoiceAudioDriver(
-                suppressesCaptureDuringPlayback: true,
-                inputDeviceUID: configuration.microphoneDeviceUID,
-                outputDeviceUID: configuration.speakerDeviceUID
+            let cwd = targetProject?.path ?? FileManager.default.homeDirectoryForCurrentUser.path
+            var selectedAgent = configuration.customAgent ?? appState.defaultTaskAgent()
+            selectedAgent.provider = selectedAgent.provider ?? appState.selectedAgentProvider
+            let boundAgent = selectedAgent
+            let responder = PetCustomAgentResponder(
+                buildTurnSetup: { [weak self, weak appState] text, _, resumeID in
+                    guard let self, let appState else { throw VoiceError.invalidState }
+                    await self.pairedVoiceAudio?.beginAssistantTurn()
+                    return try await self.prepareCustomAgentTurn(
+                        userText: text, resumeSessionID: resumeID, contextOverride: baseInstructions,
+                        workingDirectoryOverride: URL(fileURLWithPath: cwd), agentOverride: boundAgent,
+                        boundAppState: appState
+                    )
+                },
+                onToolEvent: { [weak self] event in await self?.handlePetToolEvent(event) }
             )
             let engine = PetStreamingPipelineVoiceEngine(
-                recognizer: localRecognizer,
+                recognizer: recognizer ?? localRecognizer,
                 synthesizer: localSynthesizer,
-                responder: customAgentResponder,
-                readinessCheck: { [weak self] in
-                    guard let self else { return .needsSetup("Pet controller unavailable.") }
-                    return await self.checkPipelineReadiness()
+                responder: responder,
+                readinessCheck: { [weak self, weak appState] in
+                    guard let self, let appState else { return .needsSetup("Pet controller unavailable.") }
+                    return await self.checkPipelineReadiness(in: appState, agent: boundAgent)
                 }
             )
 
@@ -130,11 +138,11 @@ extension PetController {
             try checkVoiceStartGeneration(generation)
             let session = VoiceSession(
                 engine: engine,
-                audio: hwAudio,
+                audio: audio,
                 config: VoiceSessionConfig(instructions: instructions)
             )
-            hwAudio.meters = session.meters
-            hwAudio.speechPlayback = speechPlayback
+            hwAudio?.meters = session.meters
+            hwAudio?.speechPlayback = speechPlayback
             currentHardwareAudioDriver = hwAudio
             return session
         }
@@ -202,9 +210,10 @@ extension PetController {
         workingDirectoryOverride: URL? = nil,
         agentOverride: TaskAgentConfig? = nil,
         attachments: [AgentAttachment] = [],
-        history: [AgentMessage] = []
+        history: [AgentMessage] = [],
+        boundAppState: AppState? = nil
     ) async throws -> PetCustomAgentResponder.ResolvedTurnSetup {
-        guard let appState else {
+        guard let appState = boundAppState ?? appState else {
             throw VoiceError.unavailable("No active RxCode workspace is available.")
         }
 
@@ -249,6 +258,7 @@ extension PetController {
             }
             let ideTools = IDEToolHarnessBridge.makeAllTools(
                 capabilities: provider.staticCapabilities,
+                additionalTools: appState.voiceCallTools(forSession: sessionKey),
                 sessionKeyProvider: { sessionKey },
                 callHandler: { [weak appState] name, args, key in
                     guard let appState else { throw VoiceError.invalidState }
@@ -315,11 +325,11 @@ extension PetController {
         )
     }
 
-    func checkPipelineReadiness() async -> VoiceEngineReadiness {
-        guard let appState else {
+    func checkPipelineReadiness(in boundApp: AppState? = nil, agent: TaskAgentConfig? = nil) async -> VoiceEngineReadiness {
+        guard let appState = boundApp ?? appState else {
             return .needsSetup("Open an RxCode workspace first.")
         }
-        let effective = configuration.customAgent ?? appState.defaultTaskAgent()
+        let effective = agent ?? configuration.customAgent ?? appState.defaultTaskAgent()
         let provider = effective.provider ?? appState.selectedAgentProvider
         switch provider {
         case .claudeCode:
@@ -435,6 +445,7 @@ extension PetController {
     }
 
     func playVoiceConnectedSound() {
+        guard !phoneOwnsAudio else { return }
         voiceConnectingSounds.update(isRunning: false, didFinish: false)
         // Realtime startup can return before the transport is ready. Keep its card
         // visible until the engine delivers the actual connected event.
@@ -450,7 +461,7 @@ extension PetController {
         let generation = muteGeneration
         Task { @MainActor [weak self, weak session] in
             try? await Task.sleep(for: .milliseconds(350))
-            guard let self, let session, self.voiceSession === session, self.configuration.isEnabled,
+            guard let self, let session, self.voiceSession === session, !self.phoneOwnsAudio, self.configuration.isEnabled,
                   self.muteGeneration == generation else { return }
             self.voiceConnectedSound?.stop()
             let sound = NSSound(named: "Hero")?.copy() as? NSSound
@@ -489,13 +500,14 @@ extension PetController {
                 }
 
                 if case .failed(let err) = session.lifecycle {
-                    self.voiceConnectingSounds.update(isRunning: false, didFinish: false)
+                    self.voiceCallFailure = err.localizedDescription
+                    if !self.phoneOwnsAudio { self.voiceConnectingSounds.update(isRunning: false, didFinish: false) }
                     self.actionStatusOverlayMessage = nil
                     self.alertErrorMessage = err.localizedDescription
                     break
                 }
                 if session.lifecycle == .stopped {
-                    self.voiceConnectingSounds.update(isRunning: false, didFinish: false)
+                    if !self.phoneOwnsAudio { self.voiceConnectingSounds.update(isRunning: false, didFinish: false) }
                     self.actionStatusOverlayMessage = nil
                     break
                 }

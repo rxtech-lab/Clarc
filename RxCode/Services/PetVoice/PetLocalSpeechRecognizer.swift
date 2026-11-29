@@ -27,6 +27,7 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    private var recognitionGeneration = UUID()
     private var latestPartialText: String = ""
     private var committedPrefixLength: Int = 0
     private var requestStartedAt: ContinuousClock.Instant = .now
@@ -38,16 +39,6 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
 
     init(configProvider: @escaping @Sendable () async -> Configuration) {
         self.configProvider = configProvider
-    }
-
-    nonisolated func asSDKAdapter() -> LocalSpeechRecognizerAdapter {
-        LocalSpeechRecognizerAdapter(
-            inputFormat: inputFormat,
-            start: { try await self.start() },
-            append: { frame in try await self.append(frame) },
-            discard: { await self.discard() },
-            stop: { await self.stop() }
-        )
     }
 
     func start() async throws -> AsyncStream<String> {
@@ -140,6 +131,8 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
         recognizer: SFSpeechRecognizer,
         onPartial: (@Sendable (String) -> Void)?
     ) throws {
+        let generation = UUID()
+        recognitionGeneration = generation
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest?.endAudio()
@@ -162,6 +155,7 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
             let nsError = error as NSError?
             Task {
                 await self.handleAppleRecognitionCallback(
+                    generation: generation,
                     text: text,
                     isFinal: isFinal,
                     errorCode: nsError?.code,
@@ -172,11 +166,13 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
     }
 
     private func handleAppleRecognitionCallback(
+        generation: UUID,
         text: String?,
         isFinal: Bool,
         errorCode: Int?,
         onPartial: (@Sendable (String) -> Void)?
     ) async {
+        guard generation == recognitionGeneration else { return }
         if let text {
             latestPartialText = text
             let delta = currentUncommittedUtterance(from: text)
@@ -191,10 +187,12 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
                     utteranceContinuation?.yield(finalUtterance)
                 }
                 let cfg = await configProvider()
+                guard generation == recognitionGeneration else { return }
                 try? restartAppleSpeechRequest(cfg: cfg)
             }
         } else if errorCode != nil, !detector.isSpeaking {
             let cfg = await configProvider()
+            guard generation == recognitionGeneration else { return }
             try? restartAppleSpeechRequest(cfg: cfg)
         }
     }
@@ -380,6 +378,7 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
     }
 
     private func teardownRecognition() async {
+        recognitionGeneration = UUID()
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest?.endAudio()

@@ -242,6 +242,7 @@ struct FlowcyAgentView: View {
                     .frame(maxWidth: 820)
                     .frame(maxWidth: .infinity)
                 }
+                .scrollIndicators(.never, axes: .vertical)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 .scrollDismissesKeyboard(.interactively)
                 .task(id: pinnedUserMessageID) {

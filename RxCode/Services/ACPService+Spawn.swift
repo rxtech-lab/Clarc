@@ -42,7 +42,7 @@ extension ACPService {
             logger.info("[ACP] process launched pid=\(process.processIdentifier) client=\(spec.displayName, privacy: .public) after=\(String(format: "%.2f", elapsed), privacy: .public)s")
         } catch {
             logger.error("[ACP] spawn FAILED exec=\(executable, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            throw error
+            throw ACPError.spawnFailed(client: spec.displayName, directory: cwd, detail: error.localizedDescription)
         }
         return (process, stdinPipe.fileHandleForWriting,
                 stdoutPipe.fileHandleForReading, stderrPipe.fileHandleForReading)

@@ -2,6 +2,7 @@ import AppKit
 import RxAgentVoice
 import RxCodeChatKit
 import RxCodeCore
+import RxCodeSync
 import SwiftUI
 
 // MARK: - Pet Companion Window & Transcript View
@@ -18,6 +19,10 @@ struct PetCompanionView: View {
 
     private var appState: AppState {
         controller.appState ?? workspaceManager.frontmostAppState
+    }
+
+    private var hasCall: Bool {
+        controller.hasVoiceSession || DesktopThreadCall.shared.target != nil || MobileSyncService.shared.voiceCalls.active != nil
     }
 
     private enum PresentedModal: Identifiable {
@@ -70,6 +75,14 @@ struct PetCompanionView: View {
             .navigationTitle("\(controller.character.displayName) Companion")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    ConversationCallButton(target: .init(conversation: .pet(scope: controller.voiceHistoryScope(in: appState)),
+                                                         title: controller.character.displayName), hasCall: hasCall) {
+                        tapDebouncer.run("voice") {
+                            if hasCall { DesktopCallWindowPresenter.shared.show() }
+                            else { Task { await controller.startVoice() } }
+                        }
+                    }
+                    .accessibilityIdentifier("pet-voice-call")
                     Button {
                         if let report = controller.latestDailyReport {
                             _ = report
@@ -302,27 +315,14 @@ struct PetCompanionView: View {
             ContentUnavailableView {
                 Label("Talk to \(controller.character.displayName)", systemImage: "waveform.and.mic")
             } description: {
-                Text("Type a message below to chat with your general agent, or start Voice Mode to speak. Choose your model in Pet Settings → General Agent.")
+                Text("Type a message below or use Call in the toolbar to talk with your general agent. Choose your model in Pet Settings → General Agent.")
             } actions: {
-                HStack(spacing: 10) {
-                    Button {
-                        Task { await controller.startVoice() }
-                    } label: {
-                        Label(
-                            controller.isVoiceActive ? "Listening…" : "Start Voice Mode",
-                            systemImage: "phone.fill"
-                        )
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(controller.isVoiceActive)
-
-                    Button {
-                        Task { await controller.triggerDailyReport(speakAloud: true, openSheet: true) }
-                    } label: {
-                        Label("Daily Report", systemImage: "doc.text.magnifyingglass")
-                    }
-                    .buttonStyle(.bordered)
+                Button {
+                    Task { await controller.triggerDailyReport(speakAloud: true, openSheet: true) }
+                } label: {
+                    Label("Daily Report", systemImage: "doc.text.magnifyingglass")
                 }
+                .buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -411,18 +411,10 @@ struct PetCompanionView: View {
                     .onSubmit { submitTypedMessage() }
                     .accessibilityIdentifier("pet-chat-composer")
 
+                if controller.hasVoiceSession, let title = controller.voiceConversationTitle {
+                    Label(title, systemImage: "phone.connection").font(.callout)
+                }
                 HStack(spacing: 10) {
-                    Button {
-                        tapDebouncer.run("voice") { controller.toggleVoice() }
-                    } label: {
-                        Label(
-                            controller.isVoiceActive ? "Stop Voice" : "Start Voice",
-                            systemImage: controller.isVoiceActive ? "phone.down.fill" : "phone.fill"
-                        )
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(controller.isVoiceActive ? .red : ClaudeTheme.accent)
-
                     muteButton
 
                     if controller.isVoiceActive, let session = controller.voiceSession {

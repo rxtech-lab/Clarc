@@ -187,7 +187,8 @@ extension AppState {
             runProfiles: runProfiles,
             runTasks: runTasks,
             webProxy: webProxy,
-            seq: nextMobileSnapshotSeq()
+            seq: nextMobileSnapshotSeq(),
+            voiceCalls: MobileSyncService.shared.voiceCalls.capabilities
         )
         await MobileSyncService.shared.send(.snapshot(payload), toHex: hex)
         // The snapshot doesn't carry the question queue; send it alongside so a
@@ -274,7 +275,9 @@ extension AppState {
             parentThreadId: summary.parentThreadId,
             threadLabel: summary.threadLabel,
             changedFileCount: changedFileCount,
-            queuedSendMode: sendMode
+            queuedSendMode: sendMode,
+            voiceProvider: localStudioKind(state.model ?? summary.model ?? "", provider: provider).isStudio ? nil : provider,
+            voiceWorkspaceID: activeWorkspace.id
         )
     }
 

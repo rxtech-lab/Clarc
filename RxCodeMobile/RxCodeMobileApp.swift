@@ -6,7 +6,7 @@ import TipKit
 @main
 struct RxCodeMobileApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var state = MobileAppState()
+    private var state: MobileAppState { appDelegate.pairedState }
     @State private var cloud = MobileCloudState()
     @State private var windowState = WindowState()
     @State private var liveActivityCoordinator = MobileLiveActivityCoordinator()
@@ -29,11 +29,13 @@ struct RxCodeMobileApp: App {
             RootView()
                 .environmentObject(state)
                 .environment(cloud)
-                .task { await cloud.restore() }
+                .task { await cloud.restore(); state.voicePush.refresh(state) }
+                .onChange(of: cloud.accountID) { _, _ in state.voicePush.refresh(state) }
                 .environment(windowState)
                 .onAppear {
                     state.taskCloud = cloud
                     appDelegate.mobileState = state
+                    MobileCallCoordinator.shared.bind(state)
                     appDelegate.cloudState = cloud
                     liveActivityCoordinator.bind(state: state)
                     state.start()

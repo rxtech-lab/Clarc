@@ -57,6 +57,8 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Equatable {
     /// is offered — it's hidden when this is `0`. `nil` from older desktops that
     /// predate this field, which is treated as "unknown" (action still shown).
     public let changedFileCount: Int?
+    public let voiceProvider: AgentProvider?
+    public let voiceWorkspaceID: String?
 
     public init(
         id: String,
@@ -75,9 +77,13 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Equatable {
         parentThreadId: String? = nil,
         threadLabel: String? = nil,
         changedFileCount: Int? = nil,
-        queuedSendMode: QueuedSendMode? = nil
+        queuedSendMode: QueuedSendMode? = nil,
+        voiceProvider: AgentProvider? = nil,
+        voiceWorkspaceID: String? = nil
     ) {
         self.id = id
+        self.voiceProvider = voiceProvider
+        self.voiceWorkspaceID = voiceWorkspaceID
         self.projectId = projectId
         self.title = title
         self.updatedAt = updatedAt
@@ -97,7 +103,7 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectId, title, updatedAt, isPinned, isArchived, isStreaming, attention, progress, todos, queuedMessages, queuedSendMode, hasUncheckedCompletion, isInterrupted, parentThreadId, threadLabel, changedFileCount
+        case id, projectId, title, updatedAt, isPinned, isArchived, isStreaming, attention, progress, todos, queuedMessages, queuedSendMode, hasUncheckedCompletion, isInterrupted, parentThreadId, threadLabel, changedFileCount, voiceProvider, voiceWorkspaceID
     }
 
     public init(from decoder: Decoder) throws {
@@ -118,6 +124,8 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Equatable {
         isInterrupted = try container.decodeIfPresent(Bool.self, forKey: .isInterrupted) ?? false
         parentThreadId = try container.decodeIfPresent(String.self, forKey: .parentThreadId)
         threadLabel = try container.decodeIfPresent(String.self, forKey: .threadLabel)
+        voiceProvider = try? container.decode(AgentProvider.self, forKey: .voiceProvider)
+        voiceWorkspaceID = try container.decodeIfPresent(String.self, forKey: .voiceWorkspaceID)
         changedFileCount = try container.decodeIfPresent(Int.self, forKey: .changedFileCount)
     }
 }

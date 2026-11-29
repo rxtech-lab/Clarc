@@ -4,6 +4,160 @@ import XCTest
 
 @MainActor
 final class AgentPromptDispatchTests: XCTestCase {
+    func testStartupErrorReturnsWithoutWaitingForAnIDAndTheSameThreadCanRetry() async throws {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let project = Project(name: "Recovering checkout", path: NSTemporaryDirectory())
+        state.projects = [project]
+        let backend = MockAgentBackend(provider: .codex)
+        state.agentBackendOverrides[.codex] = backend
+        let reason = "The project folder is unavailable."
+        let failure = MockAgentBackend.Step(delay: 0, event: .user(UserMessage(toolUseId: nil, content: reason, isError: true)))
+        await backend.enqueueScript([failure, .result(sessionId: "", isError: true)], forCwd: project.path)
+        let start = ContinuousClock.now
+        let failed = try await state.sendCrossProject(projectId: project.id, threadId: nil, prompt: "Check the project",
+                                                      agentProvider: .codex, timeoutSeconds: 8, includeIDEMCP: false)
+        XCTAssertLessThan(start.duration(to: .now), .seconds(4))
+        XCTAssertEqual(failed.error, reason)
+        XCTAssertTrue(failed.threadId.hasPrefix("pending-"))
+        XCTAssertNil(state.resumeSessionId(for: .codex, threadId: failed.threadId))
+        XCTAssertEqual(state.sessionStates[failed.threadId]?.isStreaming, false)
+
+        let nativeID = UUID().uuidString
+        await backend.enqueueScript([.systemInit(sessionId: nativeID), .assistantText("Ready"),
+                                     .result(sessionId: nativeID)], forCwd: project.path)
+        let retry = try await state.sendCrossProject(projectId: project.id, threadId: failed.threadId, prompt: "Retry",
+                                                     agentProvider: .codex, timeoutSeconds: 5, includeIDEMCP: false)
+        XCTAssertTrue(retry.done)
+        XCTAssertEqual(retry.threadId, nativeID)
+        let requests = await backend.receivedRequests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertNil(requests.last?.sessionId)
+    }
+
+    func testSlowGitLookupAllowsAgentToFinishAndRecordsTheBranchOnThePromotedThread() async throws {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let project = Project(name: "Slow checkout", path: NSTemporaryDirectory())
+        state.projects = [project]
+        let backend = MockAgentBackend(provider: .claudeCode)
+        state.agentBackendOverrides[.claudeCode] = backend
+        let sessionID = UUID().uuidString
+        await backend.enqueueScript([.systemInit(sessionId: sessionID), .assistantText("Finished"),
+                                     .result(sessionId: sessionID)], forCwd: project.path)
+        let (branches, release) = AsyncStream<String>.makeStream()
+        defer { release.finish() }
+        state.checkoutBranchLookup = { _ in
+            for await branch in branches { return branch }
+            return nil
+        }
+        let result = try await state.sendCrossProject(projectId: project.id, threadId: nil, prompt: "Check this folder",
+                                                      agentProvider: .claudeCode, timeoutSeconds: 5, includeIDEMCP: false)
+        let requests = await backend.receivedRequests
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertTrue(result.done)
+        XCTAssertNil(result.error)
+        XCTAssertEqual(result.threadId, sessionID)
+        XCTAssertNil(state.ciBranchesBySessionId[sessionID])
+        release.yield("feature/slow-mount")
+        let deadline = ContinuousClock.now + .seconds(3)
+        while state.ciBranchesBySessionId[sessionID] == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(state.ciBranchesBySessionId[sessionID], ["feature/slow-mount"])
+        XCTAssertEqual(state.threadStore.fetch(id: sessionID)?.checkoutBranch, "feature/slow-mount")
+        if let pending = requests.first?.clientSessionKey, pending != sessionID {
+            XCTAssertNil(state.ciBranchesBySessionId[pending])
+        }
+    }
+
+    func testOlderCheckoutLookupCannotOverwriteTheNextTurn() async throws {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let session = UUID().uuidString, project = UUID(), first = UUID(), next = UUID()
+        let (branches, release) = AsyncStream<String>.makeStream()
+        defer { release.finish() }
+        state.checkoutBranchLookup = { _ in
+            for await branch in branches { return branch }
+            return nil
+        }
+        state.updateState(session) { $0.activeStreamId = first }
+        let previousLookup = state.recordThreadCheckout(sessionId: session, projectId: project, cwd: "/first", streamId: first)
+        state.checkoutBranchLookup = { _ in "new" }
+        state.updateState(session) { $0.activeStreamId = next }
+        let currentLookup = state.recordThreadCheckout(sessionId: session, projectId: project, cwd: "/next", streamId: next)
+        await currentLookup?.value
+        state.updateState(session) { $0.activeStreamId = nil }
+        release.yield("old")
+        release.finish()
+        await previousLookup?.value
+        XCTAssertEqual(state.ciBranchesBySessionId[session], ["new"])
+    }
+
+    func testDesktopAndPhoneDeliverFollowupsToTheRunningAgent() async throws {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let backend = MockAgentBackend(provider: .claudeCode)
+        state.agentBackendOverrides[.claudeCode] = backend
+        await backend.setAcceptsSteering(true)
+        var agent = AgentProfile(name: "Calendar")
+        agent.workingDirectory = NSTemporaryDirectory()
+        let session = UUID().uuidString
+        agent.primarySessionId = session
+        state.agentProfiles = [agent]
+        state.allSessionSummaries = [.init(id: session, projectId: agent.id, title: agent.name,
+                                           createdAt: .now, updatedAt: .now, isPinned: false, agentProvider: .claudeCode)]
+        let stream = UUID()
+        state.updateState(session) {
+            $0.agentProvider = .claudeCode
+            $0.isStreaming = true
+            $0.activeStreamId = stream
+            $0.messages = [.init(role: .assistant, content: "Checking", isStreaming: true)]
+        }
+        let window = WindowState()
+        window.selectedProject = state.agentConversationProject(agent)
+        window.currentSessionId = session
+        window.generalRoute = .agents
+        window.inputText = "Check Friday"
+        await state.send(in: window)
+        await state.handleMobileUserMessage(.init(sessionID: session, text: "And Saturday"), fromHex: "test-peer")
+        let linked = try await state.sendMessageToAgent(agent.id, text: "Also Sunday")
+
+        let delivered = await backend.steeredPrompts
+        XCTAssertEqual(delivered, ["Check Friday", "And Saturday", "Also Sunday"])
+        XCTAssertEqual(linked, session)
+        XCTAssertEqual(state.sessionStates[session]?.activeStreamId, stream)
+        XCTAssertEqual(state.sessionStates[session]?.messages.map(\.content), ["Checking"] + delivered)
+        XCTAssertEqual(state.sessionStates[session]?.messages.first?.isStreaming, false)
+        XCTAssertTrue(state.threadStore.loadQueue(sessionKey: session).isEmpty)
+    }
+
+    func testAgentFollowupStartsOneTurnInTheSameChatWhenLiveInputIsDeclined() async throws {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let backend = MockAgentBackend(provider: .claudeCode)
+        state.agentBackendOverrides[.claudeCode] = backend
+        var agent = AgentProfile(name: "Calendar")
+        agent.workingDirectory = NSTemporaryDirectory()
+        let session = UUID().uuidString
+        state.agentProfiles = [agent]
+        state.allSessionSummaries = [.init(id: session, projectId: agent.id, title: agent.name,
+                                           createdAt: .now, updatedAt: .now, isPinned: false, agentProvider: .claudeCode)]
+        state.updateState(session) {
+            $0.agentProvider = .claudeCode
+            $0.isStreaming = true
+            $0.activeStreamId = UUID()
+            $0.messages = [.init(role: .assistant, content: "Checking", isStreaming: true)]
+        }
+
+        let linked = try await state.sendMessageToAgent(agent.id, text: "Check next week", displayText: "Next week")
+        await state.sessionStates[linked]?.streamTask?.value
+
+        let requests = await backend.receivedRequests
+        let declined = await backend.declinedSteerCount
+        XCTAssertEqual(declined, 1)
+        XCTAssertEqual(linked, session)
+        XCTAssertEqual(requests.map(\.sessionId), [session])
+        XCTAssertTrue(requests.first?.prompt.hasSuffix("Check next week") == true)
+        XCTAssertEqual(state.sessionStates[session]?.messages.filter { $0.role == .user }.map(\.content), ["Next week"])
+        XCTAssertTrue(state.threadStore.loadQueue(sessionKey: session).isEmpty)
+    }
+
     func testClaudeTodoInstructionsFollowBridgeAvailability() async throws {
         let appState = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let project = Project(name: "Todos", path: NSTemporaryDirectory())

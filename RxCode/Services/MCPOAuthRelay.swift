@@ -5,7 +5,8 @@ import Network
 /// an expiring bearer token in provider configuration. Each relay is restricted
 /// to one upstream origin and an unguessable local route.
 actor MCPOAuthRelay {
-    private let resource: URL
+    private let account: MCPOAuthService.Account
+    private var resource: URL { account.resource }
     private let headers: [String: String]
     private let oauth: MCPOAuthService
     private let prefix = "/" + UUID().uuidString + UUID().uuidString
@@ -14,8 +15,8 @@ actor MCPOAuthRelay {
     private var localOrigin: String?
     private var connections: [UUID: NWConnection] = [:]
 
-    init(resource: URL, headers: [String: String], oauth: MCPOAuthService = .shared) {
-        self.resource = resource
+    init(account: MCPOAuthService.Account, headers: [String: String], oauth: MCPOAuthService = .shared) {
+        self.account = account
         self.headers = headers
         self.oauth = oauth
     }
@@ -97,7 +98,7 @@ actor MCPOAuthRelay {
         do {
             let request = try await receiveRequest(connection)
             timeout.cancel()
-            let (bytes, response) = try await oauth.bytes(for: request, resource: resource.absoluteString)
+            let (bytes, response) = try await oauth.bytes(for: request, account: account)
             defer {
                 connection.stateUpdateHandler = nil
                 bytes.task.cancel()

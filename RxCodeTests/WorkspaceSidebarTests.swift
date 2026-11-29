@@ -132,6 +132,8 @@ final class WorkspaceSidebarTests: XCTestCase {
         window.pendingWorktreePath = "/pending"
         XCTAssertEqual(app.sourceControlPath(in: window), "/pending")
         window.currentSessionId = "thread"
+        app.updateState("thread") { $0.worktreePath = "/preparing" }
+        XCTAssertEqual(app.sourceControlPath(in: window), "/preparing")
         app.allSessionSummaries = [ChatSession(id: "thread", projectId: project.id, worktreePath: "/worktree").summary]
         XCTAssertEqual(app.sourceControlPath(in: window), "/worktree")
         window.generalRoute = .tasks
@@ -177,6 +179,82 @@ final class WorkspaceSidebarTests: XCTestCase {
         let actual = try FileManager.default.attributesOfItem(atPath: detached.root)
         let expected = try FileManager.default.attributesOfItem(atPath: worktree.path)
         XCTAssertEqual(actual[.systemFileNumber] as? NSNumber, expected[.systemFileNumber] as? NSNumber)
+    }
+
+    func testUnreadableCheckoutAndBrokenAncestorMetadataNeverOfferGitSetup() async throws {
+        let fm = FileManager.default
+        let repo = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        let child = repo.appending(path: "nested")
+        try fm.createDirectory(at: child, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: repo) }
+        let initError = await GitHelper.initRepository(at: repo.path)
+        XCTAssertNil(initError)
+        if geteuid() != 0 {
+            try fm.setAttributes([.posixPermissions: 0o400], ofItemAtPath: repo.path)
+            defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: repo.path) }
+            guard case .unavailable(let reason) = await RepositoryState.load(at: repo.path) else {
+                return XCTFail("A readable directory without search permission offered Git setup")
+            }
+            XCTAssertFalse(reason.isEmpty)
+        }
+        try fm.removeItem(at: repo.appending(path: ".git/HEAD"))
+        guard case .unavailable(let reason) = await RepositoryState.load(at: child.path) else {
+            return XCTFail("Broken Git metadata in the parent was treated as a new repository")
+        }
+        XCTAssertTrue(reason.contains(".git"))
+        XCTAssertFalse(fm.fileExists(atPath: child.appending(path: ".git").path))
+    }
+
+    func testRepositoryRecoversAutomaticallyWhenTheFolderReturns() async throws {
+        let fm = FileManager.default
+        let repo = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        let status = RepositoryStatus()
+        let observer = Task { await status.observe(repo.path) }
+        defer { observer.cancel(); try? fm.removeItem(at: repo) }
+        try await waitForRepository(status) { if case .unavailable = $0 { true } else { false } }
+        let selectionError = await status.reopen(repo.deletingLastPathComponent(), for: repo.path)
+        XCTAssertTrue(selectionError?.contains(repo.path) == true)
+        XCTAssertEqual(status.path, repo.path)
+        try fm.createDirectory(at: repo, withIntermediateDirectories: false)
+        let initError = await GitHelper.runWithError(["init", "-b", "restored"], at: repo.path)
+        XCTAssertNil(initError)
+        try await waitForRepository(status) { if case .ready(let tree) = $0 { tree.head == "restored" } else { false } }
+        let branchError = await GitHelper.runWithError(["symbolic-ref", "HEAD", "refs/heads/next"], at: repo.path)
+        XCTAssertNil(branchError)
+        try await waitForRepository(status) { if case .ready(let tree) = $0 { tree.head == "next" } else { false } }
+        let reopenError = await status.reopen(repo, for: repo.path)
+        XCTAssertNil(reopenError)
+        observer.cancel()
+        await observer.value
+    }
+
+    func testInitializeRechecksTheFolderBeforeCreatingMetadata() async throws {
+        let fm = FileManager.default
+        let repo = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        let child = repo.appending(path: "checkout")
+        try fm.createDirectory(at: child, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: repo) }
+        let status = RepositoryStatus()
+        let observer = Task { await status.observe(child.path) }
+        defer { observer.cancel() }
+        try await waitForRepository(status) { $0 == .notRepository }
+        let initError = await GitHelper.initRepository(at: repo.path)
+        XCTAssertNil(initError)
+        let error = await status.initialize(at: child.path)
+        XCTAssertNil(error)
+        XCTAssertFalse(fm.fileExists(atPath: child.appending(path: ".git").path))
+        guard case .ready = status.state else { return XCTFail("Expected the existing parent checkout") }
+    }
+
+    private func waitForRepository(_ status: RepositoryStatus, matching condition: (RepositoryState) -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !condition(status.state) {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Timed out waiting for repository state. Current state is \(status.state)")
+                throw CocoaError(.fileReadUnknown)
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     func testGitWindowPollsRemoteBranchesAndShowsTheDeleteOption() async throws {

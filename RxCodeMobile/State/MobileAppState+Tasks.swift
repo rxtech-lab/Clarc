@@ -3,6 +3,24 @@ import Foundation
 import RxCodeCore
 import RxCodeSync
 
+enum MobileTaskRefreshFailure: Equatable {
+    case connectionInterrupted
+    case failed(String)
+
+    init?(_ error: Error) {
+        guard !MobileCloudState.isCancellation(error) else { return nil }
+        switch error {
+        case let urlError as URLError where [.networkConnectionLost, .notConnectedToInternet, .timedOut,
+                                             .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(urlError.code):
+            self = .connectionInterrupted
+        case RelayError.notConnected, RelayError.pingTimeout, AutopilotRemoteError.timedOut:
+            self = .connectionInterrupted
+        default:
+            self = .failed(error.localizedDescription)
+        }
+    }
+}
+
 extension MobileAppState {
     // MARK: - Task board round trip
 
@@ -273,34 +291,33 @@ extension MobileAppState {
         loadingTaskBoardProjects.insert(projectID)
         defer { loadingTaskBoardProjects.remove(projectID) }
         try await taskBoardCall(TaskBoardRequestPayload(projectID: projectID, operation: .fetch))
-
     }
 
-    /// Fetches every project's board concurrently. Returns the first error
-    /// message, if any board failed to load; the others still apply.
-    func loadAllTaskBoards() async -> String? {
+    /// Refreshes projects independently. An actionable failure takes precedence over a dropped connection.
+    func loadAllTaskBoards() async -> MobileTaskRefreshFailure? {
         if usesCloudTasks {
             do { try await refreshCloudTaskProjects() }
-            catch { return MobileCloudState.isCancellation(error) ? nil : error.localizedDescription }
+            catch { return MobileTaskRefreshFailure(error) }
         }
         guard !Task.isCancelled else { return nil }
         let projectIDs = taskProjects.map(\.id)
-        return await withTaskGroup(of: String?.self) { group in
+        return await withTaskGroup(of: MobileTaskRefreshFailure?.self) { group in
             for projectID in projectIDs {
                 group.addTask { @MainActor in
                     do {
                         try await self.loadTaskBoard(projectID: projectID)
                         return nil
                     } catch {
-                        return MobileCloudState.isCancellation(error) ? nil : error.localizedDescription
+                        return MobileTaskRefreshFailure(error)
                     }
                 }
             }
-            var firstError: String?
-            for await error in group where firstError == nil {
-                firstError = error
+            var interruption: MobileTaskRefreshFailure?
+            for await case let failure? in group {
+                if case .failed = failure { return failure }
+                interruption = failure
             }
-            return firstError
+            return interruption
         }
     }
 

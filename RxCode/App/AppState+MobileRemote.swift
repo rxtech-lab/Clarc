@@ -454,7 +454,8 @@ extension AppState {
         // If a turn is already streaming, the mobile message goes into the
         // shared (threadStore-backed) queue so it flushes once the current turn
         // ends — same behavior as the macOS InputBarView's enqueue path.
-        if stateForSession(sessionID).isStreaming || stateForSession(sessionID).queueDispatchInProgress {
+        let isAgentChat = isAgentProject(project.id)
+        if !isAgentChat && (stateForSession(sessionID).isStreaming || stateForSession(sessionID).queueDispatchInProgress) {
             let queued = QueuedMessage(text: text, attachments: [])
             threadStore.appendQueued(sessionKey: sessionID, message: queued)
             appendToWindowQueueMirrors(sessionID: sessionID, message: queued)
@@ -468,7 +469,7 @@ extension AppState {
         if sessionID.hasPrefix("pending-mobile-") {
             window.insertPendingPlaceholder(sessionID)
         }
-        _ = await sendPrompt(text, displayText: text, in: window)
+        _ = await sendPrompt(text, displayText: text, deliverToActiveTurn: isAgentChat, in: window)
         await sendMobileSnapshot(toHex: fromHex, activeSessionID: window.currentSessionId)
     }
 
@@ -541,6 +542,13 @@ extension AppState {
         evictFromWindowQueueMirrors(sessionID: sessionID, queuedID: next.id)
         broadcastMobileSessionStatus(sessionID: sessionID)
 
+        if let provider = next.voiceProvider, provider != (state.agentProvider ?? summary.agentProvider) {
+            recordStreamCompletion(streamId: next.id, sessionId: sessionID, assistantText: "",
+                                   error: "The thread changed agents before this spoken turn could start.")
+            updateState(sessionID) { $0.queueFlushDeferred = true }
+            return
+        }
+
         let window = WindowState()
         window.selectedProject = project
         window.currentSessionId = sessionID
@@ -549,6 +557,7 @@ extension AppState {
             buildPromptWithAttachments(next.text, attachments: attachments),
             displayText: next.text,
             attachments: attachments, tempFilePaths: temporaryPaths,
+            streamId: next.id,
             in: window
         )
     }

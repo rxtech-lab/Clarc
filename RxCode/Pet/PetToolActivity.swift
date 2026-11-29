@@ -144,6 +144,11 @@ extension PetController {
     }
 
     func refreshToolSounds() {
+        guard !phoneOwnsAudio else {
+            toolSoundTask?.cancel()
+            toolSoundTask = nil
+            return
+        }
         let session = voiceSession
         let blocked = !Self.permitsToolSound(
             enabled: configuration.isEnabled && configuration.playsToolSounds,
@@ -165,7 +170,7 @@ extension PetController {
         }
         guard toolSoundTask == nil else { return }
         toolSoundTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled, let self {
+            while !Task.isCancelled, let self, !self.phoneOwnsAudio {
                 let mute = self.activeVoiceMode == .codexRealtime && self.currentHardwareAudioDriver == nil
                     ? self.realtimeToolCueMute : nil
                 // Local output is outside WebRTC's echo reference. Briefly gate capture
@@ -197,6 +202,9 @@ nonisolated final class PetToolSoundPlayer: Sendable {
     private let apply: @Sendable (Bool, Bool, String?) -> Void
 
     init(loadingSoundName: String = "Pop", apply: (@Sendable (Bool, Bool) -> Void)? = nil) {
+        #if DEBUG
+        LocalCallAudioMetrics.record(.soundPlayer)
+        #endif
         let sounds = Sounds(loadingSoundName: loadingSoundName)
         self.activityCue = { sounds.playActivityCue(outputDeviceUID: $0) }
         self.stopCue = { sounds.stopActivityCue() }
@@ -267,8 +275,15 @@ nonisolated final class PetToolSoundPlayer: Sendable {
                     loading?.volume = 0.12
                     loading?.loops = true
                 }
-                if loading?.isPlaying == false { loading?.play() }
+                if loading?.isPlaying == false, loading?.play() == true {
+                    #if DEBUG
+                    if loadingSoundName == "Submarine" { LocalCallAudioMetrics.record(.ringbackStarted) }
+                    #endif
+                }
             } else {
+                #if DEBUG
+                if loadingSoundName == "Submarine", loading != nil { LocalCallAudioMetrics.record(.ringbackStopped) }
+                #endif
                 loading?.stop()
                 loading = nil
             }

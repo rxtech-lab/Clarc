@@ -126,11 +126,13 @@ public struct QueuedMessage: Identifiable, Sendable {
     public let id: UUID
     public var text: String
     public var attachments: [Attachment]
+    public let voiceProvider: AgentProvider?
 
-    public init(id: UUID = UUID(), text: String, attachments: [Attachment]) {
+    public init(id: UUID = UUID(), text: String, attachments: [Attachment], voiceProvider: AgentProvider? = nil) {
         self.id = id
         self.text = text
         self.attachments = attachments
+        self.voiceProvider = voiceProvider
     }
 }
 

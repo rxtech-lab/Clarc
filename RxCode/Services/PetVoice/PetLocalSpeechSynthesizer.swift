@@ -284,12 +284,11 @@ actor PetLocalSpeechSynthesizer: SpeechSynthesizing {
 nonisolated final class PetSpeechPCMConverter: @unchecked Sendable {
     private let lock = NSLock()
     private var converter: AVAudioConverter?
-    private let targetFormat = AVAudioFormat(
-        commonFormat: .pcmFormatInt16,
-        sampleRate: 24_000,
-        channels: 1,
-        interleaved: true
-    )!
+    private let targetFormat: AVAudioFormat
+    init(sampleRate: Int = 24_000) {
+        targetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(sampleRate),
+                                     channels: 1, interleaved: true)!
+    }
 
     func convert(_ buffer: AVAudioPCMBuffer) throws -> [VoiceAudioFrame] {
         try lock.withLock {
@@ -300,7 +299,7 @@ nonisolated final class PetSpeechPCMConverter: @unchecked Sendable {
             guard let converter, converter.inputFormat == buffer.format else {
                 throw VoiceError.invalidAudio
             }
-            let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * 24_000 / buffer.format.sampleRate)) + 512
+            let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * targetFormat.sampleRate / buffer.format.sampleRate)) + 512
             var supplied = false
             return try render(converter, capacity: capacity) { _, status in
                 guard !supplied else {
@@ -343,8 +342,8 @@ nonisolated final class PetSpeechPCMConverter: @unchecked Sendable {
             return []
         }
 
-        let pcmFormat = VoicePCMFormat(sampleRate: 24_000, channels: 1)
-        let chunkSamples = 2_400 // 100 ms chunks
+        let pcmFormat = VoicePCMFormat(sampleRate: Int(targetFormat.sampleRate), channels: 1)
+        let chunkSamples = max(1, pcmFormat.sampleRate / 10)
         var frames: [VoiceAudioFrame] = []
         var offset = 0
         while offset < totalSamples {
@@ -443,6 +442,9 @@ final class PetStandaloneSpeaker {
     var isSpeaking: Bool { speakTask != nil }
 
     init(output: any PetSpeechOutput = PetStandaloneAudioOutput()) {
+        #if DEBUG
+        LocalCallAudioMetrics.record(.standaloneSpeaker)
+        #endif
         self.output = output
     }
 

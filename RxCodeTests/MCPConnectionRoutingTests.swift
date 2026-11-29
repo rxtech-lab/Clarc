@@ -75,6 +75,36 @@ final class MCPConnectionRoutingTests: XCTestCase {
         XCTAssertFalse(overrides.contains { $0.contains("enabled=true") })
     }
 
+    func testMigrationPreservesSingleOwnerAndNeverAssignsASharedGrant() async throws {
+        let shared = URL(string: "https://oauth-fixture.example/shared")!
+        let unique = URL(string: "https://oauth-fixture.example/single")!
+        func legacy(_ url: URL) -> MCPOAuthService.Credential {
+            .init(accessToken: "legacy", expiresAt: .distantFuture, clientID: "client",
+                  tokenEndpoint: url.deletingLastPathComponent().appending(path: "token"), resource: url.absoluteString)
+        }
+        let memory = OAuthMemoryStorage([shared.absoluteString: legacy(shared), unique.absoluteString: legacy(unique)])
+        let oauth = MCPOAuthService(storage: memory.storage)
+        let config = MCPConfiguration(version: 1, servers: [
+            .init(name: "personal", transport: .http, url: shared.absoluteString),
+            .init(name: "team", transport: .sse, url: shared.absoluteString, isGloballyEnabled: false),
+            .init(name: "single", transport: .http, url: unique.absoluteString)
+        ])
+        let file = root.appending(path: "mcp.json")
+        try JSONEncoder().encode(config).write(to: file)
+        service = MCPService(baseURL: root, claudeService: ClaudeService(cliStore: CLISessionStore(metaStore: SessionMetaStore())), oauth: oauth)
+        // Removing a disabled alias as the first operation must not give its old grant to the survivor.
+        try await service.remove(name: "team", scope: .user)
+        let token = try await oauth.accessToken(for: .init(serverName: "single", resource: unique))
+        XCTAssertEqual(token, "legacy")
+        for name in ["personal", "team"] {
+            let token = try await oauth.accessToken(for: .init(serverName: name, resource: shared))
+            XCTAssertNil(token)
+        }
+        XCTAssertNil(try memory.storage.read(shared.absoluteString))
+        XCTAssertNil(try memory.storage.read(unique.absoluteString))
+        XCTAssertEqual(try JSONDecoder().decode(MCPConfiguration.self, from: Data(contentsOf: file)).version, 2)
+    }
+
     func testRemovedServerDoesNotRetainFailureWhenReadded() async throws {
         let detail = try await service.get(name: "broken", projectPath: project)
         await service.recordProbeResult(MCPProbeResult(ok: false), for: detail)

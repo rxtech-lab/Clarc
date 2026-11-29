@@ -17,6 +17,7 @@ nonisolated struct MockFixtures: Sendable {
     let threadSummaries: [MobileThreadSummary]
     /// Full message list keyed by session id.
     let messagesBySession: [String: [ChatMessage]]
+    var voiceCalls: VoiceCallCapabilities?
     var agentHub: AgentHubSnapshot?
 
     /// Builds a `snapshot` payload for whichever session the app is asking
@@ -45,7 +46,7 @@ nonisolated struct MockFixtures: Sendable {
     }
 
     /// The standard fixture set used by every UI test.
-    static func standard(includeToolActivity: Bool = false, includePlan: Bool = false) -> MockFixtures {
+    static func standard(includeToolActivity: Bool = false, includePlan: Bool = false, supportsCalls: Bool = false) -> MockFixtures {
         let projectAlpha = UUID(uuidString: "A0000000-0000-0000-0000-000000000001")!
         let projectBeta = UUID(uuidString: "B0000000-0000-0000-0000-000000000002")!
         let branch = "main"
@@ -76,7 +77,7 @@ nonisolated struct MockFixtures: Sendable {
                 title: spec.title,
                 updatedAt: now,
                 isPinned: false,
-                isArchived: false
+                isArchived: false, voiceProvider: supportsCalls ? .codex : nil
             )
         }
 
@@ -172,7 +173,7 @@ nonisolated struct MockFixtures: Sendable {
             briefingPlans: briefingPlans,
             briefingDocuments: briefingDocuments,
             threadSummaries: threadSummaries,
-            messagesBySession: messagesBySession
+            messagesBySession: messagesBySession, voiceCalls: supportsCalls ? .init(outgoing: true, incoming: false) : nil
         )
     }
 }

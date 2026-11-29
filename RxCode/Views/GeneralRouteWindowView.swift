@@ -24,6 +24,7 @@ struct GeneralRouteWindowRoot: View {
         ZStack {
             if appState.isInitialized, windowState.isInitialized, isReady {
                 GeneralRouteWindowView(route: route)
+                    .modifier(WindowRepositoryStatus())
                     .hookUI()
                     .environment(workspaceManager)
                     .environment(chatBridge)

@@ -74,6 +74,7 @@ struct GlobalChatView: View {
                         }
                     }
                 })
+                .environment(\.showsTranscriptMessageSlider, false)
                 .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(ChatDetailModifiers())
             }

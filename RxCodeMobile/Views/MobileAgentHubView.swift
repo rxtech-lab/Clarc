@@ -110,12 +110,23 @@ struct MobileAssistantView: View {
 /// The navigation-bar dropdown that switches between Flowcy and the Mac's agents.
 private struct MobileAssistantPicker: View {
     @EnvironmentObject private var state: MobileAppState
+    @Environment(FlowcyAgentState.self) private var flowcy
     @Binding var selection: String
     let selectedAgent: AgentHubAgent?
     let onNewAgent: () -> Void
     let onPair: () -> Void
 
+    private var isWorking: Bool {
+        guard let agent = selectedAgent else { return flowcy.isStreaming }
+        if let sessionID = agent.primarySessionId, let session = state.sessionSummary(sessionID: sessionID) {
+            return session.isStreaming
+        }
+        return agent.isStreaming
+    }
+
     var body: some View {
+        let name = selectedAgent?.profile.displayName ?? String(localized: "Flowcy")
+        let working = isWorking
         Menu {
             Picker("Assistant", selection: Binding(get: { selectedAgent?.id.uuidString ?? "" }, set: { selection = $0 })) {
                 Label("Flowcy", systemImage: "sparkles").tag("")
@@ -144,11 +155,16 @@ private struct MobileAssistantPicker: View {
         } label: {
             HStack(spacing: 6) {
                 if let agent = selectedAgent {
-                    MobileAgentAvatar(profile: agent.profile, size: 22, isStreaming: agent.isStreaming)
-                    Text(agent.profile.displayName)
+                    MobileAgentAvatar(profile: agent.profile, size: 22, isStreaming: working)
                 } else {
                     Image(systemName: "sparkles").foregroundStyle(.tint)
-                    Text("Flowcy")
+                        .symbolEffect(.pulse, isActive: working)
+                }
+                Text(name)
+                if working {
+                    Text("Working")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.semibold))
@@ -160,7 +176,7 @@ private struct MobileAssistantPicker: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel("Choose assistant")
-        .accessibilityValue(selectedAgent?.profile.displayName ?? "Flowcy")
+        .accessibilityValue(working ? String(localized: "\(name), Working") : name)
         .accessibilityIdentifier("assistant-picker")
     }
 }
@@ -256,7 +272,7 @@ private struct MobileAgentConversationView: View {
             case .messages: MobileAgentMessagesView(agentID: agent.id)
             }
         }
-        .sheet(isPresented: $showingScreen) { MobileAgentScreenView().environmentObject(state) }
+        .fullScreenCover(isPresented: $showingScreen) { MobileAgentScreenView().environmentObject(state) }
         .onChange(of: agent.primarySessionId) { _, id in
             if id != nil { startedSessionID = nil }
         }

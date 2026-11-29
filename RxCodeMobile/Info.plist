@@ -16,7 +16,7 @@
     <key>NSCameraUsageDescription</key>
     <string>Scan a QR code shown by RxCode on your Mac to pair this device.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Use the microphone to dictate messages to your agent chat.</string>
+    <string>Use the microphone for voice calls with your pet or agent and to dictate chat messages.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Transcribe your voice into editable chat messages using on-device speech recognition.</string>
     <key>NSLocalNetworkUsageDescription</key>
@@ -38,6 +38,8 @@
     <key>UIBackgroundModes</key>
     <array>
         <string>remote-notification</string>
+        <string>audio</string>
+        <string>voip</string>
     </array>
     <key>UILaunchScreen</key>
     <dict/>

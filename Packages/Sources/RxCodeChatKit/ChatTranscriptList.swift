@@ -2,6 +2,12 @@ import AgentMessageListUI
 import RxCodeCore
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry public var showsTranscriptMessageSlider = true
+    /// Agent Hub uses a conversation transcript and sends each message immediately.
+    @Entry public var isAgentConversation = false
+}
+
 public nonisolated struct ChatTranscriptAccessory: Identifiable, Hashable, Sendable {
     public nonisolated enum Kind: String, Hashable, Sendable {
         case topPadding
@@ -56,9 +62,25 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
 
     @MainActor public static func items(
         for messages: [ChatMessage],
-        transientGroupMinSize: Int = 2
+        transientGroupMinSize: Int = 2,
+        agentConversation: Bool = false
     ) -> [ChatTranscriptListItem] {
-        chatMessageGroups(messages, minGroupSize: transientGroupMinSize).compactMap { group in
+        if agentConversation {
+            return messages.compactMap { message in
+                guard !message.isCompactBoundary else { return nil }
+                var visible = message
+                // show_ui is a message to the user. Its rendered content, like
+                // text and attachments, remains part of the conversation.
+                visible.blocks.removeAll { block in
+                    if let tool = block.toolCall { return !JSONUITool.matches(tool) }
+                    return block.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+                }
+                guard !visible.blocks.isEmpty || !visible.attachmentPaths.isEmpty else { return nil }
+                visible.duration = nil
+                return .message(visible)
+            }
+        }
+        return chatMessageGroups(messages, minGroupSize: transientGroupMinSize).compactMap { group in
             if group.isTransientGroup {
                 return transientGroup(group.messages)
             }
@@ -69,6 +91,7 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
 }
 
 public struct ChatTranscriptList<AccessoryContent: View>: View {
+    @Environment(\.showsTranscriptMessageSlider) private var showsMessageSlider
     @State private var navigation = TranscriptMessageNavigation()
     private let items: [ChatTranscriptListItem]
     private let isStreaming: Bool
@@ -110,17 +133,21 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
 
     public var body: some View {
         let latestUserID = items.last(where: \.isUserMessage)?.id
-        let readingHistory = navigation.isReadingHistory(latestUserID: latestUserID)
+        let readingPosition = navigation.readingPosition(for: latestUserID)
+        let readingHistory = readingPosition != nil
+        let releasesPin = readingHistory && (readingPosition?.releasesPin == true
+            || items.last(where: { !$0.isMessageListAccessory })?.isUserMessage == true)
         MessageList(
-            messages: readingHistory ? rowsReleasingPin(on: latestUserID) : items,
+            messages: releasesPin ? rowsReleasingPin(on: latestUserID) : items,
             isStreaming: isStreaming && !readingHistory,
             shouldScrollToBottom: shouldScrollToBottom,
             scrollToBottomAnimated: scrollToBottomAnimated,
             userMessagePinning: readingHistory ? .never : .whileStreaming,
+            bottomInset: readingPosition?.reservedTailHeight ?? 0,
             isAtBottom: Binding(
                 get: { !readingHistory && isAtBottom },
                 set: { value in
-                    if !navigation.isReadingHistory(latestUserID: latestUserID) { isAtBottom = value }
+                    if navigation.readingPosition(for: latestUserID) == nil { isAtBottom = value }
                 }
             ),
             hasMorePrevious: hasMorePrevious,
@@ -137,18 +164,21 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
                 }
         }
         .overlay(alignment: .trailing) {
-            TranscriptMessageSliderOverlay(items: items, navigation: navigation) { row in
-                guard let latestUserID else { return }
-                isAtBottom = navigation.select(row: row, latestUserID: latestUserID)
+            if showsMessageSlider {
+                TranscriptMessageSliderOverlay(items: items, navigation: navigation) { row in
+                    guard let latestUserID else { return }
+                    isAtBottom = navigation.select(row: row, latestUserID: latestUserID)
+                }
             }
         }
         .onChange(of: shouldScrollToBottom) { _, requested in
             if requested { navigation.followLatest() }
         }
-        .onChange(of: latestUserID) {
-            // Loading an older page keeps the latest ID. A send or thread switch
-            // hands positioning back to the list.
-            navigation.reset()
+        .onChange(of: latestUserID, initial: true) {
+            navigation.reset(latestUserID: latestUserID, isAtBottom: $isAtBottom)
+        }
+        .onChange(of: showsMessageSlider, initial: true) {
+            navigation.showsSlider = showsMessageSlider
         }
         .onDisappear { navigation.reset() }
         .accessibilityElement(children: .contain)

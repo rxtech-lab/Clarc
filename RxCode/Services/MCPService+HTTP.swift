@@ -12,8 +12,9 @@ extension MCPService {
         var sessionID: String?
         do {
             let headers = detail.headers
+            let account = try await oauthAccount(name: detail.name, resource: baseURL)
             let (initData, initResp, sid) = try await postMCP(
-                url: baseURL,
+                account: account,
                 body: initializeRequest(id: 1),
                 sessionID: nil,
                 headers: headers
@@ -27,7 +28,7 @@ extension MCPService {
             let (serverName, serverVersion) = parseInitializeResponse(payload)
 
             let (_, notificationResponse, _) = try await postMCP(
-                url: baseURL,
+                account: account,
                 body: initializedNotification(),
                 sessionID: sessionID,
                 headers: headers
@@ -36,7 +37,7 @@ extension MCPService {
             if let failure = httpFailure(notificationResponse) { return failure }
 
             let (toolsData, toolsResponse, _) = try await postMCP(
-                url: baseURL,
+                account: account,
                 body: toolsListRequest(id: 2),
                 sessionID: sessionID,
                 headers: headers
@@ -77,12 +78,12 @@ extension MCPService {
     }
 
     private func postMCP(
-        url: URL,
+        account: MCPOAuthService.Account,
         body: [String: Any],
         sessionID: String?,
         headers: [String: String] = [:]
     ) async throws -> (Data, URLResponse, String?) {
-        var req = URLRequest(url: url, timeoutInterval: 10)
+        var req = URLRequest(url: account.resource, timeoutInterval: 10)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
@@ -94,7 +95,7 @@ extension MCPService {
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await MCPOAuthService.shared.data(for: req, resource: url.absoluteString)
+        let (data, response) = try await oauth.data(for: req, account: account)
         let returnedSession = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Mcp-Session-Id")
         return (data, response, returnedSession ?? sessionID)
     }
