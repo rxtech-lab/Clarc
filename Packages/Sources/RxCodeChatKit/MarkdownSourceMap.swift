@@ -42,6 +42,16 @@ struct MarkdownSourceMap {
                           rendered: rendered, literal: literal.location != NSNotFound))
     }
 
+    mutating func recordDiagramLabel(_ node: MermaidFlowchart.Node, in position: AttributedString.MarkdownSourcePosition?,
+                                     at offset: Int) {
+        guard let position, let block = Range(position, in: markdown) else { return }
+        let declaration = source.range(of: node.declaration, options: .literal, range: NSRange(block, in: markdown))
+        guard declaration.location != NSNotFound else { return }
+        let label = source.range(of: node.label, options: [.literal, .backwards], range: declaration)
+        guard label.location != NSNotFound else { return }
+        spans.append(Span(source: label, rendered: NSRange(location: offset, length: label.length), literal: true))
+    }
+
     func renderedRanges(for range: NSRange) -> [NSRange] {
         spans.compactMap { span in
             let intersection = NSIntersectionRange(range, span.source)

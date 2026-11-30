@@ -394,6 +394,10 @@ private final class MarkdownTextDocument {
     }
 
     private func appendCode(_ source: String, language: String?, paragraph: NSMutableParagraphStyle, position: AttributedString.MarkdownSourcePosition?) {
+        if language?.lowercased() == "mermaid", let diagram = MermaidFlowchart(source) {
+            appendFlowchart(diagram, paragraph: paragraph, position: position)
+            return
+        }
         let code = source.hasSuffix("\n") ? String(source.dropLast()) : source
         let table = NSTextTable()
         table.numberOfColumns = 1
@@ -418,6 +422,29 @@ private final class MarkdownTextDocument {
         }
         sourceMap?.record(position, in: content, from: start, codeBlock: true)
         append("\n", font: .monospacedSystemFont(ofSize: size, weight: .regular), color: style.codeTextColor, paragraph: paragraph)
+    }
+
+    private func appendFlowchart(_ diagram: MermaidFlowchart, paragraph: NSMutableParagraphStyle,
+                                 position: AttributedString.MarkdownSourcePosition?) {
+        let table = NSTextTable()
+        table.numberOfColumns = 1
+        table.setValue(100, type: .percentageValueType, for: .width)
+        paragraph.alignment = .center
+        let font = NSFont.systemFont(ofSize: style.bodyFontSize, weight: .medium)
+        for (index, node) in diagram.steps.enumerated() {
+            if index > 0 {
+                paragraph.textBlocks = [blockCell(table: table, row: index * 2 - 1, column: 0,
+                                                  background: .clear, padding: 2)]
+                append("↓\n", font: font, color: style.accentColor, paragraph: paragraph)
+            }
+            let box = blockCell(table: table, row: index * 2, column: 0, background: style.codeBackground, padding: 8)
+            box.setWidth(1, type: .absoluteValueType, for: .border)
+            box.setBorderColor(NSColor(style.borderColor))
+            paragraph.textBlocks = [box]
+            let start = content.length
+            append(node.label + "\n", font: font, color: style.bodyColor, paragraph: paragraph)
+            sourceMap?.recordDiagramLabel(node, in: position, at: start)
+        }
     }
 
     private func tableCell(column: Int, components: [PresentationIntent.IntentType]) -> NSTextTableBlock? {

@@ -140,7 +140,16 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         let userMessages = contributions.filter(\.isUserMessage).map(\.debateText).joined(separator: "\n\n")
         let brief = userMessages.isEmpty ? task : "\(task)\n\nUser messages from the debate, in order:\n\(userMessages)"
         let current = versions.last?.markdown ?? ""
-        let detail = "Write a self-contained Markdown implementation plan. Include the objective, concrete changes and affected components, dependencies and ordering, edge cases, and verification with acceptance criteria. State any unresolved assumptions."
+        let detail = """
+        Write a self-contained Markdown implementation plan for someone who uses the product. Start with a short explanation of what they will be able to do and why it matters. Describe the main steps in everyday language and explain unfamiliar terms on first use.
+        Include one fenced mermaid diagram showing the main sequence. Use flowchart TD with a single path of 2–6 short, task-specific action labels. Use this syntax, replacing the example actions:
+        ```mermaid
+        flowchart TD
+            A["Choose a file"] --> B["Preview the changes"]
+            B --> C["Save the result"]
+        ```
+        Describe the sequence in the text as well. Follow it with the concrete changes, affected components, dependencies, edge cases and unresolved assumptions. End with observable checks that show when the work is done.
+        """
         let suggestions = """
         Immediately before each suggestion, explain why the specific change is needed in a short Markdown blockquote beginning with `> `. Use this exact form for the suggestion:
         ```suggestion
@@ -148,7 +157,7 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         ---
         the proposed replacement
         ```
-        Keep separate suggestions independent.
+        Keep separate suggestions independent. Use everyday language and keep the diagram consistent with any changes to the steps.
         """
         switch step {
         case .draft:
@@ -217,7 +226,7 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
             User's revision request:
             \(feedback)
 
-            As host, incorporate the feedback and return the complete revised Markdown plan. \(Self.hostEditInstructions)
+            As host, incorporate the feedback and return the complete revised Markdown plan. \(detail) \(Self.hostEditInstructions)
             """
         case .reply:
             let discussion = contributions.filter { $0.versionID == nil || $0.isReview }

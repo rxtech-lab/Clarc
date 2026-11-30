@@ -404,7 +404,14 @@ struct CodingPlanWorkspace: View {
                         ScrollView {
                             Group {
                                 if case .writing = page.id {
-                                    MarkdownContentView(text: page.markdown, showsTrailingCursor: true, fadeNewText: !reduceMotion)
+                                    if page.markdown.contains("```mermaid") {
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            MarkdownContentView(text: page.markdown)
+                                            Text(verbatim: "▍").foregroundStyle(.secondary).accessibilityHidden(true)
+                                        }
+                                    } else {
+                                        MarkdownContentView(text: page.markdown, showsTrailingCursor: true, fadeNewText: !reduceMotion)
+                                    }
                                 } else {
                                     TrackedPlanMarkdown(markdown: page.markdown, edits: page.edits, reviewer: page.reviewer,
                                         animateEdits: page.animateEdits, addComment: commentAction(for: page.versionID))

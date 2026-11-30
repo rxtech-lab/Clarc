@@ -50,6 +50,42 @@ struct MarkdownSelectionTests {
         #expect(link?.absoluteString == "file:///tmp/project/guide.md#example")
     }
 
+    @Test("Plan diagrams display ordered native labels and retain review annotations")
+    func diagramInPlan() throws {
+        let markdown = """
+        First, choose a file.
+
+        ```mermaid
+        flowchart TD
+            B --> C["Save the result"]
+            A["Choose a file"] --> B["Preview changes"]
+        ```
+
+        Check the saved file.
+        """
+        let range = (markdown as NSString).range(of: "Preview changes")
+        let view = MarkdownTextView(usingTextLayoutManager: false)
+        view.display(text: markdown, baseURL: nil, style: .rxCodeChat, markedRanges: [range])
+        let storage = try #require(view.textStorage)
+        #expect(storage.string == "First, choose a file.\nChoose a file\n↓\nPreview changes\n↓\nSave the result\nCheck the saved file.")
+        let label = (storage.string as NSString).range(of: "Preview changes")
+        #expect(storage.attribute(.markdownAnnotation, at: label.location, effectiveRange: nil) as? Int == 0)
+        let paragraph = storage.attribute(.paragraphStyle, at: label.location, effectiveRange: nil) as? NSParagraphStyle
+        #expect(paragraph?.textBlocks.first is NSTextTableBlock)
+        #expect(view.measure(width: 240, expandsHorizontally: true).height > 0)
+    }
+
+    @Test("Unsupported diagrams keep all their Mermaid source")
+    func unsupportedDiagrams() {
+        for body in ["sequenceDiagram\nA->>B: Save", "flowchart TD\nA --> B\nA --> C",
+                     "flowchart TD\nA --> B --> A", "flowchart TD\nA --> B\nC --> D",
+                     "flowchart TD\nA -->"] {
+            let view = MarkdownTextView(usingTextLayoutManager: false)
+            view.display(text: "```mermaid\n" + body + "\n```", baseURL: nil, style: .rxCodeChat)
+            #expect(view.string.contains(body))
+        }
+    }
+
     private func markdownView(in view: NSView) -> MarkdownTextView? {
         (view as? MarkdownTextView) ?? view.subviews.lazy.compactMap { markdownView(in: $0) }.first
     }
