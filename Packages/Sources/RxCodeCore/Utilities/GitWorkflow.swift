@@ -28,6 +28,7 @@ public struct GitRepositorySnapshot: Equatable, Sendable {
     public var tags: [GitTag] = []
     public var stashes: [GitStash] = []
     public var pendingOperation: GitPendingOperation?
+    public var hasUnmergedFiles = false
 
     public init() {}
 
@@ -51,7 +52,7 @@ public struct GitRepositorySnapshot: Equatable, Sendable {
     /// Prefer the configured upstream, which can have a different name on the
     /// server. An unpublished local branch can also have same-named remote refs.
     public func remoteBranches(for branch: GitLocalBranch) -> [GitRemoteBranch] {
-        guard let remote = branch.upstreamRemote else {
+        guard let remote = branch.upstreamRemote, remote != "." else {
             return remoteBranches.filter { $0.name == branch.name }
         }
         guard remotes.contains(remote), let ref = branch.upstreamRef, ref.hasPrefix("refs/heads/"),
@@ -74,6 +75,7 @@ public enum GitRepositoryLoader {
         )
         async let stashList = GitHelper.run(["stash", "list", "--format=%gd%x1f%s%x1f%H"], at: root)
         async let pending = pendingOperation(at: root)
+        async let unmerged = hasUnmergedFiles(at: root)
 
         var snapshot = GitRepositorySnapshot()
         snapshot.currentBranch = await branch
@@ -93,7 +95,13 @@ public enum GitRepositoryLoader {
             return GitStash(selector: fields[0], message: fields[1], tip: fields[2])
         }
         snapshot.pendingOperation = await pending
+        snapshot.hasUnmergedFiles = await unmerged
         return snapshot
+    }
+
+    /// A merge or rebase can remain in progress after every conflict has been staged.
+    public static func hasUnmergedFiles(at root: String) async -> Bool {
+        await GitHelper.execute(["diff", "--cached", "--quiet", "--diff-filter=U", "--"], at: root)?.status == 1
     }
 
     public static func branches(at root: String) async -> GitBranchList {
@@ -131,15 +139,19 @@ public enum GitRepositoryLoader {
 
     /// Commits reachable from branches, remote branches, tags, and HEAD, newest first.
     /// `ref` limits the history to one branch or commit.
-    public static func history(at root: String, ref: String? = nil, limit: Int) async -> [GitCommit] {
-        var args = ["log", "--topo-order", "--decorate=full", GitHistoryParser.logFormat, "--max-count=\(limit)"]
-        if let ref {
-            args += [ref, "--"]
-        } else {
-            args += ["--branches", "--remotes", "--tags", "HEAD", "--"]
+    /// When the selected branch tip is older than the page, extend the same graph through its row.
+    public static func history(at root: String, ref: String? = nil, limit: Int, including tip: String? = nil) async -> [GitCommit] {
+        let revisions = (ref.map { [$0] } ?? ["--branches", "--remotes", "--tags", "--ignore-missing", "HEAD"]) + ["--"]
+        func page(_ count: Int) async -> [GitCommit] {
+            let args = ["log", "--topo-order", "--decorate=full", GitHistoryParser.logFormat, "--max-count=\(count)"]
+            guard let raw = await GitHelper.run(args + revisions, at: root) else { return [] }
+            return GitHistoryParser.parseLog(raw)
         }
-        guard let raw = await GitHelper.run(args, at: root) else { return [] }
-        return GitHistoryParser.parseLog(raw)
+        let commits = await page(limit)
+        guard let tip, commits.count == limit, !commits.contains(where: { $0.id == tip }), !Task.isCancelled,
+              let ids = await GitHelper.run(["rev-list", "--topo-order", "--skip=\(limit)"] + revisions, at: root),
+              let offset = ids.split(separator: "\n").firstIndex(of: Substring(tip)), !Task.isCancelled else { return commits }
+        return await page(limit + offset + 1)
     }
 
     public static func commitMessage(for commit: String, at root: String) async -> String? {
@@ -307,22 +319,40 @@ public enum GitWorkflow {
     }
 
     public static func deleteBranch(_ branch: GitLocalBranch, alsoDelete remote: GitRemoteBranch?, at root: String) async -> String? {
-        if let remote {
-            // Check every worktree before removing the server's copy. Keep the
-            // local copy if the server rejects the deletion.
-            let state = await GitHelper.run(
-                ["for-each-ref", "--format=%(refname)%1f%(objectname)%1f%(worktreepath)", branch.refName], at: root
-            )
-            guard state == "\(branch.refName)\u{1F}\(branch.tip)\u{1F}\n" else {
-                return String(localized: "The local branch “\(branch.name)” has changed or is checked out in a worktree.")
+        await deleteBranches([branch], alsoDelete: remote.map { [$0] } ?? [], at: root)
+    }
+
+    public static func deleteBranches(_ branches: [GitLocalBranch], alsoDelete remotes: [GitRemoteBranch], at root: String) async -> String? {
+        guard !branches.isEmpty else { return String(localized: "Select a local branch to delete.") }
+        if let failure = await validateDeletion(of: branches, at: root) { return failure }
+
+        var deleted = [String]()
+        func reportingProgress(_ failure: String) -> String {
+            guard !deleted.isEmpty else { return failure }
+            return String(localized: "\(failure)\n\nAlready deleted on the remote\n\(deleted.joined(separator: "\n"))")
+        }
+        for remote in remotes where !deleted.contains(remote.refName) {
+            if let failure = await deleteRemoteBranch(remote, at: root) {
+                return reportingProgress(String(localized: "Couldn’t delete “\(remote.refName)”.\n\n\(failure)"))
             }
-            if let failure = await deleteRemoteBranch(remote, at: root) { return failure }
+            deleted.append(remote.refName)
         }
-        let failure = await deleteBranch(branch.name, force: true, at: root)
-        if let failure, let remote {
-            return String(localized: "Deleted “\(remote.refName)” from the remote. Git could not delete the local branch “\(branch.name)”.\n\n\(failure)")
+        // A local branch may move or be checked out while a remote push is in flight.
+        if !deleted.isEmpty, let failure = await validateDeletion(of: branches, at: root) {
+            return reportingProgress(failure)
         }
-        return failure
+        let failure = await GitHelper.runWithError(["branch", "-D", "--"] + branches.map(\.name), at: root)
+        return failure.map(reportingProgress)
+    }
+
+    private static func validateDeletion(of branches: [GitLocalBranch], at root: String) async -> String? {
+        let format = "--format=%(refname) %(objectname)%(if)%(worktreepath)%(then) checked out%(end)"
+        guard let raw = await GitHelper.run(["for-each-ref", format, "--"] + branches.map(\.refName), at: root) else {
+            return String(localized: "Git could not read the local branches.")
+        }
+        let available = Set(raw.split(separator: "\n"))
+        guard let branch = branches.first(where: { !available.contains("\($0.refName) \($0.tip)") }) else { return nil }
+        return String(localized: "The local branch “\(branch.name)” has changed or is checked out in a worktree.")
     }
 
     public static func deleteRemoteBranch(_ branch: GitRemoteBranch, at root: String) async -> String? {

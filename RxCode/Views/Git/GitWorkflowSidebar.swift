@@ -12,6 +12,7 @@ struct GitWorkflowSidebar: View {
     @State private var tagsExpanded = false
     @State private var stashesExpanded = true
     @State private var visibleTagCount = Self.tagPageSize
+    @State private var branchWithMissingUpstream: GitLocalBranch?
 
     private var changeCount: Int {
         guard case .ready(let tree) = repository.state else { return 0 }
@@ -32,7 +33,7 @@ struct GitWorkflowSidebar: View {
     }
 
     var body: some View {
-        List(selection: Binding(get: { store.selection }, set: { if let value = $0 { store.selection = value } })) {
+        List(selection: $store.sidebarSelection) {
             Section("Workspace") {
                 Label {
                     HStack {
@@ -43,9 +44,9 @@ struct GitWorkflowSidebar: View {
                         }
                     }
                 } icon: { Image(systemName: "pencil.and.list.clipboard") }
-                .themedListRow(GitSidebarItem.localChanges, selection: store.selection)
+                .themedListRow(GitSidebarItem.localChanges, selection: store.sidebarSelection)
                 Label("All Commits", systemImage: "point.3.connected.trianglepath.dotted")
-                    .themedListRow(GitSidebarItem.allCommits, selection: store.selection)
+                    .themedListRow(GitSidebarItem.allCommits, selection: store.sidebarSelection)
             }
 
             TextField("Filter refs", text: $filter)
@@ -55,11 +56,12 @@ struct GitWorkflowSidebar: View {
             Section(isExpanded: $branchesExpanded) {
                 let suggestion = store.pullRequestSuggestion
                 ForEach(store.snapshot.localBranches.filter { matches($0.name) }) { branch in
-                    GitBranchRow(branch: branch, pullRequestSuggestion: branch.isCurrent ? suggestion : nil) { target in
+                    GitBranchRow(branch: branch, onShowUpstreamWarning: { branchWithMissingUpstream = $0 },
+                                 pullRequestSuggestion: branch.isCurrent ? suggestion : nil) { target in
                         GitPullRequestTipLedger.dismiss(target)
                         store.sheet = .createPullRequest(target)
                     }
-                    .themedListRow(GitSidebarItem.branch(branch.name), selection: store.selection)
+                    .themedListRow(GitSidebarItem.branch(branch.name), selection: store.sidebarSelection)
                 }
             } header: {
                 Text("Branches")
@@ -84,7 +86,7 @@ struct GitWorkflowSidebar: View {
                                 Label(branch.name, systemImage: "arrow.triangle.branch")
                                     .lineLimit(1)
                                     .truncationMode(.middle)
-                                    .themedListRow(GitSidebarItem.remoteBranch(branch.refName), selection: store.selection)
+                                    .themedListRow(GitSidebarItem.remoteBranch(branch.refName), selection: store.sidebarSelection)
                             }
                         } label: {
                             Label(group.remote, systemImage: "cloud")
@@ -114,7 +116,7 @@ struct GitWorkflowSidebar: View {
                     ForEach(tags.prefix(visibleTagCount)) { tag in
                         GitTagRow(tag: tag)
                             .padding(.leading, 12)
-                            .themedListRow(GitSidebarItem.tag(tag.name), selection: store.selection)
+                            .themedListRow(GitSidebarItem.tag(tag.name), selection: store.sidebarSelection)
                     }
                     if tags.count > visibleTagCount {
                         let nextCount = min(Self.tagPageSize, tags.count - visibleTagCount)
@@ -132,21 +134,47 @@ struct GitWorkflowSidebar: View {
                             Text(stash.message).lineLimit(1)
                         } icon: { Image(systemName: "archivebox") }
                         .help(stash.selector)
-                        .themedListRow(GitSidebarItem.stash(stash.selector), selection: store.selection)
+                        .themedListRow(GitSidebarItem.stash(stash.selector), selection: store.sidebarSelection)
                     }
                 }
             }
         }
         .listStyle(.sidebar)
         .contextMenu(forSelectionType: GitSidebarItem.self) { items in
-            menu(for: items.first)
+            if items.count == 1 {
+                menu(for: items.first)
+            } else {
+                let branches = selectedLocalBranches(in: items)
+                if !branches.isEmpty {
+                    Button("Delete \(branches.count) Branches…", role: .destructive) { store.presentDeleteBranches(branches) }
+                        .disabled(branches.contains(where: \.isCurrent))
+                }
+            }
         } primaryAction: { items in
-            if let item = items.first { store.checkout(item) }
+            if items.count == 1, let item = items.first { store.checkout(item) }
+        }
+        .onDeleteCommand {
+            store.presentDeleteBranches(selectedLocalBranches(in: store.sidebarSelection))
         }
         .onChange(of: filter) { visibleTagCount = Self.tagPageSize }
         .onChange(of: tagsExpanded) {
             if !tagsExpanded { visibleTagCount = Self.tagPageSize }
         }
+        .alert("Remote branch is gone", isPresented: Binding(
+            get: { branchWithMissingUpstream != nil },
+            set: { if !$0 { branchWithMissingUpstream = nil } }
+        ), presenting: branchWithMissingUpstream) { _ in
+            Button("OK") {}
+        } message: { branch in
+            if let upstream = branch.upstream {
+                Text("“\(upstream)” no longer exists on the remote. Your local branch “\(branch.name)” is still available.")
+            }
+        }
+    }
+
+    private func selectedLocalBranches(in items: Set<GitSidebarItem>) -> [GitLocalBranch] {
+        let branches = store.snapshot.localBranches.filter { items.contains(.branch($0.name)) }
+        return branches.count == items.count ? branches : []
     }
 
     @ViewBuilder private func menu(for item: GitSidebarItem?) -> some View {
@@ -219,15 +247,30 @@ struct GitTagRow: View {
     }
 }
 
-private struct GitBranchRow: View {
+struct GitBranchRow: View {
     let branch: GitLocalBranch
+    let onShowUpstreamWarning: (GitLocalBranch) -> Void
     /// Set on the current branch when it is pushed but has no pull request.
     var pullRequestSuggestion: GitPullRequestTarget?
     var onCreatePullRequest: (GitPullRequestTarget) -> Void = { _ in }
 
+    private var missingUpstream: String? { branch.isRemoteUpstreamGone ? branch.upstream : nil }
+
     var body: some View {
         Label {
             HStack(spacing: 4) {
+                if let upstream = missingUpstream {
+                    Button {
+                        onShowUpstreamWarning(branch)
+                    } label: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(ClaudeTheme.statusWarning)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("The remote branch “\(upstream)” is gone.")
+                    .accessibilityLabel("Remote branch “\(upstream)” is gone")
+                    .accessibilityIdentifier("git-missing-upstream-\(branch.name)")
+                }
                 Text(branch.name)
                     .fontWeight(branch.isCurrent ? .semibold : .regular)
                     .lineLimit(1)
@@ -253,9 +296,11 @@ private struct GitBranchRow: View {
                 Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
             }
         }
-        .help(branch.upstream.map { String(localized: "\(branch.name) tracks \($0)") } ?? branch.name)
+        .help(missingUpstream.map { String(localized: "The remote branch “\($0)” is gone.") }
+              ?? branch.upstream.map { String(localized: "\(branch.name) tracks \($0)") } ?? branch.name)
         .accessibilityLabel(branch.isCurrent ? String(localized: "\(branch.name), current branch") : branch.name)
-        .accessibilityValue(branch.upstream == nil ? Text("No upstream") : Text("\(branch.ahead) ahead, \(branch.behind) behind"))
+        .accessibilityValue(missingUpstream.map { Text("Remote branch “\($0)” is gone") }
+                            ?? (branch.upstream == nil ? Text("No upstream") : Text("\(branch.ahead) ahead, \(branch.behind) behind")))
         .accessibilityIdentifier("git-branch-\(branch.name)")
     }
 }

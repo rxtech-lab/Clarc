@@ -286,6 +286,86 @@ struct GitWorkflowIntegrationTests {
         #expect(server.tags.map(\.name) == ["review/topic"])
     }
 
+    @Test("An older branch tip extends the shared history page without hiding newer branches")
+    func includeBranchTipInHistory() async throws {
+        let repo = try makeRepo(commits: ["base", "topic tip", "newer", "main tip"])
+        defer { try? FileManager.default.removeItem(at: repo) }
+        try git(["branch", "topic", "HEAD~2"], at: repo)
+        let tip = try #require(await GitRepositoryLoader.branches(at: repo.path).local.first { $0.name == "topic" }?.tip)
+        let page = await GitRepositoryLoader.history(at: repo.path, limit: 1, including: tip)
+        #expect(page.map(\.subject) == ["main tip", "newer", "topic tip"])
+        try git(["symbolic-ref", "HEAD", "refs/heads/unborn"], at: repo)
+        let unbornPage = await GitRepositoryLoader.history(at: repo.path, limit: 1, including: tip)
+        #expect(unbornPage.map(\.id) == page.map(\.id))
+    }
+
+    @Test("Fetch distinguishes a deleted remote upstream from local-only branches and missing local upstreams")
+    func missingRemoteUpstream() async throws {
+        let repo = try makeRepo(commits: ["base"])
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let remote = try addRemote("team/fork", to: repo)
+        try git(["push", "team/fork", "HEAD:refs/heads/topic"], at: repo)
+        try git(["branch", "--track", "review", "team/fork/topic"], at: repo)
+        try git(["branch", "--track", "local-tracker", "review"], at: repo)
+        let initial = await GitRepositoryLoader.branches(at: repo.path)
+        #expect(initial.local.filter(\.isRemoteUpstreamGone).isEmpty)
+        try git(["update-ref", "-d", "refs/heads/topic"], at: remote)
+        #expect(await GitWorkflow.fetch(at: repo.path, inBackground: true) == nil)
+        let fetched = await GitRepositoryLoader.branches(at: repo.path)
+        #expect(fetched.local.filter(\.isRemoteUpstreamGone).map(\.name) == ["review"])
+        #expect(fetched.local.first { $0.name == "review" }?.upstream == "team/fork/topic")
+        try git(["branch", "-D", "review"], at: repo)
+        #expect(await GitRepositoryLoader.branches(at: repo.path).local.filter(\.isRemoteUpstreamGone).isEmpty)
+    }
+
+    @Test("Batch deletion handles shared upstreams, local-only branches, and an unchecked remote")
+    func deleteMultipleBranches() async throws {
+        let repo = try makeRepo(commits: ["one"])
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let origin = try addRemote("origin", to: repo)
+        let fork = try addRemote("fork", to: repo)
+        try git(["push", "origin", "HEAD:refs/heads/shared", "HEAD:refs/heads/published"], at: repo)
+        try git(["push", "fork", "HEAD:refs/heads/published"], at: repo)
+        for name in ["review", "alias"] { try git(["branch", "--track", name, "origin/shared"], at: repo) }
+        try git(["branch", "--track", "published", "main"], at: repo)
+        try git(["branch", "local-only"], at: repo)
+        let snapshot = await GitRepositoryLoader.snapshot(at: repo.path)
+        let branches = snapshot.localBranches.filter { !$0.isCurrent }
+        let remotes = branches.flatMap(snapshot.remoteBranches(for:)).filter { $0.remote == "origin" }
+        #expect(await GitWorkflow.deleteBranches(branches, alsoDelete: remotes, at: repo.path) == nil)
+        #expect(await GitRepositoryLoader.branches(at: repo.path).local.map(\.name) == ["main"])
+        #expect(await GitRepositoryLoader.branches(at: origin.path).local.isEmpty)
+        #expect(await GitRepositoryLoader.branches(at: fork.path).local.map(\.name) == ["published"])
+    }
+
+    @Test("Batch deletion checks every worktree and keeps local copies when a remote lease fails")
+    func partialBatchDeletion() async throws {
+        let repo = try makeRepo(commits: ["one", "two"])
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let origin = try addRemote("origin", to: repo)
+        for name in ["first", "second"] {
+            try git(["push", "origin", "HEAD^:refs/heads/\(name)"], at: repo)
+            try git(["branch", "--track", name, "origin/\(name)"], at: repo)
+        }
+        let snapshot = await GitRepositoryLoader.snapshot(at: repo.path)
+        let branches = snapshot.localBranches.filter { !$0.isCurrent }
+        let remotes = branches.flatMap(snapshot.remoteBranches(for:))
+        let worktree = repo.appending(path: ".git/other-checkout")
+        try git(["worktree", "add", worktree.path, "second"], at: repo)
+        #expect(await GitWorkflow.deleteBranches(branches, alsoDelete: remotes, at: repo.path) != nil)
+        #expect(await GitRepositoryLoader.branches(at: origin.path).local.count == 2)
+        try git(["worktree", "remove", worktree.path], at: repo)
+
+        try git(["push", "origin", "HEAD:refs/heads/second"], at: repo)
+        let failure = try #require(await GitWorkflow.deleteBranches(branches, alsoDelete: remotes, at: repo.path))
+        #expect(failure.contains("origin/first") && failure.contains("origin/second"))
+        #expect(await GitRepositoryLoader.branches(at: origin.path).local.map(\.name) == ["second"])
+        let retry = await GitRepositoryLoader.snapshot(at: repo.path)
+        #expect(retry.localBranches.map(\.name) == ["main", "first", "second"])
+        #expect(await GitWorkflow.deleteBranches(branches, alsoDelete: retry.remoteBranches, at: repo.path) == nil)
+        #expect(await GitRepositoryLoader.branches(at: repo.path).local.map(\.name) == ["main"])
+    }
+
     @Test("Local-only deletion preserves published branches on every remote")
     func deleteWithoutUpstream() async throws {
         let repo = try makeRepo(commits: ["one"])

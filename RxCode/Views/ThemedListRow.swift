@@ -7,6 +7,10 @@ extension View {
         themedListRow(tag, selected: selection == tag)
     }
 
+    func themedListRow<Tag: Hashable>(_ tag: Tag, selection: Set<Tag>) -> some View {
+        themedListRow(tag, selected: selection.contains(tag))
+    }
+
     /// Keeps the List's native selection and keyboard handling while drawing the theme's selection color.
     func themedListRow<Tag: Hashable>(_ tag: Tag, selected: Bool) -> some View {
         modifier(ThemedListRow(selected: selected)).tag(tag)

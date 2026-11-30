@@ -70,6 +70,8 @@ struct GitHistoryGraphView: View {
                             snapshot: store.snapshot,
                             isSelected: store.selectedCommitID == commit.id,
                             isHead: commit.id == store.snapshot.headCommit,
+                            focusedBranch: store.highlightedCommits == nil ? nil : store.selection,
+                            isDimmed: store.highlightedCommits?.contains(commit.id) == false,
                             onCheckout: store.checkout
                         )
                         .id(commit.id)
@@ -93,7 +95,7 @@ struct GitHistoryGraphView: View {
             .focusEffectDisabled()
             .onKeyPress(.downArrow) { moveSelection(by: 1, proxy: proxy) }
             .onKeyPress(.upArrow) { moveSelection(by: -1, proxy: proxy) }
-            .onChange(of: store.selectedCommitID) { _, id in
+            .onChange(of: store.selectedCommitID, initial: true) { _, id in
                 guard let id else { return }
                 proxy.scrollTo(id)
             }
@@ -117,6 +119,8 @@ private struct GitHistoryRow: View {
     let snapshot: GitRepositorySnapshot
     let isSelected: Bool
     let isHead: Bool
+    var focusedBranch: GitSidebarItem?
+    var isDimmed = false
     let onCheckout: (GitSidebarItem) -> Void
 
     var body: some View {
@@ -126,7 +130,7 @@ private struct GitHistoryRow: View {
                 .clipped()
             HStack(spacing: 5) {
                 GitRefBadges(refs: commit.refs, snapshot: snapshot, branchColor: GitGraphPalette.color(row.colorIndex),
-                             onCheckout: onCheckout)
+                             focusedBranch: focusedBranch, onCheckout: onCheckout)
                 Text(commit.subject)
                     .fontWeight(isHead ? .semibold : .regular)
                     .foregroundStyle(commit.isMerge ? ClaudeTheme.textSecondary : ClaudeTheme.textPrimary)
@@ -148,6 +152,7 @@ private struct GitHistoryRow: View {
                 .foregroundStyle(ClaudeTheme.textSecondary)
         }
         .font(.system(size: ClaudeTheme.size(12)))
+        .opacity(isDimmed ? 0.55 : 1)
         .padding(.horizontal, 10)
         .frame(height: GitHistoryGraphView.rowHeight)
         .background(isSelected ? ClaudeTheme.accent.opacity(0.18) : Color.clear)
