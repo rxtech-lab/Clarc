@@ -111,7 +111,12 @@ final class iPhoneNavigationUITests: XCTestCase {
         let draft = r.app.descendants(matching: .any)["new-thread-input"].firstMatch
         r.tap(draft, "Thread prompt")
         draft.typeText("Plan backups")
-        r.tap(r.app.buttons["Plan mode"], "Plan mode")
+        let planMode = r.app.buttons["Plan mode"]
+        if !planMode.isHittable {
+            draft.swipeUp()
+        }
+        XCTAssertTrue(r.waitForHittable(planMode, timeout: 5), "Plan mode should be reachable below the composer")
+        planMode.tap()
         let goal = r.app.descendants(matching: .any)["debate-goal"].firstMatch
         r.assertExists(goal, "Planning request")
         XCTAssertEqual(goal.value as? String, "Plan backups")
