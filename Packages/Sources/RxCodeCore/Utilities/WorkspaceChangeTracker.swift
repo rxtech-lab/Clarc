@@ -644,7 +644,7 @@ public actor WorkspaceChangeTracker {
     private func gitPorcelainPaths() async -> Set<String> {
         guard let gitRoot = gitRepoRoot,
               let raw = await GitHelper.run(
-                  ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", canonicalRootPath],
+                  ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", canonicalRootPath],
                   at: gitRoot
               ) else {
             return []

@@ -38,13 +38,13 @@ final class MobileAgentConversationUITests: XCTestCase {
             input.typeText("Keep my caption")
             app.buttons["agent-composer-attachment"].tap()
             app.buttons["Choose Photos"].tap()
-            let photos = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo,' OR label BEGINSWITH[c] 'Screenshot,'"))
+            let photos = app.images.matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo,' OR label BEGINSWITH[c] 'Screenshot,'"))
             let second = photos.element(boundBy: 1)
             XCTAssertTrue(second.waitForExistence(timeout: 35), app.debugDescription)
             photos.element(boundBy: 0).tap()
             second.tap()
-            let add = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Add' OR label == 'Done'")).firstMatch
-            XCTAssertTrue(add.waitForExistence(timeout: 5), app.debugDescription)
+            let add = app.navigationBars["Photos"].buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Add' OR label == 'Done'")).firstMatch
+            XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
             add.tap()
             let previews = app.images.matching(identifier: "agent-attachment-preview")
             let remove = app.buttons.matching(identifier: "remove-attachment-preview").firstMatch

@@ -492,7 +492,7 @@ public enum GitHelper {
     /// git repository.
     public static func uncommittedChanges(at repoPath: String) async -> [GitChange]? {
         guard let statusRaw = await run(
-            ["status", "--porcelain=v1", "-z"],
+            ["--no-optional-locks", "status", "--porcelain=v1", "-z"],
             at: repoPath
         ) else {
             return nil
