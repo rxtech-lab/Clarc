@@ -100,6 +100,18 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
                     if let tool = block.toolCall { return !JSONUITool.matches(tool) }
                     return block.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
                 }
+                // The checklist reads the original reply. Its pause signal is
+                // redundant after the agent's question in the conversation.
+                if visible.role == .assistant, !visible.isError,
+                   let index = visible.blocks.indices.last,
+                   let text = visible.blocks[index].text,
+                   let body = removingWaitingFooter(from: text) {
+                    if body.isEmpty {
+                        visible.blocks.remove(at: index)
+                    } else {
+                        visible.blocks[index].text = body
+                    }
+                }
                 guard !visible.blocks.isEmpty || !visible.attachmentPaths.isEmpty else { return nil }
                 visible.duration = nil
                 return .message(visible)
@@ -120,6 +132,17 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
             guard let message = group.messages.first else { return nil }
             return .message(message)
         }
+    }
+
+    private static func removingWaitingFooter(from text: String) -> String? {
+        guard let end = text.lastIndex(where: { !$0.isWhitespace }) else { return nil }
+        let trimmed = text[...end]
+        guard trimmed.hasSuffix(TodoContinuation.waitingMessage) else { return nil }
+        let lineStart = trimmed.lastIndex(where: { $0.isNewline }).map { text.index(after: $0) } ?? text.startIndex
+        guard trimmed[lineStart...].trimmingCharacters(in: .whitespaces) == TodoContinuation.waitingMessage else { return nil }
+        let body = text[..<lineStart]
+        guard let bodyEnd = body.lastIndex(where: { !$0.isWhitespace }) else { return "" }
+        return String(body[...bodyEnd])
     }
 }
 

@@ -242,11 +242,17 @@ public struct AgentConversationBubble: View {
                 row(piece, hasTail: index == tailIndex)
             }
             if isOutgoing, layout.showsReceipt, let read = message.agentHasRead {
-                Text(read ? "Read" : "Delivered", bundle: .module)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.trailing, AgentBubbleMetrics.tailWidth)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                Group {
+                    if read, let time = message.agentReadAt {
+                        Text("Read \(time, format: .dateTime.hour().minute())", bundle: .module)
+                    } else {
+                        Text(read ? "Read" : "Delivered", bundle: .module)
+                    }
+                }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.trailing, AgentBubbleMetrics.tailWidth)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .padding(.top, layout.startsRun && layout.timestamp == nil ? AgentBubbleMetrics.senderSpacing : 0)

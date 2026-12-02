@@ -35,10 +35,14 @@ nonisolated struct MobileAgentHistory: Codable, Sendable {
             nextPageBefore = first.id
         }
         // A snapshot captured before a live receipt can arrive after it.
-        let readIDs = Set(previous.lazy.filter { $0.agentHasRead == true }.map(\.id))
+        let receipts = Dictionary(previous.lazy.filter { $0.agentHasRead == true }.map { ($0.id, $0.agentReadAt) },
+                                  uniquingKeysWith: { first, next in first ?? next })
         let refreshed = page.map { message in
             var message = message
-            if readIDs.contains(message.id) { message.agentHasRead = true }
+            if let cachedReadAt = receipts[message.id] {
+                message.agentHasRead = true
+                message.agentReadAt = cachedReadAt ?? message.agentReadAt
+            }
             return message
         }
         messages = prefix + refreshed + messages[end...]

@@ -62,7 +62,7 @@ struct SessionStreamState {
     final class PendingSteer {
         let id: UUID
         let prompt: String
-        var acknowledged = false
+        var acknowledgedAt: Date?
 
         init(id: UUID, prompt: String) {
             self.id = id

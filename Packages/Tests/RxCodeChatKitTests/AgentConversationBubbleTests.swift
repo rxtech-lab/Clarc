@@ -6,6 +6,28 @@ import Testing
 @Suite("Agent conversation bubbles")
 @MainActor
 struct AgentConversationBubbleTests {
+    @Test("Agent chat hides the checklist pause footer and keeps the actual question")
+    func waitingFooter() {
+        let footer = TodoContinuation.waitingMessage
+        let question = "Should I open the PR?"
+        let messages = [
+            ChatMessage(role: .assistant, content: question + "\n\n" + footer),
+            ChatMessage(role: .assistant, blocks: [.text(question), .text(footer)], isStreaming: true),
+            ChatMessage(role: .assistant, content: footer),
+            ChatMessage(role: .user, content: footer),
+            ChatMessage(role: .assistant, content: "The status says " + footer),
+            ChatMessage(role: .assistant, content: "```\n" + footer + "\n```"),
+        ]
+        func renderedText(agentChat: Bool) -> [String] {
+            ChatTranscriptListItem.items(for: messages, agentConversation: agentChat).compactMap {
+                guard case .message(let message) = $0.kind else { return nil }
+                return message.content
+            }
+        }
+        #expect(renderedText(agentChat: true) == [question, question, footer, messages[4].content, messages[5].content])
+        #expect(renderedText(agentChat: false) == messages.map(\.content))
+    }
+
     @Test("a reply splits into one bubble per paragraph, keeping code fences whole")
     func paragraphs() {
         let text = "Done!\n\nThe build passed.\nAll 12 tests green.\n\n```swift\nlet a = 1\n\nlet b = 2\n```\n\n\nAnything else?"
@@ -36,6 +58,19 @@ struct AgentConversationBubbleTests {
             AgentBubbleLayout(startsRun: true, endsRun: true, timestamp: start.addingTimeInterval(7200)),
         ])
         #expect(ChatTranscriptListItem.items(for: messages).allSatisfy { $0.agentLayout == nil })
+    }
+
+    @Test("read receipts preserve their first acknowledgement time across serialization")
+    func readTime() throws {
+        let sent = Date(timeIntervalSince1970: 1_800_000_000)
+        let read = sent.addingTimeInterval(120)
+        var message = ChatMessage(role: .user, content: "Hello", timestamp: sent)
+        message.agentHasRead = false
+        message.markAgentRead(at: read)
+        message.markAgentRead(at: read.addingTimeInterval(60))
+        let restored = try JSONDecoder().decode(ChatMessage.self, from: JSONEncoder().encode(message))
+        #expect(restored.agentHasRead == true)
+        #expect(restored.agentReadAt == read)
     }
 
     @Test("read and delivered receipts follow the latest outgoing messages")

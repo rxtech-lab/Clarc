@@ -45,7 +45,7 @@ extension AppState {
             unreadPromptID = nil
             updateState(sessionKey) { state in
                 if let index = state.messages.lastIndex(where: { $0.id == id }) {
-                    state.messages[index].agentHasRead = true
+                    state.messages[index].markAgentRead()
                 }
             }
         }
@@ -414,9 +414,10 @@ extension AppState {
                             updateState(sessionKey) { state in
                                 guard !state.pendingSteers.isEmpty else { return }
                                 let pending = state.pendingSteers.removeFirst()
-                                pending.acknowledged = true
-                                if let i = state.messages.lastIndex(where: { $0.id == pending.id }), state.messages[i].agentHasRead == false {
-                                    state.messages[i].agentHasRead = true
+                                let acknowledgedAt = Date()
+                                pending.acknowledgedAt = acknowledgedAt
+                                if let i = state.messages.lastIndex(where: { $0.id == pending.id }) {
+                                    state.messages[i].markAgentRead(at: acknowledgedAt)
                                 }
                             }
                         }

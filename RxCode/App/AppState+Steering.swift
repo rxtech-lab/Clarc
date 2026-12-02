@@ -61,7 +61,7 @@ extension AppState {
             updateState(resolveCurrentSessionId(sessionID)) { $0.pendingSteers.removeAll { $0 === pending } }
             return false
         }
-        if message.agentHasRead != nil { message.agentHasRead = pending.acknowledged }
+        if let acknowledgedAt = pending.acknowledgedAt { message.markAgentRead(at: acknowledgedAt) }
         let key = resolveCurrentSessionId(sessionID)
         flushPendingUpdates(for: key, forceText: true)
         updateState(key) { state in
@@ -81,7 +81,7 @@ extension AppState {
     func recordACPSteeredMessage(_ message: ChatMessage, confirmed: Bool, sessionID: String) {
         guard !stateForSession(sessionID).messages.contains(where: { $0.id == message.id }) else { return }
         var message = message
-        if message.agentHasRead != nil { message.agentHasRead = confirmed }
+        if confirmed { message.markAgentRead() }
         flushPendingUpdates(for: sessionID, forceText: true)
         updateState(sessionID) { state in
             if let index = state.messages.lastIndex(where: { $0.role == .assistant && $0.isStreaming }) {

@@ -234,9 +234,10 @@ final class MobileAgentConversationUITests: XCTestCase {
         XCTAssertFalse(typing.exists)
         let bubble = app.descendants(matching: .any)["agent-bubble-outgoing"].firstMatch
         let deliveredSize = bubble.frame.size
-        question.agentHasRead = true
+        let readAt = Date()
+        question.markAgentRead(at: readAt)
         server.sendMessageUpdate(question, in: thread)
-        XCTAssertTrue(app.staticTexts["Read"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Read \(readAt.formatted(date: .omitted, time: .shortened))"].waitForExistence(timeout: 5))
         XCTAssertTrue(typing.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Delivered"].exists)
         XCTAssertEqual(bubble.frame.size, deliveredSize)
@@ -258,10 +259,10 @@ final class MobileAgentConversationUITests: XCTestCase {
         followup.agentHasRead = false
         server.sendMessageUpdate(followup, in: thread, kind: .messageAppended)
         XCTAssertTrue(app.staticTexts["Delivered"].waitForExistence(timeout: 5))
-        followup.agentHasRead = true
+        followup.markAgentRead(at: readAt)
         server.sendMessageUpdate(followup, in: thread)
         XCTAssertTrue(app.staticTexts["Delivered"].waitForNonExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts.matching(identifier: "Read").count, 1)
+        XCTAssertEqual(app.staticTexts.matching(identifier: "Read \(readAt.formatted(date: .omitted, time: .shortened))").count, 1)
 
         // On the next launch the Mac has no transcript to return. The agent
         // and the conversation must remain available from local storage.

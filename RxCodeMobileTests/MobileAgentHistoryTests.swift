@@ -8,7 +8,7 @@ final class MobileAgentHistoryTests: XCTestCase {
         var delivered = ChatMessage(role: .user, content: "Follow-up")
         delivered.agentHasRead = false
         var read = delivered
-        read.agentHasRead = true
+        read.markAgentRead()
         var history = MobileAgentHistory(messages: [read])
         history.apply([delivered], hasMore: false)
         XCTAssertEqual(history.messages, [read])
