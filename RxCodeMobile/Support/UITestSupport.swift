@@ -32,6 +32,12 @@ enum UITestSupport {
     /// survives. Must run as the first statement of `MobileAppState.init()`.
     static func applyDefaultsOverrides() {
         guard isActive else { return }
+        if let id = value(for: "-uitest-cached-photo").flatMap(UUID.init(uuidString:)), let peer = desktopPubkeyHex,
+           let encoded = ProcessInfo.processInfo.environment["UITEST_PHOTO_PNG"], let png = Data(base64Encoded: encoded) {
+            let file = MobileChatImage.uploadedFile(peer: peer, id: id, index: 0)
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? png.write(to: file, options: .atomic)
+        }
         let defaults = UserDefaults.standard
         if ProcessInfo.processInfo.arguments.contains("-uitest-reset-column-order") {
             defaults.removeObject(forKey: "mobile.tasks.columnOrder")

@@ -21,7 +21,7 @@ final class MobileSpeechRecognizer {
     @ObservationIgnored private var recognitionTask: SFSpeechRecognitionTask?
     @ObservationIgnored private var finishTimeout: Task<Void, Never>?
     @ObservationIgnored private var sessionID = UUID()
-    @ObservationIgnored private var hasAudioSession = false
+    @ObservationIgnored private var activation: Task<Void, Error>?
     @ObservationIgnored private let authorizeSpeech: () async -> SFSpeechRecognizerAuthorizationStatus
     @ObservationIgnored private let authorizeMicrophone: () async -> Bool
 
@@ -87,10 +87,11 @@ final class MobileSpeechRecognizer {
         }
 
         do {
-            let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try audioSession.setActive(true)
-            hasAudioSession = true
+            let activation = MobileAudioSession.shared.activate(for: id, category: .record, mode: .measurement, options: .duckOthers)
+            self.activation = activation
+            try await activation.value
+            guard sessionID == id else { return }
+            guard !Task.isCancelled else { cancel(); return }
 
             let engine = AVAudioEngine()
             let input = engine.inputNode
@@ -144,6 +145,7 @@ final class MobileSpeechRecognizer {
             try engine.start()
             phase = .recording
         } catch {
+            guard sessionID == id else { return }
             fail(error.localizedDescription)
         }
     }
@@ -170,10 +172,10 @@ final class MobileSpeechRecognizer {
 
     /// Invalidates pending permission requests and late recognition callbacks too.
     func cancel() {
+        stopAudio()
         sessionID = UUID()
         finishTimeout?.cancel()
         finishTimeout = nil
-        stopAudio()
         request?.endAudio()
         recognitionTask?.cancel()
         recognitionTask = nil
@@ -203,9 +205,10 @@ final class MobileSpeechRecognizer {
             self.engine = nil
         }
         levels = Array(repeating: 0, count: 40)
-        if hasAudioSession {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            hasAudioSession = false
+        if let activation {
+            activation.cancel()
+            MobileAudioSession.shared.release(sessionID)
+            self.activation = nil
         }
     }
 }

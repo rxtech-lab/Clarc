@@ -19,11 +19,13 @@ nonisolated struct PetToolActivity: Equatable, Sendable {
     // Retain hidden calls so late results can still settle pending work.
     private(set) var pending: [String: String] = [:]
 
-    mutating func start(id: String, name: String) {
-        guard pending[id] == nil, !calls.contains(where: { $0.id == id }) else { return }
+    @discardableResult
+    mutating func start(id: String, name: String) -> Bool {
+        guard pending[id] == nil, !calls.contains(where: { $0.id == id }) else { return false }
         pending[id] = name
         calls.append(Call(id: id, name: name))
         if calls.count > 3 { calls.removeFirst(calls.count - 3) }
+        return true
     }
 
     @discardableResult
@@ -114,7 +116,10 @@ extension PetController {
             // Realtime command and file events already describe the action.
             let knownLabel = ToolActionName.systemLabel(for: name)
                 ?? (name.contains(where: \.isWhitespace) ? name : nil)
-            toolActivity.start(id: id, name: knownLabel ?? ToolActionName.fallbackLabel(for: name))
+            guard toolActivity.start(id: id, name: knownLabel ?? ToolActionName.fallbackLabel(for: name)) else { return }
+            if configuration.playsToolSounds, !isMuted, voiceSession?.isMuted == false {
+                pairedVoiceAudio?.playToolCue()
+            }
             if knownLabel == nil {
                 Task { [weak self] in
                     guard let label = await ToolNameHumanizer.shared.label(for: name), let self else { return }

@@ -11,17 +11,20 @@ final class ThreadVoiceResponder: VoiceResponder {
     private let threadID: String
     private let provider: RxCodeCore.AgentProvider
     private let onTurnStarted: () -> Void
+    private let onToolStarted: () -> Void
     private let callKey = UUID().uuidString
     private var nativeID: String?
     private var history: [ChatMessage] = []
     private var turn: Task<Void, Never>?
     private var closed = false
 
-    init(app: AppState, projectID: UUID, threadID: String, provider: RxCodeCore.AgentProvider, onTurnStarted: @escaping () -> Void = {}) {
+    init(app: AppState, projectID: UUID, threadID: String, provider: RxCodeCore.AgentProvider, onTurnStarted: @escaping () -> Void = {},
+         onToolStarted: @escaping () -> Void = {}) {
         self.app = app
         self.projectID = projectID
         self.threadID = threadID
         self.provider = provider
+        self.onToolStarted = onToolStarted
         self.onTurnStarted = onTurnStarted
     }
 
@@ -97,7 +100,9 @@ final class ThreadVoiceResponder: VoiceResponder {
                     await backend.finalize(streamId: streamID)
                     return buffer.finalText
                 }
+                let previousCount = buffer.toolCalls.count
                 _ = buffer.receive(event)
+                if buffer.toolCalls.count > previousCount { onToolStarted() }
             }
             throw VoiceError.unavailable("The call ended before the agent replied.")
         } catch {

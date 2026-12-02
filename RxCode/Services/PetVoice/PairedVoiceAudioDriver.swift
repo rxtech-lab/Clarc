@@ -78,6 +78,19 @@ final class PairedVoiceAudioDriver: VoiceAudioDriver {
         return try converter.convert(buffer)
     }
 
+    private static let toolCue: Data? = {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1),
+              let buffer = PetVoiceAudioDriver.makeToolChimeBuffer(format: format),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        let pcm = (0..<Int(buffer.frameLength)).map { Int16(samples[$0] * Float(Int16.max)) }
+        return pcm.withUnsafeBytes { Data($0) }
+    }()
+
+    func playToolCue() {
+        guard continuation != nil, !waitingForNewTurn, let cue = Self.toolCue else { return }
+        device.playCue(cue)
+    }
+
     func flush() { device.flush(); output = PetSpeechPCMConverter(); outputFormat = nil }
 
     func userBeganSpeaking() {

@@ -1,11 +1,13 @@
 import Foundation
+import RxAgentCore
 import RxAgentClients
 import RxAgentVoice
 import RxCodeCore
 
 extension DesktopThreadCall {
     func realtimeSession(app: AppState, projectID: UUID, thread: String, agent: AgentProfile,
-                         config: PetConfiguration, audio: any VoiceAudioDriver) -> VoiceSession {
+                         config: PetConfiguration, audio: any VoiceAudioDriver,
+                         onToolStarted: @escaping @MainActor @Sendable () -> Void) -> VoiceSession {
         let hardware = audio as? PetVoiceAudioDriver
         let phone = audio as? PairedVoiceAudioDriver
         let transport = hardware != nil || phone != nil ? config.codexTransport : .websocket
@@ -25,7 +27,9 @@ extension DesktopThreadCall {
                     hardware?.meters?.input = input
                     hardware?.meters?.output = output
                 }
-            }, onConnected: {}, onToolEvent: { _ in },
+            }, onConnected: {}, onToolEvent: { event in
+                if case .toolCallStarted(_, _)? = event { await onToolStarted() }
+            },
             bindWebRTCMuteHandler: { setter in
                 if relay != nil {
                     // The phone driver gates capture before feeding the software microphone.
@@ -61,6 +65,7 @@ extension AppState {
         let state = stateForSession(id)
         let persona = agentPromptContext(projectId: projectID, sessionKey: id, provider: .codex,
                                          model: launch.model, hasIDETools: launch.idePort != nil, forVoiceCall: true)
+        launch.includesIDEToolEvents = true
         launch.realtimeContext = "You are speaking directly with the user in your ongoing conversation.\n" + persona
         launch.threadInstructions = persona
         launch.recentConversation = state.messages.suffix(24).compactMap { message in

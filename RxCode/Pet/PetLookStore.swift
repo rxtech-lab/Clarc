@@ -172,7 +172,7 @@ final class PetLookStore {
         defaults.set(id, forKey: Self.selectionKey)
     }
 
-    func save(_ look: PetLook) throws {
+    func save(_ look: PetLook, selectForDesktop: Bool = true) throws {
         let look = try look.validated()
         guard !isBuiltin(look.id) else { throw IDEToolError.invalidArguments("Duplicate a built-in look before editing it.") }
         var updated = looks
@@ -182,7 +182,7 @@ final class PetLookStore {
         defaults.set(data, forKey: Self.looksKey)
         looks = updated
         invalidateThumbnail(look.id)
-        try select(look.id)
+        if selectForDesktop { try select(look.id) }
     }
 
     func remove(_ id: String) throws {

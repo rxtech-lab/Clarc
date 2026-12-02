@@ -26,6 +26,7 @@ struct PetCodexRealtimeEngine: VoiceEngine {
         /// Thread instructions only reach the backing Codex model; this compact context is
         /// seeded into the realtime session so the speaking model sees persona, memory and history.
         var realtimeContext: String = ""
+        var includesIDEToolEvents = false
         var threadInstructions: String?
         var recentConversation: [CodexRealtimeInitialItem] = []
     }
@@ -79,12 +80,12 @@ struct PetCodexRealtimeEngine: VoiceEngine {
 
 
     /// Shared by the live app-server callback and regression tests.
-    nonisolated static func toolEvent(method: String, params: RxAgentCore.JSONValue) -> AgentEvent? {
+    nonisolated static func toolEvent(method: String, params: RxAgentCore.JSONValue, includesIDEToolEvents: Bool = false) -> AgentEvent? {
         guard let item = params["item"], let name = toolActivityName(item) else { return nil }
         // These calls are displayed at the IDE execution boundary, before the
         // app-server's potentially delayed start/completion notifications.
         let tool = item["tool"]?.stringValue ?? ""
-        if item["type"]?.stringValue == "mcpToolCall",
+        if !includesIDEToolEvents, item["type"]?.stringValue == "mcpToolCall",
            tool.hasPrefix("ide__") || tool.contains("__ide__") {
             return nil
         }
@@ -477,7 +478,7 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
             }
 
         case "item/started", "item/completed":
-            if let activity = PetCodexRealtimeEngine.toolEvent(method: event.method, params: params) {
+            if let activity = PetCodexRealtimeEngine.toolEvent(method: event.method, params: params, includesIDEToolEvents: launch.includesIDEToolEvents) {
                 await onToolEvent(activity)
                 output.yield(.toolActivity(activity))
             }

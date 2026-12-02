@@ -203,7 +203,7 @@ final class DesktopVoiceCallHost {
             let reason: VoiceCallEndReason?
             if cancelledDials[peer]?[invite.id].map({ $0 > .now }) == true { reason = .cancelled }
             else if active != nil || media?.available == false { reason = .busy }
-            else if !capabilities.outgoing || resolveTitle?(invite.conversation) != invite.title { reason = .failed }
+            else if !capabilities.outgoing || !canDial(invite) { reason = .failed }
             else { reason = nil }
             guard var state = ledger.invite(invite) else {
                 send(.unavailable(id: invite.id, reason: .failed), origin: .phone, to: peer)
@@ -236,6 +236,14 @@ final class DesktopVoiceCallHost {
         case .unavailable, .state:
             return
         }
+    }
+
+    /// A thread is identified by its ID; its title can be renamed or shown as the agent's name on the phone.
+    /// A pet's title also names its location, so a mismatch means the phone is calling an outdated target.
+    private func canDial(_ invite: VoiceCallInvitation) -> Bool {
+        guard let title = resolveTitle?(invite.conversation) else { return false }
+        if case .thread = invite.conversation { return true }
+        return title == invite.title
     }
 
     func end(_ id: UUID, reason: VoiceCallEndReason = .cancelled) {

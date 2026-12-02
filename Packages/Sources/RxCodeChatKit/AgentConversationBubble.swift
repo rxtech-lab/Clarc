@@ -117,7 +117,7 @@ extension ChatTranscriptListItem {
                        guard candidate.role == .user else { return false }
                        let displayed = ChatSession.extractDisplayedContent(from: candidate.content)
                        let body = AgentMessageMarkup.parseReply(displayed.text).text
-                       return AgentMessageMarkup.quote(body) == AgentMessageMarkup.quote(tapback.quote)
+                       return AgentMessageMarkup.quote(body) == AgentMessageMarkup.quote(tapback.quote) || candidate.containsImageQuote(tapback.quote)
                    }) {
                     let key = AgentMessageMarkup.key(tapback.quote)
                     reactions[target.id, default: [:]][key, default: .init()].agent = tapback.tapback
@@ -138,13 +138,25 @@ extension ChatTranscriptListItem {
             let key = AgentMessageMarkup.key(tapback.quote)
             if let target = kept.last(where: { candidate in
                 if let id = tapback.ownMessageID { return candidate.role == .user && candidate.id == id }
-                return candidate.role == .assistant && agentTextParagraphs(of: candidate).contains { AgentMessageMarkup.key($0) == key }
+                guard candidate.role == .assistant else { return false }
+                return candidate.containsImageQuote(tapback.quote) || agentTextParagraphs(of: candidate).contains { AgentMessageMarkup.key($0) == key }
             }) {
                 reactions[target.id, default: [:]][key, default: .init()].user = tapback.tapback
                 if reactions[target.id]?[key]?.isEmpty == true { reactions[target.id]?[key] = nil }
             }
         }
         return (kept, reactions, deliveries)
+    }
+}
+
+private extension ChatMessage {
+    func imageQuote(at index: Int) -> String {
+        "Photo \(index + 1) in message \(id.uuidString)"
+    }
+
+    func containsImageQuote(_ quote: String) -> Bool {
+        guard quote.hasSuffix(id.uuidString) else { return false }
+        return localChatImagePaths.indices.contains { imageQuote(at: $0) == quote }
     }
 }
 
@@ -244,11 +256,15 @@ public struct AgentConversationBubble: View {
                         actions: message.isError ? nil : actions
                     )
                 case .attachment(_, let attachment):
-                    if attachment.isImage, let imagePreview {
-                        imagePreview(attachment.path)
-                            .padding(isOutgoing ? .trailing : .leading, AgentBubbleMetrics.tailWidth)
+                    if attachment.isImage, let index = message.localChatImagePaths.firstIndex(of: attachment.path) {
+                        let quote = message.imageQuote(at: index)
+                        AgentBubbleInteraction(text: quote, isImage: true, ownMessageID: isOutgoing ? message.id : nil,
+                                               reactions: layout.reactions[quote] ?? .init(), actions: actions) {
+                            attachmentView(attachment, hasTail: hasTail)
+                        }
+                        .accessibilityIdentifier("agent-bubble-image")
                     } else {
-                        AgentAttachmentBubble(attachment: attachment, isOutgoing: isOutgoing, hasTail: hasTail)
+                        attachmentView(attachment, hasTail: hasTail)
                     }
                 case .completion(_, let directive):
                     ActivityCompletionRow(directive: directive)
@@ -258,6 +274,16 @@ public struct AgentConversationBubble: View {
                 }
             }
             if !isOutgoing { Spacer(minLength: AgentBubbleMetrics.oppositeInset) }
+        }
+    }
+
+    @ViewBuilder
+    private func attachmentView(_ attachment: AttachmentInfo, hasTail: Bool) -> some View {
+        if attachment.isImage, let imagePreview {
+            imagePreview(attachment.path)
+                .padding(isOutgoing ? .trailing : .leading, AgentBubbleMetrics.tailWidth)
+        } else {
+            AgentAttachmentBubble(attachment: attachment, isOutgoing: isOutgoing, hasTail: hasTail)
         }
     }
 
@@ -301,6 +327,12 @@ public struct AgentConversationBubble: View {
                         result.append(.text(id: "\(block.id)-\(pieceIndex)-\(index)", paragraph))
                     }
                 }
+            }
+        }
+        if imagePreview != nil {
+            let attachedPaths = Set(message.attachmentPaths.map(\.path))
+            for path in message.localChatImagePaths where !attachedPaths.contains(path) {
+                result.append(.attachment(id: "inline-\(path)", AttachmentInfo(name: (path as NSString).lastPathComponent, path: path, type: "image")))
             }
         }
         return result
@@ -388,248 +420,6 @@ enum AgentBubblePalette {
     private static let outgoingLinkColor = Color(light: Color.hex(0x0A7CFF), dark: Color.hex(0x4DA3FF))
 }
 
-private struct AgentTextBubble: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    #if os(iOS)
-    @Environment(\.presentTapbackPicker) private var presentPicker
-    #endif
-    let text: String
-    let isOutgoing: Bool
-    let isError: Bool
-    let hasTail: Bool
-    let ownMessageID: UUID?
-    var reactions: AgentBubbleReactions
-    var actions: AgentConversationActions?
-
-    private var decoratedBubble: some View {
-        bubble
-            .padding(.top, reactions.isEmpty ? 0 : AgentTapbackBadge.diameter / 2)
-            .padding(.trailing, reactions.isEmpty ? 0 : AgentTapbackBadge.diameter / 2)
-            .overlay(alignment: .topTrailing) {
-                HStack(spacing: -3) {
-                    if let agent = reactions.agent {
-                        AgentTapbackBadge(tapback: agent, background: AgentBubblePalette.incoming)
-                    }
-                    if let user = reactions.user {
-                        AgentTapbackBadge(tapback: user, background: AgentBubblePalette.outgoing)
-                    }
-                }
-                .fixedSize()
-            }
-            .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.25), value: reactions)
-    }
-
-    @ViewBuilder private var interactiveBubble: some View {
-        #if os(iOS)
-        if let actions, actions.react != nil, let presentPicker {
-            decoratedBubble
-                .contentShape(Rectangle())
-                .highPriorityGesture(LongPressGesture(minimumDuration: 0.35).exclusively(before: TapGesture()).onEnded { _ in
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    presentPicker(AgentTapbackSelection(text: text, hasTail: hasTail, ownMessageID: ownMessageID, reactions: reactions, actions: actions))
-                })
-        } else {
-            decoratedBubble.contextMenu { menu }
-        }
-        #else
-        decoratedBubble.contextMenu { menu }
-        #endif
-    }
-
-    var body: some View {
-        interactiveBubble
-            .modifier(AgentSwipeToReply(isEnabled: actions != nil) { actions?.reply(text) })
-            .frame(maxWidth: AgentBubbleMetrics.maxWidth, alignment: isOutgoing ? .trailing : .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(Text(reactions.accessibilityDescription))
-            .accessibilityIdentifier(isOutgoing ? "agent-bubble-outgoing" : "agent-bubble-incoming")
-            .accessibilityActions {
-                if let actions {
-                    Button("Reply") { actions.reply(text) }
-                    if let react = actions.react {
-                        ForEach(AgentTapback.allCases) { tapback in
-                            Button(String(localized: tapback.accessibilityName)) { react(tapback == reactions.user ? nil : tapback, text, ownMessageID) }
-                        }
-                    }
-                }
-            }
-    }
-
-    private var bubble: some View {
-        HStack(alignment: .center, spacing: 6) {
-            if isError {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(ClaudeTheme.statusError)
-            }
-            MarkdownContentView(text: text, style: AgentBubblePalette.markdown(outgoing: isOutgoing), expandsHorizontally: false)
-        }
-        .padding(.vertical, AgentBubbleMetrics.verticalPadding)
-        .padding(.leading, AgentBubbleMetrics.horizontalPadding + (isOutgoing ? 0 : AgentBubbleMetrics.tailWidth))
-        .padding(.trailing, AgentBubbleMetrics.horizontalPadding + (isOutgoing ? AgentBubbleMetrics.tailWidth : 0))
-        .background {
-            AgentBubbleShape(isOutgoing: isOutgoing, hasTail: hasTail)
-                .fill(isError ? AgentBubblePalette.error : isOutgoing ? AgentBubblePalette.outgoing : AgentBubblePalette.incoming)
-        }
-
-    }
-
-    /// Long press (right click on the Mac): tapbacks across the top, like
-    /// Messages, then Reply and Copy.
-    @ViewBuilder
-    private var menu: some View {
-        if let react = actions?.react {
-            ControlGroup {
-                ForEach(AgentTapback.allCases) { tapback in
-                    Button {
-                        react(tapback == reactions.user ? nil : tapback, text, ownMessageID)
-                    } label: {
-                        #if os(macOS)
-                        Label {
-                            Text(tapback.accessibilityName)
-                        } icon: {
-                            Image(nsImage: tapback.menuImage).renderingMode(.original)
-                        }
-                        #else
-                        Text(tapback.emoji)
-                        #endif
-                    }
-                    .accessibilityLabel(Text(tapback.accessibilityName))
-                }
-            }
-            .controlGroupStyle(.palette)
-        }
-        if let actions {
-            Button("Reply", systemImage: "arrowshape.turn.up.left") { actions.reply(text) }
-        }
-        Button("Copy", systemImage: "doc.on.doc") { copyToPasteboard(text) }
-    }
-}
-
-#if os(macOS)
-private extension AgentTapback {
-    /// A native menu palette uses the button's image for its icon.
-    var menuImage: NSImage {
-        let glyph = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 18)])
-        return NSImage(size: NSSize(width: 24, height: 24), flipped: false) { bounds in
-            let size = glyph.size()
-            glyph.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
-            return true
-        }
-    }
-}
-#endif
-
-/// The reaction badge pinned to a bubble's top corner.
-private struct AgentTapbackBadge: View {
-    static let diameter: CGFloat = 30
-    let tapback: AgentTapback
-    let background: Color
-
-    var body: some View {
-        Text(tapback.emoji)
-            .font(.system(size: 14))
-            .frame(width: Self.diameter, height: Self.diameter)
-            .background(Circle().fill(background))
-            .overlay(Circle().strokeBorder(ClaudeTheme.background, lineWidth: 2))
-            .accessibilityHidden(true)
-    }
-}
-
-#if os(iOS)
-struct AgentTapbackSelection {
-    let text: String
-    let hasTail: Bool
-    let ownMessageID: UUID?
-    let reactions: AgentBubbleReactions
-    let actions: AgentConversationActions
-}
-
-extension EnvironmentValues {
-    @Entry var presentTapbackPicker: ((AgentTapbackSelection) -> Void)? = nil
-}
-
-struct AgentTapbackPicker: View {
-    let selection: AgentTapbackSelection
-    let dismiss: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
-
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.regularMaterial)
-                .onTapGesture(perform: dismiss)
-                .accessibilityHidden(true)
-            ViewThatFits(in: .vertical) {
-                controls
-                ScrollView { controls }
-            }
-            .padding(12)
-        }
-        .accessibilityAction(.escape, dismiss)
-        .onAppear { appeared = true }
-    }
-
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 0) {
-                ForEach(Array(AgentTapback.allCases.enumerated()), id: \.element) { index, tapback in
-                    Button {
-                        dismiss()
-                        selection.actions.react?(tapback == selection.reactions.user ? nil : tapback, selection.text, selection.ownMessageID)
-                    } label: {
-                        Text(tapback.emoji)
-                            .font(.system(size: 25))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background {
-                                if tapback == selection.reactions.user {
-                                    Circle().fill(AgentBubblePalette.outgoing)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(Text(tapback.accessibilityName))
-                    .accessibilityAddTraits(tapback == selection.reactions.user ? .isSelected : [])
-                    .scaleEffect(appeared || reduceMotion ? 1 : 0.45)
-                    .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.28).delay(Double(index) * 0.025), value: appeared)
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(5)
-            .glassEffect(.regular, in: Capsule())
-            .frame(maxWidth: 352)
-
-            AgentTextBubble(text: selection.text, isOutgoing: selection.ownMessageID != nil, isError: false, hasTail: selection.hasTail,
-                            ownMessageID: selection.ownMessageID, reactions: selection.reactions, actions: nil)
-                .allowsHitTesting(false)
-
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    dismiss()
-                    selection.actions.reply(selection.text)
-                } label: {
-                    Label("Reply", systemImage: "arrowshape.turn.up.left")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-                Divider()
-                Button {
-                    dismiss()
-                    copyToPasteboard(selection.text)
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: 220)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
-        }
-        .frame(maxWidth: AgentBubbleMetrics.maxWidth, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-#endif
-
 /// The message a user's reply quotes, shown above their bubble.
 private struct AgentReplyQuoteView: View {
     let quote: String
@@ -659,7 +449,7 @@ private struct AgentReplyQuoteView: View {
 
 /// Drag a bubble toward the trailing side to reply to it, like Messages.
 /// Touch only: on the Mac a drag selects text, so Reply lives in the menu.
-private struct AgentSwipeToReply: ViewModifier {
+struct AgentSwipeToReply: ViewModifier {
     let isEnabled: Bool
     let onReply: () -> Void
     @State private var offset: CGFloat = 0
@@ -876,18 +666,6 @@ nonisolated struct AgentBubbleShape: InsettableShape {
         p.closeSubpath()
         return p
     }
-}
-
-// MARK: - Helpers
-
-@MainActor
-private func copyToPasteboard(_ text: String) {
-    #if os(macOS)
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(text, forType: .string)
-    #else
-    UIPasteboard.general.string = text
-    #endif
 }
 
 #Preview("Agent conversation") {

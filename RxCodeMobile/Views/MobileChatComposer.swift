@@ -1,0 +1,60 @@
+import RxCodeCore
+import RxCodeChatKit
+import RxCodeSync
+import SwiftUI
+
+/// Keep draft edits local so typing does not rebuild the transcript or refresh
+/// its collection view cells. MobileInputBar clears the draft before sending.
+struct MobileChatComposer: View {
+    @Environment(\.isAgentConversation) private var isAgentConversation
+    @EnvironmentObject private var state: MobileAppState
+    let attachment: MobileAgentAttachmentDraft
+    let attachmentAgent: AgentHubAgent?
+    @Binding var replyQuote: String?
+    let isStreaming: Bool
+    let onSend: (String) async -> Bool
+    let onStop: () -> Void
+    let onResume: (() -> Void)?
+    @State private var text = ""
+    @State private var deliveryFailed = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if isAgentConversation, let quote = replyQuote {
+                AgentReplyComposerPreview(quote: quote) {
+                    MobileHaptics.buttonTap()
+                    withAnimation(.snappy(duration: 0.2)) { replyQuote = nil }
+                }
+                .padding(.horizontal, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            MobileInputBar(text: $text, isStreaming: isStreaming, onSend: { message in
+                let quote = isAgentConversation ? replyQuote : nil
+                if !attachment.files.isEmpty, let agent = attachmentAgent {
+                    // The message moves into the transcript as a pending bubble,
+                    // which reports progress and offers a retry if it fails.
+                    if quote != nil { withAnimation(.snappy(duration: 0.2)) { replyQuote = nil } }
+                    let caption = quote.map { AgentMessageMarkup.reply(to: $0, text: message) } ?? message
+                    Task { _ = try? await attachment.send(caption: caption, to: agent, in: state) }
+                    return
+                }
+                if quote != nil { withAnimation(.snappy(duration: 0.2)) { replyQuote = nil } }
+                Task {
+                    if !(await onSend(quote.map { AgentMessageMarkup.reply(to: $0, text: message) } ?? message)), isAgentConversation {
+                        text = text.isEmpty ? message : message + "\n" + text
+                        replyQuote = quote
+                        deliveryFailed = true
+                        MobileHaptics.connectionError()
+                    }
+                }
+            }, onStop: onStop, onResume: onResume, canSendWithoutText: attachment.hasAttachments, attachmentDraft: attachmentAgent == nil ? nil : attachment)
+        }
+        .mobileAttachmentFeedback(attachment)
+        .animation(.snappy(duration: 0.2), value: replyQuote)
+        .alert("Could Not Send Message", isPresented: $deliveryFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Your draft is saved in the composer. Reconnect to your Mac to send it.")
+        }
+    }
+}

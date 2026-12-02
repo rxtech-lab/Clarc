@@ -52,7 +52,7 @@ final class MobileAgentAttachmentDraft {
     }
 
     /// A message whose files left the composer but have not reached the Mac.
-    struct PendingSend: Identifiable {
+    @Observable final class PendingSend: Identifiable {
         enum Phase: Equatable { case uploading, sending, delivered, failed(String) }
         var id = UUID()
         let files: [File]
@@ -61,6 +61,12 @@ final class MobileAgentAttachmentDraft {
         let agent: AgentHubAgent
         var progress: Double = 0
         var phase: Phase = .uploading
+
+        init(files: [File], caption: String, agent: AgentHubAgent) {
+            self.files = files
+            self.caption = caption
+            self.agent = agent
+        }
     }
 
     var files: [File] = []
@@ -100,10 +106,8 @@ final class MobileAgentAttachmentDraft {
     func send(caption: String, to agent: AgentHubAgent, in state: MobileAppState) async throws -> String? {
         if pending?.phase == .delivered { pending = nil }
         guard !files.isEmpty, !isPreparing, pending == nil else { throw AgentAttachmentTransfer.TransferError.invalid }
-        withAnimation(.spring(duration: 0.3, bounce: 0.1)) {
-            pending = PendingSend(files: files, caption: caption, agent: agent)
-            files.removeAll()
-        }
+        pending = PendingSend(files: files, caption: caption, agent: agent)
+        files.removeAll()
         return try await deliver(in: state)
     }
 
@@ -121,7 +125,7 @@ final class MobileAgentAttachmentDraft {
     /// has reached the transcript.
     func clearPending(id: PendingSend.ID? = nil) {
         guard let pending, id == nil || pending.id == id else { return }
-        withAnimation(.easeOut(duration: 0.2)) { self.pending = nil }
+        self.pending = nil
     }
 
     private func deliver(in state: MobileAppState) async throws -> String? {
@@ -170,7 +174,7 @@ final class MobileAgentAttachmentDraft {
             let result = try await state.performAgentRequest(request, timeout: .seconds(150))
             MobileHaptics.connected()
             if pending?.id == id {
-                withAnimation(.easeOut(duration: 0.2)) { pending?.phase = .delivered }
+                pending?.phase = .delivered
                 // Older desktops assign their own transcript ID.
                 if result.messageID == nil {
                     Task {

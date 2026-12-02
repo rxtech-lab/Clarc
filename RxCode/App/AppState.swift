@@ -989,33 +989,6 @@ final class AppState: IDEToolHandling {
     /// user sends a real message. Keyed by session id.
     var lastReviewFeedbackBySession: [String: String] = [:]
 
-    func runProfiles(for projectId: UUID) -> [RunProfile] {
-        runProfilesByProject[projectId] ?? []
-    }
-
-    /// Load this project's run profiles from disk if we haven't already.
-    /// No-op if already loaded.
-    func ensureRunProfilesLoaded(for projectId: UUID) async {
-        if runProfilesByProject[projectId] != nil { return }
-        let loaded = await persistence.loadRunProfiles(projectId: projectId)
-        runProfilesByProject[projectId] = loaded
-    }
-
-    /// Replace the in-memory list and persist atomically.
-    func setRunProfiles(_ profiles: [RunProfile], for projectId: UUID) {
-        runProfilesByProject[projectId] = profiles
-        logger.info("[MobileSync] desktop run profiles changed project=\(projectId.uuidString, privacy: .public) count=\(profiles.count, privacy: .public)")
-        scheduleMobileSnapshotBroadcast()
-        Task { [persistence] in
-            do {
-                try await persistence.saveRunProfiles(profiles, projectId: projectId)
-                logger.info("[MobileSync] persisted run profiles project=\(projectId.uuidString, privacy: .public) count=\(profiles.count, privacy: .public)")
-            } catch {
-                logger.error("Failed to save run profiles: \(error.localizedDescription, privacy: .public)")
-            }
-        }
-    }
-
     /// Disk-persisted draft queues loaded at init. Hydrated into each
     /// `WindowState.draftQueues` when the window is initialized so messages
     /// queued during a prior run reappear in their session's input bar.

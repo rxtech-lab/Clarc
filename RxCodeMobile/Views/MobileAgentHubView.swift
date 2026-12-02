@@ -37,7 +37,7 @@ struct MobileAssistantView: View {
                 .id(agent.id)
             } else {
                 FlowcyAgentView()
-                    .toolbar { FlowcyRemoteToolbar(showsCall: true) }
+                    .toolbar { FlowcyRemoteToolbar() }
             }
         }
         .toolbar {
@@ -244,6 +244,17 @@ private struct MobileAgentConversationView: View {
             }
         }
         .toolbar {
+            if let desktop = state.activePairedDesktop, desktop.voiceCalls?.supports(.phone) == true,
+               let sessionID, let session = state.sessionSummary(sessionID: sessionID),
+               !session.isArchived, let provider = session.voiceProvider {
+                ToolbarItem(placement: .topBarTrailing) {
+                    MobileVoiceCallButton(target: .init(
+                        conversation: .thread(projectID: session.projectId, sessionID: session.id,
+                                              provider: provider, workspaceID: session.voiceWorkspaceID),
+                        title: session.title, agentProfileID: agent.id
+                    ), name: agent.profile.displayName, desktop: desktop)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Edit Agent…", systemImage: "slider.horizontal.3") {

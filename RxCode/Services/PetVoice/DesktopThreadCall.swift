@@ -53,14 +53,20 @@ final class DesktopThreadCall {
         failure = nil
         present?()
         let config = configuration ?? PetController.shared.configuration
+        let playToolCue: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, generation == token, self.session?.isMuted == false,
+                  (configuration ?? PetController.shared.configuration).playsToolSounds else { return }
+            if let local = audio as? PetVoiceAudioDriver { local.playToolCue() }
+            if let phone = audio as? PairedVoiceAudioDriver { phone.playToolCue() }
+        }
         let session: VoiceSession
         let agent = app.agentOwning(projectId: project)?.agent
         if let agent, agent.voiceMode == .codexRealtime {
             session = realtimeSession(app: app, projectID: project, thread: thread, agent: agent,
-                                      config: config, audio: audio)
+                                      config: config, audio: audio, onToolStarted: playToolCue)
         } else {
             session = localSession(app: app, project: project, thread: thread, provider: provider,
-                                   config: config, audio: audio, recognizer: recognizer)
+                                   config: config, audio: audio, recognizer: recognizer, onToolStarted: playToolCue)
         }
         self.session = session
         if let local = audio as? PetVoiceAudioDriver {
@@ -106,7 +112,7 @@ final class DesktopThreadCall {
 
     private func localSession(app: AppState, project: UUID, thread: String, provider: AgentProvider,
                               config: PetConfiguration, audio: any VoiceAudioDriver,
-                              recognizer: (any SpeechRecognizing)?) -> VoiceSession {
+                              recognizer: (any SpeechRecognizing)?, onToolStarted: @escaping () -> Void) -> VoiceSession {
         let phoneAudio = audio as? PairedVoiceAudioDriver
         let recognizer = recognizer ?? PetLocalSpeechRecognizer {
             .init(source: config.localSpeechSource, localeIdentifier: config.speechLocaleIdentifier,
@@ -117,7 +123,8 @@ final class DesktopThreadCall {
         let synthesis = config.speechSynthesisConfiguration(client: FlowcyMediaClient(auth: app.rxAuth))
         let synthesizer = PetLocalSpeechSynthesizer { synthesis }
         let responder = ThreadVoiceResponder(app: app, projectID: project, threadID: thread, provider: provider,
-                                             onTurnStarted: { phoneAudio?.beginAssistantTurn() })
+                                             onTurnStarted: { phoneAudio?.beginAssistantTurn() },
+                                             onToolStarted: onToolStarted)
         localResponder = responder
         let engine = PipelineVoiceEngine(recognizer: recognizer, synthesizer: synthesizer.asSDKAdapter(),
                                          responder: responder)

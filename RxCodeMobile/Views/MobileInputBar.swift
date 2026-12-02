@@ -71,7 +71,6 @@ struct MobileInputBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .animation(.easeInOut(duration: 0.15), value: isStreaming)
-        .animation(.snappy(duration: 0.2), value: hasText || canSendWithoutText)
         .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
         .mobileVoiceInput(session: voiceSession, text: $text)
         .onChange(of: voiceSession.mode) { _, mode in
@@ -131,6 +130,7 @@ struct MobileInputBar: View {
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }
+                    .animation(.snappy(duration: 0.2), value: !isSendDisabled)
                 }
                 .transition(.blurReplace)
             case .recording:

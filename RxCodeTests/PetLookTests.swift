@@ -185,7 +185,10 @@ struct PetLookCreationTests {
         let atlas = try #require(PetSpriteCache.shared.atlas(for: draft.character))
         #expect(atlas.frames.count == 8)
         #expect(atlas.frames.allSatisfy { $0.count == 24 })
-        try store.save(draft)
+        try store.save(draft, selectForDesktop: false)
+        let restored = PetLookStore(defaults: defaults)
+        #expect(restored.looks.contains(draft))
+        #expect(restored.selectedID == selected)
         let exported = try await store.exportPack(id: draft.id, to: folder)
         let second = try await store.exportPack(id: draft.id, to: folder)
         #expect(exported != second)
@@ -196,10 +199,10 @@ struct PetLookCreationTests {
         #expect(portable.sheetCount == 4)
         let imported = try await store.preparePack(at: exported)
         #expect(imported.character.additionalSpriteSheetURLs.count == 3)
-        #expect(store.selectedID == draft.id)
+        #expect(store.selectedID == selected)
         try FileManager.default.removeItem(at: pack.appendingPathComponent("atlas-4.png"))
         do { _ = try await store.preparePack(at: pack); Issue.record("Missing animation sheet accepted") } catch { }
-        #expect(store.selectedID == draft.id)
+        #expect(store.selectedID == selected)
     }
 
     @Test("Creation replies require an absolute pack path")

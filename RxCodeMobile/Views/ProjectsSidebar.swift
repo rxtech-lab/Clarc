@@ -22,10 +22,6 @@ struct ProjectsSidebar: View {
         content
             .navigationTitle("Projects")
             .toolbar {
-                if let desktop = state.activePairedDesktop, desktop.voiceCalls?.supports(.phone) == true,
-                   let pet = desktop.voiceCalls?.pet {
-                    ToolbarItem(placement: .topBarTrailing) { MobileVoiceCallButton(target: pet, desktop: desktop) }
-                }
                 ToolbarItem(placement: .topBarLeading) {
                     MobileConnectionPathBadge()
                 }

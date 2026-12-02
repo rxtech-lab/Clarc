@@ -6,6 +6,7 @@ struct AgentProfileEditor: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
     @State var profile: AgentProfile
+    @State private var creatingPet: PetLookCreationSession?
     @State private var previewActivity: AgentActivity = .idle
 
     private var isNew: Bool { state.agentProfile(id: profile.id) == nil }
@@ -33,7 +34,7 @@ struct AgentProfileEditor: View {
                         .accessibilityIdentifier("agent-profile-name")
                 }
 
-                Section("Appearance") {
+                Section {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 10)], spacing: 10) {
                         ForEach(looks) { look in
                             appearanceTile(selected: profile.petLookId == look.id, title: look.name) {
@@ -90,6 +91,15 @@ struct AgentProfileEditor: View {
                                 .accessibilityAddTraits(profile.colorHex == hex ? .isSelected : [])
                             }
                         }
+                    }
+                } header: {
+                    HStack {
+                        Text("Appearance")
+                        Spacer()
+                        Button("Create New Pet…", systemImage: "plus") {
+                            creatingPet = PetLookCreationSession()
+                        }
+                        .buttonStyle(.borderless)
                     }
                 }
 
@@ -150,6 +160,12 @@ struct AgentProfileEditor: View {
             }
         }
         .frame(minWidth: 540, idealWidth: 580, minHeight: 680, idealHeight: 760, maxHeight: .infinity)
+        .sheet(item: $creatingPet) { session in
+            PetLookCreationSheet(session: session, controller: .shared) { look in
+                try PetController.shared.looks.save(look, selectForDesktop: false)
+                profile.petLookId = look.id
+            }
+        }
     }
 
     /// Every coding model: Claude, Codex and the ACP and local clients.

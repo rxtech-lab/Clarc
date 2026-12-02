@@ -125,6 +125,28 @@ struct AgentConversationBubbleTests {
         #expect(removed[1].agentLayout?.reactions["Ready"] == AgentBubbleReactions(agent: .love))
     }
 
+    @Test("image reactions identify the message and photo independently of captions and filenames")
+    func imageTapbacks() {
+        var incoming = ChatMessage(role: .assistant, content: "Photos")
+        incoming.attachmentPaths = ["/a/photo.jpg", "/b/photo.jpg"].map { .init(name: "photo.jpg", path: $0, type: "image") }
+        var outgoing = ChatMessage(role: .user)
+        outgoing.attachmentPaths = incoming.attachmentPaths
+        let first = "Photo 1 in message \(incoming.id.uuidString)"
+        let second = "Photo 2 in message \(incoming.id.uuidString)"
+        let own = "Photo 1 in message \(outgoing.id.uuidString)"
+        let history = [
+            incoming, outgoing,
+            ChatMessage(role: .user, content: AgentMessageMarkup.tapback(.love, on: first)),
+            ChatMessage(role: .user, content: AgentMessageMarkup.tapback(.like, on: second)),
+            ChatMessage(role: .user, content: AgentMessageMarkup.tapback(nil, on: first)),
+            ChatMessage(role: .assistant, content: AgentMessageMarkup.tapback(.laugh, on: own))
+        ]
+        let items = ChatTranscriptListItem.items(for: history, agentConversation: true)
+        #expect(items.count == 2)
+        #expect(items.first?.agentLayout?.reactions == [second: AgentBubbleReactions(user: .like)])
+        #expect(items.last?.agentLayout?.reactions == [own: AgentBubbleReactions(agent: .laugh)])
+    }
+
     @Test("agent tapbacks target the latest matching user body and preserve the accompanying reply")
     func incomingTapback() throws {
         let previous = ChatMessage(role: .user, content: "Ship it")

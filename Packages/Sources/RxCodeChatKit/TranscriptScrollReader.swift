@@ -1,15 +1,42 @@
 import SwiftUI
 
+/// Gives the native insertion animation time to finish before correcting its
+/// destination for self-sizing rows, including a reply that is still growing.
+final class TranscriptLiveScroll {
+    var isEnabled = false {
+        didSet { if !isEnabled { cancel() } }
+    }
+    var reduceMotion = false
+    private var pending: Task<Void, Never>?
+
+    func contentGrew(scroll: @escaping @MainActor (Bool) -> Void) {
+        guard isEnabled, pending == nil else { return }
+        pending = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 16 : 250))
+            guard !Task.isCancelled else { return }
+            pending = nil
+            scroll(!reduceMotion)
+        }
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+    }
+}
+
 // A reader inside a hosted row finds its own transcript. Recycled rows share
 // the same observation and the native list keeps its scrolling delegate.
 #if os(macOS)
 import AppKit
 
 final class TranscriptScrollSurface: NSObject {
+    let liveFollow = TranscriptLiveScroll()
     private let onUserScroll: (Int, Bool) -> Void
     private weak var table: NSTableView?
     private var liveScrolling = false
     private var lastOffsetY: CGFloat = 0
+    private var lastContentHeight: CGFloat = 0
 
     init(onUserScroll: @escaping (Int, Bool) -> Void) {
         self.onUserScroll = onUserScroll
@@ -26,16 +53,51 @@ final class TranscriptScrollSurface: NSObject {
         guard self.table !== table, let scroll = table.enclosingScrollView else { return }
         let center = NotificationCenter.default
         center.removeObserver(self)
+        liveFollow.cancel()
         self.table = table
         liveScrolling = false
         lastOffsetY = scroll.contentView.bounds.minY
+        lastContentHeight = table.frame.height
         center.addObserver(self, selector: #selector(started), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
         center.addObserver(self, selector: #selector(ended), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
         center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        center.addObserver(self, selector: #selector(contentResized), name: NSView.frameDidChangeNotification, object: table)
     }
 
-    @objc private func started() { liveScrolling = true }
+    @objc private func started() {
+        liveScrolling = true
+        liveFollow.cancel()
+    }
     @objc private func ended() { liveScrolling = false }
+
+    @objc private func contentResized() {
+        guard let table else { return }
+        let height = table.frame.height
+        let grew = height > lastContentHeight + 0.5
+        lastContentHeight = height
+        guard grew else { return }
+        liveFollow.contentGrew { [weak self] animated in
+            guard let self, !liveScrolling, let scroll = table.enclosingScrollView else { return }
+            let clip = scroll.contentView
+            guard !hasWheelInput(in: clip) else { return }
+            var target = clip.bounds
+            target.origin.y = table.frame.maxY - target.height
+            let origin = clip.constrainBoundsRect(target).origin
+            guard origin.y > clip.bounds.minY + 0.5 else { return }
+            if animated {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.25
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    clip.animator().setBoundsOrigin(origin)
+                } completionHandler: {
+                    MainActor.assumeIsolated { scroll.reflectScrolledClipView(clip) }
+                }
+            } else {
+                clip.scroll(to: origin)
+                scroll.reflectScrolledClipView(clip)
+            }
+        }
+    }
 
     @objc private func scrolled() {
         guard let table, let clip = table.enclosingScrollView?.contentView else { return }
@@ -44,6 +106,7 @@ final class TranscriptScrollSurface: NSObject {
         lastOffsetY = offset
         guard table.bounds.height > clip.bounds.height,
               liveScrolling || hasWheelInput(in: clip) else { return }
+        liveFollow.cancel()
         let visible = clip.documentVisibleRect
         let row = table.row(at: CGPoint(x: visible.midX, y: max(0, visible.minY)))
         onUserScroll(max(0, row), visible.maxY >= table.bounds.maxY - 1)
@@ -105,9 +168,11 @@ struct TranscriptScrollReader: NSViewRepresentable {
 import UIKit
 
 final class TranscriptScrollSurface {
+    let liveFollow = TranscriptLiveScroll()
     private let onUserScroll: (Int, Bool) -> Void
     private weak var collection: UICollectionView?
     private var observation: NSKeyValueObservation?
+    private var sizeObservation: NSKeyValueObservation?
 
     init(onUserScroll: @escaping (Int, Bool) -> Void) {
         self.onUserScroll = onUserScroll
@@ -115,13 +180,19 @@ final class TranscriptScrollSurface {
 
     var reservedTailHeight: CGFloat { collection?.contentInset.bottom ?? 0 }
 
+    func finishInitialLayout() {
+        collection?.layoutIfNeeded()
+    }
+
     func attach(to collection: UICollectionView) {
         guard self.collection !== collection else { return }
+        liveFollow.cancel()
         self.collection = collection
         observation = collection.observe(\.contentOffset, options: [.old, .new]) { [weak self] list, change in
             guard change.oldValue?.y != change.newValue?.y else { return }
             MainActor.assumeIsolated {
                 guard list.isTracking || list.isDragging || list.isDecelerating else { return }
+                self?.liveFollow.cancel()
                 let top = list.contentOffset.y + list.adjustedContentInset.top
                 let end = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
                 guard end > -list.adjustedContentInset.top else { return }
@@ -129,6 +200,27 @@ final class TranscriptScrollSurface {
                 let row = list.indexPathForItem(at: point)?.item ?? list.indexPathsForVisibleItems.min()?.item
                 if let row { self?.onUserScroll(row, list.contentOffset.y >= end - 1) }
             }
+        }
+        sizeObservation = collection.observe(\.contentSize, options: [.old, .new]) { [weak self] list, change in
+            guard let old = change.oldValue, let new = change.newValue, new.height > old.height + 0.5 else { return }
+            MainActor.assumeIsolated {
+                self?.followMeasuredContent(in: list)
+            }
+        }
+    }
+
+    private func followMeasuredContent(in list: UICollectionView) {
+        liveFollow.contentGrew { [weak self, weak list] animated in
+            guard let list, !list.isTracking, !list.isDragging, !list.isDecelerating else { return }
+            // A self-sizing row can invalidate the destination while UIKit is
+            // still animating. Retarget only after that scroll has finished.
+            if list.isScrollAnimating {
+                self?.followMeasuredContent(in: list)
+                return
+            }
+            let end = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+            guard end > list.contentOffset.y + 0.5 else { return }
+            list.setContentOffset(CGPoint(x: list.contentOffset.x, y: end), animated: animated)
         }
     }
 

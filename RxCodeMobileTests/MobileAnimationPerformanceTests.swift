@@ -6,6 +6,26 @@ import XCTest
 
 @MainActor
 final class MobileAnimationPerformanceTests: XCTestCase {
+    func testTranscriptKeepsItsRowsWhenTypingOrLoadingChanges() {
+        var user = ChatMessage(role: .user, content: "Hello")
+        user.agentHasRead = true
+        var snapshot = MobileChatTranscriptSnapshot(
+            agentConversation: true, sessionID: "chat", messages: [user], isLoadingPrevious: false,
+            showsEndLoading: false, isStreaming: false, isThinking: false, shouldScrollToBottom: false,
+            scrollToBottomAnimated: true, hasMorePrevious: false, tailSpacer: 16
+        )
+        let idleRows = snapshot.items
+        XCTAssertFalse(snapshot.showsTyping)
+        snapshot.isStreaming = true
+        XCTAssertTrue(snapshot.showsTyping)
+        XCTAssertEqual(snapshot.items, idleRows)
+        snapshot.agentConversation = false
+        let threadRows = snapshot.items
+        snapshot.showsEndLoading = true
+        XCTAssertFalse(snapshot.showsTyping)
+        XCTAssertEqual(snapshot.items, threadRows)
+    }
+
     private func thread(_ id: String, project: UUID, branch: String = "main", time: Double) -> MobileThreadSummary {
         MobileThreadSummary(sessionId: id, projectId: project, branch: branch, title: id,
                             summary: "Summary", updatedAt: Date(timeIntervalSince1970: time))

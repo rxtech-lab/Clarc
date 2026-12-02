@@ -92,7 +92,7 @@ struct FlowcyProjectsView: View {
         .navigationTitle("Projects")
         .searchable(text: $search, prompt: "Search projects")
         .toolbar {
-            FlowcyRemoteToolbar(showsCall: true)
+            FlowcyRemoteToolbar()
             ToolbarItem(placement: .primaryAction) {
                 Button("Reorder Projects", systemImage: "arrow.up.arrow.down") {
                     MobileHaptics.buttonTap()

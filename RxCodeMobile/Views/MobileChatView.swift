@@ -4,9 +4,6 @@ import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
 import SwiftUI
-#if DEBUG
-import QuartzCore
-#endif
 
 /// Read-write chat view. User messages are forwarded to the desktop and the
 /// desktop agent's stream is mirrored back as `session_update` payloads.
@@ -115,6 +112,7 @@ struct MobileChatView: View {
     @State var lastAutoBottomScrollDate = Date.distantPast
     @State var packageShouldScrollToBottom = false
     @State var packageScrollRequestTask: Task<Void, Never>?
+    @State private var viewportScrollTask: Task<Void, Never>?
     @State var packageScrollAnimated = false
     @State var minimumThreadLoadElapsed = false
     @State var isThreadLoadingOverlayVisible = true
@@ -160,20 +158,12 @@ struct MobileChatView: View {
             .onDisappear {
                 packageScrollRequestTask?.cancel()
                 packageScrollRequestTask = nil
+                viewportScrollTask?.cancel()
             }
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(showsThreadToolbar ? title : "")
             .toolbar {
                 if showsThreadToolbar { threadActionsToolbar }
-                if let desktop = state.activePairedDesktop, desktop.voiceCalls?.supports(.phone) == true,
-                   let session = state.sessions.first(where: { $0.id == resolvedSessionID && !$0.isArchived }),
-                   let provider = session.voiceProvider {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        MobileVoiceCallButton(target: .init(conversation: .thread(projectID: session.projectId, sessionID: session.id,
-                                                                                  provider: provider, workspaceID: session.voiceWorkspaceID),
-                                                            title: session.title, agentProfileID: session.agentProfileID), desktop: desktop)
-                    }
-                }
             }
             .task(id: sessionID) {
                 AnalyticsService.shared.log(.threadOpened, parameters: [
@@ -363,14 +353,22 @@ struct MobileChatView: View {
     // MARK: - Active Thread Layout
 
     private var activeThreadLayout: some View {
-        ZStack(alignment: .bottom) {
+        // Give the Agent transcript its actual viewport. Measuring a floating
+        // photo composer would resize its bottom row throughout the send.
+        let layout = isAgentConversation
+            ? AnyLayout(VStackLayout(spacing: 0))
+            : AnyLayout(ZStackLayout(alignment: .bottom))
+        return layout {
             MobileChatTranscript(
                 state: state,
                 snapshot: MobileChatTranscriptSnapshot(
                     peer: state.pairedDesktopPubkey,
                     agentConversation: isAgentConversation,
                     sessionID: resolvedSessionID,
-                    items: mobileTranscriptItems,
+                    messages: messages,
+                    isLoadingPrevious: isLoadingMore,
+                    showsEndLoading: shouldShowEndLoadingIndicator,
+                    pendingAttachmentID: attachmentAgent == nil || syncedPendingAttachmentID != nil ? nil : attachmentDraft.pending?.id,
                     isStreaming: isStreaming,
                     isThinking: isThinking,
                     shouldScrollToBottom: packageShouldScrollToBottom,
@@ -378,11 +376,12 @@ struct MobileChatView: View {
                     hasMorePrevious: didSettleInitialScroll
                         && state.hasMoreMessages(sessionID: sessionID)
                         && !state.isLoadingMoreMessages(sessionID: sessionID),
-                    tailSpacer: minTailSpacer
+                    tailSpacer: isAgentConversation ? 16 : minTailSpacer
                 ),
                 isAtBottom: $isNearBottom,
                 loadMorePrevious: loadMorePreviousMessages,
-                pendingAttachment: attachmentAgent == nil ? nil : attachmentDraft
+                pendingAttachment: attachmentAgent == nil ? nil : attachmentDraft,
+                agentActions: isAgentConversation ? agentConversationActions : nil
             )
             .equatable()
             .background {
@@ -395,8 +394,24 @@ struct MobileChatView: View {
             .animation(.easeInOut(duration: 0.18), value: isInitialMessageListHidden)
             .mobileDismissesKeyboardOnScroll(.interactively)
             .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .global)
-            } action: { rect in
+                isAgentConversation ? CGRect(origin: .zero, size: proxy.size) : proxy.frame(in: .global)
+            } action: { oldRect, rect in
+                if isAgentConversation {
+                    // Follow once the keyboard or expanding composer settles. A
+                    // send expands the viewport and cancels any outstanding follow.
+                    viewportScrollTask?.cancel()
+                    if rect.height < oldRect.height, isNearBottom {
+                        viewportScrollTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(100))
+                            // The viewport shrink can temporarily move the bottom
+                            // beyond the visible bounds. Preserve the decision made
+                            // before the keyboard appeared.
+                            guard !Task.isCancelled else { return }
+                            requestPackageScrollToBottom(reason: "composer")
+                        }
+                    }
+                    return
+                }
                 if abs(rect.height - scrollViewHeight) > 0.5 { scrollViewHeight = rect.height }
                 if abs(rect.minY - scrollViewMinY) > 0.5 { scrollViewMinY = rect.minY }
             }
@@ -425,7 +440,7 @@ struct MobileChatView: View {
                     autoScrollEnabled = true
                     didEstablishInitialScroll = true
                     isInitialMessageListHidden = false
-                    requestPackageScrollToBottom(reason: "send")
+                    if !isNearBottom { requestPackageScrollToBottom(reason: "send") }
                     return
                 }
                 if last.role == .user, awaitingSentUserMessage {
@@ -444,7 +459,8 @@ struct MobileChatView: View {
                 // anchor; a second request here restarts its scroll animation.
             }
             .onChange(of: attachmentDraft.pending?.id) { _, id in
-                if id != nil { requestPackageScrollToBottom(reason: "send") }
+                // The list already follows an appended outgoing row at the bottom.
+                if id != nil, !isNearBottom { requestPackageScrollToBottom(reason: "send") }
             }
             .onChange(of: syncedPendingAttachmentID) { _, id in
                 if let id { attachmentDraft.clearPending(id: id) }
@@ -464,7 +480,7 @@ struct MobileChatView: View {
                     if !isNearBottom {
                         scrollToBottomButton()
                             .padding(.leading, 16)
-                            .padding(.bottom, scrollToBottomButtonBottomPadding)
+                            .padding(.bottom, isAgentConversation ? 12 : scrollToBottomButtonBottomPadding)
                             .transition(.scale.combined(with: .opacity))
                             .zIndex(1)
                             .onAppear {
@@ -531,14 +547,15 @@ struct MobileChatView: View {
             .background(Color.clear)
             .zIndex(2)
             .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.frame(in: .global).minY
+                isAgentConversation ? 0 : proxy.frame(in: .global).minY
             } action: { newValue in
                 // Sub-point jitter while the keyboard animates or the field
                 // grows would otherwise re-render the whole thread every frame.
                 guard abs(newValue - composerMinY) > 0.5 else { return }
                 composerMinY = newValue
             }
-
+        }
+        .overlay(alignment: .bottom) {
             if shouldShowThreadLoading {
                 MobileThreadLoadingOverlay()
                     .transition(
@@ -564,7 +581,6 @@ struct MobileChatView: View {
                 .zIndex(3)
             }
         }
-        .environment(\.agentConversationActions, isAgentConversation ? agentConversationActions : nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-screen")
         .environment(\.openURL, OpenURLAction { url in
@@ -582,113 +598,8 @@ struct MobileChatView: View {
         return pending.id
     }
 
-    private var mobileTranscriptItems: [ChatTranscriptListItem] {
-        #if DEBUG
-        let preparationStart = CACurrentMediaTime()
-        #endif
-        let currentMessages = messages
-        var items: [ChatTranscriptListItem] = [
-            .accessory(.init(id: "mobile-top-padding", kind: .topPadding)),
-        ]
-        if isLoadingMore {
-            items.append(.accessory(.init(id: "mobile-loading-previous", kind: .loadingPrevious)))
-        }
-        items += ChatTranscriptListItem.items(for: currentMessages, agentConversation: isAgentConversation)
-        if shouldShowEndLoadingIndicator {
-            items.append(.accessory(.init(id: "mobile-end-loading-indicator", kind: .loadingNext)))
-        } else if isAgentConversation, ChatTranscriptListItem.agentShowsTyping(messages: currentMessages, isStreaming: isStreaming) {
-            items.append(.accessory(.init(id: ChatTranscriptListItem.agentTypingAccessoryID, kind: .streamingIndicator)))
-        }
-        if attachmentAgent != nil, attachmentDraft.pending != nil, syncedPendingAttachmentID == nil {
-            items.append(.accessory(.init(id: MobileChatTranscript.pendingAttachmentAccessoryID, kind: .custom)))
-        }
-        items.append(.accessory(.init(id: "mobile-bottom-spacer", kind: .custom)))
-        #if DEBUG
-        MobileChatPerformanceDiagnostics.record("transcript_build", since: preparationStart,
-                                                messages: currentMessages.count, rows: items.count)
-        #endif
-        return items
-    }
-
     private var shouldShowEndLoadingIndicator: Bool {
-        (!isAgentConversation && isStreaming) || (isThreadLoadingMessages && messages.isEmpty)
-    }
-
-    var messages: [ChatMessage] {
-        state.messages(sessionID: sessionID)
-    }
-
-    var currentProjectID: UUID? {
-        state.sessionSummary(sessionID: sessionID)?.projectId
-    }
-
-    private var browserLaunchURL: URL? {
-        let threadURL = MobileBrowserURLDetector.detect(in: messages.map(\.content))
-        if let threadURL { return threadURL }
-        guard let projectID = currentProjectID else { return nil }
-        let taskText = state.runTasks(for: projectID).flatMap { task in
-            [task.commandPreview, task.terminalOutputTail ?? ""]
-        }
-        return MobileBrowserURLDetector.detect(in: taskText)
-    }
-
-    var title: String {
-        state.sessionSummary(sessionID: sessionID)?.title ?? String(localized: "Thread")
-    }
-
-    /// Live todos from synced messages when available, otherwise from the
-    /// desktop session summary. Codex plan updates arrive as desktop-owned
-    /// snapshots rather than `TodoWrite` message tool calls.
-    var todos: [TodoItem]? {
-        TodoExtractor.latest(in: messages)
-            ?? state.sessionSummary(sessionID: sessionID)?.todos
-    }
-
-    /// The desktop-generated summary for this thread, if one exists. Summaries
-    /// are produced once a thread finishes a turn, so live threads may not have
-    /// one yet.
-    private var threadSummary: MobileThreadSummary? {
-        state.threadSummary(sessionID: sessionID)
-    }
-
-    private var resolvedSessionID: String {
-        state.resolveSessionID(sessionID)
-    }
-
-    private var isStreaming: Bool {
-        state.isSessionStreaming(sessionID)
-    }
-
-    private var isThinking: Bool {
-        state.isSessionThinking(sessionID)
-    }
-
-    private var isLoadingMore: Bool {
-        state.isLoadingMoreMessages(sessionID: sessionID)
-    }
-
-    var isThreadLoadingMessages: Bool {
-        state.isLoadingThreadMessages(sessionID: sessionID)
-    }
-
-    private var shouldShowThreadLoading: Bool {
-        !MobileDraftSessionID.isDraft(sessionID)
-            && messages.isEmpty
-            && isThreadLoadingOverlayVisible
-    }
-
-    var queuedMessages: [QueuedUserMessage] {
-        state.queuedMessages(sessionID: sessionID)
-    }
-
-    /// `AskUserQuestion` calls awaiting an answer for this thread.
-    var sessionQuestions: [PendingQuestionPayload] {
-        state.pendingQuestions(sessionID: sessionID)
-    }
-
-    /// Desktop prompts awaiting a decision for this thread.
-    var sessionConfirmations: [PendingConfirmationPayload] {
-        state.pendingConfirmations(sessionID: sessionID)
+        !isAgentConversation && (isStreaming || (isThreadLoadingMessages && messages.isEmpty))
     }
 
     func respondToConfirmation(_ confirmation: PendingConfirmationPayload, confirmed: Bool) {
@@ -706,37 +617,6 @@ struct MobileChatView: View {
                 confirmationError = String(localized: "Couldn’t send your decision to your Mac. Tap Review to retry.")
             }
         }
-    }
-
-    /// Every plan card for this thread (pending + decided), derived from the
-    /// synced messages via the shared `PlanLogic`.
-    var sessionPlans: [PendingPlan] {
-        state.pendingPlans(sessionID: sessionID)
-    }
-
-    /// Plans still awaiting a decision — what the plan banner surfaces.
-    var pendingPlans: [PendingPlan] {
-        sessionPlans.filter { !$0.isDecided && !$0.isStreaming }
-    }
-
-    /// Files edited across this thread, from the latest change overview the
-    /// desktop sent — only when that overview belongs to this thread.
-    var diffBannerEdits: [SyncFileEdit] {
-        guard let changes = state.threadChanges,
-              changes.sessionID == resolvedSessionID || changes.sessionID == sessionID
-        else { return [] }
-        return changes.turnEdits
-    }
-
-    /// The diff banner stays hidden mid-turn so it doesn't flicker as edits
-    /// land; it reappears once the turn finishes and the overview refreshes.
-    var shouldShowDiffBanner: Bool {
-        !isStreaming && !diffBannerEdits.isEmpty
-    }
-
-    private func refreshDiffBanner() async {
-        guard !MobileDraftSessionID.isDraft(resolvedSessionID) else { return }
-        await state.requestThreadChanges(sessionID: resolvedSessionID)
     }
 
     // MARK: - Replies and tapbacks
@@ -796,60 +676,4 @@ struct MobileChatView: View {
         .accessibilityLabel("Scroll to bottom")
     }
 
-}
-
-/// Keep draft edits local so typing does not rebuild the transcript or refresh
-/// its collection view cells. MobileInputBar clears the draft before sending.
-private struct MobileChatComposer: View {
-    @Environment(\.isAgentConversation) private var isAgentConversation
-    @EnvironmentObject private var state: MobileAppState
-    let attachment: MobileAgentAttachmentDraft
-    let attachmentAgent: AgentHubAgent?
-    @Binding var replyQuote: String?
-    let isStreaming: Bool
-    let onSend: (String) async -> Bool
-    let onStop: () -> Void
-    let onResume: (() -> Void)?
-    @State private var text = ""
-    @State private var deliveryFailed = false
-
-    var body: some View {
-        VStack(spacing: 6) {
-            if isAgentConversation, let quote = replyQuote {
-                AgentReplyComposerPreview(quote: quote) {
-                    MobileHaptics.buttonTap()
-                    withAnimation(.snappy(duration: 0.2)) { replyQuote = nil }
-                }
-                .padding(.horizontal, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            MobileInputBar(text: $text, isStreaming: isStreaming, onSend: { message in
-                let quote = isAgentConversation ? replyQuote : nil
-                if !attachment.files.isEmpty, let agent = attachmentAgent {
-                    // The message moves into the transcript as a pending bubble,
-                    // which reports progress and offers a retry if it fails.
-                    if quote != nil { withAnimation(.snappy(duration: 0.2)) { replyQuote = nil } }
-                    let caption = quote.map { AgentMessageMarkup.reply(to: $0, text: message) } ?? message
-                    Task { _ = try? await attachment.send(caption: caption, to: agent, in: state) }
-                    return
-                }
-                if quote != nil { withAnimation(.snappy(duration: 0.2)) { replyQuote = nil } }
-                Task {
-                    if !(await onSend(quote.map { AgentMessageMarkup.reply(to: $0, text: message) } ?? message)), isAgentConversation {
-                        text = text.isEmpty ? message : message + "\n" + text
-                        replyQuote = quote
-                        deliveryFailed = true
-                        MobileHaptics.connectionError()
-                    }
-                }
-            }, onStop: onStop, onResume: onResume, canSendWithoutText: attachment.hasAttachments, attachmentDraft: attachmentAgent == nil ? nil : attachment)
-        }
-        .mobileAttachmentFeedback(attachment)
-        .animation(.snappy(duration: 0.2), value: replyQuote)
-        .alert("Could Not Send Message", isPresented: $deliveryFailed) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Your draft is saved in the composer. Reconnect to your Mac to send it.")
-        }
-    }
 }

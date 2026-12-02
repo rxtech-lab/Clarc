@@ -54,6 +54,22 @@
 @interface PairedVoiceAudioDeviceTests : XCTestCase
 @end
 @implementation PairedVoiceAudioDeviceTests
+- (void)testCueMixesIntoPhoneOutputWithoutExtendingSpeech {
+    PairedVoiceAudioDevice *device = [PairedVoiceAudioDevice new];
+    TestCallAudioDelegate *calls = [TestCallAudioDelegate new];
+    XCTAssertTrue([device initializeWithDelegate:calls]);
+    int16_t speech[240], cue[240];
+    for (NSUInteger i = 0; i < 240; i++) { speech[i] = 1000; cue[i] = 234; }
+    XCTAssertTrue([device enqueuePCM:[NSData dataWithBytes:speech length:sizeof(speech)]]);
+    [device playCue:[NSData dataWithBytes:cue length:sizeof(cue)]];
+    XCTAssertTrue([device startRecording]);
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2];
+    while (calls.inputTicks < 3 && deadline.timeIntervalSinceNow > 0) [NSThread sleepForTimeInterval:0.01];
+    [device shutdown];
+    XCTAssertEqual(calls.nonzeroTicks, 1u);
+    XCTAssertEqual(device.transmittedSamples, 240u);
+}
+
 - (void)testSoftwareClockTransfersBothDirectionsWithoutHardwareAndStops {
     PairedVoiceAudioDevice *device = [PairedVoiceAudioDevice new];
     TestCallAudioDelegate *calls = [TestCallAudioDelegate new];

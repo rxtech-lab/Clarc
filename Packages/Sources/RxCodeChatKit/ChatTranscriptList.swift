@@ -20,10 +20,12 @@ public nonisolated struct ChatTranscriptAccessory: Identifiable, Hashable, Senda
 
     public let id: String
     public let kind: Kind
+    public let pendingUserMessageID: UUID?
 
-    public init(id: String, kind: Kind) {
+    public init(id: String, kind: Kind, pendingUserMessageID: UUID? = nil) {
         self.id = id
         self.kind = kind
+        self.pendingUserMessageID = pendingUserMessageID
     }
 }
 
@@ -47,13 +49,21 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
     }
 
     public var isUserMessage: Bool {
-        guard case .message(let message) = kind else { return false }
-        return message.role == .user
+        switch kind {
+        case .message(let message): message.role == .user
+        case .accessory(let accessory): accessory.pendingUserMessageID != nil
+        case .transientGroup: false
+        }
+    }
+
+    fileprivate var isPendingUserMessage: Bool {
+        guard case .accessory(let accessory) = kind else { return false }
+        return accessory.pendingUserMessageID != nil
     }
 
     public var isMessageListAccessory: Bool {
-        guard case .accessory = kind else { return false }
-        return true
+        guard case .accessory(let accessory) = kind else { return false }
+        return accessory.pendingUserMessageID == nil
     }
 
     public static func message(_ message: ChatMessage) -> ChatTranscriptListItem {
@@ -66,7 +76,12 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
     }
 
     public static func accessory(_ accessory: ChatTranscriptAccessory) -> ChatTranscriptListItem {
-        ChatTranscriptListItem(id: "accessory-\(accessory.id)", kind: .accessory(accessory))
+        // Delivery reconfigures the outgoing cell in place, preserving the scroll anchor.
+        if let id = accessory.pendingUserMessageID {
+            return ChatTranscriptListItem(id: "message-\(id.uuidString)", kind: .accessory(accessory),
+                                          agentLayout: AgentBubbleLayout(startsRun: false))
+        }
+        return ChatTranscriptListItem(id: "accessory-\(accessory.id)", kind: .accessory(accessory))
     }
 
     @MainActor public static func items(
@@ -111,11 +126,16 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
 public struct ChatTranscriptList<AccessoryContent: View>: View {
     @Environment(\.showsTranscriptMessageSlider) private var showsMessageSlider
     @Environment(\.isAgentConversation) private var isAgentConversation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var latestAudibleTapback = Date()
     @State private var navigation = TranscriptMessageNavigation()
+    #if os(macOS)
+    @State private var hasAppeared = false
+    #else
+    @State private var initialHistoryPlaced = false
+    #endif
     #if os(iOS)
     @State private var tapbackSelection: AgentTapbackSelection?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #endif
     private let items: [ChatTranscriptListItem]
     private let isStreaming: Bool
@@ -159,22 +179,40 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
     }
 
     public var body: some View {
-        let latestUserID = items.last(where: \.isUserMessage)?.id
+        let latestUser = items.last(where: \.isUserMessage)
+        let latestUserID = latestUser?.id
+        #if os(macOS)
+        let placingAttachment = false
+        let placingInitialRows = isAgentConversation && !hasAppeared
+        #else
+        // Keep initial placement unanimated while UIKit replaces estimated
+        // heights with measured heights, before enabling animated inserts.
+        let latestContent = items.last(where: { !$0.isMessageListAccessory })
+        let latestContentID = latestContent?.id
+        // Sending a photo collapses the composer in the same layout pass.
+        // Keep the measured photo anchored across that viewport change.
+        let placingAttachment = isAgentConversation && isAtBottom && latestContent?.isPendingUserMessage == true
+        let placingInitialRows = isAgentConversation && !initialHistoryPlaced && isAtBottom
+        #endif
         let readingPosition = navigation.readingPosition(for: latestUserID)
         let readingHistory = readingPosition != nil
-        let releasesPin = readingHistory && (readingPosition?.releasesPin == true
+        let followsAgentLayout = isAgentConversation && !placingInitialRows && !placingAttachment && !readingHistory && isAtBottom
+        let releasesPin = !isAgentConversation && readingHistory && (readingPosition?.releasesPin == true
             || items.last(where: { !$0.isMessageListAccessory })?.isUserMessage == true)
         MessageList(
             messages: releasesPin ? rowsReleasingPin(on: latestUserID) : items,
-            isStreaming: isStreaming && !readingHistory,
-            shouldScrollToBottom: shouldScrollToBottom,
-            scrollToBottomAnimated: scrollToBottomAnimated,
+            // Agent conversations use the native insertion animation and follow
+            // changes in measured row height separately. The native streaming
+            // mode otherwise jumps to the end as soon as a row is inserted.
+            isStreaming: (placingInitialRows || placingAttachment || (!isAgentConversation && isStreaming)) && !readingHistory,
+            shouldScrollToBottom: placingInitialRows || shouldScrollToBottom,
+            scrollToBottomAnimated: scrollToBottomAnimated && !reduceMotion,
             // A conversation with an agent reads like a messaging app: new
             // messages land at the bottom instead of pinning the user's to the top.
             userMessagePinning: readingHistory || isAgentConversation ? .never : .whileStreaming,
             bottomInset: readingPosition?.reservedTailHeight ?? 0,
             isAtBottom: Binding(
-                get: { !readingHistory && isAtBottom },
+                get: { placingInitialRows || (!readingHistory && isAtBottom) },
                 set: { value in
                     if navigation.readingPosition(for: latestUserID) == nil { isAtBottom = value }
                 }
@@ -204,6 +242,13 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
             }
         }
         #if os(iOS)
+        .task(id: latestContentID) {
+            guard isAgentConversation, latestContentID != nil, !initialHistoryPlaced else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            navigation.surface.finishInitialLayout()
+            initialHistoryPlaced = true
+        }
         .accessibilityHidden(tapbackSelection != nil)
         .overlay {
             if let tapbackSelection {
@@ -216,19 +261,34 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         .onChange(of: shouldScrollToBottom) { _, requested in
             if requested { navigation.followLatest() }
         }
+        .onChange(of: followsAgentLayout, initial: true) { _, follows in
+            navigation.surface.liveFollow.isEnabled = follows
+        }
+        .onChange(of: reduceMotion, initial: true) { _, reduceMotion in
+            navigation.surface.liveFollow.reduceMotion = reduceMotion
+        }
         .onChange(of: latestUserID, initial: true) {
             navigation.reset(latestUserID: latestUserID, isAtBottom: $isAtBottom)
         }
         .onChange(of: showsMessageSlider, initial: true) {
             navigation.showsSlider = showsMessageSlider
         }
-        .onAppear { latestAudibleTapback = Date() }
+        .onAppear {
+            latestAudibleTapback = Date()
+            #if os(macOS)
+            if isAgentConversation && !hasAppeared { isAtBottom = true }
+            hasAppeared = true
+            #endif
+        }
         .onChange(of: isAgentConversation ? items.compactMap { $0.agentLayout?.receivedTapback }.max { $0.timestamp < $1.timestamp } : nil) { _, delivery in
             guard let delivery, delivery.timestamp > latestAudibleTapback else { return }
             latestAudibleTapback = delivery.timestamp
             AgentTapbackSound.play()
         }
-        .onDisappear { navigation.reset() }
+        .onDisappear {
+            navigation.surface.liveFollow.isEnabled = false
+            navigation.reset()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier ?? "")
     }
@@ -297,7 +357,7 @@ struct ChatTranscriptMessageRow: View, Equatable {
     var body: some View {
         switch item.kind {
         case .message(let message):
-            if let layout = item.agentLayout, message.role == .user, let mobileImages {
+            if let layout = item.agentLayout, let mobileImages {
                 AgentConversationBubble(message: message, layout: layout, imagePreview: { mobileImages(message, $0) })
             } else {
                 VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {

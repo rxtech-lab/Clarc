@@ -101,7 +101,8 @@ final class MobileAgentConversationUITests: XCTestCase {
         let session = SessionSummary(id: thread, projectId: agent.id, title: agent.name, updatedAt: .now,
                                      isPinned: false, isArchived: false, isStreaming: false)
         let hub = AgentHubSnapshot(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: thread)])
-        let own = ChatMessage(role: .user, content: "Ready")
+        var own = ChatMessage(role: .user, content: "Ready")
+        own.attachmentPaths = [.init(name: "photo.png", path: "/tmp/photo.png", type: "image")]
         let messages = [own, ChatMessage(role: .assistant, content: "[Tapback] Loved “Ready”"),
                         ChatMessage(role: .assistant, content: text),
                         ChatMessage(role: .user, content: "[Tapback] Loved “\(text)”")]
@@ -113,14 +114,23 @@ final class MobileAgentConversationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
                                "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+        app.launchArguments += ["-uitest-cached-photo", own.id.uuidString]
+        let size = CGSize(width: 100, height: 72)
+        let png = UIGraphicsImageRenderer(size: size).pngData { renderer in
+            UIColor.systemBlue.setFill()
+            renderer.fill(CGRect(origin: .zero, size: size))
+        }
+        app.launchEnvironment["UITEST_PHOTO_PNG"] = png.base64EncodedString()
         app.launch()
         let tab = app.buttons["Agent"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
         tab.tap()
         let bubble = app.descendants(matching: .any)["agent-bubble-incoming"].firstMatch
         XCTAssertTrue(bubble.waitForExistence(timeout: 10))
-        bubble.press(forDuration: 0.8)
         let love = app.buttons["Love"]
+        bubble.tap()
+        XCTAssertFalse(love.exists)
+        bubble.press(forDuration: 0.8)
         XCTAssertTrue(love.waitForExistence(timeout: 5))
         XCTAssertTrue(love.isSelected)
         XCTAssertLessThan(love.frame.maxY, app.buttons["Reply"].frame.minY)
@@ -140,6 +150,8 @@ final class MobileAgentConversationUITests: XCTestCase {
         XCTAssertTrue(outgoing.waitForExistence(timeout: 5))
         XCTAssertEqual(outgoing.value as? String, "Agent: Love")
         outgoing.tap()
+        XCTAssertFalse(love.exists)
+        outgoing.press(forDuration: 0.8)
         XCTAssertTrue(love.waitForExistence(timeout: 5))
         XCTAssertFalse(love.isSelected)
         love.tap()
@@ -149,6 +161,38 @@ final class MobileAgentConversationUITests: XCTestCase {
             }
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [ownDelivered], timeout: 5), .completed)
+        let photo = app.descendants(matching: .any)["agent-bubble-image"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        photo.tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertFalse(love.exists)
+        let fullPhoto = app.images["photo.png"]
+        XCTAssertTrue(fullPhoto.exists)
+        XCTAssertTrue(app.staticTexts["photo.png"].exists)
+        XCTAssertGreaterThanOrEqual(fullPhoto.frame.height, app.frame.height - 1)
+        XCTAssertGreaterThanOrEqual(fullPhoto.frame.width, app.frame.width - 1)
+        let initialHeight = fullPhoto.frame.height
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.doubleTap()
+        XCTAssertGreaterThan(fullPhoto.frame.height, initialHeight * 1.5)
+        center.doubleTap()
+        XCTAssertEqual(fullPhoto.frame.height, initialHeight, accuracy: 2)
+        app.pinch(withScale: 0.5, velocity: -1)
+        let reducedHeight = fullPhoto.frame.height
+        XCTAssertLessThan(reducedHeight, app.frame.height - 1)
+        app.pinch(withScale: 2, velocity: 1)
+        XCTAssertGreaterThan(fullPhoto.frame.height, reducedHeight)
+        done.tap()
+        photo.press(forDuration: 0.8)
+        XCTAssertTrue(love.waitForExistence(timeout: 5))
+        love.tap()
+        let photoDelivered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            server.receivedUserMessages.contains {
+                $0.sessionID == thread && $0.text == "[Own message tapback \(own.id.uuidString)] Loved “Photo 1 in message \(own.id.uuidString)”"
+            }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [photoDelivered], timeout: 5), .completed)
     }
 
     @MainActor
@@ -181,23 +225,29 @@ final class MobileAgentConversationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[question.content].firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons["assistant-picker"].value as? String, agent.name)
         XCTAssertFalse(app.staticTexts["Working…"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["agent-typing-indicator"].firstMatch.waitForExistence(timeout: 5))
+        let typing = app.descendants(matching: .any)["agent-typing-indicator"].firstMatch
         XCTAssertFalse(app.buttons["stop-button"].exists)
         XCTAssertFalse(app.staticTexts["InternalCalendarLookup"].exists)
         XCTAssertFalse(app.staticTexts["Legacy queued message"].exists)
 
         XCTAssertTrue(app.staticTexts["Delivered"].waitForExistence(timeout: 5))
+        XCTAssertFalse(typing.exists)
         let bubble = app.descendants(matching: .any)["agent-bubble-outgoing"].firstMatch
         let deliveredSize = bubble.frame.size
         question.agentHasRead = true
         server.sendMessageUpdate(question, in: thread)
         XCTAssertTrue(app.staticTexts["Read"].waitForExistence(timeout: 5))
+        XCTAssertTrue(typing.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Delivered"].exists)
         XCTAssertEqual(bubble.frame.size, deliveredSize)
 
         let input = app.textFields["chat-input"]
         input.tap()
         input.typeText("And check Friday")
+        let typingVisible = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true"), object: typing
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [typingVisible], timeout: 5), .completed)
         app.buttons["send-button"].tap()
         let delivered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             server.receivedUserMessages.contains { $0.sessionID == thread && $0.text == "And check Friday" }

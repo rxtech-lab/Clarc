@@ -3,6 +3,7 @@ import CallKit
 import RxCodeCore
 import UIKit
 import RxCodeSync
+import SwiftUI
 import XCTest
 @testable import RxCodeMobile
 
@@ -33,6 +34,10 @@ final class MobileCallCoordinatorTests: XCTestCase {
         var checkPermission: () async -> Bool = { true }
         var enabling: (() -> Void)?
         var preparations = 0
+        var sessionConfigured: (() -> Void)?
+        var isOnSpeaker = false
+        var routes: [MobileCallAudioRoute] = []
+        func apply(_ route: MobileCallAudioRoute) async throws { routes.append(route); isOnSpeaker = route == .speaker }
         func permission() async -> Bool { await checkPermission() }
         func prepare() throws { preparations += 1 }
         func enable(_ active: Bool) { if active { enabling?() }; changes.append(active) }
@@ -46,7 +51,7 @@ final class MobileCallCoordinatorTests: XCTestCase {
         func stop() { changes.append(false) }
     }
 
-    private func outgoingCall(tone: Tone? = nil, conversation: VoiceCallConversation = .pet(scope: "workspace"),
+    private func outgoingCall(notificationCenter: NotificationCenter = .default, tone: Tone? = nil, conversation: VoiceCallConversation = .pet(scope: "workspace"),
                               transmit: @escaping (Payload, String) async throws -> Void) throws
         -> (MobileAppState, MobileCallCoordinator, System, Audio, VoiceCallInvitation) {
         let app = MobileAppState()
@@ -56,7 +61,7 @@ final class MobileCallCoordinatorTests: XCTestCase {
         app.pairedDesktopPubkey = desktop.pubkeyHex
         let system = System(), audio = Audio()
         let phone = MobileCallCoordinator(system: system, audio: audio, tone: tone, transmit: transmit)
-        phone.bind(app)
+        phone.bind(app, notificationCenter: notificationCenter)
         phone.dial(.init(conversation: conversation, title: "Test"), desktop: desktop)
         let invite = try XCTUnwrap(phone.current?.invitation)
         XCTAssertEqual(system.outgoingStarts, [invite.id])
@@ -91,7 +96,8 @@ final class MobileCallCoordinatorTests: XCTestCase {
     }
 
     func testAudioResumesAfterInterruptionOnlyWhileCallKitStillOwnsTheSession() throws {
-        let (app, phone, _, audio, invite) = try outgoingCall { _, _ in }
+        let notifications = NotificationCenter()
+        let (app, phone, _, audio, invite) = try outgoingCall(notificationCenter: notifications) { _, _ in }
         var ledger = VoiceCallLedger()
         _ = ledger.invite(invite)
         let accepted = try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))
@@ -100,7 +106,7 @@ final class MobileCallCoordinatorTests: XCTestCase {
         phone.activated(true, id: invite.id)
 
         func post(_ type: AVAudioSession.InterruptionType, options: AVAudioSession.InterruptionOptions = []) {
-            NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: [
+            notifications.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: [
                 AVAudioSessionInterruptionTypeKey: type.rawValue,
                 AVAudioSessionInterruptionOptionKey: options.rawValue,
             ])
@@ -117,6 +123,57 @@ final class MobileCallCoordinatorTests: XCTestCase {
         post(.ended, options: .shouldResume)
         XCTAssertFalse(phone.ioEnabled)
         phone.performEnd(invite.id)
+    }
+
+    func testSpeakerChoiceSurvivesSessionSetupAndFollowsTheSystemCallScreen() async throws {
+        let notifications = NotificationCenter()
+        let (app, phone, _, audio, invite) = try outgoingCall(notificationCenter: notifications, tone: Tone()) { _, _ in }
+        func routeChanged(_ reason: AVAudioSession.RouteChangeReason, onSpeaker: Bool) {
+            audio.isOnSpeaker = onSpeaker
+            notifications.post(name: AVAudioSession.routeChangeNotification, object: nil,
+                               userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
+        }
+
+        // Chosen while connecting, before CallKit activates the session.
+        phone.selectRoute(.speaker)
+        XCTAssertTrue(phone.onSpeaker)
+        await MobileAudioSession.shared.waitForPendingChanges()
+        XCTAssertTrue(audio.routes.isEmpty)
+        phone.activated(true, id: invite.id)
+        await MobileAudioSession.shared.waitForPendingChanges()
+        XCTAssertEqual(audio.routes, [.speaker])
+        XCTAssertTrue(phone.onSpeaker)
+
+        // WebRTC sets the category when the call connects, which drops the override.
+        routeChanged(.categoryChange, onSpeaker: false)
+        audio.sessionConfigured?()
+        await MobileAudioSession.shared.waitForPendingChanges()
+        XCTAssertEqual(audio.routes, [.speaker, .speaker])
+        XCTAssertTrue(phone.onSpeaker)
+
+        // Turning the speaker off on the system call screen sticks.
+        routeChanged(.override, onSpeaker: false)
+        audio.sessionConfigured?()
+        await MobileAudioSession.shared.waitForPendingChanges()
+        XCTAssertEqual(audio.routes.count, 2)
+        XCTAssertFalse(phone.onSpeaker)
+
+        // So does turning it on there.
+        routeChanged(.override, onSpeaker: true)
+        XCTAssertTrue(phone.onSpeaker)
+        routeChanged(.categoryChange, onSpeaker: false)
+        audio.sessionConfigured?()
+        await MobileAudioSession.shared.waitForPendingChanges()
+        XCTAssertEqual(audio.routes.count, 3)
+        XCTAssertTrue(phone.onSpeaker)
+
+        // The next call starts on the default route.
+        phone.performEnd(invite.id)
+        XCTAssertFalse(phone.onSpeaker)
+        audio.sessionConfigured?()
+        await MobileAudioSession.shared.waitForPendingChanges()
+        XCTAssertEqual(audio.routes.count, 3)
+        withExtendedLifetime(app) {}
     }
 
     func testThreadTonePausesAndStopsBeforeTransmission() throws {
@@ -172,6 +229,22 @@ final class MobileCallCoordinatorTests: XCTestCase {
         }
     }
 
+    func testFirstPairingKeepsRelayUntilCancelledInBackground() async throws {
+        let app = MobileAppState()
+        app.pairedDesktops = []
+        app.clientStarted = true
+        let sound = try XCTUnwrap(AgentConnectionSound.url)
+        XCTAssertGreaterThan(try AVAudioPlayer(contentsOf: sound).duration, 0)
+        app.pairingStatus = .inProgress
+        app.handleScenePhase(.background)
+        XCTAssertFalse(app.relaySuspendedForBackground)
+        await MobileAudioSession.shared.waitForPendingChanges()
+        XCTAssertEqual(AVAudioSession.sharedInstance().category, .playback)
+        app.cancelPairing()
+        XCTAssertTrue(app.relaySuspendedForBackground)
+        await app.lifecycleTask?.value
+    }
+
     func testIncomingThreadWaitsForConnectionAndPetHasNoAgentCue() throws {
         let tone = Tone()
         let (app, phone, _, _, outgoing) = try outgoingCall(tone: tone) { _, _ in }
@@ -215,6 +288,21 @@ final class MobileCallCoordinatorTests: XCTestCase {
         phone.mediaConnected(invite.id)
         XCTAssertTrue(tone.changes.isEmpty)
         XCTAssertEqual(tone.connectedCount, 1)
+        phone.performEnd(invite.id)
+    }
+
+    func testAgentNameIsShownWhileTheMacReceivesTheThreadTitle() throws {
+        let (app, phone, _, _, first) = try outgoingCall { _, _ in }
+        phone.performEnd(first.id)
+        let target = VoiceCallTarget(conversation: .thread(projectID: UUID(), sessionID: "t", provider: .codex), title: "Hello")
+        phone.dial(target, name: "Bello", desktop: try XCTUnwrap(app.activePairedDesktop))
+        let invite = try XCTUnwrap(phone.current?.invitation)
+        XCTAssertEqual(invite.title, "Hello")
+        XCTAssertEqual(phone.title, "Bello")
+        var ledger = VoiceCallLedger()
+        _ = ledger.invite(invite)
+        phone.receive(.state(try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))), from: invite.host)
+        XCTAssertEqual(phone.title, "Bello")
         phone.performEnd(invite.id)
     }
 
