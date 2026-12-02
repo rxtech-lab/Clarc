@@ -3957,6 +3957,9 @@
     "An agent can't send a request to itself." : {
 
     },
+    "An agent gives the pet its name, model and personality. Each agent picks its pet look in the Agents tab." : {
+
+    },
     "An agent is working on this story's tasks" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4184,6 +4187,22 @@
         }
       }
     },
+    "Apply file edits without asking. Ask before commands and MCP tools." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 편집은 묻지 않고 적용합니다. 명령과 MCP 도구는 실행 전에 묻습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接应用文件编辑。命令和 MCP 工具执行前先询问。"
+          }
+        }
+      }
+    },
     "Applying stash…" : {
 
     },
@@ -4337,6 +4356,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "参数（可选）"
+          }
+        }
+      }
+    },
+    "Ask before edits, commands, and MCP tools." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "편집, 명령, MCP 도구를 실행하기 전에 묻습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑、命令和 MCP 工具执行前先询问。"
           }
         }
       }
@@ -6159,9 +6194,6 @@
           }
         }
       }
-    },
-    "Choose the agent your pet is. Each agent picks its pet look in the Agents tab." : {
-
     },
     "Choose the project, prompt, agent, and timing." : {
       "localizations" : {
@@ -8423,6 +8455,9 @@
 
     },
     "Create a token on Hugging Face…" : {
+
+    },
+    "Create an agent in the Agents tab, then choose it here." : {
 
     },
     "Create and checkout" : {
@@ -16618,6 +16653,9 @@
         }
       }
     },
+    "Makes this your pet" : {
+
+    },
     "Malformed question payload" : {
       "localizations" : {
         "ko" : {
@@ -17651,6 +17689,9 @@
         }
       }
     },
+    "More Actions" : {
+
+    },
     "More Actions…" : {
 
     },
@@ -18558,9 +18599,6 @@
       }
     },
     "No Agents Yet" : {
-
-    },
-    "No agents yet. Create one in the Agents tab, then choose it here." : {
 
     },
     "No AI usage yet" : {
@@ -22922,6 +22960,22 @@
     "Read and change your data on %@" : {
 
     },
+    "Read and plan only. No edits or commands." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "읽기와 계획만 합니다. 편집하거나 명령을 실행하지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读取和规划，不编辑文件，也不运行命令。"
+          }
+        }
+      }
+    },
     "Read contacts through RxCode." : {
 
     },
@@ -24741,6 +24795,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在会话生命周期的各个时点自动运行命令。Hook 按项目分别配置。"
+          }
+        }
+      }
+    },
+    "Run every action without asking." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 작업을 묻지 않고 실행합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有操作都直接执行，不询问。"
           }
         }
       }
@@ -29715,6 +29785,22 @@
         }
       }
     },
+    "The agent's own reviewer approves safe actions and blocks risky ones: Claude's auto mode, Codex auto review, or an ACP agent's auto mode. You are asked when the agent has no auto mode." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 자체 검토 기능이 안전한 작업은 승인하고 위험한 작업은 차단합니다: Claude 자동 모드, Codex 자동 검토, ACP 에이전트의 자동 모드. 에이전트에 자동 모드가 없으면 사용자에게 묻습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由智能体自己的审核机制批准安全操作并拦截危险操作：Claude 的自动模式、Codex 自动审核或 ACP 智能体的自动模式。智能体没有自动模式时会询问你。"
+          }
+        }
+      }
+    },
     "The agent's subagent couldn't start." : {
 
     },
@@ -31843,6 +31929,9 @@
 
     },
     "Use as fallback" : {
+
+    },
+    "Use as Pet" : {
 
     },
     "Use default Makefile lookup" : {

@@ -14,6 +14,8 @@ nonisolated enum LocalCallAudioMetrics {
 @MainActor
 final class PairedVoiceAudioDriver: VoiceAudioDriver {
     let device = PairedVoiceAudioDevice()
+    /// A second software endpoint connects the phone peer directly to the Codex WebRTC peer.
+    var realtimeRelay: PairedVoiceAudioDevice?
     private var continuation: AsyncStream<VoiceAudioFrame>.Continuation?
     private var input: (@Sendable (Data) -> Void)?
     private var output = PetSpeechPCMConverter()
@@ -29,6 +31,11 @@ final class PairedVoiceAudioDriver: VoiceAudioDriver {
         guard format.channels == 1, (8_000...96_000).contains(format.sampleRate) else { throw VoiceError.invalidAudio }
         let (stream, continuation) = AsyncStream<VoiceAudioFrame>.makeStream(bufferingPolicy: .bufferingNewest(32))
         self.continuation = continuation
+        if let realtimeRelay {
+            realtimeRelay.receivePCM = { [weak device] samples in _ = device?.enqueuePCM(samples) }
+            input = { [weak realtimeRelay] samples in _ = realtimeRelay?.enqueuePCM(samples) }
+            return stream
+        }
         let converter = PetSpeechPCMConverter(sampleRate: format.sampleRate)
         let peerFormat = Self.peerFormat
         input = { pcm in
@@ -43,7 +50,10 @@ final class PairedVoiceAudioDriver: VoiceAudioDriver {
 
     func setCaptureEnabled(_ enabled: Bool) {
         if enabled, let input { device.receivePCM = { pcm in input(pcm) } }
-        else { device.receivePCM = nil }
+        else {
+            device.receivePCM = nil
+            realtimeRelay?.flush()
+        }
     }
 
     func play(_ frame: VoiceAudioFrame) throws {
@@ -79,6 +89,8 @@ final class PairedVoiceAudioDriver: VoiceAudioDriver {
 
     func stop() {
         device.receivePCM = nil
+        realtimeRelay?.receivePCM = nil
+        realtimeRelay?.flush()
         input = nil
         continuation?.finish()
         continuation = nil

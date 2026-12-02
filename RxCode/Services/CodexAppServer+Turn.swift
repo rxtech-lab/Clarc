@@ -345,9 +345,11 @@ extension CodexAppServer {
              "item/fileChange/requestApproval",
              "request/approval":
             // Belt-and-suspenders: even though we set approvalPolicy on thread/start,
-            // older codex versions may still escalate. Auto-accept when the user picked
-            // .auto or .bypassPermissions and we're not in plan mode.
-            if !planMode, permissionMode == .auto || permissionMode == .bypassPermissions {
+            // older codex versions may still escalate. Auto-accept only for Bypass.
+            // Auto routes approvals to Codex's `auto_review` reviewer, so anything
+            // that still reaches the client is something the reviewer handed back
+            // and goes to the user.
+            if !planMode, permissionMode == .bypassPermissions {
                 try Self.writeJSONLine(Self.response(id: requestId, result: [
                     "decision": .string("accept")
                 ]), to: stdin)
@@ -363,7 +365,8 @@ extension CodexAppServer {
                 sessionId: activeThreadId,
                 toolName: toolName,
                 toolInput: input,
-                mode: permissionMode
+                mode: permissionMode,
+                agentReviewsAuto: true
             )
             let approved = decision == .allow || {
                 if case .allowAlwaysCommand = decision { return true }
@@ -381,7 +384,8 @@ extension CodexAppServer {
                 sessionId: activeThreadId,
                 toolName: "AskUserQuestion",
                 toolInput: params,
-                mode: permissionMode
+                mode: permissionMode,
+                agentReviewsAuto: true
             )
             try Self.writeJSONLine(Self.response(id: requestId, result: [
                 "decision": .string(decision == .allow ? "accept" : "reject")
@@ -410,7 +414,8 @@ extension CodexAppServer {
                 sessionId: activeThreadId,
                 toolName: toolName,
                 toolInput: input,
-                mode: permissionMode
+                mode: permissionMode,
+                agentReviewsAuto: true
             )
             let approved = Self.isApprovalDecision(decision)
             try Self.writeJSONLine(Self.response(id: requestId, result: [

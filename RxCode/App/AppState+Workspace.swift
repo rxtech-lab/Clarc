@@ -102,7 +102,7 @@ extension AppState {
             autoPreviewSettings = AttachmentAutoPreviewSettings()
         }
 
-        permissionMode = PermissionMode(rawValue: workspaceDefaults.string(for: "selectedPermissionMode") ?? "") ?? .default
+        permissionMode = Self.storedPermissionMode(workspaceDefaults)
         onboardingCompleted = workspaceDefaults.bool(for: "onboardingCompleted", default: false)
         wasOnboardedAtLaunch = onboardingCompleted
         seenWhatsNewSlugs = Set(workspaceDefaults.stringArray(for: AppState.seenWhatsNewKey))

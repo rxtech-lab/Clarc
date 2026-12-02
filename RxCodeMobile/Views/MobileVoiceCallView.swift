@@ -63,6 +63,7 @@ struct MobileVoiceCallButton: View {
 /// returns to the app while the call keeps running.
 struct MobileVoiceCallView: View {
     let calls: MobileCallCoordinator
+    @EnvironmentObject private var state: MobileAppState
     @State private var onSpeaker = false
 
     private var statusText: LocalizedStringKey? {
@@ -89,7 +90,14 @@ struct MobileVoiceCallView: View {
             .padding(.horizontal)
 
             VStack(spacing: 10) {
-                Image(systemName: "sparkles")
+                Group {
+                    if let call = calls.current, call.host == state.pairedDesktopPubkey,
+                       let invite = call.invitation, let agent = state.agentHub.agent(for: invite) {
+                        MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: call.host), size: 104)
+                    } else {
+                        Image(systemName: "sparkles")
+                    }
+                }
                     .font(.system(size: 44, weight: .medium))
                     .frame(width: 104, height: 104)
                     .background(.white.opacity(0.18), in: .circle)
@@ -230,5 +238,5 @@ private struct CallControl: View {
 }
 
 #Preview("Call screen") {
-    MobileVoiceCallView(calls: .shared)
+    MobileVoiceCallView(calls: .shared).environmentObject(MobileAppState())
 }

@@ -38,7 +38,9 @@ public struct VoiceCallEndpoint: Sendable {
         if case .ended = phase { return false }
         switch control {
         case .state(let state):
-            let bound = state.invitation
+            var bound = state.invitation
+            // Older hosts echo only the original invitation fields.
+            if bound.agentProfileID == nil { bound.agentProfileID = invitation?.agentProfileID }
             let confirmsRequest = signaling == .awaiting(state.reconciliationID)
             guard bound.id == id, bound.host == host, bound.endpoints.contains(endpoint),
                   invitation == nil || invitation == bound,

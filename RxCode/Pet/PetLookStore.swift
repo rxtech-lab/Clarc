@@ -78,6 +78,32 @@ nonisolated struct PetLook: Codable, Identifiable, Equatable, Sendable {
 @MainActor @Observable
 final class PetLookStore {
     private(set) var looks: [PetLook]
+    @ObservationIgnored private var thumbnails: [String: Data] = [:]
+    @ObservationIgnored private var thumbnailRequests: [String: UUID] = [:]
+
+    func thumbnail(for id: String?) -> Data? {
+        guard let id, let look = looks.first(where: { $0.id == id }) else { return nil }
+        if thumbnailRequests[id] == nil {
+            let token = UUID()
+            thumbnailRequests[id] = token
+            let character = look.character
+            Task {
+                let frame = await Task.detached(priority: .utility) { PetLookThumbnail.idleFrame(character) }.value
+                guard thumbnailRequests[id] == token, let frame,
+                      let png = PetLookThumbnail.png(frame: frame, character: character) else { return }
+                thumbnails[id] = png
+                NotificationCenter.default.post(name: .agentArtworkChanged, object: self)
+            }
+        }
+        return thumbnails[id]
+    }
+
+    private func invalidateThumbnail(_ id: String) {
+        thumbnails[id] = nil
+        thumbnailRequests[id] = nil
+        NotificationCenter.default.post(name: .agentArtworkChanged, object: self)
+    }
+
     private(set) var selectedID: String
     private let defaults: UserDefaults
     private let storageDirectory: URL?
@@ -133,6 +159,7 @@ final class PetLookStore {
         guard let data = try? JSONEncoder().encode(updated.filter { !isBuiltin($0.id) }) else { return }
         defaults.set(data, forKey: Self.looksKey)
         looks = updated
+        for id in removable { invalidateThumbnail(id) }
         if removable.contains(selectedID) { try? select(dog.id) }
     }
 
@@ -154,6 +181,7 @@ final class PetLookStore {
         let data = try JSONEncoder().encode(updated.filter { !isBuiltin($0.id) })
         defaults.set(data, forKey: Self.looksKey)
         looks = updated
+        invalidateThumbnail(look.id)
         try select(look.id)
     }
 
@@ -164,6 +192,7 @@ final class PetLookStore {
         let updated = looks.filter { $0.id != id }
         defaults.set(try JSONEncoder().encode(updated.filter { !isBuiltin($0.id) }), forKey: Self.looksKey)
         looks = updated
+        invalidateThumbnail(id)
         if selectedID == id { try select(PetLook.builtins[0].id) }
     }
 

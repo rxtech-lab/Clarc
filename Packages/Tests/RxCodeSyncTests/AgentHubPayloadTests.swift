@@ -43,10 +43,50 @@ struct AgentHubPayloadTests {
         #expect(update.snapshot.agent(id: agent.id)?.isUsingComputer == true)
     }
 
+    @Test("agent voice modes sync and older profiles default to realtime")
+    func agentVoiceMode() throws {
+        for mode in AgentVoiceMode.allCases {
+            let profile = AgentProfile(name: "Atlas", voiceMode: mode)
+            let record = AgentHubAgent(profile: profile, modelLabel: "Agent")
+            let data = try JSONEncoder().encode(record)
+            #expect(try JSONDecoder().decode(AgentHubAgent.self, from: data).profile.voiceMode == mode)
+        }
+        let legacy = Data(#"{"id":"\#(UUID().uuidString)","name":"Atlas"}"#.utf8)
+        #expect(try JSONDecoder().decode(AgentProfile.self, from: legacy).voiceMode == .codexRealtime)
+    }
+
     @Test("a hub snapshot from an older desktop decodes with defaults")
     func olderSnapshot() throws {
         let snapshot = try JSONDecoder().decode(AgentHubSnapshot.self, from: Data("{}".utf8))
         #expect(snapshot == AgentHubSnapshot())
+    }
+
+    @Test("call identity follows workspace and unique session or explicit profile")
+    func callIdentity() throws {
+        let look = Data([1, 2])
+        let first = AgentHubAgent(profile: AgentProfile(name: "Blue"), modelLabel: "", primarySessionId: "first", avatarPNG: look)
+        var second = AgentHubAgent(profile: AgentProfile(name: "Blue"), modelLabel: "", primarySessionId: "second")
+        let thread = VoiceCallConversation.thread(projectID: UUID(), sessionID: "first", provider: .codex, workspaceID: "work")
+        let old = VoiceCallInvitation(origin: .agent, host: "mac", endpoints: ["phone"], conversation: thread, title: "Blue", expiresAt: .now)
+        let legacy = try JSONDecoder().decode(VoiceCallInvitation.self, from: JSONEncoder().encode(old))
+        let legacyProfile = try JSONDecoder().decode(AgentHubAgent.self, from: JSONEncoder().encode(second))
+        #expect(legacy.agentProfileID == nil && legacyProfile.avatarPNG == nil)
+        var hub = AgentHubSnapshot(workspaceID: "work", agents: [first, second])
+        #expect(hub.agent(for: legacy)?.avatarPNG == look)
+        second.primarySessionId = "first"
+        hub.agents[1] = second
+        #expect(hub.agent(for: legacy) == nil)
+        var identified = legacy
+        identified.agentProfileID = second.id
+        #expect(hub.agent(for: identified)?.id == second.id)
+        hub.workspaceID = "other"
+        #expect(hub.agent(for: identified) == nil)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(first)) as? [String: Any])
+        for invalid in ["%", Data(repeating: 0, count: AgentHubAgent.maximumAvatarBytes + 1).base64EncodedString()] {
+            json["avatarPNG"] = invalid
+            let decoded = try JSONDecoder().decode(AgentHubAgent.self, from: JSONSerialization.data(withJSONObject: json))
+            #expect(decoded.id == first.id && decoded.avatarPNG == nil)
+        }
     }
 
     @Test("requests keep their operation and an unknown operation decodes as unsupported")

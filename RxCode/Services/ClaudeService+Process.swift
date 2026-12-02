@@ -137,6 +137,13 @@ extension ClaudeCodeServer {
                             capturedSessionId = sid
                             Task { await self.recordSessionId(streamId: streamId, sessionId: sid) }
                         }
+                        // The init event reports the mode the CLI really runs in. It
+                        // falls back to Manual when auto mode is unavailable.
+                        if type == "system", (json["subtype"] as? String) == "init",
+                           let sid = json["session_id"] as? String,
+                           let mode = json["permissionMode"] as? String {
+                            Task { await self.permissionServer?.recordClaudeCLIPermissionMode(sid: sid, mode: mode) }
+                        }
                     } else if rawLineCount <= 30 {
                         log.info("[Stream:RAW] #\(rawLineCount) non-JSON line=\(line.prefix(600))")
                     }

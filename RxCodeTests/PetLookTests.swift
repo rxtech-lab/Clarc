@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import RxAgentVoice
@@ -7,6 +8,35 @@ import Testing
 import RxCodeCore
 
 struct PetLookTests {
+    @Test("An edited idle portrait changes and removing the look clears it")
+    @MainActor
+    func agentPortrait() async throws {
+        let suite = "Portrait-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PetLookStore(defaults: defaults)
+        var look = store.selected
+        look.id = UUID().uuidString
+        try store.save(look)
+        func portrait() async throws -> Data {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while ContinuousClock.now < deadline {
+                if let png = store.thumbnail(for: look.id) { return png }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return try #require(store.thumbnail(for: look.id))
+        }
+        let first = try await portrait()
+        #expect(NSBitmapImageRep(data: first)?.pixelsWide == 104)
+        look.accessory = "heart"
+        try store.save(look)
+        let edited = try await portrait()
+        #expect(edited != first)
+        #expect(store.thumbnail(for: look.id) == edited)
+        try store.remove(look.id)
+        #expect(store.thumbnail(for: look.id) == nil)
+    }
+
     @Test("Identical detailed dogs consolidate without losing selection or customized pets")
     @MainActor
     func consolidateDetailedDog() async throws {

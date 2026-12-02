@@ -19,6 +19,7 @@
         "MobileNativeReorderingUITests/testOnlyDeliberateHoldLiftsTaskCard()",
         "TaskDetailSheetUITests/testTaskAndStoryCardsOpenDismissibleDetailSheets()",
         "FlowcyProductionUITests/testDashboardWithoutPairingAndRootNavigation()",
+        "FlowcyProductionUITests/testAgentNavigationWithoutTools()",
         "RxCodeMobileUITests\/testLaunchesPastPairingIntoMainUI()",
         "CloudWorkspaceUITests\/testIPadSyncFailureOffersRetry()",
         "CloudWorkspaceUITests\/testIPadUnpairedTasksOpenFullScreenEmptyBoard()",

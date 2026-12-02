@@ -1,4 +1,6 @@
 import CallKit
+import RxCodeCore
+import UIKit
 import RxCodeSync
 import XCTest
 @testable import RxCodeMobile
@@ -28,13 +30,21 @@ final class MobileCallCoordinatorTests: XCTestCase {
     private final class Audio: MobileCallAudio {
         var changes: [Bool] = []
         var checkPermission: () async -> Bool = { true }
+        var enabling: (() -> Void)?
         var preparations = 0
         func permission() async -> Bool { await checkPermission() }
         func prepare() throws { preparations += 1 }
-        func enable(_ active: Bool) { changes.append(active) }
+        func enable(_ active: Bool) { if active { enabling?() }; changes.append(active) }
     }
 
-    private func outgoingCall(transmit: @escaping (Payload, String) async throws -> Void) throws
+    private final class Tone: MobileConnectionTone {
+        var changes: [Bool] = []
+        func start() { changes.append(true) }
+        func stop() { changes.append(false) }
+    }
+
+    private func outgoingCall(tone: Tone? = nil, conversation: VoiceCallConversation = .pet(scope: "workspace"),
+                              transmit: @escaping (Payload, String) async throws -> Void) throws
         -> (MobileAppState, MobileCallCoordinator, System, Audio, VoiceCallInvitation) {
         let app = MobileAppState()
         let desktop = PairedDesktop(pubkeyHex: "host", voiceCalls: .init(outgoing: true, incoming: false),
@@ -42,12 +52,111 @@ final class MobileCallCoordinatorTests: XCTestCase {
         app.pairedDesktops = [desktop]
         app.pairedDesktopPubkey = desktop.pubkeyHex
         let system = System(), audio = Audio()
-        let phone = MobileCallCoordinator(system: system, audio: audio, transmit: transmit)
+        let phone = MobileCallCoordinator(system: system, audio: audio, tone: tone, transmit: transmit)
         phone.bind(app)
-        phone.dial(.init(conversation: .pet(scope: "workspace"), title: "Pet"), desktop: desktop)
+        phone.dial(.init(conversation: conversation, title: "Test"), desktop: desktop)
         let invite = try XCTUnwrap(phone.current?.invitation)
         XCTAssertEqual(system.outgoingStarts, [invite.id])
         return (app, phone, system, audio, invite)
+    }
+
+    func testPicturesUseTheCurrentBytesAndMac() throws {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12))
+        let profile = AgentProfile(name: "Same name")
+        func agent(_ color: UIColor) -> AgentHubAgent {
+            let data = renderer.pngData { context in
+                color.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+            }
+            return AgentHubAgent(profile: profile, modelLabel: "", avatarPNG: data)
+        }
+        let red = agent(.red)
+        let image = try XCTUnwrap(MobileAgentPictures.image(red, host: "one"))
+        XCTAssertTrue(MobileAgentPictures.image(red, host: "one") === image)
+        XCTAssertFalse(MobileAgentPictures.image(red, host: "two") === image)
+        let blue = try XCTUnwrap(MobileAgentPictures.image(agent(.blue), host: "one"))
+        XCTAssertFalse(blue === image)
+        for data in [nil, Data([1, 2, 3])] as [Data?] {
+            XCTAssertNil(MobileAgentPictures.image(.init(profile: profile, modelLabel: "", avatarPNG: data), host: "one"))
+        }
+    }
+
+    func testThreadTonePausesAndStopsBeforeTransmission() throws {
+        let tone = Tone()
+        let target = VoiceCallConversation.thread(projectID: UUID(), sessionID: "t", provider: .codex)
+        let (app, phone, _, audio, invite) = try outgoingCall(tone: tone, conversation: target) { _, _ in }
+        audio.enabling = { XCTAssertEqual(tone.changes.last, false) }
+        phone.activated(true, id: invite.id)
+        phone.showing = false
+        phone.showing = true
+        phone.activated(true, id: invite.id)
+        phone.activated(false, id: invite.id)
+        phone.activated(true, id: UUID())
+        phone.activated(true, id: invite.id)
+        XCTAssertEqual(tone.changes, [true, false, true])
+        var ledger = VoiceCallLedger()
+        _ = ledger.invite(invite)
+        let accepted = try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))
+        phone.receive(.state(accepted), from: invite.host)
+        phone.mediaConnected(invite.id)
+        phone.mediaDisconnected(invite.id)
+        phone.activated(true, id: invite.id)
+        phone.mediaConnected(invite.id)
+        phone.performEnd(invite.id)
+        XCTAssertEqual(tone.changes, [true, false, true, false])
+        let desktop = try XCTUnwrap(app.activePairedDesktop)
+        phone.dial(.init(conversation: target, title: "Again"), desktop: desktop)
+        phone.activated(true, id: invite.id)
+        phone.activated(true, id: try XCTUnwrap(phone.current?.id))
+        XCTAssertEqual(tone.changes, [true, false, true, false, true])
+        phone.reset()
+        XCTAssertEqual(tone.changes.last, false)
+    }
+
+    func testTerminalCallsReleaseToneAndIgnoreLateAudio() throws {
+        for reason in [VoiceCallEndReason.cancelled, .declined, .expired, .failed] {
+            let tone = Tone()
+            let (app, phone, _, _, invite) = try outgoingCall(tone: tone, conversation:
+                .thread(projectID: UUID(), sessionID: "t", provider: .codex)) { _, _ in }
+            phone.activated(true, id: invite.id)
+            switch reason {
+            case .expired: phone.timedOut(invite.id)
+            case .cancelled: phone.performEnd(invite.id)
+            default: phone.receive(.unavailable(id: invite.id, reason: reason), from: invite.host)
+            }
+            phone.activated(true, id: invite.id)
+            XCTAssertEqual(tone.changes, [true, false])
+            withExtendedLifetime(app) {}
+        }
+    }
+
+    func testIncomingThreadAndOutgoingPetStaySilent() throws {
+        let tone = Tone()
+        let (app, phone, _, _, outgoing) = try outgoingCall(tone: tone) { _, _ in }
+        phone.activated(true, id: outgoing.id)
+        phone.performEnd(outgoing.id)
+        let (other, incoming, _, _, _, _) = try setupCall(pushFirst: true, tone: tone)
+        let invite = VoiceCallInvitation(origin: .agent, host: "host", endpoints: [other.localPublicKeyHex],
+            conversation: .thread(projectID: UUID(), sessionID: "t", provider: .codex), title: "Agent", expiresAt: .now.addingTimeInterval(30))
+        var ledger = VoiceCallLedger()
+        incoming.receive(.state(try XCTUnwrap(ledger.invite(invite))), from: invite.host)
+        incoming.activated(true, id: invite.id)
+        XCTAssertTrue(tone.changes.isEmpty)
+        incoming.reset()
+        withExtendedLifetime(app) {}
+    }
+
+    func testAudioGrantedAfterConnectionSkipsTone() throws {
+        let tone = Tone()
+        let (app, phone, _, _, invite) = try outgoingCall(tone: tone, conversation:
+            .thread(projectID: UUID(), sessionID: "t", provider: .codex)) { _, _ in }
+        var ledger = VoiceCallLedger()
+        _ = ledger.invite(invite)
+        phone.receive(.state(try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))), from: invite.host)
+        phone.mediaConnected(invite.id)
+        phone.activated(true, id: invite.id)
+        XCTAssertTrue(tone.changes.isEmpty)
+        phone.performEnd(invite.id)
     }
 
     func testDuplicateOutgoingStartDuringPermissionPromptOnlyDialsOnce() async throws {
@@ -108,11 +217,11 @@ final class MobileCallCoordinatorTests: XCTestCase {
         XCTAssertEqual(audio.preparations, 0)
         XCTAssertTrue(audio.changes.isEmpty)
     }
-    private func setupCall(pushFirst: Bool = false, connectionTimeout: Duration = .seconds(30), transmit: @escaping (Payload, String) async throws -> Void = { _, _ in }) throws
+    private func setupCall(pushFirst: Bool = false, tone: Tone? = nil, connectionTimeout: Duration = .seconds(30), transmit: @escaping (Payload, String) async throws -> Void = { _, _ in }) throws
         -> (MobileAppState, MobileCallCoordinator, System, Audio, VoiceCallInvitation, VoiceCallLedger) {
         let app = MobileAppState()
         let system = System(), audio = Audio()
-        let phone = MobileCallCoordinator(system: system, audio: audio, connectionTimeout: connectionTimeout, transmit: transmit)
+        let phone = MobileCallCoordinator(system: system, audio: audio, connectionTimeout: connectionTimeout, tone: tone, transmit: transmit)
         phone.bind(app)
         app.pairedDesktops = [PairedDesktop(pubkeyHex: "host", voiceCalls: .init(outgoing: true, incoming: true, echoesReconciliationID: true),
                                             voipRegistrationID: UUID(), voipRegistered: true,

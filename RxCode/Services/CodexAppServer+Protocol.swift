@@ -25,6 +25,7 @@ extension CodexAppServer {
         if let threadId { params["threadId"] = .string(threadId) }
         params["approvalPolicy"] = .string(Self.codexApprovalPolicy(permissionMode: permissionMode, planMode: planMode))
         params["sandbox"] = .string(Self.codexSandboxMode(permissionMode: permissionMode, planMode: planMode))
+        params["approvalsReviewer"] = .string(Self.codexApprovalsReviewer(permissionMode: permissionMode, planMode: planMode))
         if isEphemeral {
             params["ephemeral"] = .bool(true)
             params["approvalPolicy"] = .string("never")
@@ -49,6 +50,7 @@ extension CodexAppServer {
         if let model { params["model"] = .string(model) }
         params["approvalPolicy"] = .string(Self.codexApprovalPolicy(permissionMode: permissionMode, planMode: planMode))
         params["sandboxPolicy"] = Self.codexSandboxPolicy(permissionMode: permissionMode, planMode: planMode)
+        params["approvalsReviewer"] = .string(Self.codexApprovalsReviewer(permissionMode: permissionMode, planMode: planMode))
         return params
     }
 
@@ -167,6 +169,14 @@ extension CodexAppServer {
         case .acceptEdits, .auto: return "on-request"
         case .bypassPermissions: return "never"
         }
+    }
+
+    /// Auto hands approval requests to Codex's own `auto_review` reviewer, which
+    /// judges each escalation by risk instead of approving everything. Every other
+    /// mode keeps approvals with the user. Sent on every turn so switching away
+    /// from Auto takes the reviewer back out.
+    static func codexApprovalsReviewer(permissionMode: PermissionMode, planMode: Bool) -> String {
+        !planMode && permissionMode == .auto ? "auto_review" : "user"
     }
 
     static func codexSandboxMode(permissionMode: PermissionMode, planMode: Bool) -> String {

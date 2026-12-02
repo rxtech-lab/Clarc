@@ -281,6 +281,7 @@ extension ACPService {
                     poolKey: resolvedKey,
                     prompt: prompt,
                     model: model,
+                    permissionMode: permissionMode,
                     continuation: continuation
                 )
                 return
@@ -463,6 +464,7 @@ extension ACPService {
             throw ACPError.protocolMismatch("session/new returned no sessionId")
         }
         let modelConfig = Self.parseModelConfig(from: newResult)
+        let modeSelector = Self.parseModeSelector(from: newResult)
         _ = incomingSessionId
 
         // Re-key the pool entry to the agent's sessionId so subsequent turns
@@ -473,6 +475,7 @@ extension ACPService {
                 moved.canonicalKey = canonicalKey
                 moved.agentSessionId = agentSessionId
                 moved.modelConfigId = modelConfig?.configId
+                moved.modeSelector = modeSelector
                 sessions[canonicalKey] = moved
             }
             streamToKey[streamId] = canonicalKey
@@ -481,6 +484,7 @@ extension ACPService {
             mutateSession(canonicalKey) {
                 $0.agentSessionId = agentSessionId
                 $0.modelConfigId = modelConfig?.configId
+                $0.modeSelector = modeSelector
             }
         }
 
@@ -500,6 +504,9 @@ extension ACPService {
             modelConfig: modelConfig,
             model: model
         )
+        if !isEphemeral {
+            await applyPermissionMode(key: canonicalKey, agentSessionId: agentSessionId, permissionMode: permissionMode)
+        }
 
         continuation.yield(.system(SystemEvent(
             subtype: "session_started",
@@ -523,6 +530,7 @@ extension ACPService {
         poolKey: String,
         prompt: String,
         model: String?,
+        permissionMode: PermissionMode,
         continuation: AsyncStream<StreamEvent>.Continuation
     ) async throws {
         guard let agentSessionId = sessions[poolKey]?.agentSessionId else {
@@ -567,6 +575,7 @@ extension ACPService {
                 model: model
             )
         }
+        await applyPermissionMode(key: poolKey, agentSessionId: agentSessionId, permissionMode: permissionMode)
 
         continuation.yield(.system(SystemEvent(
             subtype: "session_started",

@@ -700,6 +700,6 @@ extension AppState {
         {
             return parsed
         }
-        return .default
+        return .auto
     }
 }

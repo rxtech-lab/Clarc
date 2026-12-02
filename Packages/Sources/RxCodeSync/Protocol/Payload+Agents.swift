@@ -5,6 +5,8 @@ import RxCodeCore
 
 /// One agent as the phone's Chat tab lists it.
 public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
+    public static let maximumAvatarBytes = 48 * 1024
+    public private(set) var avatarPNG: Data?
     public var profile: AgentProfile
     /// "Opus · high" style label of the agent's model.
     public var modelLabel: String
@@ -29,8 +31,10 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
         lastActivityAt: Date? = nil,
         isStreaming: Bool = false,
         hasUnread: Bool = false,
+        avatarPNG: Data? = nil,
         isUsingComputer: Bool = false
     ) {
+        self.avatarPNG = avatarPNG.flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
         self.profile = profile
         self.modelLabel = modelLabel
         self.primarySessionId = primarySessionId
@@ -42,11 +46,12 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case profile, modelLabel, primarySessionId, lastMessagePreview, lastActivityAt, isStreaming, hasUnread, isUsingComputer
+        case avatarPNG, profile, modelLabel, primarySessionId, lastMessagePreview, lastActivityAt, isStreaming, hasUnread, isUsingComputer
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        avatarPNG = (try? c.decode(Data.self, forKey: .avatarPNG)).flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
         profile = try c.decode(AgentProfile.self, forKey: .profile)
         modelLabel = (try? c.decodeIfPresent(String.self, forKey: .modelLabel)) ?? ""
         primarySessionId = try? c.decodeIfPresent(String.self, forKey: .primarySessionId)
@@ -60,6 +65,7 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
 
 /// Everything the phone shows about the Mac's agents.
 public struct AgentHubSnapshot: Codable, Sendable, Equatable {
+    public var workspaceID: String?
     public var agents: [AgentHubAgent]
     public var memory: [AgentMemoryNote]
     public var jobs: [AgentJob]
@@ -72,6 +78,7 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
     public var canControlInput: Bool
 
     public init(
+        workspaceID: String? = nil,
         agents: [AgentHubAgent] = [],
         memory: [AgentMemoryNote] = [],
         jobs: [AgentJob] = [],
@@ -80,6 +87,7 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         canCaptureScreen: Bool = false,
         canControlInput: Bool = false
     ) {
+        self.workspaceID = workspaceID
         self.agents = agents
         self.memory = memory
         self.jobs = jobs
@@ -90,11 +98,12 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case agents, memory, jobs, schedules, remoteAccess, canCaptureScreen, canControlInput
+        case workspaceID, agents, memory, jobs, schedules, remoteAccess, canCaptureScreen, canControlInput
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        workspaceID = try? c.decode(String.self, forKey: .workspaceID)
         agents = (try? c.decodeIfPresent([AgentHubAgent].self, forKey: .agents)) ?? []
         memory = (try? c.decodeIfPresent([AgentMemoryNote].self, forKey: .memory)) ?? []
         jobs = (try? c.decodeIfPresent([AgentJob].self, forKey: .jobs)) ?? []
@@ -105,6 +114,14 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
     }
 
     public func agent(id: UUID) -> AgentHubAgent? { agents.first { $0.id == id } }
+    public func agent(for call: VoiceCallInvitation) -> AgentHubAgent? {
+        guard case let .thread(_, session, _, workspace) = call.conversation,
+              workspace == nil || workspaceID == nil || workspace == workspaceID else { return nil }
+        if let id = call.agentProfileID { return agent(id: id) }
+        let matches = agents.filter { $0.primarySessionId == session }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
     public func memory(for agentId: UUID) -> [AgentMemoryNote] {
         memory.filter { $0.agentId == agentId }.sorted { $0.updatedAt > $1.updatedAt }
     }

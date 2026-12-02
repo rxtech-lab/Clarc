@@ -41,6 +41,7 @@ class PetVoiceAudioDriver: VoiceAudioDriver {
             realtimeDevice?.outputMuted = isOutputMuted
         }
     }
+    var beforeCaptureStarts: (() async -> Void)?
     var captureDidChange: ((Bool) -> Void)? {
         didSet { captureDidChange?(captureEnabled) }
     }
@@ -97,6 +98,8 @@ class PetVoiceAudioDriver: VoiceAudioDriver {
 
         do {
             try await startHardware(format: format, token: token)
+            await beforeCaptureStarts?()
+            guard generation == token, !Task.isCancelled else { throw CancellationError() }
             activeFormat = format
             return stream
         } catch {

@@ -272,6 +272,9 @@ extension ACPService {
         case "tool_call_update":
             handleToolCallUpdate(key: key, update: update, continuation: continuation)
 
+        case "current_mode_update":
+            recordAgentModeUpdate(key: key, update: update)
+
         default:
             logger.warning("[ACP] ⟵ unhandled sessionUpdate kind: \(kind, privacy: .public)")
         }
@@ -530,7 +533,10 @@ extension ACPService {
             sessionId: entry.agentSessionId,
             toolName: toolName,
             toolInput: toolInput,
-            mode: nil
+            mode: nil,
+            // Auto runs through the agent's own auto mode when it has one. A request
+            // that still reaches RxCode goes to the user, never a blanket approval.
+            agentReviewsAuto: true
         )
         guard isCurrent() else { return }
         logger.info("[ACP] permission decision tool=\(toolName, privacy: .public) decision=\(String(describing: decision), privacy: .public)")

@@ -26,6 +26,10 @@ struct PetCodexRealtimeEngine: VoiceEngine {
         /// Thread instructions only reach the backing Codex model; this compact context is
         /// seeded into the realtime session so the speaking model sees persona, memory and history.
         var realtimeContext: String = ""
+        var threadInstructions: String?
+        var resumeThreadID: String?
+        var recentConversation: [CodexRealtimeInitialItem] = []
+        var onFinalTranscript: (@Sendable (Bool, String) async -> Void)?
     }
 
     let prepareLaunch: @Sendable () async throws -> LaunchParameters
@@ -35,6 +39,7 @@ struct PetCodexRealtimeEngine: VoiceEngine {
     let onToolEvent: @Sendable (AgentEvent?) async -> Void
     let bindWebRTCMuteHandler: @Sendable (@escaping @Sendable (Bool) -> Void) -> Void
     let notifications: PetRealtimeVoiceNotifications
+    var waitForMediaConnection = false
     var makeClient: @Sendable (LaunchParameters) -> CodexClient = { launch in
         CodexClient(approvalPolicy: .onRequest, sandbox: .workspaceWrite, configOverrides: launch.configOverrides)
     }
@@ -178,6 +183,14 @@ struct PetCodexRealtimeEngine: VoiceEngine {
             notifications: notifications, makeClient: makeClient, makePeer: makePeer
         )
         try await connection.start()
+        if waitForMediaConnection {
+            do {
+                try await connection.waitForMedia()
+            } catch {
+                await connection.close()
+                throw error
+            }
+        }
         return connection
     }
 }
@@ -201,11 +214,13 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
     private let makeClient: @Sendable (PetCodexRealtimeEngine.LaunchParameters) -> CodexClient
     private let makePeer: @Sendable (@escaping @Sendable (CodexRealtimePeer.State) -> Void) -> any PetCodexVoicePeer
 
+    private let mediaReady = AsyncThrowingStream<Void, Error>.makeStream()
     private var session: CodexRealtimeSession?
     private var peer: (any PetCodexVoicePeer)?
     private var eventReaderTask: Task<Void, Never>?
     private var levelPollingTask: Task<Void, Never>?
     private var currentAssistantItemID: String?
+    private var assistantTranscript = ""
     private var receivedAssistantDeltas = false
     private var receivedUserDeltas = false
     private var lastAssistantFinal: String?
@@ -241,26 +256,27 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
     func start() async throws {
         let client = makeClient(launch)
 
-        let transport: CodexRealtimeTransport
-        if launch.transportPreference == .webRTC {
-            let webrtcPeer = makePeer { [weak self] state in
-                Task { await self?.handlePeerStateChange(state) }
-            }
-            self.peer = webrtcPeer
-            bindWebRTCMuteHandler { muted in
-                webrtcPeer.setMicrophoneMuted(muted)
-            }
-            let sdpOffer = try await webrtcPeer.makeOffer()
-            transport = .webRTC(offer: sdpOffer)
-        } else {
-            transport = .websocket
-        }
-
         do {
+            let transport: CodexRealtimeTransport
+            if launch.transportPreference == .webRTC {
+                let webrtcPeer = makePeer { [weak self] state in
+                    Task { await self?.handlePeerStateChange(state) }
+                }
+                self.peer = webrtcPeer
+                bindWebRTCMuteHandler { muted in
+                    webrtcPeer.setMicrophoneMuted(muted)
+                }
+                let sdpOffer = try await webrtcPeer.makeOffer()
+                transport = .webRTC(offer: sdpOffer)
+            } else {
+                transport = .websocket
+            }
+
             let realtimeSession = try await client.startRealtime(
                 workingDirectory: launch.workingDirectory,
-                instructions: instructions,
-                initialItems: launch.realtimeContext.isEmpty ? [] : [.init(role: .developer, text: launch.realtimeContext)],
+                resumeThreadID: launch.resumeThreadID,
+                instructions: launch.threadInstructions ?? instructions,
+                initialItems: (launch.realtimeContext.isEmpty ? [] : [.init(role: .developer, text: launch.realtimeContext)]) + launch.recentConversation,
                 voice: launch.voice.isEmpty ? nil : launch.voice,
                 model: (launch.model?.isEmpty == false) ? launch.model : nil,
                 transport: transport,
@@ -293,6 +309,23 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
             peer = nil
             await releaseIDEMCP(launch.sessionKey)
             throw VoiceError.transport(error.localizedDescription)
+        }
+    }
+
+    /// Thread calls start capture and dismiss ringback as soon as connect returns.
+    func waitForMedia() async throws {
+        let readiness = mediaReady.stream
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for try await _ in readiness { return }
+                throw CancellationError()
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(30))
+                throw VoiceError.transport("The connection to Codex Realtime timed out.")
+            }
+            defer { group.cancelAll() }
+            try await group.next()
         }
     }
 
@@ -337,6 +370,7 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
     func close() async {
         guard !closed else { return }
         closed = true
+        mediaReady.continuation.finish()
         await notifications.disconnected()
         eventReaderTask?.cancel()
         eventReaderTask = nil
@@ -365,6 +399,8 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
             if launch.transportPreference == .websocket && !isReadyEmitted {
                 await notifications.connected()
                 isReadyEmitted = true
+                mediaReady.continuation.yield(())
+                mediaReady.continuation.finish()
                 output.yield(.ready)
                 await onConnected()
             }
@@ -417,6 +453,7 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
             let normalized = receivedAssistantDeltas ? delta : String(delta.drop(while: \.isWhitespace))
             receivedAssistantDeltas = true
             if !normalized.isEmpty {
+                assistantTranscript += normalized
                 output.yield(.assistantText(itemID: itemID, delta: normalized))
             }
 
@@ -428,6 +465,7 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
                     output.yield(.userSpeechStopped)
                     if !receivedUserDeltas { await launch.onUserTurn() }
                     output.yield(.userTranscript(itemID: UUID().uuidString, text: text, isFinal: true))
+                    await launch.onFinalTranscript?(true, text)
                 }
                 receivedUserDeltas = false
             } else {
@@ -437,6 +475,9 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
                     output.yield(.assistantText(itemID: itemID, delta: text))
                 }
                 output.yield(.assistantDone(itemID: itemID))
+                let completed = text.isEmpty ? assistantTranscript : text
+                assistantTranscript = ""
+                if !completed.isEmpty { await launch.onFinalTranscript?(false, completed) }
                 await notifications.responseFinished()
                 currentAssistantItemID = nil
                 receivedAssistantDeltas = false
@@ -474,6 +515,8 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
             if !isReadyEmitted {
                 await notifications.connected()
                 isReadyEmitted = true
+                mediaReady.continuation.yield(())
+                mediaReady.continuation.finish()
                 output.yield(.ready)
                 await onConnected()
                 startLevelPolling()
@@ -507,6 +550,7 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
     private func failAndClose(_ message: String) async {
         guard !closed else { return }
         logger.error("Codex realtime error: \(message, privacy: .public)")
+        mediaReady.continuation.finish(throwing: VoiceError.transport(message))
         output.yield(.failed(.transport(message)))
         await close()
     }

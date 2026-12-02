@@ -52,31 +52,32 @@ final class DesktopThreadCall {
         failure = nil
         present?()
         let config = configuration ?? PetController.shared.configuration
-        let phoneAudio = audio as? PairedVoiceAudioDriver
-        let recognizer = recognizer ?? PetLocalSpeechRecognizer {
-            .init(source: config.localSpeechSource, localeIdentifier: config.speechLocaleIdentifier,
-                  localModelID: config.localSTTModelID, onSpeechActivityChanged: { speaking in
-                      if speaking, let phoneAudio { Task { @MainActor in phoneAudio.userBeganSpeaking() } }
-                  })
+        let session: VoiceSession
+        let agent = app.agentOwning(projectId: project)?.agent
+        if let agent, agent.voiceMode == .codexRealtime {
+            session = realtimeSession(app: app, projectID: project, thread: thread, agent: agent,
+                                      config: config, audio: audio)
+        } else {
+            session = localSession(app: app, project: project, thread: thread, provider: provider,
+                                   config: config, audio: audio, recognizer: recognizer)
         }
-        let synthesis = config.speechSynthesisConfiguration(client: FlowcyMediaClient(auth: app.rxAuth))
-        let synthesizer = PetLocalSpeechSynthesizer { synthesis }
-        let responder = ThreadVoiceResponder(app: app, projectID: project, threadID: thread, provider: provider,
-                                             onTurnStarted: { phoneAudio?.beginAssistantTurn() })
-        let engine = PipelineVoiceEngine(recognizer: recognizer, synthesizer: synthesizer.asSDKAdapter(),
-                                         responder: responder)
-        let session = VoiceSession(engine: engine, audio: audio)
         self.session = session
         if let local = audio as? PetVoiceAudioDriver {
+            PetController.shared.pauseAnnouncementsForThreadCall()
             local.meters = session.meters
-            let sound = PetToolSoundPlayer(loadingSoundName: "Submarine")
+            let sound = PetToolSoundPlayer(loadingSoundName: "AgentConnecting")
+            local.beforeCaptureStarts = { [weak self] in
+                guard self?.generation == token else { return }
+                await self?.stopConnectingSound()
+            }
             connectingSound = sound
             sound.update(isRunning: true, didFinish: false, outputDeviceUID: config.speakerDeviceUID)
         }
         do {
             try await connect(session)
             guard generation == token else { return }
-            stopConnectingSound()
+            await stopConnectingSound()
+            guard generation == token else { return }
             lifecycleTask = Task { @MainActor [weak self] in
                 for await lifecycle in Observations({ session.lifecycle }) {
                     guard !Task.isCancelled, let self, generation == token else { return }
@@ -99,11 +100,30 @@ final class DesktopThreadCall {
         }
     }
 
+    private func localSession(app: AppState, project: UUID, thread: String, provider: AgentProvider,
+                              config: PetConfiguration, audio: any VoiceAudioDriver,
+                              recognizer: (any SpeechRecognizing)?) -> VoiceSession {
+        let phoneAudio = audio as? PairedVoiceAudioDriver
+        let recognizer = recognizer ?? PetLocalSpeechRecognizer {
+            .init(source: config.localSpeechSource, localeIdentifier: config.speechLocaleIdentifier,
+                  localModelID: config.localSTTModelID, onSpeechActivityChanged: { speaking in
+                      if speaking, let phoneAudio { Task { @MainActor in phoneAudio.userBeganSpeaking() } }
+                  })
+        }
+        let synthesis = config.speechSynthesisConfiguration(client: FlowcyMediaClient(auth: app.rxAuth))
+        let synthesizer = PetLocalSpeechSynthesizer { synthesis }
+        let responder = ThreadVoiceResponder(app: app, projectID: project, threadID: thread, provider: provider,
+                                             onTurnStarted: { phoneAudio?.beginAssistantTurn() })
+        let engine = PipelineVoiceEngine(recognizer: recognizer, synthesizer: synthesizer.asSDKAdapter(),
+                                         responder: responder)
+        return VoiceSession(engine: engine, audio: audio)
+    }
+
     func end() async {
         guard generation != nil, !stopping else { return }
         stopping = true
         generation = nil
-        stopConnectingSound()
+        await stopConnectingSound()
         lifecycleTask?.cancel()
         lifecycleTask = nil
         session?.setMuted(true)
@@ -112,12 +132,14 @@ final class DesktopThreadCall {
         target = nil
         usesPhoneAudio = false
         stopping = false
+        PetController.shared.startAnnouncementDeliveryIfNeeded()
     }
 
     func clearFailure() { failure = nil }
 
-    private func stopConnectingSound() {
-        connectingSound?.update(isRunning: false, didFinish: false)
+    private func stopConnectingSound() async {
+        let sound = connectingSound
         connectingSound = nil
+        await sound?.stopLoadingSound()
     }
 }

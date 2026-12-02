@@ -1644,6 +1644,9 @@
         }
       }
     },
+    "Audio" : {
+
+    },
     "Audio route" : {
 
     },
@@ -2725,6 +2728,9 @@
           }
         }
       }
+    },
+    "Configure Planner and Reviewers…" : {
+
     },
     "Confirm Tool Action" : {
 
@@ -7624,6 +7630,12 @@
         }
       }
     },
+    "Minimize" : {
+
+    },
+    "Minimize call" : {
+
+    },
     "Mints a DOCS_UPLOAD_TOKEN and installs it as the repo's GitHub Actions secret so CI can publish docs automatically." : {
       "localizations" : {
         "ko" : {
@@ -7708,9 +7720,6 @@
       }
     },
     "Mute" : {
-
-    },
-    "Muted" : {
 
     },
     "Name" : {
@@ -7799,9 +7808,6 @@
 
     },
     "New Chat" : {
-
-    },
-    "New Debate" : {
 
     },
     "New environment" : {
@@ -9818,6 +9824,9 @@
           }
         }
       }
+    },
+    "Plan Mode" : {
+
     },
     "Plan unavailable" : {
 
@@ -12855,6 +12864,9 @@
         }
       }
     },
+    "Talk directly with Codex using live audio." : {
+
+    },
     "Tap a workflow to view its file. Long-press for more options." : {
 
     },
@@ -14662,10 +14674,16 @@
     "Voice Call" : {
 
     },
+    "Voice Calls" : {
+
+    },
     "Voice Input" : {
 
     },
     "Voice Input Unavailable" : {
+
+    },
+    "Voice mode" : {
 
     },
     "Vulnerabilities (%lld)" : {
@@ -15019,6 +15037,9 @@
           }
         }
       }
+    },
+    "Your Mac transcribes your speech, sends it to this agent’s chat model, and reads its reply aloud." : {
+
     },
     "Your message couldn't be sent to your Mac. Check that RxCode is running on your Mac and try again." : {
 

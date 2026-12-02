@@ -110,6 +110,21 @@ struct AgentProfileEditor: View {
                         .foregroundStyle(.secondary)
                 }
 
+                Section {
+                    Picker("Voice mode", selection: $profile.voiceMode) {
+                        ForEach(AgentVoiceMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                    .accessibilityIdentifier("agent-voice-mode")
+                } header: {
+                    Text("Voice Calls")
+                } footer: {
+                    if profile.voiceMode == .codexRealtime {
+                        Text("Talk directly with Codex using live audio.")
+                    } else {
+                        Text("Your Mac transcribes your speech, sends it to this agent’s chat model, and reads its reply aloud.")
+                    }
+                }
+
                 Section("Capabilities") {
                     Toggle("Notify paired phones", isOn: $profile.notifiesPhone)
                     Toggle("Allow computer use", isOn: $profile.computerUse.isEnabled)

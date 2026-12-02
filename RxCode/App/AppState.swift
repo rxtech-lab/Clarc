@@ -618,7 +618,7 @@ final class AppState: IDEToolHandling {
 
     // MARK: - Permissions
 
-    var permissionMode: PermissionMode = .default {
+    var permissionMode: PermissionMode = .auto {
         didSet { workspaceDefaults.set(permissionMode.rawValue, for: "selectedPermissionMode") }
     }
 

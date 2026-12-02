@@ -1,5 +1,6 @@
 import Foundation
 import RxAgentVoice
+import RxCodeCore
 import RxCodeSync
 import os
 
@@ -158,8 +159,13 @@ final class DesktopVoiceCallHost {
               let sync, let title = resolveTitle?(conversation) else { return nil }
         let eligible = allowedEndpoints(for: conversation)
         guard !eligible.isEmpty else { return nil }
+        var agentProfileID: UUID?
+        if case let .thread(projectID, _, _, _) = conversation {
+            agentProfileID = media?.resolve(conversation)?.0.agentOwning(projectId: projectID)?.agent.id
+        }
         let invite = VoiceCallInvitation(origin: .agent, host: sync.localPublicKeyHex, endpoints: eligible,
-                                         conversation: conversation, title: title, expiresAt: Date.now.addingTimeInterval(45))
+                                         conversation: conversation, title: title, expiresAt: Date.now.addingTimeInterval(45),
+                                         agentProfileID: agentProfileID)
         guard let state = ledger.invite(invite) else { return nil }
         publish(state)
         Task { [weak self] in

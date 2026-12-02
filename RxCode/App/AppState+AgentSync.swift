@@ -10,9 +10,10 @@ extension AppState {
             return AgentHubAgent(profile: profile, modelLabel: resolvedAgentConfig(profile).model ?? "Workspace Default",
                 primarySessionId: conversation?.id, lastActivityAt: conversation?.updatedAt,
                 isStreaming: conversation.flatMap { sessionStates[$0.id]?.isStreaming } ?? false,
+                avatarPNG: PetController.shared.looks.thumbnail(for: profile.petLookId),
                 isUsingComputer: agentComputerUseActivity[profile.id] != nil)
         }
-        let hub = AgentHubSnapshot(agents: agents, memory: agentMemoryNotes, jobs: agentJobs,
+        let hub = AgentHubSnapshot(workspaceID: activeWorkspace.id, agents: agents, memory: agentMemoryNotes, jobs: agentJobs,
             schedules: scheduledTasks.filter { $0.agentId != nil }, remoteAccess: agentRemoteAccess,
             canCaptureScreen: ComputerControl.hasScreenRecordingAccess, canControlInput: ComputerControl.hasAccessibilityAccess())
         MobileSyncService.shared.agentHubSyncSeq &+= 1

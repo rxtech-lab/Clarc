@@ -37,6 +37,8 @@ actor ACPService {
         var canonicalKey: String
         var agentSessionId: String?
         var modelConfigId: String?
+        /// The agent's session-mode control, used to enter its native auto mode.
+        var modeSelector: ModeSelector?
         var nextId: Int = 1
         var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
         var stderr: String = ""

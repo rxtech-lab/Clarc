@@ -1,4 +1,7 @@
 import Combine
+import CryptoKit
+import ImageIO
+import UniformTypeIdentifiers
 import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
@@ -13,7 +16,6 @@ struct MobileAssistantView: View {
     /// The selected agent's id, or empty for Flowcy.
     @AppStorage(Self.selectionKey) private var selection = ""
     var onPair: () -> Void
-    var onShowTools: () -> Void
     @State private var editing: MobileAgentEditorDraft?
     @State private var deleting: AgentHubAgent?
     @State private var status: String?
@@ -36,14 +38,6 @@ struct MobileAssistantView: View {
             } else {
                 FlowcyAgentView()
                     .toolbar { FlowcyRemoteToolbar() }
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Flowcy Tools", systemImage: "wrench.and.screwdriver") {
-                                MobileHaptics.buttonTap()
-                                onShowTools()
-                            }
-                        }
-                    }
             }
         }
         .toolbar {
@@ -133,7 +127,15 @@ private struct MobileAssistantPicker: View {
                 if state.isPaired, !state.agentHub.agents.isEmpty {
                     Section(state.pairedDesktopName.isEmpty ? String(localized: "Agents") : state.pairedDesktopName) {
                         ForEach(state.agentHub.agents) { agent in
-                            Label(agent.profile.displayName, systemImage: agent.profile.symbol)
+                            Label {
+                                Text(agent.profile.displayName)
+                            } icon: {
+                                if let picture = MobileAgentPictures.image(agent, host: state.pairedDesktopPubkey) {
+                                    Image(uiImage: picture).renderingMode(.original)
+                                } else {
+                                    Image(systemName: agent.profile.symbol).foregroundStyle(Color(hex: agent.profile.colorHex))
+                                }
+                            }
                                 .tag(agent.id.uuidString)
                         }
                     }
@@ -153,26 +155,29 @@ private struct MobileAssistantPicker: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
-                if let agent = selectedAgent {
-                    MobileAgentAvatar(profile: agent.profile, size: 22, isStreaming: working)
-                } else {
-                    Image(systemName: "sparkles").foregroundStyle(.tint)
-                        .symbolEffect(.pulse, isActive: working)
-                }
-                Text(name)
-                if working {
-                    Text("Working")
-                        .font(.caption)
+            // Navigation-bar title + subtitle: the status sits centered under
+            // the name instead of crowding the title row.
+            VStack(spacing: 1) {
+                HStack(spacing: 6) {
+                    if let agent = selectedAgent {
+                        MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: state.pairedDesktopPubkey), size: 22)
+                    } else {
+                        Image(systemName: "sparkles").foregroundStyle(.tint)
+                    }
+                    Text(name)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                if working {
+                    MobileAssistantWorkingStatus()
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
             }
-            .font(.headline)
-            .foregroundStyle(.primary)
             .lineLimit(1)
+            .animation(.snappy(duration: 0.25), value: working)
             .contentShape(Rectangle())
         }
         .accessibilityLabel("Choose assistant")
@@ -181,24 +186,62 @@ private struct MobileAssistantPicker: View {
     }
 }
 
-/// The agent's symbol in a tinted circle.
+/// The navigation-bar subtitle shown while the selected assistant is working:
+/// a softly pulsing dot followed by a small tinted label.
+private struct MobileAssistantWorkingStatus: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "circle.fill")
+                .font(.system(size: 5))
+                .symbolEffect(.pulse, options: .repeating)
+            Text("Working…")
+                .font(.caption2.weight(.medium))
+        }
+        .foregroundStyle(.tint)
+        .accessibilityHidden(true)
+    }
+}
+
+@MainActor
+enum MobileAgentPictures {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 100
+        return cache
+    }()
+
+    static func image(_ agent: AgentHubAgent, host: String) -> UIImage? {
+        guard let data = agent.avatarPNG else { return nil }
+        let digest = Data(SHA256.hash(data: data)).base64EncodedString()
+        let key = "\(host)/\(agent.id)/\(digest)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetType(source) as String? == UTType.png.identifier,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int, (1...256).contains(width),
+              let height = props[kCGImagePropertyPixelHeight] as? Int, (1...256).contains(height),
+              let frame = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+        let image = UIImage(cgImage: frame, scale: CGFloat(max(width, height)) / 28, orientation: .up)
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}
+
 struct MobileAgentAvatar: View {
     let profile: AgentProfile
+    var picture: UIImage?
     var size: CGFloat = 28
-    var isStreaming = false
 
     var body: some View {
-        Image(systemName: profile.symbol)
+        Group {
+            if let picture { Image(uiImage: picture).resizable().scaledToFit() }
+            else { Image(systemName: profile.symbol) }
+        }
             .font(.system(size: size * 0.5, weight: .semibold))
             .foregroundStyle(Color(hex: profile.colorHex))
             .frame(width: size, height: size)
             .background(Color(hex: profile.colorHex).opacity(0.16), in: Circle())
-            .overlay(alignment: .bottomTrailing) {
-                if isStreaming {
-                    Circle().fill(.green).frame(width: size * 0.3, height: size * 0.3)
-                        .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
-                }
-            }
             .accessibilityHidden(true)
     }
 }
@@ -300,7 +343,7 @@ private struct MobileAgentFirstMessageView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            MobileAgentAvatar(profile: agent.profile, size: 72)
+            MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: state.pairedDesktopPubkey), size: 72)
             Text(agent.profile.displayName).font(.title2.bold())
             Text(agent.profile.roleSummary.isEmpty
                  ? String(localized: "Say hello to start the conversation. It carries on between your Mac and this phone.")

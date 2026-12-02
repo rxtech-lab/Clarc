@@ -66,6 +66,10 @@ actor PermissionServer {
         var mode: PermissionMode
     }
     private var sessionRegistry: [String: SessionContext] = [:]
+    /// The `permissionMode` each Claude CLI session reported in its `system/init`
+    /// event, keyed by CLI session id. Tells native auto mode (`auto`) apart from a
+    /// CLI that fell back to Manual because auto mode is unavailable.
+    private var claudeCLIModes: [String: String] = [:]
 
     /// Safe: CLI tool names are alphanumeric (`Bash`, `Edit`, `mcp__server__name`).
     private static func sessionToolKey(sid: String, tool: String) -> String {
@@ -313,14 +317,16 @@ actor PermissionServer {
         toolName: String,
         toolInput: [String: JSONValue],
         mode: PermissionMode?,
-        autoApproveReadOnlyBash: Bool = true
+        autoApproveReadOnlyBash: Bool = true,
+        agentReviewsAuto: Bool = false
     ) async -> PermissionDecision {
         // Honor grants the user already made ("Allow this tool for the session",
         // "Always allow this command", auto mode) so non-Claude transports don't
         // re-prompt for every call.
         if pending[toolUseId] == nil,
            let reason = await autoApproveReason(sessionId: sessionId, toolName: toolName, toolInput: toolInput,
-                                                autoApproveReadOnlyBash: autoApproveReadOnlyBash) {
+                                                autoApproveReadOnlyBash: autoApproveReadOnlyBash,
+                                                agentReviewsAuto: agentReviewsAuto) {
             logger.info("Auto-approved \(toolName) \(toolUseId): \(reason)")
             return .allow
         }
@@ -388,11 +394,36 @@ actor PermissionServer {
         sessionRegistry[sid] = SessionContext(projectKey: projectKey, mode: mode)
     }
 
+    /// Record the permission mode a Claude CLI process actually started in
+    /// (from its `system/init` event).
+    func recordClaudeCLIPermissionMode(sid: String, mode: String) {
+        claudeCLIModes[sid] = mode
+    }
+
+    /// True when a Claude hook call should get no decision so the CLI's own auto
+    /// mode classifier judges it. Needs Auto selected in RxCode and the CLI really
+    /// running in `auto`. Plan approval, questions, and computer control still
+    /// come to RxCode.
+    func defersToClaudeAutoMode(sessionId: String?, toolName: String) -> Bool {
+        guard let sid = sessionId,
+              sessionRegistry[sid]?.mode == .auto,
+              claudeCLIModes[sid] == PermissionMode.auto.rawValue else { return false }
+        return !Self.isExitPlanModeTool(toolName)
+            && toolName != "AskUserQuestion"
+            && !ComputerUsePresentation.recognizes(toolName)
+    }
+
     // MARK: - Auto-approve
 
     /// Determines whether the request should be auto-approved. Returns a reason string if approved, or nil otherwise.
+    ///
+    /// `agentReviewsAuto` is true when the agent judges Auto mode itself (Claude's
+    /// classifier, Codex's `auto_review`, an ACP agent's own auto mode). Then a
+    /// request that still reaches RxCode is one the agent wants a person to see,
+    /// so Auto does not approve it here.
     private func autoApproveReason(sessionId: String?, toolName: String, toolInput: [String: JSONValue],
-                                   autoApproveReadOnlyBash: Bool = true) async -> String? {
+                                   autoApproveReadOnlyBash: Bool = true,
+                                   agentReviewsAuto: Bool = false) async -> String? {
         // Computer control requires an explicit session grant, even in Auto mode.
         if ComputerUsePresentation.recognizes(toolName) {
             guard let sid = sessionId,
@@ -406,7 +437,8 @@ actor PermissionServer {
         // ExitPlanMode and AskUserQuestion are excluded so the user always sees the plan card
         // / question card and makes a choice — auto-approving AskUserQuestion would let the CLI
         // proceed with no answer injected, defeating the tool's purpose.
-        if let sid = sessionId,
+        if !agentReviewsAuto,
+           let sid = sessionId,
            sessionRegistry[sid]?.mode == .auto,
            !Self.isExitPlanModeTool(toolName),
            toolName != "AskUserQuestion" {
@@ -518,10 +550,24 @@ actor PermissionServer {
 
                 let hookRequest = try JSONDecoder().decode(HookRequestBody.self, from: bodyData)
 
+                // Native Claude auto mode: return no decision so the CLI's classifier
+                // decides. A hook "allow" would resolve before the classifier runs and
+                // turn Auto into Bypass.
+                if defersToClaudeAutoMode(sessionId: hookRequest.sessionId, toolName: hookRequest.toolName) {
+                    await sendHTTPResponse(connection, status: "200 OK", body: "{}")
+                    return
+                }
+
+                // Auto chosen but the CLI is not in native auto mode. Outside plan mode
+                // that means auto mode is unavailable (the CLI fell back to Manual) or
+                // the user switched to Auto mid-turn: ask the user rather than approve
+                // everything. Plan mode keeps auto-approving hook-matched tools.
+                let cliMode = hookRequest.sessionId.flatMap { claudeCLIModes[$0] }
                 if let autoReason = await autoApproveReason(
                     sessionId: hookRequest.sessionId,
                     toolName: hookRequest.toolName,
-                    toolInput: hookRequest.toolInput
+                    toolInput: hookRequest.toolInput,
+                    agentReviewsAuto: cliMode != PermissionMode.plan.rawValue
                 ) {
                     try await sendHookResponse(connection, decision: "allow", reason: autoReason)
                     return

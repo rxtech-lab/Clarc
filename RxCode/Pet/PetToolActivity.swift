@@ -219,6 +219,15 @@ nonisolated final class PetToolSoundPlayer: Sendable {
         queue.async { [apply] in apply(isRunning, didFinish, outputDeviceUID) }
     }
 
+    func stopLoadingSound() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [apply] in
+                apply(false, false, nil)
+                continuation.resume()
+            }
+        }
+    }
+
     func playActivityCue(outputDeviceUID: String?) async {
         // The capture gate must cover actual playback startup, including a busy CoreAudio queue.
         await withCheckedContinuation { continuation in
@@ -270,19 +279,23 @@ nonisolated final class PetToolSoundPlayer: Sendable {
             dispatchPrecondition(condition: .notOnQueue(.main))
             if isRunning {
                 if loading == nil {
-                    loading = NSSound(named: NSSound.Name(loadingSoundName))?.copy() as? NSSound
+                    if loadingSoundName == "AgentConnecting" {
+                        loading = AgentConnectionSound.url.flatMap { NSSound(contentsOf: $0, byReference: false) }
+                    } else {
+                        loading = NSSound(named: NSSound.Name(loadingSoundName))?.copy() as? NSSound
+                    }
                     loading?.playbackDeviceIdentifier = outputDeviceUID
                     loading?.volume = 0.12
                     loading?.loops = true
                 }
                 if loading?.isPlaying == false, loading?.play() == true {
                     #if DEBUG
-                    if loadingSoundName == "Submarine" { LocalCallAudioMetrics.record(.ringbackStarted) }
+                    if loadingSoundName == "AgentConnecting" || loadingSoundName == "Submarine" { LocalCallAudioMetrics.record(.ringbackStarted) }
                     #endif
                 }
             } else {
                 #if DEBUG
-                if loadingSoundName == "Submarine", loading != nil { LocalCallAudioMetrics.record(.ringbackStopped) }
+                if loadingSoundName == "AgentConnecting" || loadingSoundName == "Submarine", loading != nil { LocalCallAudioMetrics.record(.ringbackStopped) }
                 #endif
                 loading?.stop()
                 loading = nil

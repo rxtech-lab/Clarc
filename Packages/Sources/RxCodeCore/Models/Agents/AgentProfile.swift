@@ -20,6 +20,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
     /// Id of the pet look the agent appears as, animated by what it is doing.
     /// `nil` shows `symbol` instead.
     public var petLookId: String?
+    public var voiceMode: AgentVoiceMode
     public var tone: AgentTone
     /// Free-form description of how the agent talks and behaves.
     public var personality: String
@@ -62,6 +63,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
         symbol: String = AgentProfile.defaultSymbol,
         colorHex: String = AgentProfile.palette[0],
         petLookId: String? = nil,
+        voiceMode: AgentVoiceMode = .codexRealtime,
         tone: AgentTone = .friendly,
         personality: String = "",
         instructions: String = "",
@@ -79,6 +81,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
         self.symbol = symbol
         self.colorHex = colorHex
         self.petLookId = petLookId
+        self.voiceMode = voiceMode
         self.tone = tone
         self.personality = personality
         self.instructions = instructions
@@ -123,7 +126,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, subagentProjectId, name, symbol, colorHex, petLookId, tone, personality, instructions, agent
+        case id, subagentProjectId, name, symbol, colorHex, petLookId, voiceMode, tone, personality, instructions, agent
         case computerUse, notifiesPhone, workingDirectory, primarySessionId, phoneMessages, createdAt, updatedAt
     }
 
@@ -136,6 +139,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
         symbol = (try? c.decodeIfPresent(String.self, forKey: .symbol)) ?? Self.defaultSymbol
         colorHex = (try? c.decodeIfPresent(String.self, forKey: .colorHex)) ?? Self.palette[0]
         petLookId = try? c.decodeIfPresent(String.self, forKey: .petLookId)
+        voiceMode = (try? c.decode(AgentVoiceMode.self, forKey: .voiceMode)) ?? .codexRealtime
         tone = (try? c.decodeIfPresent(AgentTone.self, forKey: .tone)) ?? .friendly
         personality = (try? c.decodeIfPresent(String.self, forKey: .personality)) ?? ""
         instructions = (try? c.decodeIfPresent(String.self, forKey: .instructions)) ?? ""
@@ -147,6 +151,20 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
         primarySessionId = try? c.decodeIfPresent(String.self, forKey: .primarySessionId)
         createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? .now
         updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? createdAt
+    }
+}
+
+public enum AgentVoiceMode: String, Codable, Sendable, CaseIterable, Identifiable {
+    case codexRealtime
+    case localPipeline
+
+    public var id: String { rawValue }
+
+    public var displayName: LocalizedStringResource {
+        switch self {
+        case .codexRealtime: "Codex Realtime"
+        case .localPipeline: "Local Speech"
+        }
     }
 }
 

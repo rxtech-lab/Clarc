@@ -164,7 +164,7 @@ struct MobileChatView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         MobileVoiceCallButton(target: .init(conversation: .thread(projectID: session.projectId, sessionID: session.id,
                                                                                   provider: provider, workspaceID: session.voiceWorkspaceID),
-                                                            title: session.title), desktop: desktop)
+                                                            title: session.title, agentProfileID: session.agentProfileID), desktop: desktop)
                     }
                 }
             }

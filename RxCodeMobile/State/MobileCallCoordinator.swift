@@ -1,9 +1,34 @@
 import AVFAudio
 import CallKit
+import RxCodeCore
 import Observation
 import RxCodeSync
 import os
 @preconcurrency import WebRTC
+
+@MainActor
+protocol MobileConnectionTone {
+    func start()
+    func stop()
+}
+
+@MainActor
+final class MobileAgentConnectionTone: MobileConnectionTone {
+    private var player: AVAudioPlayer?
+
+    func start() {
+        guard let url = AgentConnectionSound.url else { return }
+        player = try? AVAudioPlayer(contentsOf: url)
+        player?.volume = 0.25
+        player?.numberOfLoops = -1
+        player?.play()
+    }
+
+    func stop() {
+        player?.stop()
+        player = nil
+    }
+}
 
 @MainActor @Observable
 final class MobileCallCoordinator {
@@ -17,6 +42,8 @@ final class MobileCallCoordinator {
     }()
     private let system: any MobileCallReporting
     private let audio: any MobileCallAudio
+    private let tone: any MobileConnectionTone
+    private var tonePlaying = false
     private let connectionTimeout: Duration
     private weak var app: MobileAppState?
     private(set) var current: VoiceCallEndpoint?
@@ -49,7 +76,9 @@ final class MobileCallCoordinator {
     var localEndpoint: String { app?.localPublicKeyHex ?? "" }
 
     init(system: any MobileCallReporting, audio: any MobileCallAudio, connectionTimeout: Duration = .seconds(30),
+         tone: (any MobileConnectionTone)? = nil,
          transmit: ((Payload, String) async throws -> Void)? = nil) {
+        self.tone = tone ?? MobileAgentConnectionTone()
         self.system = system
         self.audio = audio
         self.connectionTimeout = connectionTimeout
@@ -73,7 +102,8 @@ final class MobileCallCoordinator {
               let app, app.activePairedDesktop?.id == desktop.id else { return }
         MobileVoiceInputSession.interruptForCall()
         let invite = VoiceCallInvitation(origin: .phone, host: desktop.pubkeyHex, endpoints: [localEndpoint],
-                                         conversation: target.conversation, title: target.title, expiresAt: Date.now.addingTimeInterval(45))
+                                         conversation: target.conversation, title: target.title, expiresAt: Date.now.addingTimeInterval(45),
+                                         agentProfileID: target.agentProfileID)
         begin(invite, endpoint: localEndpoint)
         let action = CXStartCallAction(call: invite.id, handle: CXHandle(type: .generic, value: target.title))
         action.isVideo = false
@@ -313,7 +343,18 @@ final class MobileCallCoordinator {
         updateIO()
     }
 
+    private var isThreadCall: Bool {
+        if case .thread = current?.invitation?.conversation { return true }
+        return false
+    }
+
     private func updateIO() {
+        let shouldPlay = current?.audioActive == true && !hasConnected
+            && current?.invitation?.origin == .phone && isThreadCall
+        if shouldPlay != tonePlaying {
+            tonePlaying = shouldPlay
+            if shouldPlay { tone.start() } else { tone.stop() }
+        }
         let enable = current?.captureAllowed == true && connected
         peer?.setSending(enable && !muted)
         if enable != ioEnabled {

@@ -154,14 +154,15 @@ extension PetController {
         appState: AppState,
         project: Project?,
         transport: CodexRealtimeTransportPreference,
-        historyBinding: PetVoiceHistoryBinding? = nil
+        historyBinding: PetVoiceHistoryBinding? = nil,
+        threadID: String? = nil
     ) async throws -> PetCodexRealtimeEngine.LaunchParameters {
         let sessionKey = "pet-codex-realtime-\(UUID().uuidString.lowercased())"
         historyBinding?.runtimeSessionKey = sessionKey
         let cwdPath = project?.path ?? FileManager.default.homeDirectoryForCurrentUser.path
         let idePort = await appState.ideMCPServer.allocate(
             sessionKey: sessionKey,
-            capabilities: RxCodeCore.AgentProvider.codex.staticCapabilities
+            capabilities: RxCodeCore.AgentProvider.codex.staticCapabilities, toolSessionKey: threadID
         )
         let bridge = idePort.map { IDEMCPServer.bridgeCommand(forPort: $0) }
         let rawPairs = await appState.mcp.codexConfigOverrides(
@@ -189,16 +190,16 @@ extension PetController {
                 }
                 let fallback = String(data: (try? JSONEncoder().encode(params)) ?? Data(), encoding: .utf8)
                 let request = ConfirmationTool.Request(
-                    title: "Allow Companion Action?",
+                    title: threadID == nil ? "Allow Companion Action?" : "Allow Agent Action?",
                     message: details.isEmpty ? fallback : details.joined(separator: "\n\n"),
                     confirmLabel: "Allow", cancelLabel: "Deny"
                 )
                 let petEnabled = await self.configuration.isEnabled
-                if !petEnabled { await self.openCompanionWindow() }
-                return await appState.requestAgentConfirmation(request, sessionKey: sessionKey)
+                if threadID == nil && !petEnabled { await self.openCompanionWindow() }
+                return await appState.requestAgentConfirmation(request, sessionKey: threadID ?? sessionKey)
             },
             onUserTurn: { [weak self] in
-                await self?.hidePreviousToolCalls()
+                if threadID == nil { await self?.hidePreviousToolCalls() }
             }
         )
     }
