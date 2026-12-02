@@ -399,6 +399,8 @@ struct SessionsList: View {
                 Image(systemName: "square.and.pencil")
                     .font(.system(size: 16, weight: .medium))
             }
+            .accessibilityLabel("New Thread")
+            .accessibilityIdentifier("project-new-thread")
         }
     }
 

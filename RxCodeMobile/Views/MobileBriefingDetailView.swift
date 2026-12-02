@@ -125,6 +125,10 @@ struct MobileBriefingDetailView: View {
                                 Text(plan.title).font(.headline)
                                 LabeledContent("Plan", value: plan.planningStatusLabel)
                                 LabeledContent("Implementation", value: plan.implementationStatusLabel)
+                                NavigationLink("Open Debate") {
+                                    MobileDebateView(sessionID: plan.threadID)
+                                        .id("\(state.pairedDesktopPubkey)/\(plan.id)")
+                                }
                                 LabeledContent("Version", value: plan.versionLabel)
                                 LabeledContent("Updated", value: plan.updatedAt.formatted())
                             }

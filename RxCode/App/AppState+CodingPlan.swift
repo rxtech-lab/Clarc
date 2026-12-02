@@ -3,7 +3,8 @@ import RxCodeCore
 
 @Observable
 final class CodingPlanRoom {
-    var plan: CodingPlan
+    private(set) var revision = UUID()
+    var plan: CodingPlan { didSet { revision = UUID() } }
     var liveTurn = PlanningTurn() {
         didSet {
             liveBroadcast = CodingPlanBroadcast(liveTurn.text, hostRevision: plan.nextStep?.isHostRevision == true, streaming: true)
@@ -17,6 +18,8 @@ final class CodingPlanRoom {
         let text: String
     }
     var turnStartIndex = 0
+    /// Comments on selected plan text, sent with the next debate message.
+    var queuedComments: [CodingPlanQueuedComment] = []
     var isHandingOff = false
     var canAddReviewer: Bool { !isHandingOff && plan.approvedVersionID == nil }
     var runID: UUID?
@@ -49,11 +52,12 @@ extension AppState {
         return room
     }
 
+    @discardableResult
     func startCodingPlan(
-        goal: String, source: String, configuration: CodingPlan.Configuration,
-        project: Project, worktreePath: String?, worktreeBranch: String?, in window: WindowState
-    ) async throws {
-        let plan = CodingPlan(id: UUID(), goal: goal, source: source, configuration: configuration)
+        id: UUID = UUID(), goal: String, source: String, configuration: CodingPlan.Configuration,
+        project: Project, worktreePath: String?, worktreeBranch: String?, in window: WindowState?
+    ) async throws -> String {
+        let plan = CodingPlan(id: id, goal: goal, source: source, configuration: configuration)
         let messages = [ChatMessage(role: .user, content: goal)]
         let session = ChatSession(
             id: plan.id.uuidString, projectId: project.id, title: ChatSession.placeholderTitle(from: goal),
@@ -80,6 +84,11 @@ extension AppState {
         let room = CodingPlanRoom(plan)
         codingPlanRooms[plan.id] = room
         allSessionSummaries.insert(summary, at: 0)
+        guard let window else {
+            resumeCodingPlan(room, cwd: worktreePath ?? project.path)
+            scheduleMobileSnapshotBroadcast()
+            return session.id
+        }
         let inChatTab = window.generalRoute == .chat
         window.cancelSessionSwitchTask()
         selectProject(project, in: window)
@@ -87,6 +96,7 @@ extension AppState {
         if inChatTab { window.generalRoute = .chat }
         resumeCodingPlan(room, cwd: worktreePath ?? project.path)
         await didSwitchToSession(session)
+        return session.id
     }
 
     func resumeCodingPlan(_ room: CodingPlanRoom, cwd: String) {
@@ -96,15 +106,21 @@ extension AppState {
         room.runID = run
         room.plan.lastError = nil
         let planID = room.plan.id.uuidString
+        resumeTaskForStreamingSession(planID)
         debatingCodingPlanIDs.insert(planID)
         room.task = Task { [weak self, weak room] in
             guard let self, let room else { return }
             defer {
                 if room.runID == run {
-                    debatingCodingPlanIDs.remove(planID)
                     room.task = nil
                     room.runID = nil
                     room.liveTurn = PlanningTurn()
+                }
+                if room.runID == nil {
+                    debatingCodingPlanIDs.remove(planID)
+                    if let projectID = threadStore.fetch(id: planID)?.projectId {
+                        finishTaskDebate(room, projectID: projectID)
+                    }
                 }
             }
             do {
@@ -169,17 +185,25 @@ extension AppState {
         if wasReady { resumeCodingPlan(room, cwd: cwd) }
     }
 
-    func sendCodingPlanMessage(_ text: String, to room: CodingPlanRoom, cwd: String) throws {
+    func sendCodingPlanMessage(_ text: String, id: UUID = UUID(), to room: CodingPlanRoom, cwd: String) throws {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
+        guard !room.plan.contributions.contains(where: { $0.id == id }) else { return }
         guard !room.isHandingOff, room.plan.approvedVersionID == nil else {
             throw PlanningTurnError(message: "Continue this conversation in the implementation chat.")
         }
         var updated = room.plan
-        updated.addUserMessage(message)
+        updated.addUserMessage(message, id: id)
         try threadStore.saveCodingPlan(updated)
         room.plan = updated
         resumeCodingPlan(room, cwd: cwd)
+    }
+
+    /// Sends the draft together with the room's queued selection comments.
+    func sendCodingPlanDraft(_ draft: String, to room: CodingPlanRoom, cwd: String) throws {
+        let text = CodingPlanQueuedComment.message(room.queuedComments, draft: draft)
+        try sendCodingPlanMessage(text, to: room, cwd: cwd)
+        room.queuedComments = []
     }
 
     func reviseCodingPlan(

@@ -131,7 +131,7 @@ struct TaskFormSheet: View {
 
     var canSave: Bool {
         let title = isStory ? story.title : task.title
-        return !isReadOnly && !isAutoFilling && !isGeneratingTitle && !isGeneratingDraft
+        return (isStory || !task.agent.planMode || task.agent.hasPlanParticipants) && !isReadOnly && !isAutoFilling && !isGeneratingTitle && !isGeneratingDraft
             && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (!isStory || storyTaskDrafts.allSatisfy {
                 !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -507,29 +507,45 @@ struct TaskFormSheet: View {
     var currentDetails: String { isStory ? story.details : task.details }
     var board: TaskBoard { appState.taskBoard(for: currentProjectId) }
 
+    @State private var showingPlanSetup = false
+
     var agentSection: some View {
         Section {
-            LabeledContent("Model") {
-                agentModelMenu($task.agent)
-            }
+            if !task.agent.planMode {
+                LabeledContent("Model") {
+                    agentModelMenu($task.agent)
+                }
 
-            effortPicker
+                effortPicker
 
-            Picker("Permission Mode", selection: permissionBinding) {
-                Text("Default").tag(PermissionMode?.none)
-                // `.plan` is excluded here on purpose: plan mode is the separate
-                // toggle below, matching every other permission picker in the app.
-                ForEach(PermissionMode.allCases.filter { $0 != .plan }, id: \.self) { mode in
-                    Text(mode.displayName).tag(PermissionMode?.some(mode))
+                Picker("Permission Mode", selection: permissionBinding) {
+                    Text("Default").tag(PermissionMode?.none)
+                    // `.plan` is excluded here on purpose: plan mode is the separate
+                    // toggle below, matching every other permission picker in the app.
+                    ForEach(PermissionMode.allCases.filter { $0 != .plan }, id: \.self) { mode in
+                        Text(mode.displayName).tag(PermissionMode?.some(mode))
+                    }
                 }
             }
-
-            Toggle("Plan mode", isOn: $task.agent.planMode)
-                .help("Run the agent with --permission-mode plan so it proposes a plan before editing")
+            Toggle("Plan mode", isOn: Binding(get: { task.agent.planMode }, set: { enabled in
+                if enabled { showingPlanSetup = true } else { task.agent.planMode = false }
+            }))
+            if task.agent.planMode {
+                Button("Configure Planner and Reviewers…") { showingPlanSetup = true }
+            }
         } header: {
             Text("Agent")
         } footer: {
             Text("Dropping this task into In Progress runs the assigned agent in a new thread. It moves to Pending Review when the turn finishes.")
+        }
+        .sheet(isPresented: $showingPlanSetup) {
+            let selection = appState.taskModelSelection(for: task)
+            let planner = AgentModel(provider: selection.provider, id: selection.model,
+                                     displayName: appState.modelDisplayLabel(selection.model, provider: selection.provider))
+            TaskPlanSetupSheet(configuration: .init(planner: planner, hostOverride: task.agent.planHost,
+                reviewers: task.agent.planReviewers ?? [.init(model: planner, prompt: "Review feasibility, edge cases, and verification.")])) {
+                task.agent.configurePlan($0)
+            }
         }
     }
 

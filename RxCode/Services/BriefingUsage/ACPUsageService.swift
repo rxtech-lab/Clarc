@@ -16,7 +16,7 @@ actor ACPUsageService {
         var endpointBaseURL: URL
     }
 
-    struct StoredAntigravityCredential: Equatable {
+    struct StoredAntigravityCredential: Equatable, Codable {
         var accessToken: String?
         var expiry: Date?
         var refreshToken: String?
@@ -178,30 +178,28 @@ actor ACPUsageService {
         )
 
         if authType == "oauth-business" {
-            let candidates = await loadAntigravityCandidates(
-                sources: businessCredentialSources(acpDir: acpDir, forceFileStorage: forceFileStorage),
-                environment: environment
-            )
             let gcp = settings?["gcp"] as? [String: Any]
             let project = clean(environment["GOOGLE_CLOUD_PROJECT"]) ?? clean(gcp?["project"] as? String)
             let location = clean(environment["GOOGLE_CLOUD_LOCATION"]) ?? clean(gcp?["location"] as? String) ?? "global"
             let userTier = clean(gcp?["userTier"] as? String) ?? clean(gcp?["tier"] as? String)
             let baseURL = cleanHTTPSURL(environment["AGY_ACP_BAIC_HOST"])
                 ?? URL(string: "https://cloudaicompanion.googleapis.com")!
-            for stored in candidates {
-                if let token = try? await resolveAccessToken(from: stored, client: client, extensionDomains: extensionDomains) {
-                    return CachedAntigravitySession(
-                        accessToken: token.accessToken,
-                        expiresAt: token.expiresAt,
-                        isBusiness: true,
-                        projectID: project ?? stored.projectID,
-                        location: location,
-                        userTier: userTier,
-                        endpointBaseURL: baseURL
-                    )
-                }
-            }
-            throw ACPUsageError.signIn(ACPUsageProvider.antigravity.title)
+            let (stored, token) = try await resolveAntigravityCredential(
+                sources: businessCredentialSources(acpDir: acpDir, forceFileStorage: forceFileStorage),
+                ownCopyAccount: Self.ownCredentialAccount(clientID: client.id, business: true),
+                client: client,
+                environment: environment,
+                extensionDomains: extensionDomains
+            )
+            return CachedAntigravitySession(
+                accessToken: token.accessToken,
+                expiresAt: token.expiresAt,
+                isBusiness: true,
+                projectID: project ?? stored.projectID,
+                location: location,
+                userTier: userTier,
+                endpointBaseURL: baseURL
+            )
         }
 
         let commandName = clientExecutableName(client)
@@ -210,29 +208,103 @@ actor ACPUsageService {
             preferCLIKeychain: commandName == "agy",
             forceFileStorage: forceFileStorage
         )
-        let candidates = await loadAntigravityCandidates(sources: sources, environment: environment)
-        guard !candidates.isEmpty else {
-            throw ACPUsageError.signIn(ACPUsageProvider.antigravity.title)
+        let (stored, token) = try await resolveAntigravityCredential(
+            sources: sources,
+            ownCopyAccount: Self.ownCredentialAccount(clientID: client.id, business: false),
+            client: client,
+            environment: environment,
+            extensionDomains: extensionDomains
+        )
+        let onboard = await resolveCCPAEndpoint(
+            accessToken: token.accessToken,
+            storedProjectID: stored.projectID,
+            environment: environment, extensionDomains: extensionDomains
+        )
+        return CachedAntigravitySession(
+            accessToken: token.accessToken,
+            expiresAt: token.expiresAt,
+            isBusiness: false,
+            projectID: onboard.projectID,
+            location: nil,
+            userTier: nil,
+            endpointBaseURL: onboard.baseURL
+        )
+    }
+
+    // MARK: - Credential resolution
+
+    /// RxCode's own Keychain copy of the Antigravity credential that last worked.
+    ///
+    /// The `gemini` Keychain items belong to Google's `agy` / `agy_acp_server`
+    /// binaries. macOS shows a Keychain password prompt whenever another
+    /// process reads them, and "Always Allow" is lost each time Antigravity
+    /// rewrites the item or RxCode is re-signed. Reading them on every launch
+    /// and every token expiry kept that prompt coming back. So once a
+    /// credential works, RxCode keeps a copy in an item it owns (which never
+    /// prompts) and refreshes access tokens from that copy. It only goes back
+    /// to the `gemini` items when the copy stops working, e.g. after the user
+    /// signs out and in again.
+    private static let ownCredentialService = "com.rxlab.RxCode.acp-usage.antigravity"
+
+    private static func ownCredentialAccount(clientID: String, business: Bool) -> String {
+        "\(clientID).\(business ? "business" : "personal")"
+    }
+
+    private func resolveAntigravityCredential(
+        sources: [CredentialSource],
+        ownCopyAccount: String,
+        client: ACPClientSpec,
+        environment: [String: String],
+        extensionDomains: Set<String>?
+    ) async throws -> (StoredAntigravityCredential, (accessToken: String, expiresAt: Date)) {
+        if let own = await Self.loadOwnCredential(account: ownCopyAccount) {
+            if let token = try? await resolveAccessToken(from: own, client: client, extensionDomains: extensionDomains) {
+                await Self.saveOwnCredential(own, token: token, account: ownCopyAccount, onlyIfChanged: true)
+                return (own, token)
+            }
+            // Keep the copy: the refresh may have failed only because the
+            // network is down. A working credential found below replaces it.
         }
 
-        for stored in candidates {
-            guard let token = try? await resolveAccessToken(from: stored, client: client, extensionDomains: extensionDomains) else { continue }
-            let onboard = await resolveCCPAEndpoint(
-                accessToken: token.accessToken,
-                storedProjectID: stored.projectID,
-                environment: environment, extensionDomains: extensionDomains
-            )
-            return CachedAntigravitySession(
-                accessToken: token.accessToken,
-                expiresAt: token.expiresAt,
-                isBusiness: false,
-                projectID: onboard.projectID,
-                location: nil,
-                userTier: nil,
-                endpointBaseURL: onboard.baseURL
-            )
+        // Read one source at a time and stop at the first credential that
+        // works, so a healthy login never touches the remaining Keychain items.
+        for source in sources {
+            for stored in await loadAntigravityCandidates(sources: [source], environment: environment) {
+                guard let token = try? await resolveAccessToken(
+                    from: stored, client: client, extensionDomains: extensionDomains
+                ) else { continue }
+                await Self.saveOwnCredential(stored, token: token, account: ownCopyAccount, onlyIfChanged: false)
+                return (stored, token)
+            }
         }
         throw ACPUsageError.signIn(ACPUsageProvider.antigravity.title)
+    }
+
+    private static func loadOwnCredential(account: String) async -> StoredAntigravityCredential? {
+        await Task.detached(priority: .utility) {
+            KeychainHelper.read(service: ownCredentialService, account: account)
+                .flatMap { try? JSONDecoder().decode(StoredAntigravityCredential.self, from: $0) }
+        }.value
+    }
+
+    /// Stores `stored` with the access token that was just resolved, so the
+    /// next launch reuses it until it expires instead of refreshing again.
+    /// `onlyIfChanged` skips the write when re-saving RxCode's own copy with
+    /// the same token.
+    private static func saveOwnCredential(
+        _ stored: StoredAntigravityCredential,
+        token: (accessToken: String, expiresAt: Date),
+        account: String,
+        onlyIfChanged: Bool
+    ) async {
+        var updated = stored
+        updated.accessToken = token.accessToken
+        updated.expiry = token.expiresAt
+        if onlyIfChanged, updated == stored { return }
+        guard let data = try? JSONEncoder().encode(updated) else { return }
+        await Task.detached(priority: .utility) {
+            try? KeychainHelper.save(data, service: ownCredentialService, account: account)
+        }.value
     }
 
     private enum CredentialSource: Sendable {
@@ -273,7 +345,11 @@ actor ACPUsageService {
             for source in sources {
                 switch source {
                 case .keychain(let service, let account):
-                    if let data = KeychainHelper.read(service: service, account: account) {
+                    // Through `/usr/bin/security`: `agy` (go-keyring) creates its
+                    // item with that tool, so it reads without a prompt. Items the
+                    // ACP server writes itself can still prompt once; after that,
+                    // `resolveAntigravityCredential` serves RxCode's own copy.
+                    if let data = KeychainHelper.readForeign(service: service, account: account) {
                         collected.append(data)
                     }
                 case .file(let url):

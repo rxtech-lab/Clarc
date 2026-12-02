@@ -139,5 +139,34 @@ struct MarkdownSelectionTests {
         #expect(layout.temporaryAttribute(.strikethroughStyle, atCharacterIndex: 1, effectiveRange: nil) == nil)
     }
 
+    @Test("Settled selections report their text, bounds, and source Markdown range")
+    func selectionMapsToSource() async throws {
+        let markdown = "# Plan\n\n- First **bold** step\n- Second step\n\nLast line."
+        let view = MarkdownTextView(usingTextLayoutManager: false)
+        var reported: [MarkdownTextSelection?] = []
+        view.onSelect = { reported.append($0) }
+        view.display(text: markdown, baseURL: nil, style: .rxCodeChat, tracksSource: true)
+        _ = view.measure(width: 400, expandsHorizontally: true)
+
+        let rendered = view.string as NSString
+        let bold = rendered.range(of: "bold step")
+        view.setSelectedRange(bold)
+        await Task.yield()
+        let selection = try #require(reported.last ?? nil)
+        #expect(selection.text == "bold step")
+        #expect(!selection.bounds.isEmpty)
+        let source = try #require(selection.sourceRange)
+        #expect((markdown as NSString).substring(with: source) == "bold** step")
+
+        let span = rendered.range(of: "Second step\nLast")
+        let multiline = try #require(view.selection(for: span)?.sourceRange)
+        #expect((markdown as NSString).substring(with: multiline) == "Second step\n\nLast")
+
+        selection.clear()
+        await Task.yield()
+        #expect(view.selectedRange().length == 0)
+        #expect(reported.last.map { $0 == nil } == true)
+    }
+
 }
 #endif

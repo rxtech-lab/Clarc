@@ -2,8 +2,8 @@ import AppKit
 import RxCodeCore
 import ScreenCaptureKit
 
-nonisolated struct DesignTarget: Identifiable, Hashable, Sendable {
-    enum Platform: String, CaseIterable, Sendable { case iOS, Android, macOS }
+nonisolated struct DesignTarget: Identifiable, Hashable, Codable, Sendable {
+    enum Platform: String, CaseIterable, Codable, Sendable { case iOS, Android, macOS }
     let platform: Platform
     let identifier: String
     let name: String

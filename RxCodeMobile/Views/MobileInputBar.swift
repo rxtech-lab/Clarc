@@ -12,6 +12,10 @@ struct MobileInputBar: View {
     var onSend: (String) -> Void
     var onStop: () -> Void
     var onResume: (() -> Void)? = nil
+    /// Replaces the default "Message…" prompt.
+    var prompt: String? = nil
+    /// Allows sending an empty draft, for example when comments are queued with it.
+    var canSendWithoutText = false
 
     @State private var borderAnimationProgress: CGFloat = 0
     @State private var shimmerOffset: CGFloat = -1
@@ -36,7 +40,7 @@ struct MobileInputBar: View {
 
     /// Send is disabled when there's nothing to send. We *do* allow sending
     /// while streaming — the host enqueues the message instead.
-    private var isSendDisabled: Bool { !hasText }
+    private var isSendDisabled: Bool { !hasText && !canSendWithoutText }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
@@ -63,7 +67,7 @@ struct MobileInputBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .animation(.easeInOut(duration: 0.15), value: isStreaming)
-        .animation(.snappy(duration: 0.2), value: hasText)
+        .animation(.snappy(duration: 0.2), value: hasText || canSendWithoutText)
         .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
         .mobileVoiceInput(session: voiceSession, text: $text)
         .onChange(of: voiceSession.mode) { _, mode in
@@ -114,7 +118,7 @@ struct MobileInputBar: View {
             case .idle:
                 HStack(alignment: .bottom, spacing: 8) {
                     inputField
-                    if hasText {
+                    if !isSendDisabled {
                         sendButton
                             .transition(.scale.combined(with: .opacity))
                     } else {
@@ -177,7 +181,8 @@ struct MobileInputBar: View {
     }
 
     private var placeholder: String {
-        isStreaming
+        if let prompt { return prompt }
+        return isStreaming
             ? String(localized: "Queue a message...")
             : String(localized: "Message…")
     }
@@ -204,7 +209,7 @@ struct MobileInputBar: View {
 
     private func sendIfPossible() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty || canSendWithoutText else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         text = ""
         onSend(trimmed)

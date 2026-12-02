@@ -3,12 +3,12 @@ import SwiftUI
 
 extension PetSettingsView {
     enum SettingsTab: Hashable, CaseIterable {
-        case generalAgent, looks, voice, music, desktop
+        case generalAgent, agent, voice, music, desktop
 
         var title: String {
             switch self {
             case .generalAgent: "General Agent"
-            case .looks: "Looks"
+            case .agent: "Agent"
             case .voice: "Voice"
             case .music: "Music"
             case .desktop: "Desktop & Reports"
@@ -18,7 +18,7 @@ extension PetSettingsView {
         var systemImage: String {
             switch self {
             case .generalAgent: "sparkles"
-            case .looks: "paintpalette"
+            case .agent: "person.crop.circle"
             case .voice: "waveform"
             case .music: "music.note"
             case .desktop: "desktopcomputer"

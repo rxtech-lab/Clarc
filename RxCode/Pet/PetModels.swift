@@ -542,6 +542,9 @@ nonisolated struct PetConfiguration: Codable, Equatable, Sendable {
     var localSTTModelID: String? = nil
     /// General agent for typed chat, daily reports, and local speech. Nil follows the workspace task agent.
     var customAgent: TaskAgentConfig? = nil
+    /// Agents-tab agent the pet is. It supplies the pet's name, look, model and
+    /// personality, replacing `customAgent`. Nil is the classic pet.
+    var agentProfileId: UUID? = nil
     /// Nil selects Apple Intelligence, including preferences saved before this setting existed.
     var notificationAgent: TaskAgentConfig? = nil
     /// `"system"` for macOS `AVSpeechSynthesizer` fallback, or an installed `LocalModelInfo.id`.

@@ -9,15 +9,15 @@ final class DesktopCallWindowPresenter: NSObject, NSWindowDelegate {
     private(set) var window: NSWindow?
     private var owner: DesktopCallWindow.Owner?
 
+    /// Shows the window of the current thread call. Pet calls never open it:
+    /// the desktop pet and its companion panel already show the call.
     func show(activate: Bool = true) {
         let thread = DesktopThreadCall.shared
-        let pet = PetController.shared
         if let invite = MobileSyncService.shared.voiceCalls.active?.invitation {
+            guard case .thread = invite.conversation else { return }
             show(.paired(invite.id), title: invite.title, activate: activate)
         } else if let id = thread.generation, let target = thread.target {
             show(.thread(id), title: target.title, activate: activate)
-        } else if pet.hasVoiceSession, let title = pet.voiceConversationTitle {
-            show(.pet(pet.voiceStartGeneration), title: title, activate: activate)
         }
     }
 
@@ -60,15 +60,13 @@ final class DesktopCallWindowPresenter: NSObject, NSWindowDelegate {
 
 struct DesktopCallWindow: View {
     enum Owner: Equatable {
-        case pet(UUID), thread(UUID), paired(UUID)
+        case thread(UUID), paired(UUID)
 
         func hangUp() {
             switch self {
             case .paired(let id): MobileSyncService.shared.voiceCalls.end(id)
             case .thread(let id):
                 Task { let call = DesktopThreadCall.shared; if call.generation == id { await call.end() } }
-            case .pet(let id):
-                Task { let pet = PetController.shared; if pet.voiceStartGeneration == id { await pet.stopVoice() } }
             }
         }
     }
@@ -76,29 +74,18 @@ struct DesktopCallWindow: View {
     let title: String
     let dismiss: () -> Void
     private let thread = DesktopThreadCall.shared
-    private let pet = PetController.shared
 
-    private var session: VoiceSession? { thread.session ?? pet.voiceSession }
+    private var session: VoiceSession? { thread.session }
     private var hasCall: Bool {
         switch owner {
-        case .pet(let id): pet.hasVoiceSession && pet.voiceStartGeneration == id
         case .thread(let id): thread.generation == id
         case .paired(let id): MobileSyncService.shared.voiceCalls.active?.invitation.id == id
         }
     }
-    private var isPet: Bool {
-        switch owner {
-        case .pet: true
-        case .thread: false
-        case .paired:
-            if case .pet = MobileSyncService.shared.voiceCalls.active?.invitation.conversation { true } else { false }
-        }
-    }
-    private var muted: Bool { thread.target == nil ? pet.isMuted : session?.isMuted == true }
+    private var muted: Bool { session?.isMuted == true }
     private var failure: String? {
         switch owner {
         case .thread: return thread.failure
-        case .pet: return pet.voiceCallFailure
         case .paired(let id):
             guard let ended = MobileSyncService.shared.voiceCalls.lastEnded, ended.invitation.id == id else { return nil }
             switch ended.phase {
@@ -112,7 +99,7 @@ struct DesktopCallWindow: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: isPet ? "pawprint.circle.fill" : "phone.circle.fill")
+            Image(systemName: "phone.circle.fill")
                 .font(.system(size: 60, weight: .light))
                 .foregroundStyle(ClaudeTheme.accent)
                 .accessibilityHidden(true)
@@ -126,7 +113,7 @@ struct DesktopCallWindow: View {
             Text(status).font(.callout).foregroundStyle(.secondary)
             HStack(spacing: 18) {
                 Button(muted ? "Unmute" : "Mute", systemImage: muted ? "mic.slash.fill" : "mic.fill") {
-                    if thread.target != nil { session?.setMuted(!muted) } else { pet.toggleMute() }
+                    session?.setMuted(!muted)
                 }
                 .disabled(session?.lifecycle != .active)
                 Button("Hang Up", systemImage: "phone.down.fill", role: .destructive, action: dismiss)
@@ -144,7 +131,6 @@ struct DesktopCallWindow: View {
         .alert("Call Ended", isPresented: Binding(get: { failure != nil }, set: { shown in
             if !shown {
                 thread.clearFailure()
-                pet.voiceCallFailure = nil
                 dismiss()
             }
         })) { Button("OK") {} } message: { Text(failure ?? "") }

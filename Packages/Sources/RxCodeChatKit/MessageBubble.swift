@@ -26,6 +26,7 @@ struct MessageBubble: View {
 
     private enum AssistantRenderBlock: Identifiable {
         case text(MessageBlock)
+        case completion(id: String, AgentDirective)
         case tool(ToolCall)
         case transientTools(id: String, tools: [ToolCall])
 
@@ -33,6 +34,8 @@ struct MessageBubble: View {
             switch self {
             case .text(let block):
                 return block.id
+            case .completion(let id, _):
+                return id
             case .tool(let toolCall):
                 return toolCall.id
             case .transientTools(let id, _):
@@ -93,6 +96,8 @@ struct MessageBubble: View {
                                         showsCursor: textBlock.id == cursorBlockId
                                     )
                                 }
+                            case .completion(_, let directive):
+                                ActivityCompletionRow(directive: directive)
                             case .tool(let toolCall):
                                 if toolCall.name == "AskUserQuestion" {
                                     AskUserQuestionView(toolCall: toolCall)
@@ -454,6 +459,17 @@ struct MessageBubble: View {
             }
         }
 
+        func appendTextPieces(_ block: MessageBlock) {
+            guard let text = block.text else { return }
+            for (index, piece) in chatTextPieces(text).enumerated() {
+                let id = index == 0 ? block.id : "\(block.id)-\(index)"
+                switch piece {
+                case .markdown(let markdown): appendText(.text(markdown, id: id))
+                case .completion(let directive): result.append(.completion(id: id, directive))
+                }
+            }
+        }
+
         func flushTransientTools() {
             guard !pendingTransientTools.isEmpty else { return }
             let startId = pendingTransientGroupStartId ?? pendingTransientTools[0].id
@@ -481,7 +497,7 @@ struct MessageBubble: View {
             if PlanCardView.shouldHideBlock(block, in: message, allMessages: chatBridge.messages) { continue }
             if block.isText {
                 flushTransientTools()
-                appendText(block)
+                appendTextPieces(block)
                 continue
             }
             guard let toolCall = block.toolCall else { continue }

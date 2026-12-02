@@ -68,6 +68,9 @@ extension AppState {
         let encoder = JSONEncoder()
         switch op {
 
+        case .debate:
+            return try await performMobileDebate(try decodeAutopilotBody(request, as: DebateRequest.self))
+
         // MARK: Account
         case .accountStatus:
             let status = AutopilotAccountStatus(

@@ -34,7 +34,7 @@ extension AppState {
             }
             let index = arguments["preview_index"]?.numberValue ?? 0
             guard (0...999).contains(index), index.rounded() == index else { throw IDEToolError.invalidArguments("Invalid preview index.") }
-            let source = WorkspaceDesignSession.Source.swift(file: file, root: root, index: Int(index), workspace: arguments["xcode_tab"]?.stringValue ?? "")
+            let source = WorkspaceDesignSession.Source.swift(file: file, root: root, index: Int(index), workspace: arguments["xcode_tab"]?.stringValue ?? "", scheme: arguments["scheme"]?.stringValue ?? "")
             await design.open(source)
             guard design.source == source, let image = design.image, let data = designPNG(image) else {
                 throw IDEToolError.handlerFailed(design.error ?? "The preview selection changed.")

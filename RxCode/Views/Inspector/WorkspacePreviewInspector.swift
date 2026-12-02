@@ -21,6 +21,7 @@ struct WorkspacePreviewInspector: View {
             }
         }
         .accessibilityIdentifier("workspace-preview-inspector")
+        .task(id: window.inspectorLayout.browserID) { await design.restorePreviewIfNeeded() }
         .onChange(of: window.selectedProject?.id) { designing = false }
         .sheet(item: $picker) { kind in
             NavigationStack {
@@ -45,6 +46,22 @@ struct WorkspacePreviewInspector: View {
 
     private var sourcePicker: some View {
         Menu {
+            if !design.savedPreviews.isEmpty {
+                Section("Saved Previews") {
+                    ForEach(design.savedPreviews) { entry in
+                        Button {
+                            Task { await design.open(entry.source, useSavedImage: true) }
+                        } label: {
+                            if entry.source == design.source {
+                                Label(menuTitle(for: entry.source), systemImage: "checkmark")
+                            } else {
+                                Text(menuTitle(for: entry.source))
+                            }
+                        }
+                    }
+                }
+                Divider()
+            }
             Button("Simulator or Mac Window…") { picker = .device }
             Button("SwiftUI Preview…") { picker = .swift }.disabled(window.selectedProject == nil)
             Button("Open Document…") { importing = true }
@@ -58,6 +75,20 @@ struct WorkspacePreviewInspector: View {
         }
         .menuStyle(.borderlessButton)
         .accessibilityLabel("Choose preview source")
+    }
+
+    private func menuTitle(for source: WorkspaceDesignSession.Source) -> String {
+        guard design.savedPreviews.contains(where: { $0.source != source && $0.source.title == source.title }) else {
+            return source.title
+        }
+        switch source {
+        case .document(let file):
+            return file.path
+        case .swift(let file, _, let index, let workspace, let scheme):
+            return [file.path, "Preview \(index + 1)", scheme, workspace].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .target(let target):
+            return "\(target.name) · \(target.id)"
+        }
     }
 
     @ViewBuilder private var targetPreview: some View {
@@ -166,6 +197,7 @@ private struct SwiftPreviewPicker: View {
     @State private var file: URL?
     @State private var index = 0
     @State private var workspace = ""
+    @State private var scheme = ""
     @State private var importing = false
     @State private var error: String?
 
@@ -174,6 +206,7 @@ private struct SwiftPreviewPicker: View {
             LabeledContent("Swift source") { Button(file?.lastPathComponent ?? "Choose File…") { importing = true } }
             Stepper("Preview \(index + 1)", value: $index, in: 0...999)
             TextField("Xcode workspace or tab (optional)", text: $workspace)
+            TextField("Xcode scheme (automatic)", text: $scheme)
             if let error { Text(error).foregroundStyle(ClaudeTheme.statusError) }
         }
         .formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -181,7 +214,7 @@ private struct SwiftPreviewPicker: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Render") { if let file { choose(.swift(file: file, root: root, index: index, workspace: workspace)) } }.disabled(file == nil)
+                Button("Render") { if let file { choose(.swift(file: file, root: root, index: index, workspace: workspace, scheme: scheme)) } }.disabled(file == nil)
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.swiftSource]) { result in

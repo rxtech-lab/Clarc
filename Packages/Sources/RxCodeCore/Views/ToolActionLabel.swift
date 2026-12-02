@@ -15,7 +15,9 @@ public struct ToolActionLabel<Content: View>: View {
 
     public init(_ call: ToolCall, @ViewBuilder content: @escaping (String) -> Content) {
         identifier = call.actionNameIdentifier
-        systemLabel = call.namedTodoActionLabel ?? ToolActionName.systemLabel(for: identifier)
+        systemLabel = call.namedTodoActionLabel
+            ?? ComputerUsePresentation.actionLabel(name: call.name, input: call.input)
+            ?? ToolActionName.systemLabel(for: identifier)
         self.content = content
     }
 

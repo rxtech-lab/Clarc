@@ -17,6 +17,7 @@
       "selectedTests" : [
         "MobileAgentConversationUITests/testWorkingAgentReceivesFollowupAndHistorySurvivesRelaunch()",
         "MobileAgentScreenUITests/testFullScreenViewerForwardsKeyboardAndPointerInput()",
+        "iPhoneNavigationUITests/testCreateDebateAndSendFollowUp()",
         "iPhoneNavigationUITests/testSyncedCodingPlanShowsVersionAndImplementationState()",
         "iPhoneNavigationUITests/testComputerUseConfirmationSendsBothDecisionsToTheMac()",
         "TaskDetailSheetUITests/testCardActionsAreInDropdownMenuAndNotSwipeable()",

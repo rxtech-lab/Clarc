@@ -29,8 +29,8 @@ struct PetSettingsView: View {
             VStack(spacing: 0) {
                 settingsTabBar
                 ClaudeThemeDivider()
-                if selectedTab == .looks {
-                    PetLooksPane(controller: controller)
+                if selectedTab == .agent {
+                    PetAgentPane(controller: controller)
                 } else {
                     Form {
                         switch selectedTab {
@@ -53,7 +53,7 @@ struct PetSettingsView: View {
                             }
                             audioDevicesSection
                             microphoneSection
-                        case .looks:
+                        case .agent:
                             EmptyView()
                         case .music:
                             musicSection
@@ -345,51 +345,59 @@ struct PetSettingsView: View {
                 }
             }
             .help("Controls replies and notification announcements in both voice modes. Automatic follows the conversation. Speech recognition and TTS voice are configured separately.")
-            LabeledContent("Agent Model") {
-                Menu {
-                    Button {
-                        controller.configuration.customAgent = nil
-                    } label: {
-                        HStack {
-                            Text("Workspace Default (\(appState.taskAgentLabel(appState.defaultTaskAgent())))")
-                            if controller.configuration.customAgent == nil {
-                                Image(systemName: "checkmark")
+            if let agent = controller.agentProfile(in: appState) {
+                LabeledContent("Agent Model", value: appState.taskAgentLabel(agent.agent))
+                Text("Set by \(agent.displayName). Change it in the agent's settings in the Agents tab, or choose another agent.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Choose Agent…") { selectedTab = .agent }
+            } else {
+                LabeledContent("Agent Model") {
+                    Menu {
+                        Button {
+                            controller.configuration.customAgent = nil
+                        } label: {
+                            HStack {
+                                Text("Workspace Default (\(appState.taskAgentLabel(appState.defaultTaskAgent())))")
+                                if controller.configuration.customAgent == nil {
+                                    Image(systemName: "checkmark")
+                                }
                             }
                         }
-                    }
 
-                    Divider()
+                        Divider()
 
-                    ForEach(appState.availableAgentModelSections(), id: \.id) { section in
-                        Section(section.title) {
-                            ForEach(section.models, id: \.key) { model in
-                                Button {
-                                    controller.configuration.customAgent = TaskAgentConfig(
-                                        provider: model.provider,
-                                        model: model.id
-                                    )
-                                } label: {
-                                    HStack {
-                                        Text(model.displayName)
-                                        if controller.configuration.customAgent?.provider == model.provider,
-                                           controller.configuration.customAgent?.model == model.id {
-                                            Image(systemName: "checkmark")
+                        ForEach(appState.availableAgentModelSections(), id: \.id) { section in
+                            Section(section.title) {
+                                ForEach(section.models, id: \.key) { model in
+                                    Button {
+                                        controller.configuration.customAgent = TaskAgentConfig(
+                                            provider: model.provider,
+                                            model: model.id
+                                        )
+                                    } label: {
+                                        HStack {
+                                            Text(model.displayName)
+                                            if controller.configuration.customAgent?.provider == model.provider,
+                                               controller.configuration.customAgent?.model == model.id {
+                                                Image(systemName: "checkmark")
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles")
+                            Text(customAgentSelectionLabel)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                        Text(customAgentSelectionLabel)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                    .menuStyle(.borderedButton)
                 }
-                .menuStyle(.borderedButton)
             }
         } header: {
             Text("General Agent")
@@ -570,7 +578,7 @@ struct PetSettingsView: View {
     // MARK: - Helpers
 
     private var customAgentSelectionLabel: String {
-        guard let custom = controller.configuration.customAgent else {
+        guard let custom = controller.generalAgent(in: appState) else {
             return "Workspace Default (\(appState.taskAgentLabel(appState.defaultTaskAgent())))"
         }
         return appState.taskAgentLabel(custom)

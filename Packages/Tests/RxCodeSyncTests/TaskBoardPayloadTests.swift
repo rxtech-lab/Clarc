@@ -84,6 +84,23 @@ struct TaskBoardPayloadTests {
         #expect(decoded.runAgent == TaskAgentConfig(provider: .acp, model: "client:model", planMode: true))
     }
 
+    @Test("task plan participants survive a mobile edit and run request")
+    func planningAssignmentRoundTrips() throws {
+        let planner = AgentModel(provider: .codex, id: "planner", displayName: "Planner")
+        let host = AgentModel(provider: .claudeCode, id: "host", displayName: "Host")
+        let reviewer = PlanReviewer(model: .init(provider: .acp, id: "client:model", displayName: "Reviewer"),
+                                    prompt: "Check compatibility")
+        var task = ProjectTask(projectId: projectID, title: "Plan migration")
+        task.agent.configurePlan(.init(planner: planner, hostOverride: host, reviewers: [reviewer]))
+        let request = TaskBoardRequestPayload(projectID: projectID, operation: .upsertTask, task: task, runAgent: task.agent)
+        let decoded = try JSONDecoder().decode(TaskBoardRequestPayload.self, from: JSONEncoder().encode(request))
+        #expect(decoded.task?.agent == task.agent)
+        #expect(decoded.runAgent?.hasPlanParticipants == true)
+        #expect(decoded.runAgent?.planReviewers == [reviewer])
+        #expect(decoded.runAgent?.planHost == host)
+        #expect(decoded.runAgent?.model == planner.id)
+    }
+
     @Test("local run preserves the selected provider and model", arguments: [AgentProvider.claudeCode, .codex, .acp])
     func localRunAgentRoundTrips(provider: AgentProvider) throws {
         let agent = TaskAgentConfig(provider: provider, model: "chosen-model", effort: "high", planMode: true)

@@ -38,7 +38,13 @@ extension AppState {
     /// `pending-…` placeholder key matches the renamed CLI session.
     func isAgentRunning(for task: ProjectTask) -> Bool {
         guard let key = task.sessionKey else { return false }
+        if debatingCodingPlanIDs.contains(key) { return true }
         return sessionActivity[resolveCurrentSessionId(key)]?.isStreaming ?? false
+    }
+
+    func isTaskDebate(_ task: ProjectTask) -> Bool {
+        guard let id = task.sessionKey else { return false }
+        return allSessionSummaries.first(where: { $0.id == id })?.threadLabel == ChatSession.codingPlanLabel
     }
 
     /// True while any task under `story` has a running thread, so a story card
@@ -163,9 +169,24 @@ extension AppState {
     func sendTaskFollowUp(_ task: ProjectTask, text: String, attachments: [Attachment] = []) async -> Bool {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !attachments.isEmpty,
-              let current = self.task(id: task.id), !isStatusLocked(current),
+              let current = self.task(id: task.id),
               let sessionId = chatSessionId(for: current)
         else { return false }
+
+        if isTaskDebate(current) {
+            guard let room = codingPlanRoom(for: sessionId), let thread = threadStore.fetch(id: sessionId),
+                  let project = sessionProject(id: current.projectId) else { return false }
+            let files = AttachmentFactory.resolvingClipboardImages(attachments).resolved
+            do {
+                try sendCodingPlanMessage(buildPromptWithAttachments(prompt, attachments: files), to: room,
+                                          cwd: thread.worktreePath ?? project.path)
+                return true
+            } catch {
+                logger.error("Task debate follow-up failed: \(error.localizedDescription, privacy: .public)")
+                return false
+            }
+        }
+        guard !isStatusLocked(current) else { return false }
 
         // The send saves the thread from its in-memory messages, so a thread
         // not opened this launch must be hydrated first or its history would

@@ -287,9 +287,6 @@ struct NewThreadConfigStrip: View {
 
     // MARK: Plan Mode
 
-    /// Dedicated plan-mode toggle, orthogonal to the permission menu. Mirrors the
-    /// desktop's `sessionPlanMode` boolean — when on, the thread starts with the
-    /// CLI in `--permission-mode plan`.
     private var planToggleChip: some View {
         Button {
             planModeEnabled.toggle()

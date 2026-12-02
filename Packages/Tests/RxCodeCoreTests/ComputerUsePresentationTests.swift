@@ -21,4 +21,16 @@ struct ComputerUsePresentationTests {
         #expect(ComputerUsePresentation.summary(name: "computer", input: [:]) == "Computer use")
         #expect(ComputerUsePresentation.summary(name: "Bash", input: [:]) == nil)
     }
+
+    @Test func actionLabelsUseTheStepTitle() {
+        #expect(ComputerUsePresentation.actionLabel(name: "mcp__cua_repl__js", input: [
+            "title": .string("Opening the profile photo upload menu\nextra"), "code": .string("await chrome.click(185)")
+        ]) == "Opening the profile photo upload menu")
+        #expect(ComputerUsePresentation.actionLabel(name: "mcp__cua_repl__js", input: ["code": .string("x")]) == nil)
+        #expect(ComputerUsePresentation.actionLabel(name: "mcp__cua_repl__js", input: ["title": .string("  ")]) == nil)
+        // Other tools' titles name the thing being created, not the step.
+        #expect(ComputerUsePresentation.actionLabel(name: "mcp__rxcode-ide__ide__create_task", input: [
+            "title": .string("Ship the release")
+        ]) == nil)
+    }
 }

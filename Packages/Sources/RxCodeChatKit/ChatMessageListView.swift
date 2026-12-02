@@ -97,11 +97,20 @@ struct ChatTransientGroupSummaryView: View {
     }
 
     var body: some View {
+        let completionTitle = chatActivityCompletion(in: messages)?.displayTitle
         HStack(alignment: .top, spacing: 0) {
             #if os(macOS)
-            ChatTransientToolSummaryView(tools: allToolCalls, isStreaming: messages.contains(where: \.isStreaming))
+            ChatTransientToolSummaryView(
+                tools: allToolCalls,
+                isStreaming: messages.contains(where: \.isStreaming),
+                completionTitle: completionTitle
+            )
             #else
-            ToolActivityGroupView(tools: allToolCalls, isStreaming: messages.contains(where: \.isStreaming))
+            ToolActivityGroupView(
+                tools: allToolCalls,
+                isStreaming: messages.contains(where: \.isStreaming),
+                completionTitle: completionTitle
+            )
             #endif
             Spacer(minLength: 40)
         }
@@ -111,6 +120,8 @@ struct ChatTransientGroupSummaryView: View {
 struct ChatTransientToolSummaryView: View {
     let tools: [ToolCall]
     var isStreaming = false
+    /// The outcome the agent reported when it finished this activity.
+    var completionTitle: String?
     @State private var isExpanded = false
 
     var body: some View {
@@ -121,11 +132,15 @@ struct ChatTransientToolSummaryView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "eye.slash")
+                    Image(systemName: completionTitle == nil ? "eye.slash" : "checkmark.circle")
                         .font(.system(size: ClaudeTheme.messageSize(13)))
                         .foregroundStyle(ClaudeTheme.textTertiary)
+                        // Both icons share one width so stacked group titles line up.
+                        .frame(width: ClaudeTheme.messageSize(18))
                     Group {
-                        if let latest = tools.last {
+                        if let completionTitle {
+                            Text(verbatim: completionTitle)
+                        } else if let latest = tools.last {
                             ToolActionLabel(latest)
                         } else {
                             Text("Tool calls")
@@ -172,5 +187,28 @@ struct ChatTransientToolSummaryView: View {
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.82), value: isExpanded)
+    }
+}
+
+/// The outcome an agent reports when it finishes a browser or computer-use activity,
+/// shown on its own when no tool calls precede it, such as after the user cancels.
+struct ActivityCompletionRow: View {
+    let directive: AgentDirective
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: ClaudeTheme.messageSize(13)))
+                .foregroundStyle(ClaudeTheme.textTertiary)
+                .frame(width: ClaudeTheme.messageSize(18))
+            Text(verbatim: directive.displayTitle)
+                .font(.system(size: ClaudeTheme.messageSize(13), weight: .medium))
+                .foregroundStyle(ClaudeTheme.textSecondary)
+                .lineLimit(2)
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("activity-completion")
     }
 }

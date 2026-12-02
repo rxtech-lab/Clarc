@@ -10,12 +10,20 @@ struct TrackedPlanMarkdown: View {
     var animateEdits = false
     var compact = false
     var addComment: ((Int, String) throws -> Void)?
+    /// Queues a comment on selected text: the quote, its source range, and the comment.
+    var queueComment: ((String, NSRange?, String) -> Void)?
 
     private struct Selection: Identifiable {
         let id: Int
         let anchor: CGRect
     }
+    private struct CommentDraft: Identifiable {
+        let id = UUID()
+        let selection: MarkdownTextSelection
+    }
     @State private var selection: Selection?
+    @State private var textSelection: MarkdownTextSelection?
+    @State private var commentDraft: CommentDraft?
     @State private var outgoing: (markdown: String, ranges: [NSRange])?
     @State private var seen: [CodingPlanReview.Edit] = []
 
@@ -28,10 +36,7 @@ struct TrackedPlanMarkdown: View {
                     .accessibilityHidden(true)
                     .transition(.opacity)
             } else {
-                MarkdownContentView(text: markdown, style: compact ? .rxCodeCompact : .rxCodeChat)
-                    .annotating(edits.compactMap(\.range)) { index, anchor in
-                        selection = Selection(id: index, anchor: anchor)
-                    }
+                document
                     .popover(item: $selection, attachmentAnchor: .rect(.rect(selection?.anchor ?? .zero))) { selected in
                         if edits.indices.contains(selected.id) {
                             PlanChangePopover(edit: edits[selected.id], reviewer: reviewer,
@@ -39,6 +44,22 @@ struct TrackedPlanMarkdown: View {
                         }
                     }
                     .transition(.opacity)
+            }
+        }
+        .overlay { selectionToolbar }
+        .popover(item: $commentDraft, attachmentAnchor: .rect(.rect(commentDraft?.selection.bounds ?? .zero)),
+                 arrowEdge: .bottom) { draft in
+            PlanSelectionCommentPopover(
+                quote: draft.selection.text,
+                location: CodingPlanQueuedComment(
+                    quote: "", lines: CodingPlanQueuedComment.lines(for: draft.selection.sourceRange, in: markdown),
+                    versionNumber: nil, comment: "").location,
+                cancel: { commentDraft = nil }
+            ) { comment in
+                queueComment?(draft.selection.text, draft.selection.sourceRange, comment)
+                commentDraft = nil
+                textSelection = nil
+                draft.selection.clear()
             }
         }
         .task(id: animateEdits && !reduceMotion ? edits : []) {
@@ -52,10 +73,42 @@ struct TrackedPlanMarkdown: View {
                 return
             }
             selection = nil
+            textSelection = nil
+            commentDraft = nil
             outgoing = previous
             do { try await Task.sleep(for: .milliseconds(previous.ranges.isEmpty ? 60 : 370)) }
             catch { return }
             withAnimation(.easeInOut(duration: 0.20)) { outgoing = nil }
+        }
+    }
+
+    private var document: MarkdownContentView {
+        let view = MarkdownContentView(text: markdown, style: compact ? .rxCodeCompact : .rxCodeChat)
+            .annotating(edits.compactMap(\.range)) { index, anchor in
+                selection = Selection(id: index, anchor: anchor)
+            }
+        guard queueComment != nil else { return view }
+        return view.onTextSelection { textSelection = $0 }
+    }
+
+    /// Floats above the selected text, or below it when the selection is at the top.
+    @ViewBuilder private var selectionToolbar: some View {
+        if let textSelection, commentDraft == nil, outgoing == nil {
+            GeometryReader { proxy in
+                let bounds = textSelection.bounds
+                let half: CGFloat = 70
+                PlanSelectionToolbar(
+                    comment: { commentDraft = CommentDraft(selection: textSelection) },
+                    copy: {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(textSelection.text, forType: .string)
+                    }
+                )
+                .fixedSize()
+                .position(x: min(max(bounds.midX, half), max(half, proxy.size.width - half)),
+                          y: bounds.minY >= 40 ? bounds.minY - 22 : bounds.maxY + 22)
+            }
+            .transition(.opacity)
         }
     }
 
@@ -209,5 +262,100 @@ private struct PlanCommentSheet: View {
         .frame(minWidth: 360, idealWidth: 440, minHeight: 240, idealHeight: 300, maxHeight: .infinity)
         .onAppear { focused = true }
         .planningError($error)
+    }
+}
+
+private struct PlanSelectionToolbar: View {
+    let comment: () -> Void
+    let copy: () -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button(action: comment) {
+                Label("Comment", systemImage: "text.bubble")
+            }
+            .accessibilityIdentifier("coding-plan-selection-comment")
+            .help("Comment on the selected text")
+            Divider().frame(height: 14)
+            Button(action: copy) {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            .labelStyle(.iconOnly)
+            .accessibilityIdentifier("coding-plan-selection-copy")
+            .help("Copy the selected text")
+        }
+        .buttonStyle(.borderless)
+        .font(.callout.weight(.medium))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .glassEffect(.regular, in: .capsule)
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("coding-plan-selection-toolbar")
+    }
+}
+
+private struct PlanSelectionCommentPopover: View {
+    let quote: String
+    let location: String
+    let cancel: () -> Void
+    let add: (String) -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Add Comment").font(.headline)
+                Spacer(minLength: 8)
+                Text(location).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Text(quote)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(4)
+                .padding(.leading, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(ClaudeTheme.accent.opacity(0.6)).frame(width: 3)
+                }
+                .accessibilityLabel("Selected text: \(quote)")
+                .accessibilityIdentifier("coding-plan-selection-quote")
+            TextEditor(text: $text)
+                .focused($focused)
+                .font(.body)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .frame(height: 96)
+                .background(.background.opacity(0.6), in: .rect(cornerRadius: 8))
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary) }
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("What should change here?")
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 11).padding(.vertical, 6)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .accessibilityLabel("Comment")
+                .accessibilityIdentifier("coding-plan-selection-comment-text")
+            HStack {
+                Text("Sent with your next message.").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button("Add to Message") { add(trimmed) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(trimmed.isEmpty)
+                    .accessibilityIdentifier("coding-plan-queue-comment")
+            }
+        }
+        .padding(16)
+        .frame(width: 360)
+        .onAppear { focused = true }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("coding-plan-selection-comment-popover")
     }
 }

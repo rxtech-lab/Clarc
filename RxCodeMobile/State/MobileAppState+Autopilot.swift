@@ -45,7 +45,7 @@ extension MobileAppState {
                                           ok: true, body: try FeatureNavigationUITestSupport.response(op))
         }
         #endif
-        if usesCloudTasks {
+        if usesCloudTasks && domain != .debates {
             let request = AutopilotRequestPayload(domain: domain, operation: op, body: bodyData)
             let body = try await FlowcyDirectService().perform(op, request: request)
             return AutopilotResultPayload(clientRequestID: request.clientRequestID, domain: request.domain,

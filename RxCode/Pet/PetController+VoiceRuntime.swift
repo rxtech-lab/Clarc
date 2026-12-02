@@ -19,7 +19,9 @@ extension PetController {
                            appState: AppState, targetProject: Project?, scope: String,
                            generation: UUID? = nil, recognizer: (any SpeechRecognizing)? = nil) async throws -> VoiceSession {
         let hwAudio = audio as? PetVoiceAudioDriver
-        let baseInstructions = Self.buildVoiceSystemInstructions(appState: appState, targetProject: targetProject, configuration: configuration)
+        let persona = agentProfile(in: appState)
+        let baseInstructions = Self.buildVoiceSystemInstructions(appState: appState, targetProject: targetProject,
+                                                                 configuration: configuration, persona: persona)
         let memoryContext = await petMemoryContext(in: appState)
         var instructions = baseInstructions + "\n\n" + memoryContext
         try checkVoiceStartGeneration(generation)
@@ -29,7 +31,7 @@ extension PetController {
         switch mode {
         case .codexRealtime:
             let realtimeContext = Self.buildRealtimeVoiceContext(
-                configuration: configuration, memory: memoryContext, history: history
+                configuration: configuration, memory: memoryContext, history: history, persona: persona
             )
             let notifications = PetRealtimeVoiceNotifications()
             realtimeNotifications = notifications
@@ -103,7 +105,7 @@ extension PetController {
 
         case .localPipeline:
             let cwd = targetProject?.path ?? FileManager.default.homeDirectoryForCurrentUser.path
-            var selectedAgent = configuration.customAgent ?? appState.defaultTaskAgent()
+            var selectedAgent = generalAgent(in: appState) ?? appState.defaultTaskAgent()
             selectedAgent.provider = selectedAgent.provider ?? appState.selectedAgentProvider
             let boundAgent = selectedAgent
             let responder = PetCustomAgentResponder(
@@ -217,7 +219,7 @@ extension PetController {
             throw VoiceError.unavailable("No active RxCode workspace is available.")
         }
 
-        let effectiveAgent = agentOverride ?? configuration.customAgent ?? appState.defaultTaskAgent()
+        let effectiveAgent = agentOverride ?? generalAgent(in: appState) ?? appState.defaultTaskAgent()
         let provider = effectiveAgent.provider ?? appState.selectedAgentProvider
         var requestedModel = effectiveAgent.model
         let targetProject = resolveTargetProject(in: appState)
@@ -287,7 +289,7 @@ extension PetController {
         sdkMCPs += mcpRecords.sorted { $0.name < $1.name }.compactMap(RxAgentCore.MCPServerSpec.init)
 
         var context = contextOverride ?? Self.buildVoiceSystemInstructions(
-            appState: appState, targetProject: targetProject, configuration: configuration
+            appState: appState, targetProject: targetProject, configuration: configuration, persona: agentProfile(in: appState)
         )
         var priorContext = priorConversation
         if sessionKey.hasPrefix("pet-voice-"), let binding = voiceHistoryBinding {
@@ -329,7 +331,7 @@ extension PetController {
         guard let appState = boundApp ?? appState else {
             return .needsSetup("Open an RxCode workspace first.")
         }
-        let effective = agent ?? configuration.customAgent ?? appState.defaultTaskAgent()
+        let effective = agent ?? generalAgent(in: appState) ?? appState.defaultTaskAgent()
         let provider = effective.provider ?? appState.selectedAgentProvider
         switch provider {
         case .claudeCode:
@@ -369,9 +371,10 @@ extension PetController {
 
     /// The speaking realtime model only sees this item, not the backing thread's full tool
     /// instructions, so it carries the persona, saved memory and prior-conversation summary.
-    static func buildRealtimeVoiceContext(configuration: PetConfiguration, memory: String, history: PetVoiceHistoryStore.Archive) -> String {
+    static func buildRealtimeVoiceContext(configuration: PetConfiguration, memory: String, history: PetVoiceHistoryStore.Archive,
+                                          persona: AgentProfile? = nil) -> String {
         let header = """
-        You are RxBuddy, RxCode's live desktop voice pet. Speak in concise, warm, plain sentences.
+        \(personaInstructions(persona, role: "live desktop voice pet")) Speak in concise, warm, plain sentences.
         Saved memory below about your name, persona, or how to address the user overrides these defaults.
         \(configuration.conversationLanguageInstruction)
         """
@@ -383,7 +386,8 @@ extension PetController {
         return fixed + "\n\n" + history.context(summaryLimit: room)
     }
 
-    static func buildVoiceSystemInstructions(appState: AppState, targetProject: Project?, configuration: PetConfiguration = PetConfiguration()) -> String {
+    static func buildVoiceSystemInstructions(appState: AppState, targetProject: Project?, configuration: PetConfiguration = PetConfiguration(),
+                                             persona: AgentProfile? = nil) -> String {
         let projectSummary: String
         if appState.projects.isEmpty {
             projectSummary = "No projects are currently registered in workspace '\(appState.activeWorkspace.name)'."
@@ -399,7 +403,7 @@ extension PetController {
         } ?? "No default active project is selected."
 
         return """
-        You are RxBuddy, RxCode's live desktop voice pet and engineering coordinator.
+        \(personaInstructions(persona, role: "live desktop voice pet and engineering coordinator"))
         Speak naturally in concise, warm, plain sentences suitable for real-time voice conversation.
         Never read out markdown syntax, code fences, UUIDs, or raw file URLs aloud — summarize clearly in 1 to 3 sentences unless the user asks for detail.
 

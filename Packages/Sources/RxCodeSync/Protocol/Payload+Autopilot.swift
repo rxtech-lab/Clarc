@@ -28,11 +28,14 @@ public enum AutopilotDomain: String, Codable, Sendable {
     case release
     case project
     case search
+    case debates
 }
 
 /// Every autopilot operation, globally unique so the desktop can switch on it
 /// directly. Grouped by domain in declaration order.
 public enum AutopilotOp: String, Codable, Sendable {
+    case debate
+
     // Account
     case accountStatus
 

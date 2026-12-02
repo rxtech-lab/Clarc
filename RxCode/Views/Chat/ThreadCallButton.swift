@@ -14,7 +14,10 @@ struct ThreadCallButton: View {
 
     var body: some View {
         ConversationCallButton(target: .init(conversation: target.conversation, title: target.title), hasCall: hasCall) {
-            if hasCall {
+            if PetController.shared.hasVoiceSession {
+                // Pet calls have no call window; their controls live in the companion.
+                PetController.shared.openCompanionWindow()
+            } else if hasCall {
                 DesktopCallWindowPresenter.shared.show()
             } else {
                 Task {
@@ -35,6 +38,8 @@ struct ThreadCallButton: View {
 struct ConversationCallButton: View {
     let target: VoiceCallTarget
     let hasCall: Bool
+    /// Labels the button as ending the call, for calls without a call window.
+    var endsCall = false
     let action: () -> Void
     @ObservedObject private var sync = MobileSyncService.shared
     @State private var settings: Settings?
@@ -52,8 +57,9 @@ struct ConversationCallButton: View {
         }
     }
 
-    private var label: some View {
-        Label(hasCall ? "Current Call" : "Call", systemImage: hasCall ? "phone.fill" : "phone")
+    @ViewBuilder private var label: some View {
+        if endsCall { Label("End Call", systemImage: "phone.down.fill") }
+        else { Label(hasCall ? "Current Call" : "Call", systemImage: hasCall ? "phone.fill" : "phone") }
     }
 
     var body: some View {

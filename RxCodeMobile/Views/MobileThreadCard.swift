@@ -38,6 +38,8 @@ struct MobileThreadCard: View {
     }
 
     private var isChild: Bool { indentLevel > 0 }
+    /// A planning debate opens the Debate and Plan views instead of a chat.
+    private var isPlan: Bool { session.threadLabel == ChatSession.codingPlanLabel }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -177,7 +179,10 @@ struct MobileThreadCard: View {
                 .foregroundStyle(status.isNotable ? status.tint : .secondary)
                 .lineLimit(1)
 
-            if showLabelChip, let label = session.threadLabel, !label.isEmpty {
+            if isPlan {
+                MobileCardTag(text: String(localized: "Plan"), systemImage: "list.bullet.clipboard", tint: ClaudeTheme.accent)
+                    .accessibilityIdentifier("thread-plan-label")
+            } else if showLabelChip, let label = session.threadLabel, !label.isEmpty {
                 MobileCardTag(text: label, tint: ClaudeTheme.accent)
             }
 
@@ -237,6 +242,10 @@ struct MobileThreadCard: View {
                 isNotable: true
             )
         }
+        if isPlan {
+            return Status(icon: "list.bullet.clipboard", tint: ClaudeTheme.accent, caption: "Planning debate",
+                          rail: nil, isNotable: false)
+        }
         return Status(
             icon: isChild ? "checklist" : "bubble.left",
             tint: .secondary,
@@ -292,12 +301,13 @@ private struct PulseModifier: ViewModifier {
         TodoItem(id: 3, content: "Write tests", activeForm: "Writing tests", status: .pending)
     ]
     func make(_ id: String, _ title: String, ago: TimeInterval, pinned: Bool = false, streaming: Bool = false,
-              attention: SessionAttentionKind? = nil, todos: [TodoItem]? = nil, done: Bool = false) -> SessionSummary {
+              attention: SessionAttentionKind? = nil, todos: [TodoItem]? = nil, done: Bool = false,
+              label: String? = nil) -> SessionSummary {
         SessionSummary(
             id: id, projectId: UUID(), title: title,
             updatedAt: Date().addingTimeInterval(-ago),
             isPinned: pinned, isArchived: false, isStreaming: streaming,
-            attention: attention, todos: todos, hasUncheckedCompletion: done
+            attention: attention, todos: todos, hasUncheckedCompletion: done, threadLabel: label
         )
     }
 
@@ -311,6 +321,8 @@ private struct PulseModifier: ViewModifier {
             MobileThreadCard(session: make("5", "Review 1", ago: 650), isSelected: false, indentLevel: 1)
             MobileThreadCard(session: make("6", "Fix scrolling performance", ago: 3600, done: true), isSelected: false)
             MobileThreadCard(session: make("7", "Review pull request", ago: 86400), isSelected: false)
+            MobileThreadCard(session: make("8", "Plan offline backups", ago: 1800, label: ChatSession.codingPlanLabel),
+                             isSelected: false)
         }
         .padding()
     }

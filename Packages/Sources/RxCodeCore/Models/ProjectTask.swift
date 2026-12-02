@@ -2,12 +2,32 @@ import Foundation
 
 // MARK: - TaskAgentConfig
 
-/// The agent assignment carried by a task.
-///
-/// Field-for-field the per-session override set on `WindowState`
-/// (`sessionAgentProvider` / `sessionModel` / `sessionEffort` /
-/// `sessionPermissionMode` / `sessionPlanMode`), so running a task is a matter
-/// of copying these onto the window rather than adding new send plumbing.
+public struct PlanReviewer: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var model: AgentModel
+    public var prompt: String
+
+    public init(id: UUID = UUID(), model: AgentModel, prompt: String) {
+        self.id = id
+        self.model = model
+        self.prompt = prompt
+    }
+}
+
+public struct PlanConfiguration: Codable, Hashable, Sendable {
+    public var planner: AgentModel
+    public var hostOverride: AgentModel?
+    public var reviewers: [PlanReviewer]
+    public var host: AgentModel { hostOverride ?? planner }
+
+    public init(planner: AgentModel, hostOverride: AgentModel? = nil, reviewers: [PlanReviewer]) {
+        self.planner = planner
+        self.hostOverride = hostOverride
+        self.reviewers = reviewers
+    }
+}
+
+/// The agent assignment carried by a task. In plan mode its model is the planner.
 public struct TaskAgentConfig: Codable, Sendable, Hashable {
     public var provider: AgentProvider?
     public var model: String?
@@ -18,9 +38,22 @@ public struct TaskAgentConfig: Codable, Sendable, Hashable {
     /// Excludes `.plan`; plan mode is the separate `planMode` flag below, matching
     /// every other permission picker in the app.
     public var permissionMode: PermissionMode?
-    /// Orthogonal to `permissionMode` — when true the CLI is launched with
-    /// `--permission-mode plan` regardless of the dropdown selection.
     public var planMode: Bool
+    public var planHost: AgentModel?
+    public var planReviewers: [PlanReviewer]?
+
+    public var hasPlanParticipants: Bool {
+        provider != nil && model?.isEmpty == false && planReviewers?.isEmpty == false
+    }
+
+    public mutating func configurePlan(_ config: PlanConfiguration) {
+        if provider != config.planner.provider || model != config.planner.id { effort = nil }
+        provider = config.planner.provider
+        model = config.planner.id
+        planHost = config.hostOverride
+        planReviewers = config.reviewers
+        planMode = true
+    }
 
     public init(
         provider: AgentProvider? = nil,

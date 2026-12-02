@@ -268,7 +268,7 @@ enum PetDailyReportService {
         if let polishedSpoken = await appState.runTaskAgentCompletion(
             prompt: aiPrompt,
             projectId: companion.configuration.pinnedProjectId ?? appState.projects.first?.id,
-            model: companion.configuration.customAgent.map { .agent($0) } ?? .taskAgent
+            model: companion.generalAgent(in: appState).map { .agent($0) } ?? .taskAgent
         ) {
             let cleaned = SpokenTextChunker.sanitizeForSpeech(polishedSpoken)
             if !cleaned.isEmpty {

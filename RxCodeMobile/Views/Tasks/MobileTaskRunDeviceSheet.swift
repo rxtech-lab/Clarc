@@ -9,6 +9,14 @@ struct MobileTaskRunDeviceSheet: View {
     @Environment(\.dismiss) private var dismiss
     let request: MobileTaskRunRequest
 
+    @State private var planAgent: TaskAgentConfig
+    @State private var showingPlanSetup = false
+
+    init(request: MobileTaskRunRequest) {
+        self.request = request
+        _planAgent = State(initialValue: request.task.agent)
+    }
+
     @State private var selectedID: String?
     @State private var modelSections: [AgentModelSection] = []
     @State private var selectedModel: AgentModel?
@@ -45,17 +53,30 @@ struct MobileTaskRunDeviceSheet: View {
             }
 
             Section {
-                NavigationLink {
-                    modelPicker
-                } label: {
-                    LabeledContent("Model", value: selectedModel?.displayName ?? String(localized: "Choose a Model"))
-                }
-                .disabled(loadedDesktopID != selectedID)
-                .accessibilityIdentifier("task-run-model-picker")
-                if let model = selectedModel, loadedDesktopID == selectedID {
-                    MobileTaskThinkingLevelRow(provider: model.provider, model: model.id, effort: selectedEffort) { effort in
-                        selectedEffort = effort
-                        MobileModelPreferences.remember(provider: model.provider, model: model.id, effort: effort)
+                Toggle("Plan mode", isOn: Binding(get: { planAgent.planMode }, set: { enabled in
+                    MobileHaptics.buttonTap()
+                    if enabled { showingPlanSetup = true } else { planAgent.planMode = false }
+                }))
+                .disabled(loadedDesktopID == nil)
+                if planAgent.planMode {
+                    Button("Configure Planner and Reviewers…") {
+                        MobileHaptics.buttonTap()
+                        showingPlanSetup = true
+                    }
+                    .disabled(loadedDesktopID == nil)
+                } else {
+                    NavigationLink {
+                        modelPicker
+                    } label: {
+                        LabeledContent("Model", value: selectedModel?.displayName ?? String(localized: "Choose a Model"))
+                    }
+                    .disabled(loadedDesktopID != selectedID)
+                    .accessibilityIdentifier("task-run-model-picker")
+                    if let model = selectedModel, loadedDesktopID == selectedID {
+                        MobileTaskThinkingLevelRow(provider: model.provider, model: model.id, effort: selectedEffort) { effort in
+                            selectedEffort = effort
+                            MobileModelPreferences.remember(provider: model.provider, model: model.id, effort: effort)
+                        }
                     }
                 }
                 if loadedDesktopID == nil, !isWorking {
@@ -68,7 +89,7 @@ struct MobileTaskRunDeviceSheet: View {
                 Text("Agent")
             }
 
-            if state.usesCloudTasks {
+            if state.usesCloudTasks && !planAgent.planMode {
                 Section {
                     Button("Run on First Available Mac") {
                         moveOnly()
@@ -90,7 +111,7 @@ struct MobileTaskRunDeviceSheet: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Run") { run() }
-                    .disabled(selectedDesktop == nil || selectedModel == nil || loadedDesktopID != selectedID)
+                    .disabled(selectedDesktop == nil || (planAgent.planMode ? !planAgent.hasPlanParticipants : selectedModel == nil) || loadedDesktopID != selectedID)
                     .accessibilityIdentifier("task-run-device-confirm")
             }
         }
@@ -108,6 +129,14 @@ struct MobileTaskRunDeviceSheet: View {
         }
         .task(id: selectedID) {
             await loadModels()
+        }
+        .sheet(isPresented: $showingPlanSetup) {
+            MobileDebateSetup(projectID: request.task.projectId, agent: runAgent, action: .configure {
+                planAgent.configurePlan($0)
+                selectedModel = $0.planner
+                selectedEffort = planAgent.effort
+            })
+            .mobileSheetPresentation([.large])
         }
         .mobileTaskErrorAlert($errorMessage)
     }
@@ -215,7 +244,7 @@ struct MobileTaskRunDeviceSheet: View {
             }
             modelSections = state.taskModelSections
             let models = modelSections.flatMap(\.models)
-            var agent = request.task.agent
+            var agent = planAgent
             if !agent.isAssigned, let remembered = MobileModelPreferences.selection(in: settings),
                models.contains(where: { $0.provider == remembered.provider && $0.id == remembered.model }) {
                 agent = remembered
@@ -247,18 +276,24 @@ struct MobileTaskRunDeviceSheet: View {
         }
     }
 
+    private var runAgent: TaskAgentConfig {
+        var agent = planAgent
+        if !agent.planMode {
+            agent.provider = selectedModel?.provider
+            agent.model = selectedModel?.id
+            agent.effort = selectedEffort
+        }
+        return agent
+    }
+
     private func run() {
-        guard let desktop = selectedDesktop, let model = selectedModel, loadedDesktopID == desktop.id else { return }
+        guard let desktop = selectedDesktop, loadedDesktopID == desktop.id else { return }
         MobileHaptics.buttonTap()
         progressMessage = String(localized: "Starting on \(desktop.displayName)…")
         Task {
             defer { progressMessage = nil }
             do {
-                var agent = request.task.agent
-                agent.provider = model.provider
-                agent.model = model.id
-                agent.effort = selectedEffort
-                try await state.runTask(request.task, to: request.status, sortIndex: request.sortIndex, on: desktop, agent: agent)
+                try await state.runTask(request.task, to: request.status, sortIndex: request.sortIndex, on: desktop, agent: runAgent)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 dismiss()
             } catch {

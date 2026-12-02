@@ -506,9 +506,9 @@ struct PetOverlayView: View {
         }
 
         Button {
-            controller.openSettingsWindow(tab: .looks)
+            controller.openSettingsWindow(tab: .agent)
         } label: {
-            Label("Customize Look…", systemImage: "paintpalette")
+            Label("Choose Agent…", systemImage: "person.crop.circle")
         }
 
         Button {

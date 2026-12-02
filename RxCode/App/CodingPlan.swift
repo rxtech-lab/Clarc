@@ -2,19 +2,8 @@ import Foundation
 import RxCodeCore
 
 nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
-    nonisolated struct Reviewer: Codable, Identifiable, Sendable {
-        var id = UUID()
-        var model: AgentModel
-        var prompt: String
-    }
-
-    nonisolated struct Configuration: Codable, Sendable {
-        var planner: AgentModel
-        /// A nil override follows the planner, including changes in the setup sheet.
-        var hostOverride: AgentModel?
-        var reviewers: [Reviewer]
-        var host: AgentModel { hostOverride ?? planner }
-    }
+    typealias Reviewer = PlanReviewer
+    typealias Configuration = PlanConfiguration
 
     nonisolated enum Step: Codable, Hashable, Sendable {
         case draft
@@ -95,8 +84,8 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         }
     }
 
-    mutating func addUserMessage(_ text: String) {
-        contributions.append(.init(role: "You", model: nil, text: text))
+    mutating func addUserMessage(_ text: String, id: UUID = UUID()) {
+        contributions.append(.init(id: id, role: "You", model: nil, text: text))
         if nextStep == nil { startFollowUp() }
     }
 

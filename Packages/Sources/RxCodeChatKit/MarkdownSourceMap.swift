@@ -62,6 +62,37 @@ struct MarkdownSourceMap {
         }
     }
 
+    /// The source span covering a rendered range. Offsets inside spans that
+    /// do not match their source literally widen to the whole span.
+    func sourceRange(forRendered range: NSRange) -> NSRange? {
+        var start: Int?
+        var end: Int?
+        for span in spans {
+            let intersection = NSIntersectionRange(range, span.rendered)
+            guard intersection.length > 0 else { continue }
+            let first = sourceOffset(intersection.location, in: span, roundingUp: false)
+            let last = sourceOffset(NSMaxRange(intersection), in: span, roundingUp: true)
+            start = min(start ?? first, first)
+            end = max(end ?? last, last)
+        }
+        guard let start, let end, end > start else { return nil }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// Keeps rendered offsets aligned after text is inserted into the storage.
+    mutating func shiftRendered(from offset: Int, by length: Int) {
+        for index in spans.indices where spans[index].rendered.location >= offset {
+            spans[index].rendered.location += length
+        }
+    }
+
+    private func sourceOffset(_ offset: Int, in span: Span, roundingUp: Bool) -> Int {
+        if offset <= span.rendered.location { return span.source.location }
+        if offset >= NSMaxRange(span.rendered) { return NSMaxRange(span.source) }
+        if span.literal { return span.source.location + offset - span.rendered.location }
+        return roundingUp ? NSMaxRange(span.source) : span.source.location
+    }
+
     func insertionPoint(for sourceOffset: Int) -> Int {
         guard let span = spans.first(where: { NSMaxRange($0.source) > sourceOffset }) else {
             return spans.last.map { NSMaxRange($0.rendered) } ?? 0

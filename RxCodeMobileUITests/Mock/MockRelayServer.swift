@@ -57,6 +57,9 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     var receivedUserMessages: [UserMessagePayload] { queue.sync { userMessages } }
     private var callControls: [VoiceCallControl] = []
     var receivedCallControls: [VoiceCallControl] { queue.sync { callControls } }
+    private var debateMessages: [DebateMessage] = []
+    private var debateVersion: DebatePlanVersion?
+    private var debateImplementations: [String] = []
     private var newSessionCounter = 0
     private var confirmationDecisions: [String: Bool] = [:]
     private var screenRequests: [ScreenShareRequestPayload] = []
@@ -209,6 +212,12 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
         else { return }
 
         switch payload {
+        case .autopilotRequest(let request) where request.operation == AutopilotOp.debate.rawValue:
+            guard let data = request.body,
+                  let operation = try? decoder.decode(DebateRequest.self, from: data),
+                  let reply = try? debateReply(operation) else { return }
+            send(.autopilotResult(.init(clientRequestID: request.clientRequestID, domain: request.domain,
+                                        operation: request.operation, ok: true, body: reply)), on: connection)
         case .voiceCall(let control):
             callControls.append(control)
         case .screenShareRequest(let request):
@@ -252,6 +261,45 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
         default:
             // pairRequest, apnsToken, userMessage, ping, … — decrypt and ignore.
             break
+        }
+    }
+
+    private func debateReply(_ operation: DebateRequest) throws -> Data {
+        let encoder = JSONEncoder()
+        switch operation {
+        case .models:
+            let model = AgentModel(provider: .codex, id: "planner", displayName: "Test planner")
+            return try encoder.encode([AgentModelSection(id: "codex", title: "Codex", provider: .codex, models: [model])])
+        case let .create(id, projectID, goal, _, _, _):
+            let summary = SessionSummary(id: id.uuidString, projectId: projectID, title: goal, updatedAt: .now,
+                                         isPinned: false, isArchived: false, threadLabel: ChatSession.codingPlanLabel)
+            dynamicSessions.append(summary)
+            debateVersion = DebatePlanVersion(id: UUID(), title: "Planner draft",
+                                              markdown: "# Backup plan\n\nCopy files nightly.\n\n1. Pick a folder\n2. Schedule the copy")
+            debateMessages = [.init(id: UUID(), speaker: "Planner", model: "Test planner", text: debateVersion?.markdown ?? "",
+                                    display: "Draft from the Mac", versionID: debateVersion?.id)]
+            return try encoder.encode(summary)
+        case let .message(_, id, text):
+            debateMessages.append(.init(id: id, speaker: "You", model: nil, text: text))
+            return try encoder.encode(id)
+        case let .read(id, _):
+            let goal = dynamicSessions.first { $0.id == id }?.title ?? ""
+            return try encoder.encode(DebateSnapshot(goal: goal, revision: UUID(), messages: debateMessages,
+                                                     speaker: nil, liveText: nil, error: nil, approved: false,
+                                                     versions: debateVersion.map { [$0] } ?? [],
+                                                     approvedVersionID: debateImplementations.isEmpty ? nil : debateVersion?.id,
+                                                     canResume: false, canImplement: debateVersion != nil,
+                                                     implementationThreadIDs: debateImplementations))
+        case .stop, .resume:
+            return try encoder.encode(true)
+        case let .implement(sessionID, _, _, _):
+            let projectID = dynamicSessions.first { $0.id == sessionID }?.projectId ?? UUID()
+            let summary = SessionSummary(id: UUID().uuidString, projectId: projectID, title: "Implement backup plan",
+                                         updatedAt: .now, isPinned: false, isArchived: false, isStreaming: true,
+                                         threadLabel: ChatSession.implementationLabel)
+            dynamicSessions.append(summary)
+            debateImplementations.insert(summary.id, at: 0)
+            return try encoder.encode(summary)
         }
     }
 

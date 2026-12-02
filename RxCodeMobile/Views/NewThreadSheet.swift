@@ -17,9 +17,6 @@ struct NewThreadSheet: View {
 
     let projectID: UUID
     var preferredBranch: String? = nil
-    /// Optional prompt to prefill the composer with (e.g. an autopilot setup
-    /// request). The user can review/edit before sending.
-    var initialText: String? = nil
     let onSessionCreated: (String) -> Void
 
     @State private var isSubmitting = false
@@ -31,6 +28,8 @@ struct NewThreadSheet: View {
     @State private var submitError: String?
 
     // Restore model choices on this device and seed the remaining settings from the Mac.
+    @State private var draft: String
+    @State private var createdDebateID: String?
     @State private var planModeEnabled = false
     @State private var selectedProvider: AgentProvider?
     @State private var selectedModelID: String?
@@ -38,6 +37,14 @@ struct NewThreadSheet: View {
     @State private var selectedPermissionMode: PermissionMode = .default
     @State private var didSeedPermissionMode = false
     @State private var hasPickedModelSettings = false
+
+    init(projectID: UUID, preferredBranch: String? = nil, initialText: String? = nil,
+         onSessionCreated: @escaping (String) -> Void) {
+        self.projectID = projectID
+        self.preferredBranch = preferredBranch
+        self.onSessionCreated = onSessionCreated
+        _draft = State(initialValue: initialText ?? "")
+    }
 
     private var projectName: String {
         state.projects.first(where: { $0.id == projectID })?.name ?? String(localized: "this project")
@@ -48,7 +55,7 @@ struct NewThreadSheet: View {
             ScrollView {
                 VStack(spacing: 28) {
                     header
-                    NewThreadComposer(initialText: initialText ?? "", isSubmitting: isSubmitting, focusDismissalGeneration: focusDismissalGeneration, onSubmit: submit)
+                    NewThreadComposer(text: $draft, isSubmitting: isSubmitting, focusDismissalGeneration: focusDismissalGeneration, onSubmit: submit)
                     NewThreadConfigStrip(
                         projectID: projectID,
                         preferredBranch: preferredBranch,
@@ -79,6 +86,16 @@ struct NewThreadSheet: View {
             }
         }
         .mobileSheetPresentation()
+        .sheet(isPresented: $planModeEnabled, onDismiss: {
+            guard let id = createdDebateID else { return }
+            onSessionCreated(id)
+            dismiss()
+        }) {
+            MobileDebateSetup(projectID: projectID, goal: $draft,
+                             agent: .init(provider: selectedProvider, model: selectedModelID),
+                             action: .create { createdDebateID = $0 })
+                .mobileSheetPresentation([.large])
+        }
         .onAppear {
             seedConfigIfNeeded()
         }
@@ -188,7 +205,7 @@ struct NewThreadSheet: View {
                 model: selectedModelID,
                 effort: effort,
                 permissionMode: selectedPermissionMode,
-                planMode: planModeEnabled
+                planMode: false
             )
             guard sent else {
                 failSubmit(String(localized: "Your message couldn't be sent to your Mac. Check that RxCode is running on your Mac and try again."))
@@ -248,14 +265,11 @@ struct NewThreadSheet: View {
     }
 }
 
-/// Keeps high-frequency text edits out of the app-state observing sheet.
 private struct NewThreadComposer: View {
-    let initialText: String
+    @Binding var text: String
     let isSubmitting: Bool
     let focusDismissalGeneration: Int
     let onSubmit: (String) -> Void
-    @State private var text = ""
-    @State private var didSeedText = false
     @State private var voiceSession = MobileVoiceInputSession()
     @FocusState private var isFocused: Bool
 
@@ -281,9 +295,6 @@ private struct NewThreadComposer: View {
             }
             .onChange(of: focusDismissalGeneration) { _, _ in isFocused = false }
             .task {
-                guard !didSeedText else { return }
-                didSeedText = true
-                text = initialText
                 // Let the sheet mount before asking the keyboard to attach.
                 do { try await Task.sleep(for: .milliseconds(200)) }
                 catch { return }

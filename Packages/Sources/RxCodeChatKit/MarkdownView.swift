@@ -75,6 +75,14 @@ public struct MarkdownContentView: View {
     private var markedRanges: [NSRange] = []
     private var strikeProgress: CGFloat?
     private var openAnnotation: ((Int, CGRect) -> Void)?
+    private var selectionHandler: ((MarkdownTextSelection?) -> Void)?
+
+    /// Reports the settled text selection, or `nil` once it collapses.
+    public func onTextSelection(_ handler: @escaping (MarkdownTextSelection?) -> Void) -> Self {
+        var copy = self
+        copy.selectionHandler = handler
+        return copy
+    }
 
     /// Ranges refer to the UTF-16 source Markdown. The callback receives the
     /// tapped range's index and the bounds of the glyph that opened it.
@@ -120,7 +128,7 @@ public struct MarkdownContentView: View {
     @ViewBuilder
     private var content: some View {
         #if os(macOS)
-        if !markedRanges.isEmpty || (!showsTrailingCursor && !fadeNewText && text.contains(where: \.isNewline)) {
+        if !markedRanges.isEmpty || selectionHandler != nil || (!showsTrailingCursor && !fadeNewText && text.contains(where: \.isNewline)) {
             SelectableMarkdownView(
                 text: text,
                 baseURL: baseURL,
@@ -129,7 +137,8 @@ public struct MarkdownContentView: View {
                 onOpenLink: onOpenLink,
                 markedRanges: markedRanges,
                 strikeProgress: strikeProgress,
-                openAnnotation: openAnnotation
+                openAnnotation: openAnnotation,
+                onSelect: selectionHandler
             )
         } else {
             swiftUIMarkdown

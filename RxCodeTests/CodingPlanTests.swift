@@ -48,6 +48,26 @@ final class CodingPlanTests: XCTestCase {
         await backend.enqueueScript([.assistantText(text), .result(sessionId: UUID().uuidString)], forCwd: repo.path)
     }
 
+    func testTaskPlanRunsReviewersAndLinksReadyDebate() async throws {
+        let model = try XCTUnwrap(state.codingModelSections.flatMap(\.models).first { $0.provider == .acp })
+        let speaker = backend(.acp)
+        for response in ["Draft plan", "Review agenda", "Reviewer feedback", "Final plan"] {
+            await answer(response, using: speaker)
+        }
+        var card = ProjectTask(projectId: project.id, title: "Plan migration")
+        card.agent.configurePlan(.init(planner: model, reviewers: [.init(model: model, prompt: "Check compatibility")]))
+        state.taskBoards[project.id] = TaskBoard(tasks: [card])
+        await state.startTask(card)
+        let id = try XCTUnwrap(state.task(id: card.id)?.sessionKey)
+        let room = try XCTUnwrap(state.codingPlanRoom(for: id))
+        await room.task?.value
+        XCTAssertEqual(room.plan.configuration.reviewers.first?.prompt, "Check compatibility")
+        XCTAssertEqual(room.plan.versions.last?.markdown, "Final plan")
+        XCTAssertEqual(state.task(id: card.id)?.status, .pendingReview)
+        XCTAssertEqual(state.allSessionSummaries.map(\.id), [id])
+        XCTAssertNil(window.currentSessionId)
+    }
+
     private func waitForText(_ text: String, in room: CodingPlanRoom) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(4))
         while room.liveText != text && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
