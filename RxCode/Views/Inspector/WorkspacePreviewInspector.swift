@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct WorkspacePreviewInspector: View {
-    @Environment(WorkspaceDesignSession.self) private var design
+    let preview: WorkspacePreviewSession
     @Environment(WindowState.self) private var window
     @State private var picker: PickerKind?
     @State private var importing = false
@@ -13,25 +13,25 @@ struct WorkspacePreviewInspector: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if case .document(let url) = design.source, design.error == nil {
-                FileInspectorView(filePath: url.path, fileName: url.lastPathComponent, onClose: design.reset) { sourcePicker }
+            if case .document(let url) = preview.source, preview.error == nil {
+                FileInspectorView(filePath: url.path, fileName: url.lastPathComponent, onClose: preview.reset) { sourcePicker }
                     .id(url)
             } else {
                 targetPreview
             }
         }
         .accessibilityIdentifier("workspace-preview-inspector")
-        .task(id: window.inspectorLayout.browserID) { await design.restorePreviewIfNeeded() }
+        .task { await preview.restorePreviewIfNeeded() }
         .onChange(of: window.selectedProject?.id) { designing = false }
         .sheet(item: $picker) { kind in
             NavigationStack {
                 switch kind {
-                case .device: DesignTargetPicker { target in picker = nil; Task { await design.open(.target(target)) } }
+                case .device: DesignTargetPicker { target in picker = nil; Task { await preview.open(.target(target)) } }
                 case .swift:
                     if let project = window.selectedProject {
                         SwiftPreviewPicker(root: URL(fileURLWithPath: project.path)) { source in
                             picker = nil
-                            Task { await design.open(source) }
+                            Task { await preview.open(source) }
                         }
                     }
                 }
@@ -39,20 +39,20 @@ struct WorkspacePreviewInspector: View {
             .frame(minWidth: 430, idealWidth: 500, minHeight: 430, idealHeight: 580)
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
-            do { let url = try result.get(); Task { await design.open(.document(url)) } }
-            catch { if (error as NSError).code != NSUserCancelledError { design.error = error.localizedDescription } }
+            do { let url = try result.get(); Task { await preview.open(.document(url)) } }
+            catch { if (error as NSError).code != NSUserCancelledError { preview.error = error.localizedDescription } }
         }
     }
 
     private var sourcePicker: some View {
         Menu {
-            if !design.savedPreviews.isEmpty {
+            if !preview.savedPreviews.isEmpty {
                 Section("Saved Previews") {
-                    ForEach(design.savedPreviews) { entry in
+                    ForEach(preview.savedPreviews) { entry in
                         Button {
-                            Task { await design.open(entry.source, useSavedImage: true) }
+                            Task { await preview.open(entry.source, useSavedImage: true) }
                         } label: {
-                            if entry.source == design.source {
+                            if entry.source == preview.source {
                                 Label(menuTitle(for: entry.source), systemImage: "checkmark")
                             } else {
                                 Text(menuTitle(for: entry.source))
@@ -66,10 +66,10 @@ struct WorkspacePreviewInspector: View {
             Button("SwiftUI Preview…") { picker = .swift }.disabled(window.selectedProject == nil)
             Button("Open Document…") { importing = true }
         } label: {
-            if case .document(let url) = design.source {
+            if case .document(let url) = preview.source {
                 FilePreviewTitle(fileName: url.lastPathComponent)
             } else {
-                Label(design.source?.title ?? "Choose preview", systemImage: "rectangle.on.rectangle")
+                Label(preview.source?.title ?? "Choose preview", systemImage: "rectangle.on.rectangle")
                     .lineLimit(1).truncationMode(.middle)
             }
         }
@@ -77,8 +77,8 @@ struct WorkspacePreviewInspector: View {
         .accessibilityLabel("Choose preview source")
     }
 
-    private func menuTitle(for source: WorkspaceDesignSession.Source) -> String {
-        guard design.savedPreviews.contains(where: { $0.source != source && $0.source.title == source.title }) else {
+    private func menuTitle(for source: WorkspacePreviewSession.Source) -> String {
+        guard preview.savedPreviews.contains(where: { $0.source != source && $0.source.title == source.title }) else {
             return source.title
         }
         switch source {
@@ -95,23 +95,23 @@ struct WorkspacePreviewInspector: View {
         HStack(spacing: 8) {
             sourcePicker
             Spacer(minLength: 0)
-            if let source = design.source {
-                if design.image != nil {
+            if let source = preview.source {
+                if preview.image != nil {
                     Toggle(isOn: $designing) { Image(systemName: "scope") }.toggleStyle(.button)
                         .help("Select an element, then right-click to comment or refine").accessibilityLabel("Design")
                 }
-                Button { Task { await design.open(source) } } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(design.loading).accessibilityLabel("Refresh preview")
+                Button { Task { await preview.open(source) } } label: { Image(systemName: "arrow.clockwise") }
+                    .disabled(preview.loading).accessibilityLabel("Refresh preview")
             }
         }
         .controlSize(.small).padding(10)
         ClaudeThemeDivider()
         ZStack {
-            if let error = design.error {
+            if let error = preview.error {
                 ContentUnavailableView { Label("Preview unavailable", systemImage: "exclamationmark.triangle") }
                     description: { Text(error).textSelection(.enabled) }
-                    actions: { if let source = design.source { Button("Retry") { Task { await design.open(source) } } } }
-            } else if let image = design.image, let source = design.source {
+                    actions: { if let source = preview.source { Button("Retry") { Task { await preview.open(source) } } } }
+            } else if let image = preview.image, let source = preview.source {
                 GeometryReader { proxy in
                     let scale = min(proxy.size.width / image.size.width, proxy.size.height / image.size.height)
                     Image(nsImage: image).resizable().interpolation(.high)
@@ -119,22 +119,22 @@ struct WorkspacePreviewInspector: View {
                         .overlay {
                             if designing {
                                 DesignSelectionOverlay { point, size in
-                                    try await design.selection(point: point, size: size, source: source, image: image)
+                                    try await preview.selection(point: point, size: size, source: source, image: image)
                                 }
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: previewAlignment(for: source))
                 }
-            } else if !design.loading {
+            } else if !preview.loading {
                 ContentUnavailableView("Choose a preview", systemImage: "rectangle.on.rectangle",
                     description: Text("Select a simulator, Mac window, SwiftUI view, or document."))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay { if design.loading { ProgressView("Loading preview…").padding().background(.regularMaterial, in: .rect(cornerRadius: 8)) } }
+        .overlay { if preview.loading { ProgressView("Loading preview…").padding().background(.regularMaterial, in: .rect(cornerRadius: 8)) } }
     }
 
-    private func previewAlignment(for source: WorkspaceDesignSession.Source) -> Alignment {
+    private func previewAlignment(for source: WorkspacePreviewSession.Source) -> Alignment {
         if case .swift = source { return .top }
         return .center
     }
@@ -192,7 +192,7 @@ private struct DesignTargetPicker: View {
 
 private struct SwiftPreviewPicker: View {
     let root: URL
-    let choose: (WorkspaceDesignSession.Source) -> Void
+    let choose: (WorkspacePreviewSession.Source) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var file: URL?
     @State private var index = 0

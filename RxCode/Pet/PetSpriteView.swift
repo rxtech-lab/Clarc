@@ -304,17 +304,7 @@ struct PetSpriteView: View {
                     .transition(.scale.combined(with: .opacity))
             }
         }
-        .hueRotation(.degrees(character.lookHue))
-        .saturation(character.lookSaturation)
-        .overlay(alignment: .topTrailing) {
-            if character.lookAccessory != "none" {
-                Image(systemName: character.lookAccessory == "crown" ? "crown.fill" : character.lookAccessory == "heart" ? "heart.fill" : "star.fill")
-                    .font(.system(size: size * 0.22))
-                    .foregroundStyle(character.lookAccessory == "heart" ? Color.pink : Color.yellow)
-                    .shadow(radius: 2)
-                    .accessibilityLabel(character.lookAccessory)
-            }
-        }
+        .petLookAppearance(character, size: size)
         .frame(width: size, height: size)
         .scaleEffect(bounceScale * (1.0 + CGFloat(bodyVolumeStep) / 4 * 0.045))
         .task(id: volumeStep) {
@@ -553,5 +543,22 @@ private struct PetSpeechFrameView: View {
                 .resizable()
                 .scaledToFit()
         }
+    }
+}
+
+extension View {
+    func petLookAppearance(_ character: PetCharacter, size: CGFloat) -> some View {
+        self
+            .hueRotation(.degrees(character.lookHue))
+            .saturation(character.lookSaturation)
+            .overlay(alignment: .topTrailing) {
+                if character.lookAccessory != "none" {
+                    Image(systemName: character.lookAccessory == "crown" ? "crown.fill" : character.lookAccessory == "heart" ? "heart.fill" : "star.fill")
+                        .font(.system(size: size * 0.22))
+                        .foregroundStyle(character.lookAccessory == "heart" ? Color.pink : Color.yellow)
+                        .shadow(radius: 2)
+                        .accessibilityLabel(character.lookAccessory)
+                }
+            }
     }
 }

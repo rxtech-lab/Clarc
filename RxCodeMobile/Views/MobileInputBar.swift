@@ -16,6 +16,7 @@ struct MobileInputBar: View {
     var prompt: String? = nil
     /// Allows sending an empty draft, for example when comments are queued with it.
     var canSendWithoutText = false
+    var attachmentDraft: MobileAgentAttachmentDraft?
 
     @State private var borderAnimationProgress: CGFloat = 0
     @State private var shimmerOffset: CGFloat = -1
@@ -41,12 +42,15 @@ struct MobileInputBar: View {
     /// Send is disabled when there's nothing to send. We *do* allow sending
     /// while streaming — the host enqueues the message instead.
     private var isSendDisabled: Bool { !hasText && !canSendWithoutText }
+    private var isPreparingAttachments: Bool { attachmentDraft?.isPreparing == true }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if voiceSession.isPresented {
                 MobileVoiceCancelButton { text = voiceSession.discard() }
                     .transition(.move(edge: .leading).combined(with: .opacity))
+            } else if let attachmentDraft {
+                MobileAgentAttachmentMenu(draft: attachmentDraft)
             }
 
             composer
@@ -67,7 +71,6 @@ struct MobileInputBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .animation(.easeInOut(duration: 0.15), value: isStreaming)
-        .animation(.snappy(duration: 0.2), value: hasText || canSendWithoutText)
         .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
         .mobileVoiceInput(session: voiceSession, text: $text)
         .onChange(of: voiceSession.mode) { _, mode in
@@ -96,7 +99,7 @@ struct MobileInputBar: View {
         MobileComposerButton("Send", systemImage: "arrow.up", style: .accent) {
             sendIfPossible()
         }
-        .disabled(isSendDisabled)
+        .disabled(isSendDisabled || isPreparingAttachments)
         .accessibilityIdentifier("send-button")
     }
 
@@ -116,22 +119,25 @@ struct MobileInputBar: View {
         Group {
             switch voiceSession.mode {
             case .idle:
-                HStack(alignment: .bottom, spacing: 8) {
-                    inputField
-                    if !isSendDisabled {
-                        sendButton
-                            .transition(.scale.combined(with: .opacity))
-                    } else {
-                        MobileVoiceMicButton(text: $text, session: voiceSession)
-                            .transition(.scale.combined(with: .opacity))
+                MobileAttachmentComposerContent(draft: attachmentDraft) {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        inputField
+                        if !isSendDisabled {
+                            sendButton
+                                .transition(.scale.combined(with: .opacity))
+                        } else {
+                            MobileVoiceMicButton(text: $text, session: voiceSession)
+                                .transition(.scale.combined(with: .opacity))
+                        }
                     }
+                    .animation(.snappy(duration: 0.2), value: !isSendDisabled)
                 }
                 .transition(.blurReplace)
             case .recording:
                 MobileVoiceRecordingContent(session: voiceSession)
                     .transition(.blurReplace)
             case .review:
-                MobileVoiceReviewContent(session: voiceSession, canSend: true) {
+                MobileVoiceReviewContent(session: voiceSession, canSend: !isPreparingAttachments) {
                     text = voiceSession.draft
                     voiceSession.endReview()
                     sendIfPossible()
@@ -146,7 +152,7 @@ struct MobileInputBar: View {
                 .transition(.blurReplace)
             }
         }
-        .padding(.leading, 18)
+        .padding(.leading, voiceSession.mode == .idle ? 6 : 18)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
         .frame(minHeight: 48)
@@ -181,6 +187,7 @@ struct MobileInputBar: View {
     }
 
     private var placeholder: String {
+        if attachmentDraft?.hasAttachments == true { return String(localized: "Add a caption or send") }
         if let prompt { return prompt }
         return isStreaming
             ? String(localized: "Queue a message...")
@@ -209,7 +216,7 @@ struct MobileInputBar: View {
 
     private func sendIfPossible() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || canSendWithoutText else { return }
+        guard !isPreparingAttachments, !trimmed.isEmpty || canSendWithoutText else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         text = ""
         onSend(trimmed)

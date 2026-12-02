@@ -277,6 +277,7 @@ extension AppState {
             changedFileCount: changedFileCount,
             queuedSendMode: sendMode,
             voiceProvider: localStudioKind(state.model ?? summary.model ?? "", provider: provider).isStudio ? nil : provider,
+            agentProfileID: agentOwning(projectId: summary.projectId)?.agent.id,
             voiceWorkspaceID: activeWorkspace.id
         )
     }

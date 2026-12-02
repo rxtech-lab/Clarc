@@ -499,15 +499,18 @@ extension AppState {
     }
 
     static func permissionModeDescription(_ mode: PermissionMode) -> String {
-        let key: String
         switch mode {
-        case .default: key = "perm.desc.default"
-        case .acceptEdits: key = "perm.desc.acceptEdits"
-        case .plan: key = "perm.desc.plan"
-        case .auto: key = "perm.desc.auto"
-        case .bypassPermissions: key = "perm.desc.bypassPermissions"
+        case .default:
+            return String(localized: "Ask before edits, commands, and MCP tools.")
+        case .acceptEdits:
+            return String(localized: "Apply file edits without asking. Ask before commands and MCP tools.")
+        case .plan:
+            return String(localized: "Read and plan only. No edits or commands.")
+        case .auto:
+            return String(localized: "Safe actions run and risky ones ask first. Claude and Codex judge this with their own auto modes. ACP agents use their own auto mode when they have one, otherwise RxCode's Auto Review.")
+        case .bypassPermissions:
+            return String(localized: "Run every action without asking.")
         }
-        return NSLocalizedString(key, comment: "")
     }
 
     static func effortDescription(_ effort: String) -> String {

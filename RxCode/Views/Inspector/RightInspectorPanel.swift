@@ -21,7 +21,10 @@ struct RightInspectorPanel: View {
                 switch mode {
                 case .changes: ChangesView()
                 case .inspector: InspectorToolsView(terminals: terminals)
-                case .preview: WorkspacePreviewInspector()
+                case .preview:
+                    let preview = design.preview
+                    WorkspacePreviewInspector(preview: preview)
+                        .id(ObjectIdentifier(preview))
                 case .browser:
                     WorkspaceBrowserView(isFocused: windowState.inspectorMode == .browser)
                         .environment(design.inspectorBrowser)

@@ -383,12 +383,9 @@ nonisolated struct PetCharacter: Identifiable, Equatable, Sendable {
 
 // MARK: - Voice & Companion Configuration
 
-nonisolated enum PetVoiceModeKind: String, Codable, CaseIterable, Identifiable, Sendable {
-    case codexRealtime
-    case localPipeline
+typealias PetVoiceModeKind = AgentVoiceMode
 
-    var id: String { rawValue }
-
+nonisolated extension AgentVoiceMode {
     var title: String {
         switch self {
         case .codexRealtime:

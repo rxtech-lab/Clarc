@@ -254,6 +254,7 @@ extension AppState {
         _ prompt: String,
         displayText: String? = nil,
         attachments: [Attachment] = [],
+        messageID: UUID = UUID(),
         skipAppendingUserMessage: Bool = false,
         initialMessages: [ChatMessage]? = nil,
         tempFilePaths: [String] = [],
@@ -263,7 +264,6 @@ extension AppState {
         useProjectEffortForNewChat: Bool = false,
         implementationPlan: CodingPlan? = nil,
         streamId: UUID = UUID(),
-        voiceProvider: AgentProvider? = nil,
         deliverToActiveTurn: Bool = false,
         in sourceWindow: WindowState
     ) async -> UUID? {
@@ -291,19 +291,6 @@ extension AppState {
             window = sourceWindow
         }
 
-        if let voiceProvider {
-            guard !Task.isCancelled, let id = window.currentSessionId else { return nil }
-            let state = stateForSession(id)
-            guard (state.agentProvider ?? effectiveModelSelection(in: window).provider) == voiceProvider else { return nil }
-            if state.isStreaming || state.queueDispatchInProgress || !threadStore.loadQueue(sessionKey: id).isEmpty {
-                let queued = QueuedMessage(id: streamId, text: displayText ?? prompt, attachments: attachments, voiceProvider: voiceProvider)
-                threadStore.appendQueued(sessionKey: id, message: queued)
-                appendToWindowQueueMirrors(sessionID: id, message: queued)
-                broadcastMobileSessionStatus(sessionID: id)
-                if !state.isStreaming { await flushNextQueuedMessageIfNeeded(sessionID: id) }
-                return streamId
-            }
-        }
         if deliverToActiveTurn, let id = window.currentSessionId,
            let activeStream = sessionStates[id]?.activeStreamId, isStreaming(in: window) {
             let activeTask = sessionStates[id]?.streamTask
@@ -432,11 +419,13 @@ extension AppState {
         }
         if !skipAppendingUserMessage {
             updateState(sessionKey) { state in
-                state.messages.append(ChatMessage(
-                    role: .user,
+                var message = ChatMessage(
+                    id: messageID, role: .user,
                     content: displayText ?? prompt,
                     attachments: attachments
-                ))
+                )
+                if isAgentProject(project.id) { message.agentHasRead = false }
+                state.messages.append(message)
                 state.inFlightUserAttachments = attachments
             }
             // A genuine user message resets the Send Message hook's once-per-session
@@ -561,12 +550,14 @@ extension AppState {
                 clientID: acpSelection?.clientId ?? sessionStates[sessionKey]?.acpClientId, phase: .start)
         )
 
+        let receiptMessageID = !skipAppendingUserMessage && isAgentProject(project.id) ? messageID : nil
         let includePriorContext = implementationPlan == nil
         guard sessionStates[sessionKey]?.activeStreamId == streamId else { return nil }
         let task = Task { [weak self, window] in
             guard let self else { return }
             await self.processStream(
                 streamId: streamId,
+                receiptMessageID: receiptMessageID,
                 prompt: prompt,
                 cwd: effectiveCwd,
                 cliSessionId: cliSessionId,
@@ -652,7 +643,7 @@ extension AppState {
             state.computerUseWindows.removeAll()
             state.lastStreamEventDate = nil
             state.liveBackgroundTaskIds.removeAll()
-            state.unconsumedSteerCount = 0
+            state.pendingSteers.removeAll()
 
             if trackUnreadCompletion {
                 let id = resolveCurrentSessionId(sessionKey)

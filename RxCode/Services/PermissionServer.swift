@@ -66,6 +66,10 @@ actor PermissionServer {
         var mode: PermissionMode
     }
     private var sessionRegistry: [String: SessionContext] = [:]
+    /// The `permissionMode` each Claude CLI session reported in its `system/init`
+    /// event, keyed by CLI session id. Tells native auto mode (`auto`) apart from a
+    /// CLI that fell back to Manual because auto mode is unavailable.
+    private var claudeCLIModes: [String: String] = [:]
 
     /// Safe: CLI tool names are alphanumeric (`Bash`, `Edit`, `mcp__server__name`).
     private static func sessionToolKey(sid: String, tool: String) -> String {
@@ -313,14 +317,17 @@ actor PermissionServer {
         toolName: String,
         toolInput: [String: JSONValue],
         mode: PermissionMode?,
-        autoApproveReadOnlyBash: Bool = true
+        autoApproveReadOnlyBash: Bool = true,
+        agentReviewsAuto: Bool = false,
+        reviewNote: String? = nil
     ) async -> PermissionDecision {
         // Honor grants the user already made ("Allow this tool for the session",
         // "Always allow this command", auto mode) so non-Claude transports don't
         // re-prompt for every call.
         if pending[toolUseId] == nil,
            let reason = await autoApproveReason(sessionId: sessionId, toolName: toolName, toolInput: toolInput,
-                                                autoApproveReadOnlyBash: autoApproveReadOnlyBash) {
+                                                autoApproveReadOnlyBash: autoApproveReadOnlyBash,
+                                                agentReviewsAuto: agentReviewsAuto) {
             logger.info("Auto-approved \(toolName) \(toolUseId): \(reason)")
             return .allow
         }
@@ -330,7 +337,8 @@ actor PermissionServer {
             toolInput: toolInput,
             runToken: "",
             streamPermissionMode: mode,
-            sessionId: sessionId
+            sessionId: sessionId,
+            reviewNote: reviewNote
         )
         let outcome = await withTaskCancellationHandler {
             await waitForDecision(request, autoApproveReadOnlyBash: autoApproveReadOnlyBash)
@@ -388,11 +396,36 @@ actor PermissionServer {
         sessionRegistry[sid] = SessionContext(projectKey: projectKey, mode: mode)
     }
 
+    /// Record the permission mode a Claude CLI process actually started in
+    /// (from its `system/init` event).
+    func recordClaudeCLIPermissionMode(sid: String, mode: String) {
+        claudeCLIModes[sid] = mode
+    }
+
+    /// True when a Claude hook call should get no decision so the CLI's own auto
+    /// mode classifier judges it. Needs Auto selected in RxCode and the CLI really
+    /// running in `auto`. Plan approval, questions, and computer control still
+    /// come to RxCode.
+    func defersToClaudeAutoMode(sessionId: String?, toolName: String) -> Bool {
+        guard let sid = sessionId,
+              sessionRegistry[sid]?.mode == .auto,
+              claudeCLIModes[sid] == PermissionMode.auto.rawValue else { return false }
+        return !Self.isExitPlanModeTool(toolName)
+            && toolName != "AskUserQuestion"
+            && !ComputerUsePresentation.recognizes(toolName)
+    }
+
     // MARK: - Auto-approve
 
     /// Determines whether the request should be auto-approved. Returns a reason string if approved, or nil otherwise.
+    ///
+    /// `agentReviewsAuto` is true when the agent judges Auto mode itself (Claude's
+    /// classifier, Codex's `auto_review`, an ACP agent's own auto mode). Then a
+    /// request that still reaches RxCode is one the agent wants a person to see,
+    /// so Auto does not approve it here.
     private func autoApproveReason(sessionId: String?, toolName: String, toolInput: [String: JSONValue],
-                                   autoApproveReadOnlyBash: Bool = true) async -> String? {
+                                   autoApproveReadOnlyBash: Bool = true,
+                                   agentReviewsAuto: Bool = false) async -> String? {
         // Computer control requires an explicit session grant, even in Auto mode.
         if ComputerUsePresentation.recognizes(toolName) {
             guard let sid = sessionId,
@@ -406,7 +439,8 @@ actor PermissionServer {
         // ExitPlanMode and AskUserQuestion are excluded so the user always sees the plan card
         // / question card and makes a choice — auto-approving AskUserQuestion would let the CLI
         // proceed with no answer injected, defeating the tool's purpose.
-        if let sid = sessionId,
+        if !agentReviewsAuto,
+           let sid = sessionId,
            sessionRegistry[sid]?.mode == .auto,
            !Self.isExitPlanModeTool(toolName),
            toolName != "AskUserQuestion" {
@@ -518,10 +552,24 @@ actor PermissionServer {
 
                 let hookRequest = try JSONDecoder().decode(HookRequestBody.self, from: bodyData)
 
+                // Native Claude auto mode: return no decision so the CLI's classifier
+                // decides. A hook "allow" would resolve before the classifier runs and
+                // turn Auto into Bypass.
+                if defersToClaudeAutoMode(sessionId: hookRequest.sessionId, toolName: hookRequest.toolName) {
+                    await sendHTTPResponse(connection, status: "200 OK", body: "{}")
+                    return
+                }
+
+                // Auto chosen but the CLI is not in native auto mode. Outside plan mode
+                // that means auto mode is unavailable (the CLI fell back to Manual) or
+                // the user switched to Auto mid-turn: ask the user rather than approve
+                // everything. Plan mode keeps auto-approving hook-matched tools.
+                let cliMode = hookRequest.sessionId.flatMap { claudeCLIModes[$0] }
                 if let autoReason = await autoApproveReason(
                     sessionId: hookRequest.sessionId,
                     toolName: hookRequest.toolName,
-                    toolInput: hookRequest.toolInput
+                    toolInput: hookRequest.toolInput,
+                    agentReviewsAuto: cliMode != PermissionMode.plan.rawValue
                 ) {
                     try await sendHookResponse(connection, decision: "allow", reason: autoReason)
                     return
@@ -647,132 +695,5 @@ actor PermissionServer {
         } catch {
             logger.error("Failed to persist Bash allowlist: \(error.localizedDescription)")
         }
-    }
-
-    // MARK: - TCP / HTTP Helpers
-
-    /// Read raw bytes from the connection until we have a complete HTTP request.
-    private func readHTTPRequest(_ connection: NWConnection) async throws -> Data {
-        var buffer = Data()
-        let headerEnd = Data("\r\n\r\n".utf8)
-
-        // Phase 1: Read until we find the end of headers.
-        while !buffer.contains(headerEnd) {
-            let chunk = try await readChunk(connection, maxLength: 8192)
-            guard !chunk.isEmpty else { throw PermissionServerError.connectionClosed }
-            buffer.append(chunk)
-        }
-
-        // Phase 2: If there's a Content-Length, read the body too.
-        guard let headerRange = buffer.range(of: headerEnd) else {
-            throw PermissionServerError.malformedRequest
-        }
-        let headerData = buffer[buffer.startIndex..<headerRange.lowerBound]
-        let headerString = String(data: headerData, encoding: .utf8) ?? ""
-        let contentLength = parseContentLength(from: headerString)
-
-        if contentLength > 0 {
-            let bodyStart = headerRange.upperBound
-            let bodyBytesRead = buffer.count - buffer.distance(from: buffer.startIndex, to: bodyStart)
-            var remaining = contentLength - bodyBytesRead
-            while remaining > 0 {
-                let chunk = try await readChunk(connection, maxLength: min(remaining, 8192))
-                guard !chunk.isEmpty else { throw PermissionServerError.connectionClosed }
-                buffer.append(chunk)
-                remaining -= chunk.count
-            }
-        }
-
-        return buffer
-    }
-
-    /// Read a single chunk from the connection.
-    private func readChunk(_ connection: NWConnection, maxLength: Int) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            connection.receive(minimumIncompleteLength: 1, maximumLength: maxLength) { data, _, _, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let data {
-                    continuation.resume(returning: data)
-                } else {
-                    continuation.resume(returning: Data())
-                }
-            }
-        }
-    }
-
-    /// Parse the HTTP request into method, path, and body.
-    private func parseHTTPRequest(_ data: Data) throws -> (method: String, path: String, body: String) {
-        let headerEnd = Data("\r\n\r\n".utf8)
-        guard let headerRange = data.range(of: headerEnd) else {
-            throw PermissionServerError.malformedRequest
-        }
-
-        let headerData = data[data.startIndex..<headerRange.lowerBound]
-        let bodyData = data[headerRange.upperBound...]
-
-        guard let headerString = String(data: headerData, encoding: .utf8) else {
-            throw PermissionServerError.malformedRequest
-        }
-
-        let lines = headerString.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else {
-            throw PermissionServerError.malformedRequest
-        }
-
-        // "POST /hook/pre-tool-use/{secret}/{token} HTTP/1.1"
-        let parts = requestLine.split(separator: " ", maxSplits: 2).map(String.init)
-        guard parts.count >= 2 else {
-            throw PermissionServerError.malformedRequest
-        }
-
-        let method = parts[0]
-        let path = parts[1]
-        let body = String(data: bodyData, encoding: .utf8) ?? ""
-
-        return (method, path, body)
-    }
-
-    /// Extract Content-Length from raw headers string.
-    private func parseContentLength(from headers: String) -> Int {
-        for line in headers.components(separatedBy: "\r\n") {
-            let lower = line.lowercased()
-            if lower.hasPrefix("content-length:") {
-                let value = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                return Int(value) ?? 0
-            }
-        }
-        return 0
-    }
-
-    /// Send a complete HTTP response and close the connection.
-    private func sendHTTPResponse(_ connection: NWConnection, status: String, body: String) async {
-        let bodyData = Data(body.utf8)
-        let response = [
-            "HTTP/1.1 \(status)",
-            "Content-Type: application/json",
-            "Content-Length: \(bodyData.count)",
-            "Connection: close",
-            "",
-            ""
-        ].joined(separator: "\r\n")
-
-        var payload = Data(response.utf8)
-        payload.append(bodyData)
-
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            connection.send(content: payload, completion: .contentProcessed { _ in
-                connection.cancel()
-                continuation.resume()
-            })
-        }
-    }
-}
-
-// MARK: - Data Extension
-
-private extension Data {
-    nonisolated func contains(_ other: Data) -> Bool {
-        range(of: other) != nil
     }
 }

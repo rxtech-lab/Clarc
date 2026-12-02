@@ -13,6 +13,8 @@ extension View {
 private struct MobileCallPresentation: ViewModifier {
     let isVisible: Bool
     private let calls = MobileCallCoordinator.shared
+    /// UIKit drops an alert presented while the call screen is still closing, so a failure waits for its dismissal.
+    @State private var callScreenIsUp = false
 
     private var isPresented: Binding<Bool> {
         Binding(get: { isVisible && calls.showing }, set: {
@@ -22,7 +24,7 @@ private struct MobileCallPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         presented(content)
-            .alert("Voice Call", isPresented: Binding(get: { isVisible && !calls.showing && calls.failure != nil }, set: {
+            .alert("Voice Call", isPresented: Binding(get: { isVisible && !calls.showing && !callScreenIsUp && calls.failure != nil }, set: {
                 if isVisible && !$0 { calls.failure = nil }
             })) { Button("OK") {} } message: { Text(calls.failure ?? "") }
     }
@@ -32,10 +34,13 @@ private struct MobileCallPresentation: ViewModifier {
     @ViewBuilder
     private func presented(_ content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .phone {
-            content.fullScreenCover(isPresented: isPresented) { MobileVoiceCallView(calls: calls) }
+            content.fullScreenCover(isPresented: isPresented, onDismiss: { callScreenIsUp = false }) {
+                MobileVoiceCallView(calls: calls).onAppear { callScreenIsUp = true }
+            }
         } else {
-            content.sheet(isPresented: isPresented) {
+            content.sheet(isPresented: isPresented, onDismiss: { callScreenIsUp = false }) {
                 MobileVoiceCallView(calls: calls).mobileSheetPresentation([.large])
+                    .onAppear { callScreenIsUp = true }
             }
         }
     }
@@ -43,18 +48,24 @@ private struct MobileCallPresentation: ViewModifier {
 
 struct MobileVoiceCallButton: View {
     let target: VoiceCallTarget
+    let name: String
     let desktop: PairedDesktop
     private let calls = MobileCallCoordinator.shared
     var body: some View {
         Button {
             MobileHaptics.buttonTap()
             if calls.current != nil { calls.showing = true }
-            else { calls.dial(target, desktop: desktop) }
+            else { calls.dial(target, name: name, desktop: desktop) }
         } label: {
             Label(calls.current == nil ? "Call" : "Current Call", systemImage: calls.current == nil ? "phone" : "phone.fill")
         }
-        .accessibilityLabel(calls.current == nil ? "Call \(target.title)" : "Show call with \(calls.title)")
+        .accessibilityLabel(accessibilityTitle)
         .accessibilityIdentifier("mobile-voice-call")
+    }
+
+    private var accessibilityTitle: Text {
+        if calls.current != nil { return Text("Show call with \(calls.title)") }
+        return Text("Call \(name)")
     }
 }
 
@@ -63,7 +74,7 @@ struct MobileVoiceCallButton: View {
 /// returns to the app while the call keeps running.
 struct MobileVoiceCallView: View {
     let calls: MobileCallCoordinator
-    @State private var onSpeaker = false
+    @EnvironmentObject private var state: MobileAppState
 
     private var statusText: LocalizedStringKey? {
         if !calls.hasConnected { return "Connecting…" }
@@ -89,7 +100,14 @@ struct MobileVoiceCallView: View {
             .padding(.horizontal)
 
             VStack(spacing: 10) {
-                Image(systemName: "sparkles")
+                Group {
+                    if let call = calls.current, call.host == state.pairedDesktopPubkey,
+                       let invite = call.invitation, let agent = state.agentHub.agent(for: invite) {
+                        MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: call.host), size: 104)
+                    } else {
+                        Image(systemName: "sparkles")
+                    }
+                }
                     .font(.system(size: 44, weight: .medium))
                     .frame(width: 104, height: 104)
                     .background(.white.opacity(0.18), in: .circle)
@@ -124,12 +142,12 @@ struct MobileVoiceCallView: View {
                 .accessibilityIdentifier("mobile-call-mute")
 
                 Menu {
-                    Button("Speaker", systemImage: "speaker.wave.3.fill") { selectRoute(speaker: true) }
+                    Button("Speaker", systemImage: "speaker.wave.3.fill") { selectRoute(.speaker) }
                     ForEach(AVAudioSession.sharedInstance().availableInputs ?? [], id: \.uid) { input in
-                        Button(input.portName) { selectRoute(input: input) }
+                        Button(input.portName) { selectRoute(.input(input.uid)) }
                     }
                 } label: {
-                    CallControl(title: "Audio", systemImage: onSpeaker ? "speaker.wave.3.fill" : "speaker.wave.2.fill", isOn: onSpeaker)
+                    CallControl(title: "Audio", systemImage: calls.onSpeaker ? "speaker.wave.3.fill" : "speaker.wave.2.fill", isOn: calls.onSpeaker)
                 }
                 .accessibilityLabel("Audio route")
                 .accessibilityIdentifier("mobile-call-audio-route")
@@ -162,10 +180,6 @@ struct MobileVoiceCallView: View {
             .ignoresSafeArea()
         }
         .environment(\.colorScheme, .dark)
-        .onAppear(perform: refreshSpeakerState)
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
-            refreshSpeakerState()
-        }
         .alert("Voice Call", isPresented: Binding(get: { calls.showing && calls.failure != nil }, set: {
             if !$0 { calls.failure = nil }
         })) { Button("OK") {} } message: { Text(calls.failure ?? "") }
@@ -193,18 +207,9 @@ struct MobileVoiceCallView: View {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
-    private func refreshSpeakerState() {
-        onSpeaker = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
-    }
-
-    private func selectRoute(input: AVAudioSessionPortDescription? = nil, speaker: Bool = false) {
+    private func selectRoute(_ route: MobileCallAudioRoute) {
         MobileHaptics.buttonTap()
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setPreferredInput(input)
-            try session.overrideOutputAudioPort(speaker ? .speaker : .none)
-        } catch { calls.failure = error.localizedDescription }
-        refreshSpeakerState()
+        calls.selectRoute(route)
     }
 }
 
@@ -230,5 +235,5 @@ private struct CallControl: View {
 }
 
 #Preview("Call screen") {
-    MobileVoiceCallView(calls: .shared)
+    MobileVoiceCallView(calls: .shared).environmentObject(MobileAppState())
 }

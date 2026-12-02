@@ -65,13 +65,12 @@ final class DesktopPairedCall {
         let invite = state.invitation
         switch state.phase {
         case .ringing:
-            DesktopCallWindowPresenter.shared.show(activate: false)
+            break
         case .ended:
             if id == invite.id { stop(invite) }
         case .accepted(let endpoint):
             guard id == nil, let (app, _) = resolve(invite.conversation), available else { host?.end(invite.id, reason: .busy); return }
             id = invite.id
-            DesktopCallWindowPresenter.shared.show(activate: false)
             phoneReady = false
             let audio = PairedVoiceAudioDriver()
             self.audio = audio

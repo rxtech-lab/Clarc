@@ -87,12 +87,12 @@ extension MobileChatView {
     func requestPackageScrollToBottom(reason: String) {
         // Coalesce geometry changes during keyboard animation instead of
         // cancelling and restarting a scroll task on every frame.
-        if reason == "button" {
+        if reason == "button" || reason == "send" {
             packageScrollRequestTask?.cancel()
             packageScrollRequestTask = nil
         }
         guard packageScrollRequestTask == nil else { return }
-        packageScrollAnimated = reason == "button"
+        packageScrollAnimated = reason == "button" || reason == "send"
         packageShouldScrollToBottom = false
         Self.logger.debug(
             "PERFORMANCE: [MessageList] scrollToBottom requested reason=\(reason, privacy: .public) session=\(sessionID, privacy: .public)"

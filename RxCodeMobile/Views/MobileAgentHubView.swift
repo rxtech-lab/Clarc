@@ -1,4 +1,7 @@
 import Combine
+import CryptoKit
+import ImageIO
+import UniformTypeIdentifiers
 import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
@@ -13,7 +16,6 @@ struct MobileAssistantView: View {
     /// The selected agent's id, or empty for Flowcy.
     @AppStorage(Self.selectionKey) private var selection = ""
     var onPair: () -> Void
-    var onShowTools: () -> Void
     @State private var editing: MobileAgentEditorDraft?
     @State private var deleting: AgentHubAgent?
     @State private var status: String?
@@ -36,20 +38,13 @@ struct MobileAssistantView: View {
             } else {
                 FlowcyAgentView()
                     .toolbar { FlowcyRemoteToolbar() }
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Flowcy Tools", systemImage: "wrench.and.screwdriver") {
-                                MobileHaptics.buttonTap()
-                                onShowTools()
-                            }
-                        }
-                    }
             }
         }
         .toolbar {
-            ToolbarItem(placement: .principal) {
+            ToolbarItem(placement: selectedAgent == nil ? .principal : .topBarLeading) {
                 MobileAssistantPicker(selection: $selection, selectedAgent: selectedAgent, onNewAgent: newAgent, onPair: onPair)
             }
+            .sharedBackgroundVisibility(selectedAgent == nil ? .automatic : .hidden)
         }
         .onChange(of: selection) { _, _ in MobileHaptics.buttonTap() }
         .task(id: state.pairedDesktopPubkey) {
@@ -110,30 +105,28 @@ struct MobileAssistantView: View {
 /// The navigation-bar dropdown that switches between Flowcy and the Mac's agents.
 private struct MobileAssistantPicker: View {
     @EnvironmentObject private var state: MobileAppState
-    @Environment(FlowcyAgentState.self) private var flowcy
     @Binding var selection: String
     let selectedAgent: AgentHubAgent?
     let onNewAgent: () -> Void
     let onPair: () -> Void
 
-    private var isWorking: Bool {
-        guard let agent = selectedAgent else { return flowcy.isStreaming }
-        if let sessionID = agent.primarySessionId, let session = state.sessionSummary(sessionID: sessionID) {
-            return session.isStreaming
-        }
-        return agent.isStreaming
-    }
-
     var body: some View {
         let name = selectedAgent?.profile.displayName ?? String(localized: "Flowcy")
-        let working = isWorking
         Menu {
             Picker("Assistant", selection: Binding(get: { selectedAgent?.id.uuidString ?? "" }, set: { selection = $0 })) {
                 Label("Flowcy", systemImage: "sparkles").tag("")
                 if state.isPaired, !state.agentHub.agents.isEmpty {
                     Section(state.pairedDesktopName.isEmpty ? String(localized: "Agents") : state.pairedDesktopName) {
                         ForEach(state.agentHub.agents) { agent in
-                            Label(agent.profile.displayName, systemImage: agent.profile.symbol)
+                            Label {
+                                Text(agent.profile.displayName)
+                            } icon: {
+                                if let picture = MobileAgentPictures.image(agent, host: state.pairedDesktopPubkey) {
+                                    Image(uiImage: picture).renderingMode(.original)
+                                } else {
+                                    Image(systemName: agent.profile.symbol).foregroundStyle(Color(hex: agent.profile.colorHex))
+                                }
+                            }
                                 .tag(agent.id.uuidString)
                         }
                     }
@@ -155,50 +148,67 @@ private struct MobileAssistantPicker: View {
         } label: {
             HStack(spacing: 6) {
                 if let agent = selectedAgent {
-                    MobileAgentAvatar(profile: agent.profile, size: 22, isStreaming: working)
+                    MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: state.pairedDesktopPubkey), size: 40)
+                        .clipShape(Circle())
                 } else {
                     Image(systemName: "sparkles").foregroundStyle(.tint)
-                        .symbolEffect(.pulse, isActive: working)
                 }
                 Text(name)
-                if working {
-                    Text("Working")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                    .font(.headline)
+                    .foregroundStyle(.primary)
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            .font(.headline)
-            .foregroundStyle(.primary)
             .lineLimit(1)
             .contentShape(Rectangle())
         }
         .accessibilityLabel("Choose assistant")
-        .accessibilityValue(working ? String(localized: "\(name), Working") : name)
+        .accessibilityValue(name)
         .accessibilityIdentifier("assistant-picker")
     }
 }
 
-/// The agent's symbol in a tinted circle.
+@MainActor
+enum MobileAgentPictures {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 100
+        return cache
+    }()
+
+    static func image(_ agent: AgentHubAgent, host: String) -> UIImage? {
+        guard let data = agent.avatarPNG else { return nil }
+        let digest = Data(SHA256.hash(data: data)).base64EncodedString()
+        let key = "\(host)/\(agent.id)/\(digest)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetType(source) as String? == UTType.png.identifier,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int, (1...256).contains(width),
+              let height = props[kCGImagePropertyPixelHeight] as? Int, (1...256).contains(height),
+              let frame = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+        let image = UIImage(cgImage: frame, scale: CGFloat(max(width, height)) / 28, orientation: .up)
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}
+
 struct MobileAgentAvatar: View {
     let profile: AgentProfile
+    var picture: UIImage?
     var size: CGFloat = 28
-    var isStreaming = false
 
     var body: some View {
-        Image(systemName: profile.symbol)
+        Group {
+            if let picture { Image(uiImage: picture).resizable().scaledToFit() }
+            else { Image(systemName: profile.symbol) }
+        }
             .font(.system(size: size * 0.5, weight: .semibold))
             .foregroundStyle(Color(hex: profile.colorHex))
             .frame(width: size, height: size)
             .background(Color(hex: profile.colorHex).opacity(0.16), in: Circle())
-            .overlay(alignment: .bottomTrailing) {
-                if isStreaming {
-                    Circle().fill(.green).frame(width: size * 0.3, height: size * 0.3)
-                        .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
-                }
-            }
             .accessibilityHidden(true)
     }
 }
@@ -227,13 +237,24 @@ private struct MobileAgentConversationView: View {
     var body: some View {
         Group {
             if let sessionID {
-                MobileChatView(sessionID: sessionID, showsThreadToolbar: false)
+                MobileChatView(sessionID: sessionID, showsThreadToolbar: false, attachmentAgent: agent)
                     .id(sessionID)
             } else {
                 MobileAgentFirstMessageView(agent: agent) { startedSessionID = $0 }
             }
         }
         .toolbar {
+            if let desktop = state.activePairedDesktop, desktop.voiceCalls?.supports(.phone) == true,
+               let sessionID, let session = state.sessionSummary(sessionID: sessionID),
+               !session.isArchived, let provider = session.voiceProvider {
+                ToolbarItem(placement: .topBarTrailing) {
+                    MobileVoiceCallButton(target: .init(
+                        conversation: .thread(projectID: session.projectId, sessionID: session.id,
+                                              provider: provider, workspaceID: session.voiceWorkspaceID),
+                        title: session.title, agentProfileID: agent.id
+                    ), name: agent.profile.displayName, desktop: desktop)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Edit Agent…", systemImage: "slider.horizontal.3") {
@@ -291,16 +312,45 @@ private struct MobileAgentFirstMessageView: View {
     @EnvironmentObject private var state: MobileAppState
     let agent: AgentHubAgent
     let onStarted: (String) -> Void
+    @State private var attachment = MobileAgentAttachmentDraft()
     @State private var text = ""
     @State private var sending = false
-    @State private var error: String?
+    /// A text-only first message on its way to the Mac.
+    @State private var pendingText: (text: String, phase: MobilePendingOutgoingMessage.Phase)?
     @FocusState private var focused: Bool
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
+        VStack(spacing: 0) {
+            introduction
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if attachment.pending != nil {
+                MobileAgentPendingSendRow(state: state, draft: attachment, onDelivered: onStarted)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
+            if let pendingText {
+                MobilePendingOutgoingMessage(
+                    files: [], caption: pendingText.text, progress: 0, phase: pendingText.phase,
+                    onRetry: { sendText(pendingText.text) },
+                    onDelete: { withAnimation(.easeOut(duration: 0.2)) { self.pendingText = nil } }
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = false }
+        .safeAreaBar(edge: .bottom) { composer }
+        .mobileAttachmentFeedback(attachment)
+    }
+
+    private var introduction: some View {
         VStack(spacing: 14) {
-            MobileAgentAvatar(profile: agent.profile, size: 72)
+            MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: state.pairedDesktopPubkey), size: 72)
             Text(agent.profile.displayName).font(.title2.bold())
             Text(agent.profile.roleSummary.isEmpty
                  ? String(localized: "Say hello to start the conversation. It carries on between your Mac and this phone.")
@@ -316,60 +366,65 @@ private struct MobileAgentFirstMessageView: View {
             }
         }
         .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture { focused = false }
-        .safeAreaBar(edge: .bottom) {
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message \(agent.profile.displayName)…", text: $text, axis: .vertical)
-                    .lineLimit(1...6)
-                    .textFieldStyle(.plain)
-                    .padding(.vertical, 7)
-                    .focused($focused)
-                    .accessibilityIdentifier("agent-first-message-composer")
-                if !trimmed.isEmpty {
-                    MobileComposerButton("Send", systemImage: "arrow.up", style: .accent) { send() }
-                        .disabled(sending)
-                        .transition(.scale.combined(with: .opacity))
+    }
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            MobileAgentAttachmentMenu(draft: attachment)
+                .disabled(sending)
+            MobileAttachmentComposerContent(draft: attachment) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField(attachment.hasAttachments ? String(localized: "Add a caption or send") : String(localized: "Message \(agent.profile.displayName)…"), text: $text, axis: .vertical)
+                        .lineLimit(1...6)
+                        .textFieldStyle(.plain)
+                        .padding(.vertical, 7)
+                        .focused($focused)
+                        .accessibilityIdentifier("agent-first-message-composer")
+                    if !trimmed.isEmpty || attachment.hasAttachments {
+                        MobileComposerButton("Send", systemImage: "arrow.up", style: .accent) { send() }
+                            .disabled(sending || attachment.isPreparing)
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
             }
             .animation(.snappy(duration: 0.2), value: trimmed.isEmpty)
-            .padding(.leading, 18)
+            .padding(.leading, 6)
             .padding(.trailing, 6)
             .padding(.vertical, 6)
             .frame(minHeight: 48)
             .glassEffect(.regular, in: .rect(cornerRadius: 24))
-            .frame(maxWidth: 820)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
         }
-        .overlay {
-            if sending {
-                ProgressView("Sending…")
-                    .padding()
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            }
-        }
-        .alert("Message Delivery", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK", role: .cancel) { error = nil }
-        } message: { Text(error ?? "") }
+        .frame(maxWidth: 820)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 
     private func send() {
         let message = trimmed
-        guard !message.isEmpty, !sending else { return }
+        guard !sending, !attachment.isPreparing, !message.isEmpty || !attachment.files.isEmpty else { return }
         MobileHaptics.buttonTap()
-        sending = true
         focused = false
+        text = ""
+        guard !attachment.files.isEmpty else { return sendText(message) }
+        sending = true
+        withAnimation(.snappy(duration: 0.2)) { pendingText = nil }
+        Task {
+            // A failure stays on the pending bubble, which offers a retry.
+            if let session = try? await attachment.send(caption: message, to: agent, in: state) { onStarted(session) }
+            sending = false
+        }
+    }
+
+    private func sendText(_ message: String) {
+        guard !sending else { return }
+        sending = true
+        withAnimation(.spring(duration: 0.3, bounce: 0.1)) { pendingText = (message, .sending) }
         Task {
             do {
-                let result = try await state.performAgentRequest(
-                    .init(operation: .sendMessage, agentID: agent.id, text: message)
-                )
-                text = ""
-                if let session = result.sessionID { onStarted(session) }
+                let session = try await state.performAgentRequest(.init(operation: .sendMessage, agentID: agent.id, text: message)).sessionID
+                if let session { onStarted(session) }
             } catch {
-                self.error = error.localizedDescription
+                withAnimation(.easeOut(duration: 0.2)) { pendingText = (message, .failed(error.localizedDescription)) }
                 MobileHaptics.connectionError()
             }
             sending = false

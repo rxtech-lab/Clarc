@@ -9,35 +9,49 @@ struct PetAgentPane: View {
     @State private var managingLooks = false
     @State private var editing: AgentProfile?
 
+    private let avatarSize: CGFloat = 44
+
     private var activeAgentID: UUID? { controller.agentProfile(in: appState)?.id }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Choose the agent your pet is. Each agent picks its pet look in the Agents tab.")
+        Form {
+            Section {
+                classicRow
+            } header: {
+                Text("Classic Pet")
+            } footer: {
+                Text("Uses the look from Manage Looks and the model from General Agent.")
                     .foregroundStyle(.secondary)
-                Spacer()
-                Button("Manage Looks…") { managingLooks = true }
             }
-            .padding()
-            List {
-                Section {
-                    classicRow
-                }
-                Section {
-                    if appState.agentProfiles.isEmpty {
-                        Text("No agents yet. Create one in the Agents tab, then choose it here.")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
-                    } else {
-                        ForEach(appState.agentProfiles) { agent in agentRow(agent) }
+
+            Section {
+                if appState.agentProfiles.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Agents Yet", systemImage: "person.crop.circle.badge.plus")
+                    } description: {
+                        Text("Create an agent in the Agents tab, then choose it here.")
                     }
-                } header: {
-                    Text("Agents")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.vertical, 12)
+                } else {
+                    ForEach(appState.agentProfiles) { agent in agentRow(agent) }
                 }
+            } header: {
+                HStack {
+                    Text("Agents")
+                    Spacer()
+                    if !appState.agentProfiles.isEmpty {
+                        Text("\(appState.agentProfiles.count)")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text("An agent gives the pet its name, model and personality. Each agent picks its pet look in the Agents tab.")
+                    .foregroundStyle(.secondary)
             }
         }
+        .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $managingLooks) {
             NavigationStack {
@@ -53,53 +67,108 @@ struct PetAgentPane: View {
         .sheet(item: $editing) { agent in AgentProfileEditor(profile: agent) }
     }
 
+    // MARK: - Rows
+
     private var classicRow: some View {
-        HStack(spacing: 16) {
-            PetSpriteView(character: controller.looks.selected.character, state: PetState(), size: 48, isAnimationActive: false)
-                .frame(width: 48, height: 48)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Classic Pet")
-                Text("Uses the look from Manage Looks and the model from General Agent.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        let isActive = activeAgentID == nil
+        return HStack(spacing: 12) {
+            selectableContent(isActive: isActive, title: "Classic Pet",
+                              subtitle: controller.looks.selected.name) {
+                ZStack {
+                    Circle().fill(ClaudeTheme.surfaceSecondary)
+                    Circle().strokeBorder(ClaudeTheme.border, lineWidth: 1)
+                    PetSpriteView(character: controller.looks.selected.character, state: PetState(),
+                                  size: avatarSize * 0.96, isAnimationActive: false)
+                        .frame(width: avatarSize, height: avatarSize)
+                        .clipShape(Circle())
+                        .allowsHitTesting(false)
+                }
+                .frame(width: avatarSize, height: avatarSize)
+            } select: {
+                controller.configuration.agentProfileId = nil
             }
-            Spacer()
-            selectionControl(isActive: activeAgentID == nil) { controller.configuration.agentProfileId = nil }
+            Button("Manage Looks…") { managingLooks = true }
+                .controlSize(.small)
         }
-        .padding(.vertical, 6)
         .accessibilityIdentifier("pet-agent-classic")
     }
 
     private func agentRow(_ agent: AgentProfile) -> some View {
-        HStack(spacing: 16) {
-            AgentAvatarView(agent: agent, size: 48, animated: false, showsStatus: false)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(agent.displayName)
-                Text(detail(for: agent))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+        HStack(spacing: 12) {
+            selectableContent(isActive: activeAgentID == agent.id, title: agent.displayName,
+                              subtitle: detail(for: agent)) {
+                AgentAvatarView(agent: agent, size: avatarSize, animated: false, showsStatus: false)
+            } select: {
+                controller.configuration.agentProfileId = agent.id
             }
-            Spacer()
-            selectionControl(isActive: activeAgentID == agent.id) { controller.configuration.agentProfileId = agent.id }
             Menu {
+                Button("Use as Pet") { controller.configuration.agentProfileId = agent.id }
+                    .disabled(activeAgentID == agent.id)
+                Divider()
                 Button("Edit Agent…") { editing = agent }
-            } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .accessibilityLabel("Actions for \(agent.displayName)")
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More Actions")
+            .accessibilityLabel("Actions for \(agent.displayName)")
         }
-        .padding(.vertical, 6)
+        .contextMenu {
+            Button("Use as Pet") { controller.configuration.agentProfileId = agent.id }
+                .disabled(activeAgentID == agent.id)
+            Button("Edit Agent…") { editing = agent }
+        }
         .accessibilityIdentifier("pet-agent-\(agent.id.uuidString)")
     }
 
-    @ViewBuilder
-    private func selectionControl(isActive: Bool, select: @escaping () -> Void) -> some View {
-        if isActive {
-            Label("Active", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
-        } else {
-            Button("Use", action: select)
+    /// A full-width, clickable radio row: indicator, avatar, title and subtitle.
+    private func selectableContent<Avatar: View>(
+        isActive: Bool,
+        title: String,
+        subtitle: String,
+        @ViewBuilder avatar: () -> Avatar,
+        select: @escaping () -> Void
+    ) -> some View {
+        Button {
+            guard !isActive else { return }
+            withAnimation(.snappy(duration: 0.2)) { select() }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 16))
+                    .foregroundStyle(isActive ? ClaudeTheme.accent : ClaudeTheme.textTertiary)
+                    .contentTransition(.symbolEffect(.replace))
+                avatar()
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
+                            .lineLimit(1)
+                        if isActive {
+                            Text("Active")
+                                .font(.system(size: ClaudeTheme.size(10), weight: .semibold))
+                                .foregroundStyle(ClaudeTheme.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(ClaudeTheme.accentSubtle, in: Capsule())
+                        }
+                    }
+                    Text(subtitle)
+                        .font(.system(size: ClaudeTheme.size(11)))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isActive ? [.isSelected] : [])
+        .accessibilityHint(isActive ? "" : "Makes this your pet")
     }
 
     private func detail(for agent: AgentProfile) -> String {

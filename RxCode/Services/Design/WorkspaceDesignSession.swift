@@ -1,87 +1,23 @@
 import AppKit
+import CryptoKit
 import OSLog
 import RxCodeCore
 
 @MainActor @Observable
 final class WorkspaceDesignSession {
-    nonisolated enum Source: Codable, Equatable, Sendable {
-        case target(DesignTarget)
-        case swift(file: URL, root: URL, index: Int, workspace: String, scheme: String = "")
-        case document(URL)
-        var title: String {
-            switch self {
-            case .target(let target): target.name
-            case .swift(let file, _, _, _, _), .document(let file): file.lastPathComponent
-            }
-        }
-    }
-
-    nonisolated struct SavedPreview: Codable, Sendable {
-        let source: Source
-        let imageData: Data?
-    }
-
-    nonisolated struct PreviewEntry: Codable, Identifiable, Equatable, Sendable {
-        let id: UUID
-        let source: Source
-
-        func imageURL(beside index: URL) -> URL {
-            index.deletingLastPathComponent().appending(path: id.uuidString + ".image")
-        }
-    }
-
-    nonisolated private struct PreviewHistory: Codable, Equatable, Sendable {
-        var entries: [PreviewEntry] = []
-        var selectedID: UUID?
-
-        static func read(from url: URL) throws -> Self {
-            guard FileManager.default.fileExists(atPath: url.path) else { return Self() }
-            let data = try Data(contentsOf: url)
-            let decoder = PropertyListDecoder()
-            if let history = try? decoder.decode(Self.self, from: data) { return history }
-            let legacy = try decoder.decode(SavedPreview.self, from: data)
-            let entry = PreviewEntry(id: UUID(), source: legacy.source)
-            let history = Self(entries: [entry], selectedID: entry.id)
-            try legacy.imageData?.write(to: entry.imageURL(beside: url), options: .atomic)
-            try history.write(to: url)
-            return history
-        }
-
-        func write(to url: URL) throws {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try PropertyListEncoder().encode(self).write(to: url, options: .atomic)
-        }
-    }
-
-    private var history = PreviewHistory()
-    var savedPreviews: [PreviewEntry] { history.entries }
-    @ObservationIgnored private var loadedHistoryURL: URL?
-    @ObservationIgnored private var transientImages: [UUID: Data] = [:]
-
-    // Serialize disk operations so a slow capture write cannot undo a later reset.
-    private static let previewIO = DispatchQueue(label: "app.rxlab.rxcode.preview-persistence", qos: .utility)
-
-    private var savedPreviewURL: URL? {
-        guard let inspectorDefaults, let window else { return nil }
-        return AppSupport.workspaceScopedURL(id: inspectorDefaults.workspaceID)
-            .appending(path: "Previews", directoryHint: .isDirectory)
-            .appending(path: window.inspectorLayout.browserID.uuidString + ".plist")
-    }
-
     let browser: WorkspaceBrowser
     let devices = DesignTargetService()
     weak var window: WindowState?
     var revealBrowser: (() -> WorkspaceBrowser)?
+    @ObservationIgnored private let defaults: WorkspaceDefaults?
     @ObservationIgnored private let inspectorDefaults: WorkspaceDefaults?
     @ObservationIgnored private var inspectorBrowserSession: (id: UUID, browser: WorkspaceBrowser)?
-    private(set) var source: Source?
-    private(set) var image: NSImage?
-    private(set) var loading = false
-    var error: String?
-    private var loadID = UUID()
+    @ObservationIgnored private var activePreview: (threadID: String?, projectID: UUID?, preview: WorkspacePreviewSession)?
+    private var presentedChatID: UUID?
 
     init(window: WindowState? = nil, defaults: WorkspaceDefaults? = nil, browserSheetID: UUID? = nil) {
         self.window = window
+        self.defaults = defaults
         inspectorDefaults = browserSheetID == nil ? defaults : nil
         let sheetKey = browserSheetID.flatMap { defaults?.key("browserSheetSession.\($0.uuidString)") }
         browser = WorkspaceBrowser(sessionKey: sheetKey)
@@ -100,8 +36,132 @@ final class WorkspaceDesignSession {
         return browser
     }
 
+    var openThreadID: String? {
+        guard presentedChatID != nil, window?.generalRoute?.hostsChat != false else { return nil }
+        return window?.currentSessionId
+    }
+
+    func setChatPresented(_ presented: Bool, id: UUID) {
+        if presented {
+            presentedChatID = id
+        } else if presentedChatID == id {
+            presentedChatID = nil
+        }
+    }
+
+    var preview: WorkspacePreviewSession {
+        let threadID = openThreadID
+        let projectID = window?.selectedProject?.id
+        if let activePreview, activePreview.threadID == threadID, activePreview.projectID == projectID {
+            return activePreview.preview
+        }
+        let preview = WorkspacePreviewSession.thread(threadID, defaults: defaults, devices: devices)
+        activePreview = (threadID, projectID, preview)
+        return preview
+    }
+
+    func preview(for threadID: String) -> WorkspacePreviewSession {
+        if openThreadID == threadID { return preview }
+        return WorkspacePreviewSession.thread(threadID, defaults: defaults, devices: devices)
+    }
+}
+
+@MainActor @Observable
+final class WorkspacePreviewSession {
+    nonisolated enum Source: Codable, Equatable, Sendable {
+        case target(DesignTarget)
+        case swift(file: URL, root: URL, index: Int, workspace: String, scheme: String = "")
+        case document(URL)
+        var title: String {
+            switch self {
+            case .target(let target): target.name
+            case .swift(let file, _, _, _, _), .document(let file): file.lastPathComponent
+            }
+        }
+    }
+
+    nonisolated struct PreviewEntry: Codable, Identifiable, Equatable, Sendable {
+        let id: UUID
+        let source: Source
+
+        func imageURL(beside index: URL) -> URL {
+            index.deletingLastPathComponent().appending(path: id.uuidString + ".image")
+        }
+    }
+
+    nonisolated private struct PreviewHistory: Codable, Equatable, Sendable {
+        var entries: [PreviewEntry] = []
+        var selectedID: UUID?
+
+        static func read(from url: URL) throws -> Self {
+            guard FileManager.default.fileExists(atPath: url.path) else { return Self() }
+            return try PropertyListDecoder().decode(Self.self, from: Data(contentsOf: url))
+        }
+
+        func write(to url: URL) throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try PropertyListEncoder().encode(self).write(to: url, options: .atomic)
+        }
+    }
+
+    private var history = PreviewHistory()
+    var savedPreviews: [PreviewEntry] { history.entries }
+    @ObservationIgnored private var historyLoaded = false
+    @ObservationIgnored private var indexURL: URL?
+    private let devices: DesignTargetService
+
+    // Keep writes and thread ID changes in the same order as the UI actions.
+    private static let previewIO = DispatchQueue(label: "app.rxlab.rxcode.preview-persistence", qos: .utility)
+    private static let threadPreviews = NSMapTable<NSURL, WorkspacePreviewSession>.strongToWeakObjects()
+
+    private init(indexURL: URL?, devices: DesignTargetService) {
+        self.indexURL = indexURL
+        self.devices = devices
+    }
+
+    static func thread(_ threadID: String?, defaults: WorkspaceDefaults?, devices: DesignTargetService) -> WorkspacePreviewSession {
+        guard let threadID, let defaults else { return WorkspacePreviewSession(indexURL: nil, devices: devices) }
+        let url = indexURL(for: threadID, defaults: defaults)
+        if let preview = threadPreviews.object(forKey: url as NSURL) { return preview }
+        let preview = WorkspacePreviewSession(indexURL: url, devices: devices)
+        threadPreviews.setObject(preview, forKey: url as NSURL)
+        return preview
+    }
+
+    static func indexURL(for threadID: String, defaults: WorkspaceDefaults) -> URL {
+        let name = SHA256.hash(data: Data(threadID.utf8)).map { String(format: "%02x", $0) }.joined()
+        return AppSupport.workspaceScopedURL(id: defaults.workspaceID)
+            .appending(path: "Previews/Threads", directoryHint: .isDirectory)
+            .appending(path: name + ".plist")
+    }
+
+    static func redirectThread(from oldID: String, to newID: String, defaults: WorkspaceDefaults) {
+        let oldURL = indexURL(for: oldID, defaults: defaults)
+        let newURL = indexURL(for: newID, defaults: defaults)
+        guard oldURL != newURL else { return }
+        if let preview = threadPreviews.object(forKey: oldURL as NSURL) {
+            preview.indexURL = newURL
+            threadPreviews.removeObject(forKey: oldURL as NSURL)
+            threadPreviews.setObject(preview, forKey: newURL as NSURL)
+        }
+        previewIO.async {
+            let manager = FileManager.default
+            guard manager.fileExists(atPath: oldURL.path), !manager.fileExists(atPath: newURL.path) else { return }
+            do { try manager.moveItem(at: oldURL, to: newURL) }
+            catch {
+                Logger(subsystem: "app.rxlab.flowcy.code", category: "Preview").error("Could not move preview history: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private(set) var source: Source?
+    private(set) var image: NSImage?
+    private(set) var loading = false
+    var error: String?
+    private var loadID = UUID()
+
     private func loadHistoryIfNeeded() async {
-        guard let url = savedPreviewURL, loadedHistoryURL != url else { return }
+        guard !historyLoaded, let url = indexURL else { return }
         let saved: PreviewHistory = await withCheckedContinuation { continuation in
             Self.previewIO.async {
                 do {
@@ -112,8 +172,8 @@ final class WorkspaceDesignSession {
                 }
             }
         }
-        guard url == savedPreviewURL, loadedHistoryURL != url else { return }
-        loadedHistoryURL = url
+        guard !historyLoaded else { return }
+        historyLoaded = true
         history = saved
         source = nil
         image = nil
@@ -130,7 +190,7 @@ final class WorkspaceDesignSession {
     }
 
     private func persistHistory() {
-        guard let url = savedPreviewURL else { return }
+        guard let url = indexURL else { return }
         let snapshot = history
         Self.previewIO.async {
             do { try snapshot.write(to: url) }
@@ -141,7 +201,7 @@ final class WorkspaceDesignSession {
     }
 
     private func savedImage(for entry: PreviewEntry) async -> NSImage? {
-        guard let index = savedPreviewURL else { return transientImages[entry.id].flatMap(Self.previewImage) }
+        guard let index = indexURL else { return nil }
         let data: Data? = await withCheckedContinuation { continuation in
             Self.previewIO.async {
                 continuation.resume(returning: try? Data(contentsOf: entry.imageURL(beside: index)))
@@ -151,10 +211,7 @@ final class WorkspaceDesignSession {
     }
 
     private func saveImage(_ data: Data, for entry: PreviewEntry) {
-        guard let index = savedPreviewURL else {
-            transientImages[entry.id] = data
-            return
-        }
+        guard let index = indexURL else { return }
         Self.previewIO.async {
             do { try data.write(to: entry.imageURL(beside: index), options: .atomic) }
             catch {
@@ -173,11 +230,10 @@ final class WorkspaceDesignSession {
         loadID = id
         loading = true
         defer { if loadID == id { loading = false } }
-        let indexURL = savedPreviewURL
         await loadHistoryIfNeeded()
-        guard loadID == id, indexURL == savedPreviewURL else { return }
+        guard !Task.isCancelled, loadID == id else { return }
         let entry = history.entries.first { $0.source == source } ?? PreviewEntry(id: UUID(), source: source)
-        if history.entries.first != entry || history.selectedID != entry.id {
+        if indexURL != nil && (history.entries.first != entry || history.selectedID != entry.id) {
             history.entries.removeAll { $0.id == entry.id }
             history.entries.insert(entry, at: 0)
             history.selectedID = entry.id

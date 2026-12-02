@@ -28,6 +28,7 @@ extension CodexAppServer {
             let ideInstructions = !isEphemeral && Self.includesIDEServer(mcpConfigOverrides) ? Self.ideToolsDeveloperInstructions : nil
             var turnStarted = false
             var turnCompleted = false
+            var seenUserItems = Set<String>()
             var finalUsage: UsageInfo?
             // Thread-cumulative usage before this turn's first request, and the
             // latest cumulative snapshot. Their difference is this turn's usage.
@@ -108,6 +109,12 @@ extension CodexAppServer {
                         )
                     } else {
                         let params = object["params"]?.objectValue ?? [:]
+                        if method == "item/started" || method == "item/completed",
+                           let item = params["item"]?.objectValue, item["type"]?.stringValue == "userMessage",
+                           let id = item["id"]?.stringValue, seenUserItems.insert(id).inserted {
+                            let text = item["content"]?.arrayValue?.compactMap { $0["text"]?.stringValue }.joined(separator: "\n") ?? ""
+                            continuation.yield(.user(UserMessage(toolUseId: nil, content: text, isError: false, isReplay: true)))
+                        }
                         if isEphemeral, method == "item/started" || method == "item/completed",
                            params["item"]?.objectValue?["type"]?.stringValue == "agentMessage" {
                             // Keep message boundaries so a progress update doesn't run into a plan heading.
@@ -345,9 +352,11 @@ extension CodexAppServer {
              "item/fileChange/requestApproval",
              "request/approval":
             // Belt-and-suspenders: even though we set approvalPolicy on thread/start,
-            // older codex versions may still escalate. Auto-accept when the user picked
-            // .auto or .bypassPermissions and we're not in plan mode.
-            if !planMode, permissionMode == .auto || permissionMode == .bypassPermissions {
+            // older codex versions may still escalate. Auto-accept only for Bypass.
+            // Auto routes approvals to Codex's `auto_review` reviewer, so anything
+            // that still reaches the client is something the reviewer handed back
+            // and goes to the user.
+            if !planMode, permissionMode == .bypassPermissions {
                 try Self.writeJSONLine(Self.response(id: requestId, result: [
                     "decision": .string("accept")
                 ]), to: stdin)
@@ -363,7 +372,8 @@ extension CodexAppServer {
                 sessionId: activeThreadId,
                 toolName: toolName,
                 toolInput: input,
-                mode: permissionMode
+                mode: permissionMode,
+                agentReviewsAuto: true
             )
             let approved = decision == .allow || {
                 if case .allowAlwaysCommand = decision { return true }
@@ -381,7 +391,8 @@ extension CodexAppServer {
                 sessionId: activeThreadId,
                 toolName: "AskUserQuestion",
                 toolInput: params,
-                mode: permissionMode
+                mode: permissionMode,
+                agentReviewsAuto: true
             )
             try Self.writeJSONLine(Self.response(id: requestId, result: [
                 "decision": .string(decision == .allow ? "accept" : "reject")
@@ -410,7 +421,8 @@ extension CodexAppServer {
                 sessionId: activeThreadId,
                 toolName: toolName,
                 toolInput: input,
-                mode: permissionMode
+                mode: permissionMode,
+                agentReviewsAuto: true
             )
             let approved = Self.isApprovalDecision(decision)
             try Self.writeJSONLine(Self.response(id: requestId, result: [

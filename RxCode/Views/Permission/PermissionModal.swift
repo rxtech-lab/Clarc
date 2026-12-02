@@ -77,6 +77,19 @@ struct PermissionModal: View {
 
     private var detailsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let reviewNote = request.reviewNote {
+                Label {
+                    Text(reviewNote)
+                        .font(.subheadline)
+                        .foregroundStyle(ClaudeTheme.textPrimary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.shield")
+                        .foregroundStyle(ClaudeTheme.statusWarning)
+                }
+                .accessibilityLabel(Text("Auto review: \(reviewNote)"))
+            }
             switch request.toolName.lowercased() {
             case "bash", "execute":
                 detailRow(label: "Command", value: extractString("command"))

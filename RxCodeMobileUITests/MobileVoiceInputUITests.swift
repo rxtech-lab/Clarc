@@ -1,7 +1,21 @@
+import RxCodeCore
 import RxCodeSync
 import XCTest
 
 final class MobileVoiceInputUITests: XCTestCase {
+    @MainActor
+    func testUnpairedAgentTabHidesVoiceCall() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launch()
+        let agent = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agent.waitForExistence(timeout: 20))
+        agent.tap()
+        let call = app.navigationBars.buttons["mobile-voice-call"].firstMatch
+        XCTAssertTrue(app.textFields["flowcy-agent-composer"].waitForExistence(timeout: 10))
+        XCTAssertFalse(call.exists)
+    }
+
     @MainActor
     func testFlowcyVoiceRecordReviewAndEdit() {
         continueAfterFailure = false
@@ -47,7 +61,7 @@ final class MobileVoiceInputUITests: XCTestCase {
 
     @MainActor
     func testConnectedChatVoiceReviewSends() throws {
-        let session = try UITestRunner.launch(.phone, on: self, additionalLaunchArguments: ["-uitest-voice-input"])
+        let session = try UITestRunner.launch(.phone, on: self, additionalLaunchArguments: ["-uitest-voice-input", "-uitest-voice-calls"])
         let robot = session.robot
         robot.tap(robot.projectsTab, "Projects tab")
         robot.tap(robot.anyProjectRow, "Project")
@@ -71,34 +85,90 @@ final class MobileVoiceInputUITests: XCTestCase {
     }
 
     @MainActor
-    func testCapableThreadHasCallInToolbarAndWaveformInComposer() throws {
-        let session = try UITestRunner.launch(.phone, on: self, additionalLaunchArguments: [
-            "-uitest-voice-calls", "-uitest-voice-input", "-uitest-call-provider"
-        ])
-        let robot = session.robot
-        robot.tap(robot.projectsTab, "Projects tab")
-        robot.tap(robot.anyProjectRow, "Project")
-        robot.tap(robot.anyThreadRow, "Thread")
-        let call = session.app.navigationBars.buttons["mobile-voice-call"].firstMatch
+    func testSelectedMacAgentHasVoiceCallInToolbarAndDictationInComposer() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Voice Agent")
+        let thread = SessionSummary(id: "voice-thread", projectId: agent.id, title: "Conversation",
+                                    updatedAt: .now, isPinned: false, isArchived: false, voiceProvider: .codex)
+        let fixtures = MockFixtures(projects: [], sessions: [thread], branchBriefings: [], briefingPlans: [],
+                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [thread.id: []],
+                                    voiceCalls: .init(outgoing: true, incoming: false),
+                                    agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: thread.id)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-uitest-voice-input", "-uitest-call-provider"]
+        app.launch()
+        let call = app.navigationBars.buttons["mobile-voice-call"].firstMatch
+        let agentTab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        XCTAssertFalse(call.exists)
+        agentTab.tap()
+        let picker = app.buttons["assistant-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        XCTAssertFalse(call.exists)
+        picker.tap()
+        app.buttons[agent.name].tap()
         XCTAssertTrue(call.waitForExistence(timeout: 10))
-        XCTAssertTrue(call.label.hasPrefix("Call "))
-        robot.tap(session.app.buttons["voice-input-button"], "Dictate before calling")
-        robot.tap(session.app.buttons["voice-input-stop"], "Review the draft")
+        XCTAssertEqual(call.label, "Call \(agent.name)")
+        app.buttons["voice-input-button"].tap()
+        app.buttons["voice-input-stop"].tap()
         let title = String(call.label.dropFirst("Call ".count))
         call.tap()
-        let target = session.app.staticTexts["mobile-voice-call-target"]
+        let target = app.staticTexts["mobile-voice-call-target"]
         XCTAssertTrue(target.waitForExistence(timeout: 8))
         XCTAssertEqual(target.label, title)
-        robot.tap(session.app.buttons["mobile-call-hang-up"], "End the call")
+        XCTAssertFalse(target.waitForNonExistence(timeout: 3), "The Mac ended the call")
+        app.buttons["mobile-call-hang-up"].tap()
         XCTAssertTrue(target.waitForNonExistence(timeout: 8))
-        XCTAssertTrue(session.app.buttons["voice-input-transcript"].label.contains("Dictated test message"))
-        let controls = session.server.receivedCallControls
+        XCTAssertTrue(app.buttons["voice-input-transcript"].label.contains("Dictated test message"))
+        let controls = server.receivedCallControls
         guard let first = controls.first, case .dial(let invitation) = first else {
             return XCTFail("The paired Mac did not receive a dial request.")
         }
-        XCTAssertEqual(invitation.title, title)
-        XCTAssertEqual(invitation.host, session.server.desktopPublicKeyHex)
+        XCTAssertEqual(invitation.agentProfileID, agent.id)
+        XCTAssertEqual(invitation.title, thread.title)
+        XCTAssertEqual(invitation.host, server.desktopPublicKeyHex)
         XCTAssertTrue(controls.contains(.action(id: invitation.id, action: .end)))
-        XCTAssertTrue(session.server.receivedUserMessages.isEmpty)
+        XCTAssertTrue(server.receivedUserMessages.isEmpty)
+    }
+
+    @MainActor
+    func testRejectedAgentCallExplainsWhyItEnded() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Voice Agent")
+        let thread = SessionSummary(id: "voice-thread", projectId: agent.id, title: "Conversation",
+                                    updatedAt: .now, isPinned: false, isArchived: false, voiceProvider: .codex)
+        let fixtures = MockFixtures(projects: [], sessions: [thread], branchBriefings: [], briefingPlans: [],
+                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [thread.id: []],
+                                    voiceCalls: .init(outgoing: true, incoming: false),
+                                    agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: thread.id)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        server.callRejection = .busy
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-uitest-voice-input", "-uitest-call-provider"]
+        app.launch()
+        let agentTab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        agentTab.tap()
+        let picker = app.buttons["assistant-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        picker.tap()
+        app.buttons[agent.name].tap()
+        let call = app.navigationBars.buttons["mobile-voice-call"].firstMatch
+        XCTAssertTrue(call.waitForExistence(timeout: 10))
+        call.tap()
+        let alert = app.alerts["Voice Call"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        XCTAssertTrue(alert.staticTexts["Another call is already in progress on your Mac."].exists)
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["mobile-voice-call-target"].exists)
+        XCTAssertEqual(call.label, "Call \(agent.name)")
     }
 }

@@ -1,9 +1,81 @@
 import AVFAudio
 import CallKit
+import RxCodeCore
 import Observation
 import RxCodeSync
 import os
 @preconcurrency import WebRTC
+
+@MainActor
+protocol MobileConnectionTone {
+    func start()
+    func playConnected()
+    func stop()
+}
+
+/// AVAudioPlayer can synchronously activate the audio session during playback.
+private actor ConnectionTonePlayer {
+    private var player: AVAudioPlayer?
+
+    func play(_ url: URL?, loops: Int, volume: Float) -> Bool {
+        guard let url else { return false }
+        player = try? AVAudioPlayer(contentsOf: url)
+        player?.volume = volume
+        player?.numberOfLoops = loops
+        return player?.play() == true
+    }
+
+    func stop() {
+        player?.stop()
+        player = nil
+    }
+}
+
+@MainActor
+final class MobileAgentConnectionTone: MobileConnectionTone {
+    private let player = ConnectionTonePlayer()
+    private var pairingID: UUID?
+    private var activation: Task<Void, Error>?
+
+    /// Pairing runs before there is a CallKit audio session.
+    func startPairing() {
+        stop()
+        let id = UUID()
+        pairingID = id
+        let activation = MobileAudioSession.shared.activate(for: id, category: .playback, mode: .default, options: .mixWithOthers)
+        self.activation = activation
+        MobileAudioSession.shared.enqueue { [self] in
+            let result = await activation.result
+            guard pairingID == id else { return }
+            if case .success = result, await player.play(AgentConnectionSound.url, loops: -1, volume: 0.25) { return }
+            if pairingID == id { stop() }
+        }
+    }
+
+    func start() {
+        play(AgentConnectionSound.url, loops: -1, volume: 0.25)
+    }
+
+    func playConnected() {
+        play(AgentConnectionSound.connectedURL, loops: 0, volume: 1)
+    }
+
+    private func play(_ url: URL?, loops: Int, volume: Float) {
+        MobileAudioSession.shared.enqueue { [player] in
+            _ = await player.play(url, loops: loops, volume: volume)
+        }
+    }
+
+    func stop() {
+        MobileAudioSession.shared.enqueue { [player] in await player.stop() }
+        activation?.cancel()
+        activation = nil
+        if let pairingID {
+            MobileAudioSession.shared.release(pairingID)
+            self.pairingID = nil
+        }
+    }
+}
 
 @MainActor @Observable
 final class MobileCallCoordinator {
@@ -17,6 +89,8 @@ final class MobileCallCoordinator {
     }()
     private let system: any MobileCallReporting
     private let audio: any MobileCallAudio
+    private let tone: any MobileConnectionTone
+    private var tonePlaying = false
     private let connectionTimeout: Duration
     private weak var app: MobileAppState?
     private(set) var current: VoiceCallEndpoint?
@@ -43,39 +117,114 @@ final class MobileCallCoordinator {
     private(set) var hasConnected = false
     /// When the call first connected; drives the call screen's duration timer.
     private(set) var connectedAt: Date?
+    private(set) var onSpeaker = false
+    /// The route to put back when the session is activated or reconfigured during this call.
+    private var chosenRoute: MobileCallAudioRoute?
     private var interruption: NSObjectProtocol?
+    private var routeChange: NSObjectProtocol?
+    private var interruptedCallID: UUID?
     private let transmit: ((Payload, String) async throws -> Void)?
     private let logger = Logger(subsystem: "app.rxlab.rxcodemobile", category: "VoiceCall")
     var localEndpoint: String { app?.localPublicKeyHex ?? "" }
 
     init(system: any MobileCallReporting, audio: any MobileCallAudio, connectionTimeout: Duration = .seconds(30),
+         tone: (any MobileConnectionTone)? = nil,
          transmit: ((Payload, String) async throws -> Void)? = nil) {
+        self.tone = tone ?? MobileAgentConnectionTone()
         self.system = system
         self.audio = audio
         self.connectionTimeout = connectionTimeout
         self.transmit = transmit
         system.coordinator = self
-    }
-
-    func bind(_ app: MobileAppState) {
-        self.app = app
-        guard interruption == nil else { return }
-        interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            if type == AVAudioSession.InterruptionType.began.rawValue {
-                MainActor.assumeIsolated { if let self, let id = self.current?.id { self.activated(false, id: id) } }
-            }
+        audio.sessionConfigured = { [weak self] in
+            guard let self, chosenRoute == .speaker else { return }
+            applyChosenRoute()
         }
     }
 
-    func dial(_ target: VoiceCallTarget, desktop: PairedDesktop) {
+    func bind(_ app: MobileAppState, notificationCenter: NotificationCenter = .default) {
+        self.app = app
+        guard interruption == nil else { return }
+        interruption = notificationCenter.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            MainActor.assumeIsolated { self?.handleInterruption(type, options: options) }
+        }
+        routeChange = notificationCenter.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            MainActor.assumeIsolated { self?.handleRouteChange(reason) }
+        }
+    }
+
+    func selectRoute(_ route: MobileCallAudioRoute) {
+        guard let call = current else { return }
+        chosenRoute = route
+        // CallKit hasn't handed over the session yet, so the route is applied on activation.
+        if call.audioActive { applyChosenRoute(reportsFailure: true) } else { refreshSpeaker() }
+    }
+
+    private func applyChosenRoute(reportsFailure: Bool = false) {
+        guard let id = current?.id, current?.audioActive == true, chosenRoute != nil else { return }
+        MobileAudioSession.shared.enqueue { [self] in
+            guard current?.id == id, current?.audioActive == true, let route = chosenRoute else { return }
+            do { try await audio.apply(route) } catch {
+                logger.error("Call \(id, privacy: .public) could not change audio route: \(error.localizedDescription, privacy: .public)")
+                guard current?.id == id else { return }
+                if chosenRoute == route { chosenRoute = nil }
+                if reportsFailure { failure = error.localizedDescription }
+            }
+            refreshSpeaker()
+        }
+    }
+
+    private func handleRouteChange(_ reason: AVAudioSession.RouteChangeReason?) {
+        guard current?.audioActive == true else { return }
+        switch reason {
+        // The system call screen, Control Center or an accessory moved the call, so follow it.
+        // A category change is WebRTC configuring the session and says nothing about the user's choice.
+        case .override, .newDeviceAvailable, .oldDeviceUnavailable:
+            chosenRoute = audio.isOnSpeaker ? .speaker : nil
+        default: break
+        }
+        refreshSpeaker()
+    }
+
+    private func refreshSpeaker() {
+        guard let call = current else { onSpeaker = false; return }
+        onSpeaker = call.audioActive ? audio.isOnSpeaker : chosenRoute == .speaker
+    }
+
+    private func handleInterruption(_ type: AVAudioSession.InterruptionType, options: AVAudioSession.InterruptionOptions) {
+        guard let call = current else { return }
+        switch type {
+        case .began:
+            guard call.audioActive else { return }
+            interruptedCallID = call.id
+            current?.setAudioActive(false, for: call.id)
+        case .ended:
+            guard interruptedCallID == call.id else { return }
+            interruptedCallID = nil
+            guard options.contains(.shouldResume) else { return }
+            current?.setAudioActive(true, for: call.id)
+        @unknown default:
+            return
+        }
+        updateIO()
+    }
+
+    /// `target.title` identifies the conversation to the Mac, which can reject a title it doesn't recognize.
+    /// `name` is only what this phone shows, such as the agent's name.
+    func dial(_ target: VoiceCallTarget, name: String? = nil, desktop: PairedDesktop) {
         guard current == nil, desktop.voiceCalls?.supports(.phone) == true,
               let app, app.activePairedDesktop?.id == desktop.id else { return }
         MobileVoiceInputSession.interruptForCall()
         let invite = VoiceCallInvitation(origin: .phone, host: desktop.pubkeyHex, endpoints: [localEndpoint],
-                                         conversation: target.conversation, title: target.title, expiresAt: Date.now.addingTimeInterval(45))
-        begin(invite, endpoint: localEndpoint)
-        let action = CXStartCallAction(call: invite.id, handle: CXHandle(type: .generic, value: target.title))
+                                         conversation: target.conversation, title: target.title, expiresAt: Date.now.addingTimeInterval(45),
+                                         agentProfileID: target.agentProfileID)
+        let name = name ?? target.title
+        begin(VoiceCallEndpoint(id: invite.id, host: invite.host, endpoint: localEndpoint, invitation: invite), name: name)
+        let action = CXStartCallAction(call: invite.id, handle: CXHandle(type: .generic, value: name))
         action.isVideo = false
         system.request(action) { [weak self] error in
             if let error { self?.fail(id: invite.id, error: error) }
@@ -95,6 +244,8 @@ final class MobileCallCoordinator {
         connectedAt = nil
         muted = false
         audioEnableRequests = 0
+        chosenRoute = nil
+        onSpeaker = false
         showing = true
         armTimeout(call.id)
     }
@@ -163,9 +314,10 @@ final class MobileCallCoordinator {
             var completed = false
             do {
                 guard await audio.permission() else { throw CallError.permission }
+                await MobileAudioSession.shared.waitForPendingChanges()
                 guard current?.id == id else { completion(false); return }
                 try audio.prepare()
-                system.connecting(id, title: invite.title)
+                system.connecting(id, title: title)
                 completed = true
                 completion(true)
                 try await send(.voiceCall(.dial(invite)), to: invite.host)
@@ -184,6 +336,7 @@ final class MobileCallCoordinator {
         Task {
             do {
                 guard await audio.permission() else { throw CallError.permission }
+                await MobileAudioSession.shared.waitForPendingChanges()
                 guard current?.id == id, pendingAnswer != nil else { return }
                 try audio.prepare()
                 answerPrepared = true
@@ -227,7 +380,7 @@ final class MobileCallCoordinator {
         }
         guard current?.receive(control, from: host) == true, let call = current else { return }
         if case .state(let state) = control { lastState = state }
-        if let invite = call.invitation { title = invite.title }
+        if let invite = call.invitation, invite.origin == .agent { title = invite.title }
         switch call.phase {
         case .ringing: sendPreparedAnswer()
         case .ended(let reason):
@@ -309,17 +462,38 @@ final class MobileCallCoordinator {
 
     func activated(_ active: Bool, id: UUID) {
         guard current?.id == id else { return }
+        // A CallKit transition supersedes any pending interruption resume.
+        interruptedCallID = nil
         current?.setAudioActive(active, for: id)
+        if active { applyChosenRoute() }
+        refreshSpeaker()
         updateIO()
     }
 
+    private var isThreadCall: Bool {
+        if case .thread = current?.invitation?.conversation { return true }
+        return false
+    }
+
     private func updateIO() {
+        let shouldPlay = current?.audioActive == true && !hasConnected
+            && current?.invitation?.origin == .phone
+        if shouldPlay != tonePlaying {
+            tonePlaying = shouldPlay
+            if shouldPlay { tone.start() } else { tone.stop() }
+        }
         let enable = current?.captureAllowed == true && connected
+        if ioEnabled && !enable && isThreadCall {
+            tone.stop()
+        }
         peer?.setSending(enable && !muted)
         if enable != ioEnabled {
             ioEnabled = enable
             audio.enable(enable)
-            if enable { audioEnableRequests += 1 }
+            if enable {
+                if audioEnableRequests == 0 && isThreadCall { tone.playConnected() }
+                audioEnableRequests += 1
+            }
             if let id = current?.id {
                 logger.info("Call \(id, privacy: .public) requested device I/O \(enable)")
             }
@@ -391,6 +565,7 @@ final class MobileCallCoordinator {
     }
     private func finish(_ id: UUID, reason: VoiceCallEndReason) {
         guard current?.id == id else { return }
+        interruptedCallID = nil
         current?.end(reason)
         updateIO()
         terminal[id] = (reason, Date.now.addingTimeInterval(120))
@@ -408,6 +583,8 @@ final class MobileCallCoordinator {
         bufferedCandidates.removeAll()
         lastState = nil
         current = nil
+        chosenRoute = nil
+        onSpeaker = false
         connected = false
         startRequested = false
         showing = false

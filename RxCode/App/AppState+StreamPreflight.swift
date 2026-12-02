@@ -83,6 +83,7 @@ extension AppState {
         cwd: String,
         cliSessionId: String?,
         sessionKey: String,
+        ideAllocationKey: String? = nil,
         agentProvider: AgentProvider,
         model: String?,
         effort: String?,
@@ -185,8 +186,9 @@ extension AppState {
             : []
         async let idePortAsync: UInt16? = shouldIncludeIDEMCP
             ? ideMCPServer.allocate(
-                sessionKey: capturedSessionKey,
-                capabilities: agentProvider.staticCapabilities
+                sessionKey: ideAllocationKey ?? capturedSessionKey,
+                capabilities: agentProvider.staticCapabilities,
+                toolSessionKey: ideAllocationKey == nil ? nil : capturedSessionKey
             )
             : nil
         async let skillContextAsync = shouldIncludeIDEMCP ? marketplace.promptContext(for: agentProvider) : ""

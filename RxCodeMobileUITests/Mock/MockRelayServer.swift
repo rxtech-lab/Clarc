@@ -57,6 +57,8 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     var receivedUserMessages: [UserMessagePayload] { queue.sync { userMessages } }
     private var callControls: [VoiceCallControl] = []
     var receivedCallControls: [VoiceCallControl] { queue.sync { callControls } }
+    /// Set before `start()` to end every dialed call with this reason.
+    var callRejection: VoiceCallEndReason?
     private var debateMessages: [DebateMessage] = []
     private var debateVersion: DebatePlanVersion?
     private var debateImplementations: [String] = []
@@ -85,6 +87,13 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
 
     func confirmationDecision(for id: String) -> Bool? {
         queue.sync { confirmationDecisions[id] }
+    }
+
+    func sendMessageUpdate(_ message: ChatMessage, in sessionID: String, kind: SessionUpdatePayload.Kind = .messageUpdated) {
+        queue.sync {
+            guard let connection else { return }
+            send(.sessionUpdate(.init(sessionID: sessionID, kind: kind, message: message)), on: connection)
+        }
     }
 
     func setMessages(_ messages: [ChatMessage], for sessionID: String) {
@@ -220,6 +229,15 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
                                         operation: request.operation, ok: true, body: reply)), on: connection)
         case .voiceCall(let control):
             callControls.append(control)
+            // Like a Mac, refuse a call whose title isn't the thread's title.
+            if case .dial(let invite) = control,
+               callRejection != nil || !baseFixtures.sessions.contains(where: { $0.title == invite.title }) {
+                var ledger = VoiceCallLedger()
+                _ = ledger.invite(invite)
+                if let ended = ledger.finish(invite.id, reason: callRejection ?? .failed) {
+                    send(.voiceCall(.state(ended)), on: connection)
+                }
+            }
         case .screenShareRequest(let request):
             screenRequests.append(request)
         case .remoteInput(let event):

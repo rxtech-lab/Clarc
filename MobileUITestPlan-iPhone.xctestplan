@@ -15,6 +15,9 @@
   "testTargets" : [
     {
       "selectedTests" : [
+        "MobileAgentConversationUITests/testRemovingImagePreviewPreservesCaption()",
+        "MobileAgentConversationUITests/testAttachButtonSharesComposerDraftBeforeAndAfterFirstMessage()",
+        "MobileAgentConversationUITests/testLongPressShowsCompleteTapbackAndSeparateReactionPicker()",
         "MobileAgentConversationUITests/testWorkingAgentReceivesFollowupAndHistorySurvivesRelaunch()",
         "MobileAgentScreenUITests/testFullScreenViewerForwardsKeyboardAndPointerInput()",
         "iPhoneNavigationUITests/testCreateDebateAndSendFollowUp()",
@@ -24,13 +27,16 @@
         "MobileNativeReorderingUITests/testOnlyDeliberateHoldLiftsTaskCard()",
         "iPhoneNavigationUITests/testDraggingAcrossRowsDoesNotOpenThem()",
         "iPhoneNavigationUITests/testOpenDuoShowsThreadsBesideChatWithCollapsibleSidebar()",
+        "MobileVoiceInputUITests/testUnpairedAgentTabHidesVoiceCall()",
         "MobileVoiceInputUITests/testFlowcyVoiceRecordReviewAndEdit()",
         "MobileVoiceInputUITests/testConnectedChatVoiceReviewSends()",
-        "MobileVoiceInputUITests/testCapableThreadHasCallInToolbarAndWaveformInComposer()",
+        "MobileVoiceInputUITests/testRejectedAgentCallExplainsWhyItEnded()",
+        "MobileVoiceInputUITests/testSelectedMacAgentHasVoiceCallInToolbarAndDictationInComposer()",
         "iPhoneNavigationUITests/testToolGroupsExpandAndShowFullLongParameters()",
         "TaskDetailSheetUITests/testTaskAndStoryCardsOpenDismissibleDetailSheets()",
         "FlowcyAIDraftUITests/testTaskAndStoryDraftReviewBeforeSave()",
         "FlowcyProductionUITests/testDashboardWithoutPairingAndRootNavigation()",
+        "FlowcyProductionUITests/testAgentNavigationWithoutTools()",
         "CloudWorkspaceUITests/testDroppedTaskRefreshKeepsProjectsUsable()",
         "FlowcyProductionUITests/testSelectingPairedAgentsLoadsAndRetriesTheirConversations()",
         "FlowcyProductionUITests/testProjectCardsDragHideRestoreAndPersist()",

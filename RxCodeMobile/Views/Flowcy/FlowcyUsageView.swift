@@ -102,8 +102,7 @@ struct FlowcyUsageView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
                 ForEach(FlowcyUsageMeter.agentWindows, id: \.key) { window in
                     FlowcyUsageGaugeCard(title: window.title,
-                                         meter: meters.first { $0.key == window.key },
-                                         format: .currency)
+                                         meter: meters.first { $0.key == window.key })
                 }
             }
         }
@@ -373,10 +372,6 @@ struct FlowcyUsageMeter {
 
     var tint: Color { fraction >= 0.9 ? .red : fraction >= 0.7 ? .orange : ClaudeTheme.accent }
 
-    static func usd(_ micro: Double) -> String {
-        (micro / 1_000_000).formatted(.currency(code: "USD").precision(.fractionLength(2)))
-    }
-
     static func date(_ value: JSONValue?) -> Date? {
         guard let text = value?.stringValue else { return nil }
         let precise = ISO8601DateFormatter()
@@ -387,23 +382,12 @@ struct FlowcyUsageMeter {
 
 /// A ring gauge card for one rolling spend window.
 private struct FlowcyUsageGaugeCard: View {
-    enum Format { case currency }
     let title: LocalizedStringKey
     let meter: FlowcyUsageMeter?
-    let format: Format
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(title).font(.subheadline.weight(.semibold))
-                Spacer(minLength: 4)
-                if let meter, meter.limit != nil {
-                    Text(meter.fraction, format: .percent.precision(.fractionLength(0)))
-                        .font(.caption.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(meter.tint)
-                }
-            }
+            Text(title).font(.subheadline.weight(.semibold))
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.08), lineWidth: 9)
                 Circle()
@@ -411,15 +395,22 @@ private struct FlowcyUsageGaugeCard: View {
                     .stroke(meter?.tint ?? .secondary, style: StrokeStyle(lineWidth: 9, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.snappy, value: meter?.fraction)
-                VStack(spacing: 2) {
-                    Text(meter.map { FlowcyUsageMeter.usd($0.used) } ?? "—")
-                        .font(.headline)
+                if let meter, meter.limit != nil {
+                    Text(meter.fraction, format: .percent.precision(.fractionLength(0)))
+                        .font(.title3.weight(.semibold))
                         .monospacedDigit()
-                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(meter.tint)
                         .lineLimit(1)
-                    Text(limitText).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 12)
+                } else {
+                    let status: LocalizedStringKey = meter == nil ? "Not configured" : "Unlimited"
+                    Text(status)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12)
                 }
-                .padding(.horizontal, 12)
             }
             .frame(width: 104, height: 104)
             .frame(maxWidth: .infinity)
@@ -433,12 +424,6 @@ private struct FlowcyUsageGaugeCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .mobileCardSurface()
         .accessibilityElement(children: .combine)
-    }
-
-    private var limitText: String {
-        guard let meter else { return String(localized: "Not configured") }
-        guard let limit = meter.limit else { return String(localized: "Unlimited") }
-        return String(localized: "of \(FlowcyUsageMeter.usd(limit))")
     }
 
     private var resetText: String {

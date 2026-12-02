@@ -60,7 +60,10 @@ struct PetLooksPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $creating) { session in
-            PetLookCreationSheet(session: session, controller: controller) { showStatus("Look saved and applied") }
+            PetLookCreationSheet(session: session, controller: controller) { look in
+                try controller.looks.save(look)
+                showStatus("Look saved and applied")
+            }
         }
         .sheet(item: $previewing) { look in
             NavigationStack {

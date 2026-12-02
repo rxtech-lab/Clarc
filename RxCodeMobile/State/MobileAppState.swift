@@ -92,7 +92,22 @@ final class MobileAppState: ObservableObject {
     /// Measured direct-path handshake RTT (ms) per paired desktop. Runtime-only.
     @Published var directRTTByDesktop: [String: Int?] = [:]
     @Published var relayURL: URL
-    @Published var pairingStatus: PairingStatus = .idle
+    private let pairingTone = MobileAgentConnectionTone()
+    private var backgroundedDuringPairing = false
+    @Published var pairingStatus: PairingStatus = .idle {
+        didSet {
+            guard pairingStatus != oldValue else { return }
+            if pairingStatus == .inProgress, pairedDesktops.isEmpty {
+                pairingTone.startPairing()
+            } else {
+                pairingTone.stop()
+                if backgroundedDuringPairing {
+                    backgroundedDuringPairing = false
+                    handleScenePhase(.background)
+                }
+            }
+        }
+    }
 
     @Published var projects: [Project] = [] {
         didSet { cachedBriefingGroups = nil; cachedBriefingTimeline = nil }
@@ -559,6 +574,10 @@ final class MobileAppState: ObservableObject {
         switch phase {
         case .background:
             flushAgentHistorySaves()
+            if pairingStatus == .inProgress {
+                backgroundedDuringPairing = true
+                return
+            }
             guard MobileCallCoordinator.shared.current == nil else { return }
             logger.info("[Lifecycle] entering background — disconnecting relay")
             relaySuspendedForBackground = true
@@ -567,6 +586,7 @@ final class MobileAppState: ObservableObject {
             resetConnectionPaths()
             enqueueLifecycle(label: "background/stop") { [client] in await client.stop() }
         case .active:
+            backgroundedDuringPairing = false
             guard relaySuspendedForBackground else {
                 logger.debug("PERFORMANCE: foreground relay start skipped; client already active")
                 return

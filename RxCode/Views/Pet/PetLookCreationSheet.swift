@@ -16,7 +16,7 @@ final class PetLookPreviewState {
 struct PetLookCreationSheet: View {
     @Bindable var session: PetLookCreationSession
     let controller: PetController
-    let didSave: () -> Void
+    let save: (PetLook) throws -> Void
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     @State private var window = WindowState()
@@ -55,7 +55,7 @@ struct PetLookCreationSheet: View {
                 Spacer()
                 if let draft = session.draft, !controller.looks.isBuiltin(draft.id) {
                     Button("Save & Use") {
-                        do { try controller.looks.save(draft); didSave(); dismiss() }
+                        do { try save(draft); dismiss() }
                         catch { session.error = error.localizedDescription }
                     }
                     .buttonStyle(.borderedProminent)

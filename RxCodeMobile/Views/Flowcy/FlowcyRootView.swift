@@ -18,7 +18,6 @@ struct RootView: View {
     @State private var showingRemote = false
     @State private var showingPairing = false
     @State private var pairingCompleted = false
-    @State private var showingTools = false
 
     var body: some View {
         Group {
@@ -59,7 +58,6 @@ struct RootView: View {
                 agent.restore(accountID: nil)
                 showingRemote = false
                 showingPairing = false
-                showingTools = false
                 state.clearCloudTasks()
                 Task { await tools.signOut() }
             }
@@ -74,7 +72,7 @@ struct RootView: View {
             if link != nil && cloud.isSignedIn && state.isPaired { openLinkedThread() }
         }
         .sheet(item: Binding(get: {
-            cloud.isSignedIn && !showingRemote && !showingTools && !showingPairing ? cloud.pendingNotification : nil
+            cloud.isSignedIn && !showingRemote && !showingPairing ? cloud.pendingNotification : nil
         }, set: { if $0 == nil { cloud.pendingNotification = nil } })) { destination in
             FlowcyPushDestinationView(destination: destination, onOpenChat: { sessionID in
                 cloud.pendingNotification = nil
@@ -85,12 +83,10 @@ struct RootView: View {
         .onChange(of: cloud.pendingNotification) { _, destination in
             if destination != nil {
                 selected = .settings
-                showingTools = false
                 showingPairing = false
                 if showingRemote { state.usesCloudTasks = true; showingRemote = false }
             }
         }
-        .sheet(isPresented: $showingTools) { FlowcyToolsView().environment(tools).mobileSheetPresentation() }
         .sheet(isPresented: $showingPairing) {
             NavigationStack {
                 OnboardingView(showsCancelButton: true, onPairingCompleted: {
@@ -147,7 +143,7 @@ struct RootView: View {
     /// the navigation-bar dropdown switches between them.
     private var agentContent: some View {
         NavigationStack(path: $agentChatPath) {
-            MobileAssistantView(onPair: { showingPairing = true }, onShowTools: { showingTools = true })
+            MobileAssistantView(onPair: { showingPairing = true })
                 .navigationDestination(for: String.self) { MobileChatView(sessionID: $0) }
         }
         .environment(\.showsTranscriptMessageSlider, false)

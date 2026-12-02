@@ -110,17 +110,36 @@ final class MobileCallSystem: NSObject, MobileCallReporting, @preconcurrency CXP
     }
 }
 
-@MainActor
-protocol MobileCallAudio: AnyObject {
-    func permission() async -> Bool
-    func prepare() throws
-    func enable(_ active: Bool)
+enum MobileCallAudioRoute: Equatable, Sendable {
+    case speaker
+    /// The `uid` of one of the session's available inputs.
+    case input(String)
 }
 
 @MainActor
-final class MobileWebRTCAudio: MobileCallAudio {
+protocol MobileCallAudio: AnyObject {
+    /// Called after WebRTC configures the session, which drops any speaker override.
+    var sessionConfigured: (() -> Void)? { get set }
+    var isOnSpeaker: Bool { get }
+    func permission() async -> Bool
+    func prepare() throws
+    func enable(_ active: Bool)
+    func apply(_ route: MobileCallAudioRoute) async throws
+}
+
+@MainActor
+final class MobileWebRTCAudio: NSObject, MobileCallAudio, RTCAudioSessionDelegate {
     private let rtc = RTCAudioSession.sharedInstance()
-    init() { rtc.useManualAudio = true; rtc.isAudioEnabled = false }
+    var sessionConfigured: (() -> Void)?
+    var isOnSpeaker: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
+    }
+    override init() {
+        super.init()
+        rtc.useManualAudio = true
+        rtc.isAudioEnabled = false
+        rtc.add(self)
+    }
     func permission() async -> Bool { await AVAudioApplication.requestRecordPermission() }
     func prepare() throws {
         let config = RTCAudioSessionConfiguration.webRTC()
@@ -133,6 +152,30 @@ final class MobileWebRTCAudio: MobileCallAudio {
         try rtc.setConfiguration(config)
     }
     func enable(_ active: Bool) { rtc.isAudioEnabled = active }
+    func apply(_ route: MobileCallAudioRoute) async throws { try await Self.setRoute(route) }
+
+    /// Takes WebRTC's lock so a route change never lands in the middle of its own configuration.
+    @concurrent private static func setRoute(_ route: MobileCallAudioRoute) async throws {
+        let rtc = RTCAudioSession.sharedInstance()
+        rtc.lockForConfiguration()
+        defer { rtc.unlockForConfiguration() }
+        let session = AVAudioSession.sharedInstance()
+        switch route {
+        case .speaker:
+            if session.preferredInput != nil { try session.setPreferredInput(nil) }
+            try session.overrideOutputAudioPort(.speaker)
+        case .input(let uid):
+            guard let input = session.availableInputs?.first(where: { $0.uid == uid }) else { return }
+            try session.setPreferredInput(input)
+            try session.overrideOutputAudioPort(.none)
+        }
+    }
+
+    /// WebRTC calls this on its own thread, after setting the category, each time it starts its audio unit.
+    nonisolated func audioSession(_ audioSession: RTCAudioSession, didSetActive active: Bool) {
+        guard active else { return }
+        Task { @MainActor in self.sessionConfigured?() }
+    }
 }
 
 #if DEBUG && targetEnvironment(simulator)

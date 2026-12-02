@@ -53,9 +53,11 @@ public enum VoiceCallConversation: Codable, Hashable, Sendable {
 }
 
 public struct VoiceCallTarget: Codable, Hashable, Sendable {
+    public var agentProfileID: UUID?
     public let conversation: VoiceCallConversation
     public let title: String
-    public init(conversation: VoiceCallConversation, title: String) {
+    public init(conversation: VoiceCallConversation, title: String, agentProfileID: UUID? = nil) {
+        self.agentProfileID = agentProfileID
         self.conversation = conversation
         self.title = title
     }
@@ -70,16 +72,18 @@ public struct VoiceCallInvitation: Identifiable, Codable, Equatable, Sendable {
     public let origin: VoiceCallOrigin
     public let host: String
     public let endpoints: Set<String>
+    public var agentProfileID: UUID?
     public let conversation: VoiceCallConversation
     public let title: String
     public let expiresAt: Date
 
     public init(id: UUID = UUID(), origin: VoiceCallOrigin, host: String, endpoints: Set<String>,
-                conversation: VoiceCallConversation, title: String, expiresAt: Date) {
+                conversation: VoiceCallConversation, title: String, expiresAt: Date, agentProfileID: UUID? = nil) {
         self.id = id
         self.origin = origin
         self.host = host
         self.endpoints = endpoints
+        self.agentProfileID = agentProfileID
         self.conversation = conversation
         self.title = title
         self.expiresAt = expiresAt

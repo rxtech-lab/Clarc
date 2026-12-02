@@ -116,14 +116,20 @@ final class FlowcyProductionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Appearance"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Sign Out"].exists)
         capture("Flowcy Settings Detail")
-        app.buttons["Agent"].firstMatch.tap()
+    }
+
+    @MainActor
+    func testAgentNavigationWithoutTools() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launch()
+        let agentTab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        agentTab.tap()
         XCTAssertTrue(app.textFields["flowcy-agent-composer"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Flowcy Tools"].exists)
         capture("Flowcy Agent")
-        app.buttons["Flowcy Tools"].tap()
-        XCTAssertTrue(app.navigationBars["Flowcy Tools"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Disconnected"].exists)
-        capture("Flowcy Tools Disconnected")
-        app.buttons["Done"].tap()
         app.buttons["flowcy-remote-menu"].firstMatch.tap()
         app.buttons["Connect New Remote"].tap()
         XCTAssertTrue(app.navigationBars["Connect New Remote"].waitForExistence(timeout: 5))

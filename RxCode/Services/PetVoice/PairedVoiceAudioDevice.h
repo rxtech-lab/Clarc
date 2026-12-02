@@ -9,6 +9,7 @@ NS_SWIFT_SENDABLE
 @property (atomic, readonly) NSUInteger transmittedSamples;
 @property (nonatomic, readonly) RTCPeerConnectionFactory *makeFactory;
 - (BOOL)enqueuePCM:(NSData *)pcm;
+- (void)playCue:(NSData *)pcm;
 - (void)flush;
 - (void)shutdown;
 @end

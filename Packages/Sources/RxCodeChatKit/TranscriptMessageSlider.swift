@@ -1,5 +1,8 @@
 import RxCodeCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 struct TranscriptMessageStop: Identifiable {
     let id: String
@@ -130,13 +133,33 @@ struct TranscriptMessageSliderOverlay: View {
             if shown {
                 let stops = TranscriptMessageStop.stops(in: items)
                 if !stops.isEmpty {
-                    TranscriptMessageSlider(stops: stops, navigation: navigation, onSelect: onSelect)
+                    slider(for: stops)
+                        .frame(width: hitWidth)
+                        .frame(maxHeight: min(280, max(52, CGFloat(stops.count - 1) * 20 + 20)))
+                        .padding(.vertical, 8)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .trailing)))
                 }
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: shown)
         .allowsHitTesting(shown)
+    }
+
+    private func slider(for stops: [TranscriptMessageStop]) -> some View {
+        let slider = TranscriptMessageSlider(stops: stops, navigation: navigation, onSelect: onSelect)
+        #if os(macOS)
+        return TranscriptSliderScrollHost(content: slider, surface: navigation.surface)
+        #else
+        return slider
+        #endif
+    }
+
+    private var hitWidth: CGFloat {
+        #if os(macOS)
+        24
+        #else
+        44
+        #endif
     }
 }
 
@@ -209,9 +232,6 @@ private struct TranscriptMessageSlider: View {
                     .onEnded { _ in endDrag() }
             )
         }
-        .frame(width: hitWidth)
-        .frame(maxHeight: min(280, max(52, CGFloat(stops.count - 1) * 20 + 20)))
-        .padding(.vertical, 8)
         .onChange(of: dragging) { _, active in
             if !active { endDrag() }
         }
@@ -233,16 +253,37 @@ private struct TranscriptMessageSlider: View {
         }
     }
 
-    private var hitWidth: CGFloat {
-        #if os(macOS)
-        24
-        #else
-        44
-        #endif
-    }
-
     private func endDrag() {
         dragID = nil
         navigation.setInteracting(false)
     }
 }
+
+#if os(macOS)
+/// The slider sits above the native scroll view, outside its responder chain.
+/// Keep mouse and trackpad scrolling on the transcript even over the slider.
+private struct TranscriptSliderScrollHost<Content: View>: NSViewRepresentable {
+    let content: Content
+    let surface: TranscriptScrollSurface
+
+    func makeNSView(context: Context) -> HostingView {
+        let view = HostingView(rootView: AnyView(content.environment(\.self, context.environment)))
+        view.sizingOptions = []
+        view.surface = surface
+        return view
+    }
+
+    func updateNSView(_ view: HostingView, context: Context) {
+        view.rootView = AnyView(content.environment(\.self, context.environment))
+        view.surface = surface
+    }
+
+    final class HostingView: NSHostingView<AnyView> {
+        weak var surface: TranscriptScrollSurface?
+
+        override func scrollWheel(with event: NSEvent) {
+            surface?.scrollWheel(with: event)
+        }
+    }
+}
+#endif

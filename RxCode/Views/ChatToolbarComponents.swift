@@ -286,6 +286,7 @@ struct ChatDetailModifiers: ViewModifier {
     @Environment(AppState.self) var appState
     @Environment(WindowState.self) var windowState
     @Environment(ChatBridge.self) var chatBridge
+    @Environment(WorkspaceDesignSession.self) private var design: WorkspaceDesignSession?
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var chatViewID = UUID()
 
@@ -338,7 +339,11 @@ struct ChatDetailModifiers: ViewModifier {
             .onChange(of: controlActiveState == .key ? windowState.currentSessionId : nil, initial: true) { _, id in
                 appState.setViewedChat(id, for: chatViewID)
             }
-            .onDisappear { appState.setViewedChat(nil, for: chatViewID) }
+            .onAppear { design?.setChatPresented(true, id: chatViewID) }
+            .onDisappear {
+                design?.setChatPresented(false, id: chatViewID)
+                appState.setViewedChat(nil, for: chatViewID)
+            }
             .environment(\.chatTranscriptEndActions, AnyView(CodingSessionRatingButton()))
             .contentShape(Rectangle())
             .contextMenu {

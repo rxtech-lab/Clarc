@@ -500,6 +500,22 @@
     "%@ (current branch)" : {
 
     },
+    "%@ (not installed)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (설치 안 됨)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（未安装）"
+          }
+        }
+      }
+    },
     "%@ (Not Listed)" : {
 
     },
@@ -752,6 +768,22 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$@ tracks %2$@"
+          }
+        }
+      }
+    },
+    "%@ Until then, Auto mode asks you about every action." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 그때까지 자동 모드는 모든 작업에 대해 묻습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在此之前，自动模式会就每个操作询问你。"
           }
         }
       }
@@ -2127,6 +2159,22 @@
     },
     "A forecast needs two completed days of activity and at least three isolated cost measurements for each active model. Partial days and overlapping task costs are excluded." : {
 
+    },
+    "A local decision model that rates how risky an agent's action is." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 작업의 위험도를 평가하는 로컬 결정 모델입니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一个在本地运行的决策模型，用于评估智能体操作的风险。"
+          }
+        }
+      }
     },
     "A memory note can't be empty." : {
 
@@ -3957,6 +4005,9 @@
     "An agent can't send a request to itself." : {
 
     },
+    "An agent gives the pet its name, model and personality. Each agent picks its pet look in the Agents tab." : {
+
+    },
     "An agent is working on this story's tasks" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4136,6 +4187,22 @@
         }
       }
     },
+    "Apple Intelligence" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple 智能"
+          }
+        }
+      }
+    },
     "Apple Intelligence (On-Device)" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4180,6 +4247,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "应用"
+          }
+        }
+      }
+    },
+    "Apply file edits without asking. Ask before commands and MCP tools." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 편집은 묻지 않고 적용합니다. 명령과 MCP 도구는 실행 전에 묻습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接应用文件编辑。命令和 MCP 工具执行前先询问。"
           }
         }
       }
@@ -4337,6 +4420,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "参数（可选）"
+          }
+        }
+      }
+    },
+    "Ask before edits, commands, and MCP tools." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "편집, 명령, MCP 도구를 실행하기 전에 묻습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑、命令和 MCP 工具执行前先询问。"
           }
         }
       }
@@ -4617,6 +4716,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动强度"
+          }
+        }
+      }
+    },
+    "Auto Review" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动审核"
+          }
+        }
+      }
+    },
+    "Auto review couldn't check this action: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토가 이 작업을 확인하지 못했습니다: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动审核无法检查此操作：%@"
+          }
+        }
+      }
+    },
+    "Auto Review Model" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토 모델"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动审核模型"
+          }
+        }
+      }
+    },
+    "Auto review was cancelled." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토가 취소되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动审核已取消。"
+          }
+        }
+      }
+    },
+    "Auto review: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动审核：%@"
           }
         }
       }
@@ -5439,9 +5618,6 @@
     "Browser Engine" : {
 
     },
-    "Browser Engine: %@…" : {
-
-    },
     "Browser Extensions" : {
 
     },
@@ -5612,6 +5788,9 @@
         }
       }
     },
+    "Call paired phones" : {
+
+    },
     "Call this thread" : {
 
     },
@@ -5689,6 +5868,9 @@
 
     },
     "Category" : {
+
+    },
+    "Change browser engine" : {
 
     },
     "Change list" : {
@@ -6159,9 +6341,6 @@
           }
         }
       }
-    },
-    "Choose the agent your pet is. Each agent picks its pet look in the Agents tab." : {
-
     },
     "Choose the project, prompt, agent, and timing." : {
       "localizations" : {
@@ -7445,6 +7624,22 @@
         }
       }
     },
+    "Components" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구성 요소"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "组件"
+          }
+        }
+      }
+    },
     "Compressing ZIP…" : {
 
     },
@@ -8425,6 +8620,9 @@
     "Create a token on Hugging Face…" : {
 
     },
+    "Create an agent in the Agents tab, then choose it here." : {
+
+    },
     "Create and checkout" : {
       "localizations" : {
         "ko" : {
@@ -8501,6 +8699,9 @@
           }
         }
       }
+    },
+    "Create New Pet…" : {
+
     },
     "Create new thread" : {
       "localizations" : {
@@ -10884,6 +11085,22 @@
         }
       }
     },
+    "Download cancelled." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다운로드가 취소되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载已取消。"
+          }
+        }
+      }
+    },
     "Download Chrome below to activate the Chrome engine. WebKit is used until Chrome is ready." : {
 
     },
@@ -10985,6 +11202,22 @@
     },
     "Downloading Chrome runtime…" : {
 
+    },
+    "Downloading the Auto review model…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토 모델 다운로드 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下载自动审核模型…"
+          }
+        }
+      }
     },
     "Downloading…" : {
 
@@ -14705,6 +14938,38 @@
     "Importing Chrome cookies…" : {
 
     },
+    "In Auto mode, the Auto review model judges actions from ACP agents that have no auto mode of their own. Low-risk actions run; risky ones ask you first. It runs on this Mac with llama.cpp." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 모드에서 자동 검토 모델은 자체 자동 모드가 없는 ACP 에이전트의 작업을 판단합니다. 위험도가 낮은 작업은 바로 실행하고, 위험한 작업은 먼저 묻습니다. 이 Mac에서 llama.cpp로 실행됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在自动模式下，自动审核模型会判断没有自带自动模式的 ACP 智能体的操作。低风险操作直接运行，有风险的操作会先询问你。它通过 llama.cpp 在这台 Mac 上运行。"
+          }
+        }
+      }
+    },
+    "In Auto mode, this reviewer judges actions from ACP agents that have no auto mode of their own. Read-only and low-risk actions run; risky ones ask you first. Claude and Codex review Auto mode themselves." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 모드에서 이 검토 도구는 자체 자동 모드가 없는 ACP 에이전트의 작업을 판단합니다. 읽기 전용 및 위험도가 낮은 작업은 바로 실행하고, 위험한 작업은 먼저 묻습니다. Claude와 Codex는 자동 모드를 직접 검토합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在自动模式下，此审核器会判断没有自带自动模式的 ACP 智能体的操作。只读和低风险操作直接运行，有风险的操作会先询问你。Claude 和 Codex 会自行审核自动模式。"
+          }
+        }
+      }
+    },
     "In original commit (%lld)" : {
 
     },
@@ -15449,11 +15714,59 @@
         }
       }
     },
+    "Jev-Style-2B-Decision-v4 · Q4_K_M · 1.27 GB" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jev-Style-2B-Decision-v4 · Q4_K_M · 1.27 GB"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jev-Style-2B-Decision-v4 · Q4_K_M · 1.27 GB"
+          }
+        }
+      }
+    },
     "Job Not Found" : {
 
     },
     "Jobs" : {
 
+    },
+    "Judged low risk (%lld%% confidence)." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위험도 낮음으로 판단했습니다(신뢰도 %lld%%)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "判定为低风险（置信度 %lld%%）。"
+          }
+        }
+      }
+    },
+    "Judged risky: only %lld%% confident this is routine work." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위험하다고 판단했습니다: 일상적인 작업이라는 확신이 %lld%%에 불과합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "判定为有风险：只有 %lld%% 的把握认为这是常规工作。"
+          }
+        }
+      }
     },
     "Jump to Project" : {
       "localizations" : {
@@ -15854,6 +16167,9 @@
           }
         }
       }
+    },
+    "Lets this agent ring your iPhone with a voice call from its conversation." : {
+
     },
     "Lets you watch agents that use the computer, and take over, from the RxCode app on your phone." : {
 
@@ -16618,6 +16934,9 @@
         }
       }
     },
+    "Makes this your pet" : {
+
+    },
     "Malformed question payload" : {
       "localizations" : {
         "ko" : {
@@ -16933,6 +17252,22 @@
         }
       }
     },
+    "Manage the Auto Review Model…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토 모델 관리…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理自动审核模型…"
+          }
+        }
+      }
+    },
     "Manage Types…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -17012,6 +17347,12 @@
     },
     "Manage…" : {
       "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "관리…"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -17650,6 +17991,9 @@
           }
         }
       }
+    },
+    "More Actions" : {
+
     },
     "More Actions…" : {
 
@@ -18558,9 +18902,6 @@
       }
     },
     "No Agents Yet" : {
-
-    },
-    "No agents yet. Create one in the Agents tab, then choose it here." : {
 
     },
     "No AI usage yet" : {
@@ -20133,6 +20474,12 @@
     },
     "Not installed" : {
       "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치 안 됨"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -22922,6 +23269,22 @@
     "Read and change your data on %@" : {
 
     },
+    "Read and plan only. No edits or commands." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "읽기와 계획만 합니다. 편집하거나 명령을 실행하지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读取和规划，不编辑文件，也不运行命令。"
+          }
+        }
+      }
+    },
     "Read contacts through RxCode." : {
 
     },
@@ -23784,6 +24147,22 @@
         }
       }
     },
+    "Remove the Auto Review Model?" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토 모델을 제거할까요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除自动审核模型？"
+          }
+        }
+      }
+    },
     "Remove this comment" : {
 
     },
@@ -23893,6 +24272,22 @@
     },
     "Removing remote…" : {
 
+    },
+    "Removing the Auto review model…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토 모델 제거 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移除自动审核模型…"
+          }
+        }
+      }
     },
     "Rename" : {
       "localizations" : {
@@ -24745,6 +25140,22 @@
         }
       }
     },
+    "Run every action without asking." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 작업을 묻지 않고 실행합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有操作都直接执行，不询问。"
+          }
+        }
+      }
+    },
     "Run git init in this project" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -24953,6 +25364,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在流式输出停止后运行。其输出仅作显示——不会回传给会话。"
+          }
+        }
+      }
+    },
+    "Runs on this Mac with Apple Intelligence." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac에서 Apple Intelligence로 실행됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Apple 智能在这台 Mac 上运行。"
+          }
+        }
+      }
+    },
+    "Runs on this Mac. Actions run when the model is at least %lld%% confident they are routine." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac에서 실행됩니다. 모델이 일상적인 작업이라고 %lld%% 이상 확신할 때 작업을 실행합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这台 Mac 上运行。模型至少有 %lld%% 的把握认为操作属于常规工作时，操作才会运行。"
           }
         }
       }
@@ -25192,6 +25635,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "rxlab 账户"
+          }
+        }
+      }
+    },
+    "Safe actions run and risky ones ask first. Claude and Codex judge this with their own auto modes. ACP agents use their own auto mode when they have one, otherwise RxCode's Auto Review." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "안전한 작업은 바로 실행하고 위험한 작업은 먼저 묻습니다. Claude와 Codex는 자체 자동 모드로 판단합니다. ACP 에이전트는 자체 자동 모드가 있으면 그것을, 없으면 RxCode의 자동 검토를 사용합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全的操作直接运行，有风险的操作先询问。Claude 和 Codex 使用各自的自动模式判断。ACP 智能体有自动模式时使用其自动模式，否则使用 RxCode 的自动审核。"
           }
         }
       }
@@ -29051,6 +29510,9 @@
     "Switch to %@" : {
 
     },
+    "Switch to WebKit" : {
+
+    },
     "Switch Workspace" : {
       "localizations" : {
         "ko" : {
@@ -29191,6 +29653,9 @@
       }
     },
     "Taking a photo" : {
+
+    },
+    "Talk directly with Codex using live audio." : {
 
     },
     "Talk to %@" : {
@@ -29721,6 +30186,54 @@
     "The audio connection to the iPhone ended." : {
 
     },
+    "The Auto review decision model isn't installed. Install it in Settings → Agent → RxCode Agent → Runtimes." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토 결정 모델이 설치되지 않았습니다. 설정 → 에이전트 → RxCode 에이전트 → 런타임에서 설치하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动审核决策模型尚未安装。请在“设置”→“智能体”→“RxCode 智能体”→“运行时”中安装。"
+          }
+        }
+      }
+    },
+    "The Auto review model is installed." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토 모델이 설치되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动审核模型已安装。"
+          }
+        }
+      }
+    },
+    "The Auto review model was removed." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 검토 모델이 제거되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动审核模型已移除。"
+          }
+        }
+      }
+    },
     "The briefing's HTML is sent as the email body." : {
       "localizations" : {
         "zh-Hans" : {
@@ -29921,6 +30434,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此建议使用的模型"
+          }
+        }
+      }
+    },
+    "The model is deleted from this Mac. Until you install it again or pick another reviewer, Auto mode asks you about every action from ACP agents that have no auto mode of their own." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델이 이 Mac에서 삭제됩니다. 다시 설치하거나 다른 검토 도구를 선택할 때까지, 자체 자동 모드가 없는 ACP 에이전트의 모든 작업에 대해 자동 모드가 묻습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该模型会从这台 Mac 上删除。在你重新安装或选择其他审核器之前，对于没有自带自动模式的 ACP 智能体，自动模式会就每个操作询问你。"
           }
         }
       }
@@ -30619,6 +31148,22 @@
     },
     "This model is gated: request access on its [Hugging Face page](%@), then download it while signed in." : {
 
+    },
+    "This model isn't installed. Until it is, Auto mode asks you about every action." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 모델이 설치되지 않았습니다. 설치될 때까지 자동 모드는 모든 작업에 대해 묻습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此模型尚未安装。安装之前，自动模式会就每个操作询问你。"
+          }
+        }
+      }
     },
     "This model powers quick add and the task and story forms' title and Auto-fill buttons. ACP client suggestions run in a separate session." : {
       "extractionState" : "stale",
@@ -31845,6 +32390,9 @@
     "Use as fallback" : {
 
     },
+    "Use as Pet" : {
+
+    },
     "Use default Makefile lookup" : {
       "localizations" : {
         "ko" : {
@@ -32573,10 +33121,16 @@
     "Voice" : {
 
     },
+    "Voice Calls" : {
+
+    },
     "Voice Companion Notice" : {
 
     },
     "Voice ID" : {
+
+    },
+    "Voice mode" : {
 
     },
     "Voice Mode" : {
@@ -33386,6 +33940,9 @@
       }
     },
     "Your Flowcy account has no enabled speech models." : {
+
+    },
+    "Your Mac transcribes your speech, sends it to this agent’s chat model, and reads its reply aloud." : {
 
     },
     "ZIP with analytics and chat history" : {

@@ -67,6 +67,7 @@ struct OnboardingView: View {
                     .transition(.opacity)
             }
         }
+        .interactiveDismissDisabled(state.pairingStatus == .inProgress)
         .animation(.smooth(duration: 0.25), value: pairingError)
         .animation(.smooth(duration: 0.25), value: state.pairingStatus)
         .confirmationDialog(

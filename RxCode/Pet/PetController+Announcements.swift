@@ -169,9 +169,16 @@ extension PetController {
         }
     }
 
+    func pauseAnnouncementsForThreadCall() {
+        announcementGeneration = UUID()
+        announcementTask?.cancel()
+        announcementTask = nil
+        if isStandaloneSpeaking { standaloneSpeaker.stop() }
+    }
+
     /// Keep background updates in order without replacing a report already playing.
     func startAnnouncementDeliveryIfNeeded() {
-        guard !phoneOwnsAudio, !isMuted, announcementTask == nil, !queuedProactiveSpeech.isEmpty else { return }
+        guard DesktopThreadCall.shared.target == nil, !phoneOwnsAudio, !isMuted, announcementTask == nil, !queuedProactiveSpeech.isEmpty else { return }
         guard announcementRetryAfter.map({ $0 <= Date.now }) ?? true else { return }
         let generation = UUID()
         announcementGeneration = generation

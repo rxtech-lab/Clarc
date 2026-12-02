@@ -120,8 +120,27 @@ struct MobileAgentEditorSheet: View {
                     Text("The first line of the instructions tells teammates what this agent is good at, so they know when to ask it for help.")
                 }
 
+                Section {
+                    Picker("Voice mode", selection: $profile.voiceMode) {
+                        ForEach(AgentVoiceMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                    .accessibilityIdentifier("agent-voice-mode")
+                    .onChange(of: profile.voiceMode) { _, _ in MobileHaptics.buttonTap() }
+                } header: {
+                    Text("Voice Calls")
+                } footer: {
+                    if profile.voiceMode == .codexRealtime {
+                        Text("Talk directly with Codex using live audio.")
+                    } else {
+                        Text("Your Mac transcribes your speech, sends it to this agent’s chat model, and reads its reply aloud.")
+                    }
+                }
+
                 Section("Capabilities") {
                     Toggle("Notify This Phone", isOn: $profile.notifiesPhone)
+                    Toggle("Call This Phone", isOn: $profile.callsPhone)
+                        .accessibilityIdentifier("agent-calls-phone")
+                        .onChange(of: profile.callsPhone) { _, _ in MobileHaptics.buttonTap() }
                     Toggle("Allow Computer Use", isOn: $profile.computerUse.isEnabled)
                     if profile.computerUse.isEnabled {
                         Picker("Computer Use", selection: $profile.computerUse.mode) {

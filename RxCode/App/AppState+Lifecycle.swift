@@ -31,10 +31,14 @@ extension AppState {
             // requests into the existing PermissionServer.
             let permission = self.permission
             let codex = self.codex
+            let claude = self.claude
             let ideMCPServer = self.ideMCPServer
+            let autoReview = PermissionAutoReviewService(store: localModels)
             Task { [acp] in
                 await acp.setPermissionServer(permission)
+                await acp.setAutoReview { request in await autoReview.review(request) }
                 await codex.setPermissionServer(permission)
+                await claude.setPermissionServer(permission)
                 await ideMCPServer.setHandler(self)
             }
 
@@ -149,7 +153,7 @@ extension AppState {
             restoreBranchStatus(savedStatus)
         }
 
-        permissionMode = PermissionMode(rawValue: workspaceDefaults.string(for: "selectedPermissionMode") ?? "") ?? .default
+        permissionMode = Self.storedPermissionMode(workspaceDefaults)
 
         scheduleBriefingPlansRefresh()
         isInitialized = true
@@ -717,4 +721,21 @@ extension AppState {
         Task { @MainActor in observeSettings() }
     }
 
+}
+
+// MARK: - Default Permission Mode
+
+extension AppState {
+    /// Auto is the default permission mode. Ask used to be the default and was
+    /// written back on every launch, so a stored Ask can't be told apart from an
+    /// untouched setting: each workspace moves from Ask to Auto once, and a later
+    /// Ask choice sticks.
+    nonisolated static func storedPermissionMode(_ defaults: WorkspaceDefaults) -> PermissionMode {
+        let migrationKey = "permissionModeAutoDefaultMigrated"
+        let stored = defaults.string(for: "selectedPermissionMode").flatMap(PermissionMode.init(rawValue:))
+        guard !defaults.bool(for: migrationKey, default: false) else { return stored ?? .auto }
+        defaults.set(true, for: migrationKey)
+        guard let stored, stored != .default else { return .auto }
+        return stored
+    }
 }

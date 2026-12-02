@@ -8,6 +8,7 @@ import SwiftUI
 extension AppState {
     func processStream(
         streamId: UUID,
+        receiptMessageID: UUID? = nil,
         prompt: String,
         cwd: String,
         cliSessionId: String?,
@@ -38,6 +39,16 @@ extension AppState {
         var sessionKey = internalSessionKey
         guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else { return }
         updateState(sessionKey) { $0.lastStreamEventDate = streamStart }
+        var unreadPromptID = receiptMessageID
+        func markPromptRead() {
+            guard let id = unreadPromptID else { return }
+            unreadPromptID = nil
+            updateState(sessionKey) { state in
+                if let index = state.messages.lastIndex(where: { $0.id == id }) {
+                    state.messages[index].markAgentRead()
+                }
+            }
+        }
         let watchdogTask = startStreamWatchdog(streamId: streamId, sessionKey: sessionKey,
                                                agentProvider: agentProvider, projectID: projectId, in: window)
         defer { watchdogTask.cancel() }
@@ -278,6 +289,7 @@ extension AppState {
                     }
 
                 case .assistant(let assistantMessage):
+                    if !assistantMessage.content.isEmpty { markPromptRead() }
                     logger.debug("[Stream:UI] event #\(eventCount) .assistant (gap=\(String(format: "%.1f", gap))s, blocks=\(assistantMessage.content.count))")
                     if assistantMessage.content.contains(where: {
                         if case .thinking = $0 { return true }
@@ -393,9 +405,23 @@ extension AppState {
                 case .user(let userMessage):
                     logger.debug("[Stream:UI] event #\(eventCount) .user (gap=\(String(format: "%.1f", gap))s, toolUseId=\(userMessage.toolUseId ?? "none"))")
                     if userMessage.isReplay {
-                        if sawPromptReplay {
-                            updateState(sessionKey) { $0.unconsumedSteerCount = max(0, $0.unconsumedSteerCount - 1) }
+                        // A provider can start answering the original prompt without
+                        // replaying it. Its first echo can then be the follow-up.
+                        let echoesFollowup = !userMessage.content.isEmpty
+                            && userMessage.content != preflight.resolvedPrompt
+                            && userMessage.content == stateForSession(sessionKey).pendingSteers.first?.prompt
+                        if sawPromptReplay || echoesFollowup {
+                            updateState(sessionKey) { state in
+                                guard !state.pendingSteers.isEmpty else { return }
+                                let pending = state.pendingSteers.removeFirst()
+                                let acknowledgedAt = Date()
+                                pending.acknowledgedAt = acknowledgedAt
+                                if let i = state.messages.lastIndex(where: { $0.id == pending.id }) {
+                                    state.messages[i].markAgentRead(at: acknowledgedAt)
+                                }
+                            }
                         }
+                        markPromptRead()
                         sawPromptReplay = true
                         break
                     }
@@ -488,13 +514,16 @@ extension AppState {
                 // built on RxAgentSDK emit these directly; both paths converge
                 // on the same `apply…` helpers in `AppState+Stream.swift`.
                 case .textDelta(let text):
+                    markPromptRead()
                     applyTextDelta(text, for: sessionKey)
                     recordStreamPartialResponseIfNeeded(streamId: streamId, sessionId: sessionKey)
 
                 case .thinkingDelta:
+                    markPromptRead()
                     applyThinkingDelta(for: sessionKey)
 
                 case .toolCallStarted(let id, let name):
+                    markPromptRead()
                     logger.debug("[Stream:UI] event #\(eventCount) .toolCallStarted \(name, privacy: .public) id=\(id, privacy: .public)")
                     beginToolCall(id: id, name: name, for: sessionKey)
 
@@ -506,7 +535,7 @@ extension AppState {
                     if eventCount <= 5 || eventCount % 100 == 0 {
                         logger.debug("[Stream:UI] event #\(eventCount) .unknown (gap=\(String(format: "%.1f", gap))s, len=\(raw.count))")
                     }
-                    handlePartialEvent(raw, for: sessionKey)
+                    handlePartialEvent(raw, for: sessionKey, onAgentActivity: markPromptRead)
                     recordStreamPartialResponseIfNeeded(streamId: streamId, sessionId: sessionKey)
                 }
             }

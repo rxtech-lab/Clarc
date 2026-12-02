@@ -164,6 +164,10 @@ struct MessageListView: View {
         ) { accessory in
             transcriptAccessory(accessory)
         }
+            // Mount the agent's message rows together, even when history
+            // arrives after the loading indicator. The first message stays
+            // stable when the CLI assigns the running session its final ID.
+            .id(isAgentConversation ? chatBridge.messages.first?.id : nil)
             .opacity(isSessionReady || shouldShowEndLoadingIndicator ? 1 : 0)
         let scrolling = base
             .task(id: windowState.currentSessionId) {
@@ -182,6 +186,9 @@ struct MessageListView: View {
             .onChange(of: chatBridge.interruptedSessionID) { rebuildSettledItems() }
             .onChange(of: windowState.focusMode) { rebuildSettledItems() }
             .onChange(of: isAgentConversation) { rebuildSettledItems() }
+            .onChange(of: isAgentConversation ? chatBridge.messages.last(where: { $0.agentHasRead == true })?.id : nil) {
+                rebuildSettledItems()
+            }
             .onChange(of: chatBridge.messages.last?.id) { _, _ in
                 handleLastMessageChange()
             }
@@ -195,7 +202,7 @@ struct MessageListView: View {
                 handleLastMessageChange()
             }
             .onChange(of: chatBridge.messages.last?.content) { _, _ in
-                guard isSessionReady else { return }
+                guard isSessionReady, !isAgentConversation else { return }
                 requestScrollToBottomIfAtBottom()
             }
             .onChange(of: chatBridge.isStreaming ? nil : chatBridge.messages) { _, messages in
@@ -227,8 +234,10 @@ struct MessageListView: View {
         // Detect that case via chatBridge.isStreaming and keep the list visible.
         if chatBridge.isStreaming {
             rebuildSettledItems()
+            if !isAgentConversation {
+                requestScrollToBottomIfAtBottom()
+            }
             if !isSessionReady { isSessionReady = true }
-            requestScrollToBottomIfAtBottom()
             PerformanceDiagnostics.increment("chat.session_task.streaming_path")
             return
         }
@@ -245,6 +254,10 @@ struct MessageListView: View {
         pendingIndicatorSpacerReduction = 0
         activeTurnMaxMeasuredHeight = 0
         rebuildSettledItems()
+        if isAgentConversation {
+            isSessionReady = !chatBridge.isLoadingFromDisk
+            return
+        }
         // Empty sessions appear instantly — unless we're still loading persisted
         // messages from disk, in which case `handleLoadingChange` fades the list
         // in once messages arrive, avoiding the empty → populated "blink".
@@ -269,6 +282,10 @@ struct MessageListView: View {
         // rebuild the settled list and fade in — same sequence as the .task above.
         guard !isLoading else { return }
         rebuildSettledItems()
+        if isAgentConversation {
+            isSessionReady = true
+            return
+        }
         readyTask?.cancel()
         requestScrollToBottom()
         anchor.resetToBottom()
@@ -286,7 +303,7 @@ struct MessageListView: View {
         let wasAtBottom = isAtBottom
         // Only react when streaming ends — the settled list doesn't change at start.
         guard old && !new else {
-            requestScrollToBottomIfAtBottom(wasAtBottom)
+            if !isAgentConversation { requestScrollToBottomIfAtBottom(wasAtBottom) }
             return
         }
         pendingIndicatorSpacerReduction = 0
@@ -295,7 +312,7 @@ struct MessageListView: View {
         // the settled list. That row handoff makes the scroll content reload and can
         // momentarily snap the offset. Re-assert the bottom only if the user was
         // still following the bottom before the handoff.
-        if wasAtBottom {
+        if wasAtBottom && !isAgentConversation {
             anchor.resetToBottom()
             // Non-animated: the row handoff above already reflowed the list and
             // snapped the offset. An animated correction on top of that reads as a
@@ -321,24 +338,40 @@ struct MessageListView: View {
         // position to the end of a temporarily shorter document.
         let messages = chatBridge.messages
         var displayed = settled
-        if messages.last?.isStreaming != true,
-           settled.source != messages || settled.agentConversation != isAgentConversation {
+        if (messages.last?.isStreaming != true
+            && (settled.source != messages || settled.agentConversation != isAgentConversation))
+            || (isAgentConversation && settled.messages.first?.id != messages.first?.id) {
             displayed = SettledTranscript(
                 source: messages,
                 messages: settledOnlyMessages(from: messages),
                 agentConversation: isAgentConversation
             )
         }
-        items += displayed.rows
-
-        if !windowState.focusMode {
-            let activeMessages = activeResponseMessages(from: chatBridge.messages)
+        let activeMessages = windowState.focusMode ? [] : activeResponseMessages(from: messages)
+        if isAgentConversation && activeMessages.contains(where: {
+            $0.content.hasPrefix(AgentMessageMarkup.tapbackPrefix) || $0.content.hasPrefix(AgentMessageMarkup.ownTapbackPrefix)
+        }) {
+            // Live tapbacks can target any earlier user message.
+            items += ChatTranscriptListItem.items(for: displayed.messages + activeMessages, agentConversation: true)
+        } else {
+            items += displayed.rows
             let transientMinSize = activeMessages.contains(where: \.isStreaming) ? 1 : 2
             items += ChatTranscriptListItem.items(for: activeMessages, transientGroupMinSize: transientMinSize, agentConversation: isAgentConversation)
+            if isAgentConversation && !activeMessages.isEmpty {
+                items = ChatTranscriptListItem.applyingAgentLayout(items)
+            }
         }
 
         if shouldShowEndLoadingIndicator {
             items.append(.accessory(.init(id: "desktop-end-loading-indicator", kind: .loadingNext)))
+        }
+
+        if isAgentConversation {
+            if !chatBridge.hasPendingPlanDecision,
+               ChatTranscriptListItem.agentShowsTyping(messages: messages, isStreaming: chatBridge.isStreaming) {
+                items.append(.accessory(.init(id: ChatTranscriptListItem.agentTypingAccessoryID, kind: .streamingIndicator)))
+            }
+            return items
         }
 
         if !chatBridge.isStreaming, !chatBridge.isLoadingFromDisk,
@@ -358,6 +391,8 @@ struct MessageListView: View {
         switch accessory.kind {
         case .topPadding:
             Color.clear.frame(height: 16)
+        case .streamingIndicator where accessory.id == ChatTranscriptListItem.agentTypingAccessoryID:
+            AgentTypingBubble()
         case .loadingNext, .streamingIndicator:
             HStack(alignment: .top, spacing: 0) {
                 StreamingIndicatorView(
@@ -408,7 +443,11 @@ struct MessageListView: View {
         rebuildSettledItems()
         guard let last = chatBridge.messages.last else { return }
         logScrollState("lastMessageChange")
-        if last.role != .user {
+        if isAgentConversation {
+            // Only an outgoing message can return the reader to the live edge.
+            // While following, the native insertion already scrolls there.
+            if last.role == .user, !wasAtBottom { requestScrollToBottom() }
+        } else if last.role != .user {
             requestScrollToBottomIfAtBottom(wasAtBottom)
         }
     }

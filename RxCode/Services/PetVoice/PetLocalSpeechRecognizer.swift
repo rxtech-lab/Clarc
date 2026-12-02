@@ -29,7 +29,8 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
     private var recognitionTask: SFSpeechRecognitionTask?
     private var recognitionGeneration = UUID()
     private var latestPartialText: String = ""
-    private var committedPrefixLength: Int = 0
+    private var lastTranscriptChange = ContinuousClock.now
+    private var finalizationStarted: ContinuousClock.Instant?
     private var requestStartedAt: ContinuousClock.Instant = .now
 
     // Local Whisper / MLX-STT buffer state
@@ -96,7 +97,7 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
     func discard() async {
         detector.reset()
         latestPartialText = ""
-        committedPrefixLength = 0
+        finalizationStarted = nil
         activeSpeechPCM.removeAll(keepingCapacity: false)
         preRollFrames.removeAll()
         let cfg = await configProvider()
@@ -138,7 +139,7 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
         recognitionRequest?.endAudio()
         recognitionRequest = nil
         latestPartialText = ""
-        committedPrefixLength = 0
+        finalizationStarted = nil
         requestStartedAt = .now
 
         let request = SFSpeechAudioBufferRecognitionRequest()
@@ -173,28 +174,27 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
         onPartial: (@Sendable (String) -> Void)?
     ) async {
         guard generation == recognitionGeneration else { return }
-        if let text {
+        if let text, !text.isEmpty, text != latestPartialText {
             latestPartialText = text
-            let delta = currentUncommittedUtterance(from: text)
-            if !delta.isEmpty {
-                onPartial?(delta)
-            }
-            if isFinal {
-                let finalUtterance = delta.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !finalUtterance.isEmpty {
-                    committedPrefixLength = text.count
-                    onPartial?("")
-                    utteranceContinuation?.yield(finalUtterance)
-                }
-                let cfg = await configProvider()
-                guard generation == recognitionGeneration else { return }
-                try? restartAppleSpeechRequest(cfg: cfg)
-            }
-        } else if errorCode != nil, !detector.isSpeaking {
+            lastTranscriptChange = .now
+            onPartial?(text)
+        }
+        if isFinal || (errorCode != nil && (finalizationStarted != nil || !detector.isSpeaking)) {
             let cfg = await configProvider()
             guard generation == recognitionGeneration else { return }
-            try? restartAppleSpeechRequest(cfg: cfg)
+            try? finishAppleUtterance(cfg)
         }
+    }
+
+    private func finishAppleUtterance(_ cfg: Configuration) throws {
+        let text = latestPartialText.trimmingCharacters(in: .whitespacesAndNewlines)
+        recognitionGeneration = UUID()
+        latestPartialText = ""
+        detector.reset()
+        cfg.onSpeechActivityChanged?(false)
+        cfg.onPartialTranscript?("")
+        if !text.isEmpty { utteranceContinuation?.yield(text) }
+        try restartAppleSpeechRequest(cfg: cfg)
     }
 
     private func handleAppleSpeechFrame(
@@ -202,6 +202,11 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
         vadEvent: UtteranceEvent,
         cfg: Configuration
     ) throws {
+        if let finalizationStarted {
+            // Speech can terminate without a final callback if its service disconnects.
+            if finalizationStarted.duration(to: .now) >= .seconds(2) { try finishAppleUtterance(cfg) }
+            return
+        }
         if recognitionRequest == nil, let recognizer = speechRecognizer {
             try startFreshAppleRequest(recognizer: recognizer, onPartial: cfg.onPartialTranscript)
         }
@@ -209,46 +214,21 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
             recognitionRequest?.append(pcmBuffer)
         }
 
-        switch vadEvent {
-        case .speechStarted:
-            cfg.onSpeechActivityChanged?(true)
-        case .speechEnded:
-            cfg.onSpeechActivityChanged?(false)
-            let candidate = currentUncommittedUtterance(from: latestPartialText)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !candidate.isEmpty {
-                committedPrefixLength = latestPartialText.count
-                cfg.onPartialTranscript?("")
-                utteranceContinuation?.yield(candidate)
-                try restartAppleSpeechRequest(cfg: cfg)
-            } else {
-                // Give SFSpeechRecognizer a brief beat to flush its final hypothesis
-                recognitionRequest?.endAudio()
-            }
-        case .idleTimeout:
-            if ContinuousClock.now.duration(to: requestStartedAt) < .seconds(-50) {
-                try restartAppleSpeechRequest(cfg: cfg)
-            }
-        case .none, .speechContinuing:
-            // Proactively rotate before Apple's 60-second recognition task ceiling while silent
-            if !detector.isSpeaking,
-               requestStartedAt.duration(to: .now) > .seconds(52),
-               currentUncommittedUtterance(from: latestPartialText).isEmpty {
-                try restartAppleSpeechRequest(cfg: cfg)
-            }
+        if vadEvent == .speechStarted { cfg.onSpeechActivityChanged?(true) }
+        // A steady noise floor can keep the level detector active until its 24s limit.
+        // Give Speech the end marker so it can revise the last partial hypothesis.
+        let stableTranscript = !latestPartialText.isEmpty && lastTranscriptChange.duration(to: .now) >= .seconds(2)
+        if vadEvent == .speechEnded || stableTranscript {
+            finalizationStarted = .now
+            recognitionRequest?.endAudio()
+        } else if !detector.isSpeaking, latestPartialText.isEmpty, requestStartedAt.duration(to: .now) > .seconds(52) {
+            try restartAppleSpeechRequest(cfg: cfg)
         }
     }
 
     private func restartAppleSpeechRequest(cfg: Configuration) throws {
         guard let recognizer = speechRecognizer else { return }
         try startFreshAppleRequest(recognizer: recognizer, onPartial: cfg.onPartialTranscript)
-    }
-
-    private func currentUncommittedUtterance(from fullText: String) -> String {
-        guard committedPrefixLength > 0 else { return fullText }
-        guard fullText.count > committedPrefixLength else { return "" }
-        let idx = fullText.index(fullText.startIndex, offsetBy: min(committedPrefixLength, fullText.count))
-        return String(fullText[idx...]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Local Model Transcription Pipeline
@@ -385,7 +365,7 @@ actor PetLocalSpeechRecognizer: SpeechRecognizing {
         recognitionRequest = nil
         speechRecognizer = nil
         latestPartialText = ""
-        committedPrefixLength = 0
+        finalizationStarted = nil
         activeSpeechPCM.removeAll(keepingCapacity: false)
         preRollFrames.removeAll()
     }

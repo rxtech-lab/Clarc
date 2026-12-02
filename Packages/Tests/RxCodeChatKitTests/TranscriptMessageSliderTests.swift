@@ -23,6 +23,127 @@ struct TranscriptMessageSliderTests {
     }
 
     #if os(macOS)
+    @Test(arguments: [false, true])
+    func agentConversationOpensAtBottom(loadsFromDisk: Bool) async throws {
+        _ = NSApplication.shared
+        let bridge = ChatBridge()
+        let state = WindowState()
+        state.currentSessionId = "agent-scroll-test"
+        let messages = (1...30).flatMap { turn in
+            [ChatMessage(role: .user, content: "Question \(turn)"),
+             ChatMessage(role: .assistant, content: "Reply \(turn)", isResponseComplete: true)]
+        }
+        bridge.isLoadingFromDisk = loadsFromDisk
+        if !loadsFromDisk { bridge.messages = messages }
+        let host = NSHostingView(rootView: MessageListView()
+            .environment(bridge)
+            .environment(state)
+            .environment(\.isAgentConversation, true))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 440, height: 340),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        if loadsFromDisk {
+            try #require(await waitForLayout(in: host) { findView(NSTableView.self, in: host) != nil })
+            bridge.messages = messages
+            bridge.isLoadingFromDisk = false
+        }
+
+        try #require(await waitForLayout(in: host) {
+            guard let table = findView(NSTableView.self, in: host), let clip = table.enclosingScrollView?.contentView else {
+                return false
+            }
+            return table.numberOfRows == messages.count + 2 && clip.bounds.height > 0
+                && table.bounds.height > clip.bounds.height
+        })
+        let table = try #require(findView(NSTableView.self, in: host))
+        let clip = try #require(table.enclosingScrollView?.contentView)
+        func isAtBottom() -> Bool { clip.documentVisibleRect.maxY >= table.bounds.maxY - 2 }
+        #expect(isAtBottom(),
+                "The first populated layout should show the last message.")
+        for _ in 0..<12 {
+            try await Task.sleep(for: .milliseconds(16))
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            try #require(isAtBottom(), "Measuring the opening rows should keep the latest message in view.")
+        }
+    }
+
+    @Test func agentMessagesAnimateWhileStreaming() async throws {
+        _ = NSApplication.shared
+        let model = SliderTestModel()
+        let host = NSHostingView(rootView: SliderTestChat(model: model)
+            .environment(ChatBridge())
+            .environment(WindowState())
+            .environment(\.isAgentConversation, true))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 440, height: 340),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        try #require(await waitForLayout(in: host) {
+            guard let table = findView(NSTableView.self, in: host), let clip = table.enclosingScrollView?.contentView else {
+                return false
+            }
+            return table.numberOfRows == model.items.count + 1 && clip.bounds.minY > 0
+                && clip.documentVisibleRect.maxY >= table.bounds.maxY - 2
+        })
+        let table = try #require(findView(NSTableView.self, in: host))
+        let clip = try #require(table.enclosingScrollView?.contentView)
+
+        for role: Role in [.user, .assistant] {
+            let startingOffset = clip.bounds.minY
+            let message = String(repeating: "A new line in the transcript.\n", count: 5)
+            model.items.append(.message(ChatMessage(role: role, content: message)))
+
+            try #require(await waitForLayout(in: host) {
+                table.numberOfRows == model.items.count + 1 && clip.bounds.minY > startingOffset + 2
+            })
+            #expect(clip.documentVisibleRect.maxY < table.bounds.maxY - 2,
+                    "The scroll should pass through an intermediate offset after inserting a \(role) message.")
+            try #require(await waitForLayout(in: host) {
+                clip.documentVisibleRect.maxY >= table.bounds.maxY - 2
+            })
+        }
+
+        let last = try #require(model.items.last)
+        guard case .message(var reply) = last.kind else {
+            Issue.record("Expected the assistant reply to be the last row.")
+            return
+        }
+        let replyOffset = clip.bounds.minY
+        reply.appendText(String(repeating: "\nMore streamed text.", count: 5))
+        model.items[model.items.count - 1] = .message(reply)
+        try #require(await waitForLayout(in: host) { clip.bounds.minY > replyOffset + 2 })
+        #expect(clip.documentVisibleRect.maxY < table.bounds.maxY - 2,
+                "Growth in the existing reply should animate as well.")
+        try #require(await waitForLayout(in: host) {
+            clip.documentVisibleRect.maxY >= table.bounds.maxY - 2
+        })
+
+        // Allow the animation to reach its exact endpoint before simulating
+        // a separate gesture with a direct clip-view offset change.
+        try await Task.sleep(for: .milliseconds(100))
+        let scroll = try #require(table.enclosingScrollView)
+        let readingOffset = clip.bounds.minY - 60
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        clip.scroll(to: CGPoint(x: 0, y: readingOffset))
+        scroll.reflectScrolledClipView(clip)
+        try #require(await waitForLayout(in: host) { !model.isAtBottom })
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+
+        model.items.append(.message(ChatMessage(role: .assistant, content: "Another reply")))
+        try #require(await waitForLayout(in: host) { table.numberOfRows == model.items.count + 1 })
+        try await Task.sleep(for: .milliseconds(550))
+        #expect(abs(clip.bounds.minY - readingOffset) < 2,
+                "New replies should preserve the reader's position in history.")
+    }
+
     @Test(arguments: [false, true], [1, 12])
     func ordinaryScrollSurvivesTurnCompletion(endsInError: Bool, replyCount: Int) async throws {
         _ = NSApplication.shared
@@ -85,17 +206,12 @@ struct TranscriptMessageSliderTests {
                 "Finishing a turn must keep the same part of the message in view.")
         let beforeWheel = clip.bounds.minY
         let point = host.convert(CGPoint(x: scroll.bounds.midX, y: scroll.bounds.midY), from: scroll)
-        func scrollWheel(_ lines: Int32) throws {
-            let hit = try #require(host.hitTest(point))
-            let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
-                                             wheel1: lines, wheel2: 0, wheel3: 0))
-            hit.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
-        }
-        try scrollWheel(4)
-        #expect(clip.bounds.minY < beforeWheel, "A wheel notch should scroll a settled thread.")
+        try scrollWheel(4, at: point, in: host)
+        #expect(try await waitForLayout(in: host) { clip.bounds.minY < beforeWheel },
+                "A wheel notch should scroll a settled thread.")
         let earlier = clip.bounds.minY
-        try scrollWheel(-4)
-        #expect(clip.bounds.minY > earlier)
+        try scrollWheel(-4, at: point, in: host)
+        #expect(try await waitForLayout(in: host) { clip.bounds.minY > earlier })
     }
 
     @Test(arguments: [true, false])
@@ -161,6 +277,10 @@ struct TranscriptMessageSliderTests {
         }
         let appeared = try await waitForLayout(in: host, until: sliderTakesPointer)
         try #require(appeared, "The slider must receive the pointer over the trailing edge after scrolling.")
+        let beforeWheel = clip.bounds.minY
+        try scrollWheel(4, at: middle, in: host)
+        try #require(await waitForLayout(in: host) { clip.bounds.minY < beforeWheel },
+                     "Scrolling over the slider should move the transcript.")
         let stops = TranscriptMessageStop.stops(in: model.items)
         let target = stops[stops.count / 2].row
         func selectedRowIsAligned() -> Bool {
@@ -196,6 +316,16 @@ struct TranscriptMessageSliderTests {
             table.numberOfRows == model.items.count + 1 && model.isAtBottom
                 && abs(clip.bounds.minY - table.rect(ofRow: model.items.count - 1).minY) < 40
         })
+    }
+
+    private func scrollWheel(_ lines: Int32, at point: CGPoint, in host: NSView) throws {
+        let hit = try #require(host.hitTest(point))
+        let window = try #require(host.window)
+        let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                         wheel1: lines, wheel2: 0, wheel3: 0))
+        let screenPoint = window.convertPoint(toScreen: host.convert(point, to: nil))
+        wheel.location = CGPoint(x: screenPoint.x, y: CGDisplayBounds(CGMainDisplayID()).height - screenPoint.y)
+        hit.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
     }
 
     private func waitForScrollableTable(in host: NSView) async throws -> NSTableView? {

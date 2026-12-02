@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import RxCodeCore
 import Testing
 @testable import RxCodeSync
@@ -43,10 +45,50 @@ struct AgentHubPayloadTests {
         #expect(update.snapshot.agent(id: agent.id)?.isUsingComputer == true)
     }
 
+    @Test("agent voice modes sync and older profiles default to realtime")
+    func agentVoiceMode() throws {
+        for mode in AgentVoiceMode.allCases {
+            let profile = AgentProfile(name: "Atlas", voiceMode: mode)
+            let record = AgentHubAgent(profile: profile, modelLabel: "Agent")
+            let data = try JSONEncoder().encode(record)
+            #expect(try JSONDecoder().decode(AgentHubAgent.self, from: data).profile.voiceMode == mode)
+        }
+        let legacy = Data(#"{"id":"\#(UUID().uuidString)","name":"Atlas"}"#.utf8)
+        #expect(try JSONDecoder().decode(AgentProfile.self, from: legacy).voiceMode == .codexRealtime)
+    }
+
     @Test("a hub snapshot from an older desktop decodes with defaults")
     func olderSnapshot() throws {
         let snapshot = try JSONDecoder().decode(AgentHubSnapshot.self, from: Data("{}".utf8))
         #expect(snapshot == AgentHubSnapshot())
+    }
+
+    @Test("call identity follows workspace and unique session or explicit profile")
+    func callIdentity() throws {
+        let look = Data([1, 2])
+        let first = AgentHubAgent(profile: AgentProfile(name: "Blue"), modelLabel: "", primarySessionId: "first", avatarPNG: look)
+        var second = AgentHubAgent(profile: AgentProfile(name: "Blue"), modelLabel: "", primarySessionId: "second")
+        let thread = VoiceCallConversation.thread(projectID: UUID(), sessionID: "first", provider: .codex, workspaceID: "work")
+        let old = VoiceCallInvitation(origin: .agent, host: "mac", endpoints: ["phone"], conversation: thread, title: "Blue", expiresAt: .now)
+        let legacy = try JSONDecoder().decode(VoiceCallInvitation.self, from: JSONEncoder().encode(old))
+        let legacyProfile = try JSONDecoder().decode(AgentHubAgent.self, from: JSONEncoder().encode(second))
+        #expect(legacy.agentProfileID == nil && legacyProfile.avatarPNG == nil)
+        var hub = AgentHubSnapshot(workspaceID: "work", agents: [first, second])
+        #expect(hub.agent(for: legacy)?.avatarPNG == look)
+        second.primarySessionId = "first"
+        hub.agents[1] = second
+        #expect(hub.agent(for: legacy) == nil)
+        var identified = legacy
+        identified.agentProfileID = second.id
+        #expect(hub.agent(for: identified)?.id == second.id)
+        hub.workspaceID = "other"
+        #expect(hub.agent(for: identified) == nil)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(first)) as? [String: Any])
+        for invalid in ["%", Data(repeating: 0, count: AgentHubAgent.maximumAvatarBytes + 1).base64EncodedString()] {
+            json["avatarPNG"] = invalid
+            let decoded = try JSONDecoder().decode(AgentHubAgent.self, from: JSONSerialization.data(withJSONObject: json))
+            #expect(decoded.id == first.id && decoded.avatarPNG == nil)
+        }
     }
 
     @Test("requests keep their operation and an unknown operation decodes as unsupported")
@@ -64,6 +106,85 @@ struct AgentHubPayloadTests {
 
         let future = Data(#"{"clientRequestID":"\#(UUID().uuidString)","operation":"teleport"}"#.utf8)
         #expect(try JSONDecoder().decode(AgentRequestPayload.self, from: future).operation == .unsupported)
+    }
+
+    @Test("one caption and ordered attachment references survive sync")
+    func orderedAttachments() throws {
+        let refs = ["first", "second"].map {
+            AgentAttachmentReference(ticket: $0, key: Data(repeating: 1, count: 32), filename: "Photo.jpg", size: 1024)
+        }
+        let (_, decoded) = try roundTrip(.agentRequest(.init(operation: .sendAttachment,
+            text: "Compare these photos", attachments: refs)))
+        guard case .agentRequest(let request) = decoded else {
+            Issue.record("Expected an attachment request")
+            return
+        }
+        #expect(request.text == "Compare these photos")
+        #expect(request.attachments?.map(\.ticket) == ["first", "second"])
+        #expect(request.attachment == nil)
+        #expect(AgentAttachmentTransfer.endpoint.host == "www.flowcy.dev")
+    }
+
+    @Test("attachment preparation converts image bytes to WebP regardless of the filename")
+    func preparesImageUpload() throws {
+        let context = try #require(CGContext(data: nil, width: 2304, height: 128, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 0.5))
+        context.fill(CGRect(x: 0, y: 0, width: 2304, height: 128))
+        let image = try #require(context.makeImage())
+        let png = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        try #require(CGImageDestinationFinalize(destination))
+
+        for name in ["photo.png", "photo.bin"] {
+            let upload = try AgentAttachmentTransfer.prepareUpload(png as Data, filename: name)
+            #expect(upload.filename == "photo.webp")
+            #expect(upload.isImage)
+            #expect(WebPEncoder.isWebP(upload.data))
+            #expect(upload.data.count < png.length)
+            let source = try #require(CGImageSourceCreateWithData(upload.data as CFData, nil))
+            let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            #expect(decoded.width == 2048)
+        }
+    }
+
+    @Test("attachments keep document bytes and reject unreadable images")
+    func rejectsImageFallback() throws {
+        let data = Data("A text attachment".utf8)
+        let upload = try AgentAttachmentTransfer.prepareUpload(data, filename: "notes.txt")
+        #expect(upload.filename == "notes.txt")
+        #expect(upload.data == data)
+        #expect(!upload.isImage)
+        #expect(throws: AgentAttachmentTransfer.TransferError.self) {
+            try AgentAttachmentTransfer.prepareUpload(data, filename: "photo.png")
+        }
+        #expect(throws: AgentAttachmentTransfer.TransferError.self) {
+            try AgentAttachmentTransfer.prepareUpload(data, filename: "photo", requiresImage: true)
+        }
+    }
+
+    @Test("the paired Mac can return a signed upload for the phone")
+    func attachmentRegistrationRoundTrip() throws {
+        let request = AgentRequestPayload(operation: .attachmentService, attachmentService: .register(size: 4096))
+        let (_, decodedRequest) = try roundTrip(.agentRequest(request))
+        guard case .agentRequest(let received) = decodedRequest,
+              case .register(let size) = received.attachmentService else {
+            Issue.record("Expected attachment registration")
+            return
+        }
+        #expect(size == 4096)
+        var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true)
+        let signedURL = try #require(URL(string: "https://storage.example/file?signature=123"))
+        result.registration = .init(ticket: "test", upload: .init(url: signedURL, headers: ["Content-Type": "application/octet-stream"]))
+        let (_, decodedResult) = try roundTrip(.agentResult(result))
+        guard case .agentResult(let response) = decodedResult else {
+            Issue.record("Expected signed upload response")
+            return
+        }
+        #expect(response.registration?.ticket == "test")
+        #expect(response.registration?.upload.url == signedURL)
+        #expect(response.registration?.upload.headers == ["Content-Type": "application/octet-stream"])
     }
 
     @Test("frames carry their JPEG bytes intact")
@@ -116,13 +237,16 @@ struct AgentHubPayloadTests {
         #expect(!RemoteInputPayload(sessionID: session, seq: 1, kind: .text,
                                     text: String(repeating: "a", count: RemoteInputPayload.textLimit + 1)).isWellFormed)
 
-        let input = RemoteInputPayload(sessionID: session, seq: 9, kind: .text, text: "hello")
+        let input = RemoteInputPayload(sessionID: session, seq: 9, kind: .text, displayID: 2, text: "hello")
         guard case .remoteInput(let value) = try roundTrip(.remoteInput(input)).decoded else {
             Issue.record("Expected remote_input")
             return
         }
         #expect(value.text == "hello")
         #expect(value.seq == 9)
+        #expect(value.displayID == 2)
+        let legacy = Data(#"{"sessionID":"\#(session.uuidString)","seq":1,"kind":"key","key":"return"}"#.utf8)
+        #expect(try JSONDecoder().decode(RemoteInputPayload.self, from: legacy).displayID == nil)
     }
 
     @Test("payload log names match their wire types")

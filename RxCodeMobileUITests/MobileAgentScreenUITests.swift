@@ -30,9 +30,13 @@ final class MobileAgentScreenUITests: XCTestCase {
         app.buttons["View Mac Screen"].tap()
 
         let sessionID = UUID()
-        let frame = makeFrame(sessionID: sessionID)
+        let displays = [
+            ScreenShareDisplay(id: 1, name: "Built-in", width: 1512, height: 982),
+            ScreenShareDisplay(id: 2, name: "Studio Display", width: 2560, height: 1440)
+        ]
+        let frame = makeFrame(sessionID: sessionID, seq: 1, displayID: 1)
         waitUntil { server.receivedScreenRequests.contains { $0.action == .start } }
-        server.sendScreenState(.init(sessionID: sessionID, status: .active), frame: frame)
+        server.sendScreenState(.init(sessionID: sessionID, status: .active, displays: displays, activeDisplayID: 1), frame: frame)
         let viewer = app.descendants(matching: .any)["remote-mac-viewer"].firstMatch
         let display = viewer.images["Mac Screen"]
         XCTAssertTrue(display.waitForExistence(timeout: 5))
@@ -42,10 +46,29 @@ final class MobileAgentScreenUITests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertFalse(keyboard.exists)
         display.tap()
+        let fittedHeight = display.frame.height
+        display.pinch(withScale: 4, velocity: 3)
+        waitUntil { display.frame.height > fittedHeight * 1.25 }
+        display.pinch(withScale: 0.15, velocity: -2)
+        waitUntil { abs(display.frame.height - fittedHeight) <= 2 }
+        display.pinch(withScale: 4, velocity: 3)
+        waitUntil { display.frame.height > fittedHeight * 1.25 }
+
+        app.buttons["Choose Display"].tap()
+        app.staticTexts["Studio Display"].tap()
+        waitUntil {
+            server.receivedScreenRequests.contains { $0.action == .selectDisplay && $0.sessionID == sessionID && $0.displayID == 2 }
+        }
+        let selected = ScreenShareStatePayload(sessionID: sessionID, status: .active, displays: displays, activeDisplayID: 2)
+        server.sendScreenState(selected, frame: makeFrame(sessionID: sessionID, seq: 2, displayID: 1))
+        XCTAssertTrue(display.waitForNonExistence(timeout: 5))
+        server.sendScreenState(selected, frame: makeFrame(sessionID: sessionID, seq: 3, displayID: 2))
+        XCTAssertTrue(display.waitForExistence(timeout: 5))
+        waitUntil { abs(display.frame.height - fittedHeight) <= 2 }
 
         app.buttons["Control"].tap()
         waitUntil { server.receivedScreenRequests.contains { $0.action == .requestControl && $0.sessionID == sessionID } }
-        server.sendScreenState(.init(sessionID: sessionID, status: .active, controlGranted: true))
+        server.sendScreenState(.init(sessionID: sessionID, status: .active, controlGranted: true, displays: displays, activeDisplayID: 2))
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         // A fresh iPhone shows the system's QuickPath tutorial over the keys.
         let continueButton = app.buttons["Continue"].firstMatch
@@ -66,6 +89,25 @@ final class MobileAgentScreenUITests: XCTestCase {
         app.buttons["Hide Keyboard"].tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
 
+        let release = viewer.buttons["Release"]
+        let showKeyboard = viewer.buttons["Show Keyboard"]
+        XCTAssertGreaterThan(release.frame.midY, viewer.frame.midY)
+        XCTAssertEqual(showKeyboard.frame.midY, release.frame.midY, accuracy: 2)
+
+        display.pinch(withScale: 4, velocity: 3)
+        let center = viewer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        waitUntil { server.receivedScreenInputs.count == 5 }
+        let beforePan = try XCTUnwrap(server.receivedScreenInputs.last?.x)
+        let end = center.withOffset(CGVector(dx: -app.frame.width / 4, dy: 0))
+        center.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        center.tap()
+        waitUntil { server.receivedScreenInputs.count == 6 }
+        let afterPan = try XCTUnwrap(server.receivedScreenInputs.last?.x)
+        XCTAssertGreaterThan(afterPan, beforePan + 0.04)
+        display.pinch(withScale: 0.15, velocity: -2)
+        waitUntil { abs(display.frame.height - fittedHeight) <= 2 }
+
         XCUIDevice.shared.orientation = .landscapeLeft
         let fittedWidth = min(app.frame.width, app.frame.height * 1.6)
         let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -74,11 +116,11 @@ final class MobileAgentScreenUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed)
         XCTAssertEqual(display.frame.height, fittedWidth / 1.6, accuracy: 2)
         display.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.6)).tap()
-        waitUntil { server.receivedScreenInputs.count >= 5 }
+        waitUntil { server.receivedScreenInputs.count == 7 }
         let inputs = server.receivedScreenInputs
-        XCTAssertEqual(inputs.map(\.seq), [1, 2, 3, 4, 5])
-        XCTAssertTrue(inputs.allSatisfy { $0.sessionID == sessionID && $0.isWellFormed })
-        XCTAssertEqual(inputs.map(\.kind), [.text, .text, .key, .key, .click])
+        XCTAssertEqual(inputs.map(\.seq), [1, 2, 3, 4, 5, 6, 7])
+        XCTAssertTrue(inputs.allSatisfy { $0.sessionID == sessionID && $0.displayID == 2 && $0.isWellFormed })
+        XCTAssertEqual(inputs.map(\.kind), [.text, .text, .key, .key, .click, .click, .click])
         XCTAssertEqual(inputs.compactMap(\.text), ["r", "x"])
         XCTAssertEqual(inputs.compactMap(\.key), ["delete", "return"])
         XCTAssertEqual(try XCTUnwrap(inputs.last?.x), 0.25, accuracy: 0.01)
@@ -87,7 +129,8 @@ final class MobileAgentScreenUITests: XCTestCase {
         app.buttons["Show Keyboard"].tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         XCTAssertLessThanOrEqual(display.frame.maxY, keyboard.frame.minY + 2)
-        app.buttons["Release Control"].tap()
+        XCTAssertLessThanOrEqual(release.frame.maxY, keyboard.frame.minY + 2)
+        release.tap()
         waitUntil { server.receivedScreenRequests.contains { $0.action == .releaseControl && $0.sessionID == sessionID } }
         server.sendScreenState(.init(sessionID: sessionID, status: .active))
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
@@ -98,7 +141,7 @@ final class MobileAgentScreenUITests: XCTestCase {
     }
 
     @MainActor
-    private func makeFrame(sessionID: UUID) -> ScreenFramePayload {
+    private func makeFrame(sessionID: UUID, seq: UInt64, displayID: UInt32) -> ScreenFramePayload {
         let size = CGSize(width: 320, height: 200)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -106,7 +149,7 @@ final class MobileAgentScreenUITests: XCTestCase {
             UIColor.systemIndigo.setFill()
             context.fill(CGRect(origin: .zero, size: size))
         }
-        return ScreenFramePayload(sessionID: sessionID, seq: 1, displayID: 1, jpeg: jpeg, width: 320, height: 200)
+        return ScreenFramePayload(sessionID: sessionID, seq: seq, displayID: displayID, jpeg: jpeg, width: 320, height: 200)
     }
 
     private func waitUntil(file: StaticString = #filePath, line: UInt = #line, _ condition: @escaping @Sendable () -> Bool) {

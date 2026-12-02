@@ -12,6 +12,7 @@ struct AgentHubModelTests {
         #expect(profile.id == id)
         #expect(profile.tone == .friendly)
         #expect(profile.notifiesPhone)
+        #expect(profile.callsPhone)
         #expect(profile.computerUse == AgentComputerUseSettings())
         #expect(profile.displayName == "Untitled Agent")
         #expect(profile.subagentProjectId != id)
@@ -163,6 +164,47 @@ struct AgentHubModelTests {
         #expect(IDEToolRegistry.agentHubToolNames.contains("ide__agent_contact"))
     }
 
+    @Test("the user's conversation is written like texting; other threads are not")
+    func textingStyle() {
+        let agent = AgentProfile(name: "Atlas")
+        let chat = AgentPromptBuilder.context(
+            agent: agent, role: .conversation, memory: [], jobs: [], schedules: [],
+            provider: .codex, model: nil, hasIDETools: true, hasPairedPhone: false
+        )
+        #expect(chat.contains("# How you write"))
+        #expect(chat.contains("its own chat bubble"))
+        let teammateReply = AgentPromptBuilder.context(
+            agent: agent, role: .conversation, memory: [], jobs: [], schedules: [],
+            provider: .codex, model: nil, hasIDETools: true, hasPairedPhone: false, chatsWithUser: false
+        )
+        #expect(!teammateReply.contains("# How you write"))
+        let subagent = AgentPromptBuilder.context(
+            agent: agent, role: .subagent, memory: [], jobs: [], schedules: [],
+            provider: .codex, model: nil, hasIDETools: true, hasPairedPhone: false
+        )
+        #expect(!subagent.contains("# How you write"))
+    }
+
+    @Test("the call tool is described only when the conversation can ring a phone")
+    func callTool() {
+        let agent = AgentProfile(name: "Atlas")
+        let canCall = AgentPromptBuilder.context(
+            agent: agent, role: .conversation, memory: [], jobs: [], schedules: [],
+            provider: .claudeCode, model: nil, hasIDETools: true, hasPairedPhone: true, canCallPhone: true
+        )
+        #expect(canCall.contains("`mcp__rxcode-ide__ide__call_user`"))
+        let cannot = AgentPromptBuilder.context(
+            agent: agent, role: .conversation, memory: [], jobs: [], schedules: [],
+            provider: .claudeCode, model: nil, hasIDETools: true, hasPairedPhone: true
+        )
+        #expect(!cannot.contains("ide__call_user"))
+        let subagent = AgentPromptBuilder.context(
+            agent: agent, role: .subagent, memory: [], jobs: [], schedules: [],
+            provider: .claudeCode, model: nil, hasIDETools: true, hasPairedPhone: true, canCallPhone: true
+        )
+        #expect(!subagent.contains("ide__call_user"))
+    }
+
     @Test("the conversation knows the time and how long the user was away")
     func nowSection() {
         let zone = TimeZone(identifier: "America/New_York")!
@@ -253,6 +295,7 @@ struct AgentHubModelTests {
         #expect(prompt.contains("Flight search"))
         #expect(!prompt.contains("Old build"))
         #expect(prompt.contains("Morning brief"))
+        #expect(prompt.contains("mcp__rxcode-ide__ide__agent_rename"))
         #expect(prompt.contains("mcp__rxcode-ide__ide__agent_spawn_subagent"))
         #expect(prompt.contains("mcp__rxcode-ide__ide__agent_notify_user"))
         #expect(prompt.contains("mcp__rxcode-ide__ide__computer_screenshot"))
@@ -270,6 +313,7 @@ struct AgentHubModelTests {
         )
         #expect(prompt.contains("subagent of Atlas"))
         #expect(prompt.contains("ide__agent_memory"))
+        #expect(!prompt.contains("ide__agent_rename"))
         #expect(!prompt.contains("ide__agent_spawn_subagent"))
         #expect(!prompt.contains("ide__agent_notify_user"))
         #expect(prompt.contains("`ide__computer_delegate`"))

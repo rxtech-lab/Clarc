@@ -155,22 +155,30 @@ enum LocalAgentBackendFactory {
     static func decisionTool(store: LocalModelStore) -> DecisionTool {
         DecisionTool(job: { modelID in
             await MainActor.run {
-                guard let model = store.model(id: modelID), model.studioKind == .decision else { return nil }
-                let root = store.modelsRoot
-                let manager = store.manager
-                return DecisionTool.Job(model: model, prepare: { status in
-                    try await store.prepareDecision(model: model, status: status)
-                }, nativeScores: model.format == .mlx ? { @Sendable state, request, status in
-                    let readout = await store.decisionReadout(for: model, status: status)
-                    await manager.stop()
-                    status("Loading MLX decision model…")
-                    let scores = try await NativeMLXInference.decisionScores(
-                        directory: model.directory(in: root), state: state, request: request,
-                        readout: readout, contextSize: min(model.contextLength ?? 8192, 32_768))
-                    return (scores, readout)
-                } : nil)
+                // The studio resolves its model like chat does.
+                store.model(id: modelID).flatMap { decisionJob(store: store, modelID: $0.id) }
             }
         })
+    }
+
+    /// How to score with the installed decision model `modelID`, or nil when it
+    /// isn't an installed decision model. Exact match only: unlike chat, a
+    /// decision must never fall back to whichever model is the default.
+    static func decisionJob(store: LocalModelStore, modelID: String) -> DecisionTool.Job? {
+        guard let model = store.installed.first(where: { $0.id == modelID }), model.studioKind == .decision else { return nil }
+        let root = store.modelsRoot
+        let manager = store.manager
+        return DecisionTool.Job(model: model, prepare: { status in
+            try await store.prepareDecision(model: model, status: status)
+        }, nativeScores: model.format == .mlx ? { @Sendable state, request, status in
+            let readout = await store.decisionReadout(for: model, status: status)
+            await manager.stop()
+            status("Loading MLX decision model…")
+            let scores = try await NativeMLXInference.decisionScores(
+                directory: model.directory(in: root), state: state, request: request,
+                readout: readout, contextSize: min(model.contextLength ?? 8192, 32_768))
+            return (scores, readout)
+        } : nil)
     }
 
     /// Why a studio model can't run with its studio's engine, or nil.

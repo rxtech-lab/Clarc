@@ -37,6 +37,10 @@ actor ACPService {
         var canonicalKey: String
         var agentSessionId: String?
         var modelConfigId: String?
+        /// The agent's session-mode control, used to enter its native auto mode.
+        var modeSelector: ModeSelector?
+        /// RxCode's permission mode for the current turn.
+        var permissionMode: PermissionMode = .default
         var nextId: Int = 1
         var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
         var stderr: String = ""
@@ -85,6 +89,14 @@ actor ACPService {
 
     func setPermissionServer(_ server: PermissionServer) {
         self.permissionServer = server
+    }
+
+    /// Reviews permission requests in Auto mode for agents without their own
+    /// auto mode. Low risk is approved; anything else reaches the user.
+    var autoReview: (@Sendable (PermissionReviewRequest) async -> PermissionReview)?
+
+    func setAutoReview(_ review: @escaping @Sendable (PermissionReviewRequest) async -> PermissionReview) {
+        autoReview = review
     }
 
     func rootPid(for streamId: UUID) -> Int32? {

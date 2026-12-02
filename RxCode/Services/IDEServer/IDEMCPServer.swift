@@ -5,42 +5,6 @@ import Network
 import RxCodeCore
 import os
 
-nonisolated enum MCPServerTool: String, CaseIterable, Identifiable, Sendable {
-    case memorySearch = "memory_search"
-    case memoryCreate = "memory_create"
-    case memoryUpdate = "memory_update"
-    case memoryDelete = "memory_delete"
-
-    var id: String { rawValue }
-
-    var internalName: String {
-        switch self {
-        case .memorySearch: "ide__memory_search"
-        case .memoryCreate: "ide__memory_add"
-        case .memoryUpdate: "ide__memory_update"
-        case .memoryDelete: "ide__memory_delete"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .memorySearch: "Memory Search"
-        case .memoryCreate: "Memory Create"
-        case .memoryUpdate: "Memory Update"
-        case .memoryDelete: "Memory Delete"
-        }
-    }
-
-    var summary: String {
-        switch self {
-        case .memorySearch: "Search saved memories and retrieve matching preferences, facts, and decisions."
-        case .memoryCreate: "Create new durable memories."
-        case .memoryUpdate: "Update existing durable memories."
-        case .memoryDelete: "Delete durable memories."
-        }
-    }
-}
-
 /// Hosts a local MCP server that polyfills missing editor capabilities for
 /// agents whose native toolset lacks them (such as ACP's `todos`), and
 /// exposes IDE questions and introspection (running jobs, thread history,
@@ -94,6 +58,7 @@ actor IDEMCPServer {
         let listener: NWListener
         let sessionKey: String
         let capabilities: CapabilitySet
+        var toolSessionKey: String?
         let sessionHandler: (any IDEToolHandling)?
         var toolExposures: [ToolExposure]?
         var connections: [UUID: NWConnection] = [:]
@@ -142,7 +107,7 @@ actor IDEMCPServer {
     /// Reserve a port + listener for `sessionKey`. Returns the port that
     /// should be embedded in the MCP server `args` (`["127.0.0.1", "<port>"]`).
     /// If the session is already allocated, returns the existing port.
-    func allocate(sessionKey: String, capabilities: CapabilitySet, handler: (any IDEToolHandling)? = nil) async -> UInt16? {
+    func allocate(sessionKey: String, capabilities: CapabilitySet, handler: (any IDEToolHandling)? = nil, toolSessionKey: String? = nil) async -> UInt16? {
         if allocations[sessionKey] != nil {
             allocations[sessionKey]?.lastActivity = Date()
             return allocations[sessionKey]?.port
@@ -151,18 +116,18 @@ actor IDEMCPServer {
         reapIdleAllocations(olderThan: Self.idleAllocationTTL)
         let starting = Task<UInt16?, Never> {
             defer { if !Task.isCancelled { startingListeners.removeValue(forKey: sessionKey) } }
-            if let port = await startListener(sessionKey: sessionKey, capabilities: capabilities, handler: handler) {
+            if let port = await startListener(sessionKey: sessionKey, capabilities: capabilities, handler: handler, toolSessionKey: toolSessionKey) {
                 return port
             }
             // Pool exhausted: reclaim listeners without a live agent and retry once.
             guard reapIdleAllocations(olderThan: Self.exhaustedPoolIdleTTL) > 0, !Task.isCancelled else { return nil }
-            return await startListener(sessionKey: sessionKey, capabilities: capabilities, handler: handler)
+            return await startListener(sessionKey: sessionKey, capabilities: capabilities, handler: handler, toolSessionKey: toolSessionKey)
         }
         startingListeners[sessionKey] = starting
         return await starting.value
     }
 
-    private func startListener(sessionKey: String, capabilities: CapabilitySet, handler: (any IDEToolHandling)?) async -> UInt16? {
+    private func startListener(sessionKey: String, capabilities: CapabilitySet, handler: (any IDEToolHandling)?, toolSessionKey: String?) async -> UInt16? {
         for _ in 0..<(Self.maxPort - Self.basePort + 1) {
             guard !Task.isCancelled else { return nil }
             let candidate = nextPort
@@ -198,6 +163,7 @@ actor IDEMCPServer {
                     listener: listener,
                     sessionKey: sessionKey,
                     capabilities: capabilities,
+                    toolSessionKey: toolSessionKey,
                     sessionHandler: handler,
                     toolExposures: nil
                 )
@@ -426,7 +392,7 @@ actor IDEMCPServer {
                     data: lineData,
                     connection: connection,
                     handler: allocation.sessionHandler ?? handler,
-                    sessionKey: sessionKey,
+                    sessionKey: allocation.toolSessionKey ?? sessionKey,
                     capabilities: capabilities,
                     toolExposures: toolExposures,
                     connectionId: connectionId

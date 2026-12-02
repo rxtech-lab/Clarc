@@ -1,5 +1,6 @@
 import Foundation
 import RxAgentVoice
+import RxCodeCore
 import RxCodeSync
 import os
 
@@ -116,9 +117,23 @@ final class DesktopVoiceCallHost {
 
     func allowedEndpoints(for conversation: VoiceCallConversation) -> Set<String> {
         guard capabilities.supports(.agent), let sync else { return [] }
+        let agentMayCall = agentAllowsCalls(conversation)
         return Set(sync.pairedDevices.filter {
-            $0.voiceCalls?.supports(.agent) == true && hasPermission(for: conversation, on: $0)
+            $0.voiceCalls?.supports(.agent) == true && (agentMayCall || hasPermission(for: conversation, on: $0))
         }.map(\.pubkeyHex))
+    }
+
+    /// An agent's own conversation may ring every paired iPhone while the
+    /// agent's "Call paired phones" setting is on. Other threads, including
+    /// the agent's subagents, need the per-conversation grant.
+    private func agentAllowsCalls(_ conversation: VoiceCallConversation) -> Bool {
+        guard case let .thread(projectID, sessionID, _, _) = conversation,
+              let app = media?.resolve(conversation)?.0,
+              let owner = app.agentOwning(projectId: projectID), owner.role == .conversation else { return false }
+        // A teammate's request is answered in the agent's project too, but it
+        // isn't the user's chat.
+        let label = app.allSessionSummaries.first { $0.id == app.resolveCurrentSessionId(sessionID) }?.threadLabel
+        return owner.agent.callsPhone && label != AgentJob.collaborationThreadLabel
     }
 
     func hasPermission(for conversation: VoiceCallConversation, on device: PairedDevice) -> Bool {
@@ -158,8 +173,13 @@ final class DesktopVoiceCallHost {
               let sync, let title = resolveTitle?(conversation) else { return nil }
         let eligible = allowedEndpoints(for: conversation)
         guard !eligible.isEmpty else { return nil }
+        var agentProfileID: UUID?
+        if case let .thread(projectID, _, _, _) = conversation {
+            agentProfileID = media?.resolve(conversation)?.0.agentOwning(projectId: projectID)?.agent.id
+        }
         let invite = VoiceCallInvitation(origin: .agent, host: sync.localPublicKeyHex, endpoints: eligible,
-                                         conversation: conversation, title: title, expiresAt: Date.now.addingTimeInterval(45))
+                                         conversation: conversation, title: title, expiresAt: Date.now.addingTimeInterval(45),
+                                         agentProfileID: agentProfileID)
         guard let state = ledger.invite(invite) else { return nil }
         publish(state)
         Task { [weak self] in
@@ -183,7 +203,7 @@ final class DesktopVoiceCallHost {
             let reason: VoiceCallEndReason?
             if cancelledDials[peer]?[invite.id].map({ $0 > .now }) == true { reason = .cancelled }
             else if active != nil || media?.available == false { reason = .busy }
-            else if !capabilities.outgoing || resolveTitle?(invite.conversation) != invite.title { reason = .failed }
+            else if !capabilities.outgoing || !canDial(invite) { reason = .failed }
             else { reason = nil }
             guard var state = ledger.invite(invite) else {
                 send(.unavailable(id: invite.id, reason: .failed), origin: .phone, to: peer)
@@ -216,6 +236,14 @@ final class DesktopVoiceCallHost {
         case .unavailable, .state:
             return
         }
+    }
+
+    /// A thread is identified by its ID; its title can be renamed or shown as the agent's name on the phone.
+    /// A pet's title also names its location, so a mismatch means the phone is calling an outdated target.
+    private func canDial(_ invite: VoiceCallInvitation) -> Bool {
+        guard let title = resolveTitle?(invite.conversation) else { return false }
+        if case .thread = invite.conversation { return true }
+        return title == invite.title
     }
 
     func end(_ id: UUID, reason: VoiceCallEndReason = .cancelled) {

@@ -4,11 +4,205 @@ import XCTest
 
 final class MobileAgentConversationUITests: XCTestCase {
     @MainActor
+    func testAttachButtonSharesComposerDraftBeforeAndAfterFirstMessage() throws {
+        try checkBothAttachmentComposers { app, hasThread in
+            let attach = app.buttons["agent-composer-attachment"]
+            XCTAssertTrue(attach.waitForExistence(timeout: 12))
+            let input = app.textFields[hasThread ? "chat-input" : "agent-first-message-composer"]
+            XCTAssertTrue(input.exists)
+            XCTAssertEqual(attach.frame.width, 48, accuracy: 2)
+            XCTAssertEqual(attach.frame.height, attach.frame.width, accuracy: 2)
+            XCTAssertGreaterThanOrEqual(input.frame.minX - attach.frame.maxX, 20)
+            XCTAssertLessThan(abs(attach.frame.midY - input.frame.midY), 12)
+            input.tap()
+            input.typeText("Check this image")
+            attach.tap()
+            XCTAssertTrue(app.buttons["Choose File"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["Choose Photos"].exists)
+            XCTAssertFalse(app.navigationBars["Send Attachment"].exists)
+            app.buttons["Choose File"].tap()
+            let cancel = app.buttons["Cancel"].firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+            cancel.tap()
+            XCTAssertTrue(attach.waitForExistence(timeout: 5))
+            XCTAssertEqual(input.value as? String, "Check this image")
+        }
+    }
+
+    @MainActor
+    func testRemovingImagePreviewPreservesCaption() throws {
+        try checkBothAttachmentComposers { app, hasThread in
+            let input = app.textFields[hasThread ? "chat-input" : "agent-first-message-composer"]
+            XCTAssertTrue(input.waitForExistence(timeout: 10))
+            input.tap()
+            input.typeText("Keep my caption")
+            app.buttons["agent-composer-attachment"].tap()
+            app.buttons["Choose Photos"].tap()
+            let photos = app.images.matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo,' OR label BEGINSWITH[c] 'Screenshot,'"))
+            let second = photos.element(boundBy: 1)
+            XCTAssertTrue(second.waitForExistence(timeout: 35), app.debugDescription)
+            photos.element(boundBy: 0).tap()
+            second.tap()
+            let add = app.navigationBars["Photos"].buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Add' OR label == 'Done'")).firstMatch
+            XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
+            add.tap()
+            let previews = app.images.matching(identifier: "agent-attachment-preview")
+            let remove = app.buttons.matching(identifier: "remove-attachment-preview").firstMatch
+            // Both full-size photos are encoded before the previews become removable.
+            XCTAssertTrue(previews.element(boundBy: 1).waitForExistence(timeout: 60), app.debugDescription)
+            remove.tap()
+            XCTAssertEqual(previews.count, 1)
+            let image = previews.firstMatch
+            XCTAssertLessThanOrEqual(image.frame.maxY, input.frame.minY)
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = hasThread ? "Image preview in conversation" : "Image preview before first send"
+            screenshot.lifetime = .keepAlways
+            self.add(screenshot)
+            remove.tap()
+            XCTAssertFalse(image.exists)
+            XCTAssertFalse(remove.exists)
+            XCTAssertEqual(input.value as? String, "Keep my caption")
+        }
+    }
+
+    @MainActor
+    private func checkBothAttachmentComposers(_ check: (XCUIApplication, Bool) throws -> Void) throws {
+        continueAfterFailure = false
+        for hasThread in [false, true] {
+            let agent = AgentProfile(name: "Attachment Agent")
+            let thread = UUID().uuidString
+            let session = SessionSummary(id: thread, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                         isPinned: false, isArchived: false, isStreaming: false)
+            let hub = AgentHubSnapshot(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: hasThread ? thread : nil)])
+            let fixtures = MockFixtures(projects: [], sessions: hasThread ? [session] : [], branchBriefings: [],
+                                        briefingPlans: [], briefingDocuments: [], threadSummaries: [],
+                                        messagesBySession: hasThread ? [thread: [ChatMessage(role: .assistant, content: "Hello")]] : [:],
+                                        agentHub: hub)
+            let server = MockRelayServer(fixtures: fixtures)
+            try server.start()
+            defer { server.stop() }
+            let app = XCUIApplication()
+            app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                                   "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+            app.launch()
+            let tab = app.buttons["Agent"].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 15))
+            tab.tap()
+            defer { app.terminate() }
+            try check(app, hasThread)
+        }
+    }
+
+    @MainActor
+    func testLongPressShowsCompleteTapbackAndSeparateReactionPicker() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Tapback Agent")
+        let thread = UUID().uuidString
+        let text = "The call option is available. Let me know when you are ready."
+        let session = SessionSummary(id: thread, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                     isPinned: false, isArchived: false, isStreaming: false)
+        let hub = AgentHubSnapshot(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: thread)])
+        var own = ChatMessage(role: .user, content: "Ready")
+        own.attachmentPaths = [.init(name: "photo.png", path: "/tmp/photo.png", type: "image")]
+        let messages = [own, ChatMessage(role: .assistant, content: "[Tapback] Loved “Ready”"),
+                        ChatMessage(role: .assistant, content: text),
+                        ChatMessage(role: .user, content: "[Tapback] Loved “\(text)”")]
+        let server = MockRelayServer(fixtures: .init(projects: [], sessions: [session], branchBriefings: [],
+                                                     briefingPlans: [], briefingDocuments: [], threadSummaries: [],
+                                                     messagesBySession: [thread: messages], agentHub: hub))
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+        app.launchArguments += ["-uitest-cached-photo", own.id.uuidString]
+        let size = CGSize(width: 100, height: 72)
+        let png = UIGraphicsImageRenderer(size: size).pngData { renderer in
+            UIColor.systemBlue.setFill()
+            renderer.fill(CGRect(origin: .zero, size: size))
+        }
+        app.launchEnvironment["UITEST_PHOTO_PNG"] = png.base64EncodedString()
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        let bubble = app.descendants(matching: .any)["agent-bubble-incoming"].firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 10))
+        let love = app.buttons["Love"]
+        bubble.tap()
+        XCTAssertFalse(love.exists)
+        bubble.press(forDuration: 0.8)
+        XCTAssertTrue(love.waitForExistence(timeout: 5))
+        XCTAssertTrue(love.isSelected)
+        XCTAssertLessThan(love.frame.maxY, app.buttons["Reply"].frame.minY)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Tapback picker and focused message"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.buttons["Like"].tap()
+        let delivered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            server.receivedUserMessages.contains { $0.sessionID == thread && $0.text == "[Tapback] Liked “\(text)”" }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: 5), .completed)
+        XCTAssertFalse(love.exists)
+        let picker = app.buttons["assistant-picker"]
+        XCTAssertLessThan(picker.frame.midX, app.frame.midX)
+        let outgoing = app.descendants(matching: .any)["agent-bubble-outgoing"].firstMatch
+        XCTAssertTrue(outgoing.waitForExistence(timeout: 5))
+        XCTAssertEqual(outgoing.value as? String, "Agent: Love")
+        outgoing.tap()
+        XCTAssertFalse(love.exists)
+        outgoing.press(forDuration: 0.8)
+        XCTAssertTrue(love.waitForExistence(timeout: 5))
+        XCTAssertFalse(love.isSelected)
+        love.tap()
+        let ownDelivered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            server.receivedUserMessages.contains {
+                $0.sessionID == thread && $0.text == "[Own message tapback \(own.id.uuidString)] Loved “Ready”"
+            }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ownDelivered], timeout: 5), .completed)
+        let photo = app.descendants(matching: .any)["agent-bubble-image"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        photo.tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertFalse(love.exists)
+        let fullPhoto = app.images["photo.png"]
+        XCTAssertTrue(fullPhoto.exists)
+        XCTAssertTrue(app.staticTexts["photo.png"].exists)
+        XCTAssertGreaterThanOrEqual(fullPhoto.frame.height, app.frame.height - 1)
+        XCTAssertGreaterThanOrEqual(fullPhoto.frame.width, app.frame.width - 1)
+        let initialHeight = fullPhoto.frame.height
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.doubleTap()
+        XCTAssertGreaterThan(fullPhoto.frame.height, initialHeight * 1.5)
+        center.doubleTap()
+        XCTAssertEqual(fullPhoto.frame.height, initialHeight, accuracy: 2)
+        app.pinch(withScale: 0.5, velocity: -1)
+        let reducedHeight = fullPhoto.frame.height
+        XCTAssertLessThan(reducedHeight, app.frame.height - 1)
+        app.pinch(withScale: 2, velocity: 1)
+        XCTAssertGreaterThan(fullPhoto.frame.height, reducedHeight)
+        done.tap()
+        photo.press(forDuration: 0.8)
+        XCTAssertTrue(love.waitForExistence(timeout: 5))
+        love.tap()
+        let photoDelivered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            server.receivedUserMessages.contains {
+                $0.sessionID == thread && $0.text == "[Own message tapback \(own.id.uuidString)] Loved “Photo 1 in message \(own.id.uuidString)”"
+            }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [photoDelivered], timeout: 5), .completed)
+    }
+
+    @MainActor
     func testWorkingAgentReceivesFollowupAndHistorySurvivesRelaunch() throws {
         continueAfterFailure = false
         let agent = AgentProfile(name: "History Agent")
         let thread = UUID().uuidString
-        let question = ChatMessage(role: .user, content: "Check the calendar")
+        var question = ChatMessage(role: .user, content: "Check the calendar")
+        question.agentHasRead = false
         let reply = ChatMessage(role: .assistant, blocks: [
             .text("I am checking the dates."),
             .toolCall(ToolCall(id: "lookup", name: "InternalCalendarLookup", input: [:]))
@@ -30,19 +224,46 @@ final class MobileAgentConversationUITests: XCTestCase {
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
         tab.tap()
         XCTAssertTrue(app.staticTexts[question.content].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue((app.buttons["assistant-picker"].value as? String)?.contains("Working") == true)
+        XCTAssertEqual(app.buttons["assistant-picker"].value as? String, agent.name)
+        XCTAssertFalse(app.staticTexts["Working…"].exists)
+        let typing = app.descendants(matching: .any)["agent-typing-indicator"].firstMatch
         XCTAssertFalse(app.buttons["stop-button"].exists)
         XCTAssertFalse(app.staticTexts["InternalCalendarLookup"].exists)
         XCTAssertFalse(app.staticTexts["Legacy queued message"].exists)
 
+        XCTAssertTrue(app.staticTexts["Delivered"].waitForExistence(timeout: 5))
+        XCTAssertFalse(typing.exists)
+        let bubble = app.descendants(matching: .any)["agent-bubble-outgoing"].firstMatch
+        let deliveredSize = bubble.frame.size
+        let readAt = Date()
+        question.markAgentRead(at: readAt)
+        server.sendMessageUpdate(question, in: thread)
+        XCTAssertTrue(app.staticTexts["Read \(readAt.formatted(date: .omitted, time: .shortened))"].waitForExistence(timeout: 5))
+        XCTAssertTrue(typing.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Delivered"].exists)
+        XCTAssertEqual(bubble.frame.size, deliveredSize)
+
         let input = app.textFields["chat-input"]
         input.tap()
         input.typeText("And check Friday")
+        let typingVisible = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true"), object: typing
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [typingVisible], timeout: 5), .completed)
         app.buttons["send-button"].tap()
         let delivered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             server.receivedUserMessages.contains { $0.sessionID == thread && $0.text == "And check Friday" }
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: 5), .completed)
+
+        var followup = ChatMessage(role: .user, content: "And check Friday")
+        followup.agentHasRead = false
+        server.sendMessageUpdate(followup, in: thread, kind: .messageAppended)
+        XCTAssertTrue(app.staticTexts["Delivered"].waitForExistence(timeout: 5))
+        followup.markAgentRead(at: readAt)
+        server.sendMessageUpdate(followup, in: thread)
+        XCTAssertTrue(app.staticTexts["Delivered"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "Read \(readAt.formatted(date: .omitted, time: .shortened))").count, 1)
 
         // On the next launch the Mac has no transcript to return. The agent
         // and the conversation must remain available from local storage.

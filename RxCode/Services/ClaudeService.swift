@@ -45,6 +45,14 @@ actor ClaudeCodeServer {
 
     var streamSessionIds: [UUID: String] = [:]
 
+    /// Receives the permission mode each CLI reports at startup, so the hook can
+    /// tell native auto mode apart from a Manual fallback.
+    var permissionServer: PermissionServer?
+
+    func setPermissionServer(_ server: PermissionServer) {
+        permissionServer = server
+    }
+
     let cliStore: CLISessionStore
     let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "com.claudework",

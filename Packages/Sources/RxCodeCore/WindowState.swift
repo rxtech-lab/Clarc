@@ -212,6 +212,8 @@ public final class WindowState {
 
     public var inputText = ""
     public var attachments: [Attachment] = []
+    /// The agent message the next send replies to, in an agent conversation.
+    public var agentReplyQuote: String?
     public var draftTexts: [String: String] = [:]
     public var draftQueues: [String: [QueuedMessage]] = [:]
 

@@ -6,6 +6,7 @@ struct AgentProfileEditor: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
     @State var profile: AgentProfile
+    @State private var creatingPet: PetLookCreationSession?
     @State private var previewActivity: AgentActivity = .idle
 
     private var isNew: Bool { state.agentProfile(id: profile.id) == nil }
@@ -33,7 +34,7 @@ struct AgentProfileEditor: View {
                         .accessibilityIdentifier("agent-profile-name")
                 }
 
-                Section("Appearance") {
+                Section {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 10)], spacing: 10) {
                         ForEach(looks) { look in
                             appearanceTile(selected: profile.petLookId == look.id, title: look.name) {
@@ -91,6 +92,15 @@ struct AgentProfileEditor: View {
                             }
                         }
                     }
+                } header: {
+                    HStack {
+                        Text("Appearance")
+                        Spacer()
+                        Button("Create New Pet…", systemImage: "plus") {
+                            creatingPet = PetLookCreationSession()
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
 
                 Section {
@@ -110,8 +120,26 @@ struct AgentProfileEditor: View {
                         .foregroundStyle(.secondary)
                 }
 
+                Section {
+                    Picker("Voice mode", selection: $profile.voiceMode) {
+                        ForEach(AgentVoiceMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                    .accessibilityIdentifier("agent-voice-mode")
+                } header: {
+                    Text("Voice Calls")
+                } footer: {
+                    if profile.voiceMode == .codexRealtime {
+                        Text("Talk directly with Codex using live audio.")
+                    } else {
+                        Text("Your Mac transcribes your speech, sends it to this agent’s chat model, and reads its reply aloud.")
+                    }
+                }
+
                 Section("Capabilities") {
                     Toggle("Notify paired phones", isOn: $profile.notifiesPhone)
+                    Toggle("Call paired phones", isOn: $profile.callsPhone)
+                        .help("Lets this agent ring your iPhone with a voice call from its conversation.")
+                        .accessibilityIdentifier("agent-calls-phone")
                     Toggle("Allow computer use", isOn: $profile.computerUse.isEnabled)
                     if profile.computerUse.isEnabled {
                         Picker("Computer use", selection: $profile.computerUse.mode) {
@@ -132,6 +160,12 @@ struct AgentProfileEditor: View {
             }
         }
         .frame(minWidth: 540, idealWidth: 580, minHeight: 680, idealHeight: 760, maxHeight: .infinity)
+        .sheet(item: $creatingPet) { session in
+            PetLookCreationSheet(session: session, controller: .shared) { look in
+                try PetController.shared.looks.save(look, selectForDesktop: false)
+                profile.petLookId = look.id
+            }
+        }
     }
 
     /// Every coding model: Claude, Codex and the ACP and local clients.

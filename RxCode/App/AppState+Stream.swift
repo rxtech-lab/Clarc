@@ -165,7 +165,7 @@ extension AppState {
 
     // MARK: - Stream Event Handler
 
-    func handlePartialEvent(_ raw: String, for sessionKey: String) {
+    func handlePartialEvent(_ raw: String, for sessionKey: String, onAgentActivity: () -> Void) {
         guard let data = raw.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
 
@@ -179,6 +179,8 @@ extension AppState {
         }
 
         guard let eventType = event["type"] as? String else { return }
+
+        if ["message_start", "content_block_start", "content_block_delta"].contains(eventType) { onAgentActivity() }
 
         switch eventType {
         case "content_block_start":
@@ -410,7 +412,7 @@ extension AppState {
             state.computerUseWindows.removeAll()
             state.lastStreamEventDate = nil
             state.liveBackgroundTaskIds.removeAll()
-            state.unconsumedSteerCount = 0
+            state.pendingSteers.removeAll()
             if fireStopHooks { state.queueFlushDeferred = false }
             for idx in state.messages.indices where state.messages[idx].role == .assistant {
                 let hasPendingTool = state.messages[idx].blocks.contains {

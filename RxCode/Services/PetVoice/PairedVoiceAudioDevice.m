@@ -15,6 +15,8 @@ enum { framesPerTick = 240, queueCapacity = 24000 * 30 };
     BOOL _playing, _recording, _closed;
     NSLock *_output;
     int16_t _samples[queueCapacity];
+    NSData *_cue;
+    NSUInteger _cueOffset;
     NSUInteger _head, _count, _sent;
 }
 
@@ -79,7 +81,15 @@ enum { framesPerTick = 240, queueCapacity = 24000 * 30 };
     [_output unlock];
     return YES;
 }
-- (void)flush { [_output lock]; _head = 0; _count = 0; [_output unlock]; }
+- (void)playCue:(NSData *)pcm {
+    [_output lock];
+    if (!_cue && pcm.length && pcm.length % sizeof(int16_t) == 0) {
+        _cue = [pcm copy];
+        _cueOffset = 0;
+    }
+    [_output unlock];
+}
+- (void)flush { [_output lock]; _head = 0; _count = 0; _cue = nil; [_output unlock]; }
 - (NSUInteger)transmittedSamples { [_output lock]; NSUInteger value = _sent; [_output unlock]; return value; }
 
 - (void)pump {
@@ -106,9 +116,20 @@ enum { framesPerTick = 240, queueCapacity = 24000 * 30 };
             NSUInteger take = MIN(_count, framesPerTick), first = MIN(take, queueCapacity - _head);
             memcpy(samples, _samples + _head, first * sizeof(int16_t));
             if (take > first) memcpy(samples + first, _samples, (take - first) * sizeof(int16_t));
+            NSUInteger cueFrames = 0;
+            if (_cue) {
+                const int16_t *cue = _cue.bytes;
+                cueFrames = MIN(framesPerTick, _cue.length / sizeof(int16_t) - _cueOffset);
+                for (NSUInteger i = 0; i < cueFrames; i++) {
+                    int mixed = samples[i] + cue[_cueOffset + i];
+                    samples[i] = MIN(INT16_MAX, MAX(INT16_MIN, mixed));
+                }
+            }
             flags = 0;
             list.mBuffers[0] = (AudioBuffer){1, sizeof(samples), samples};
             if (delegate.deliverRecordedData(&flags, &ts, 1, framesPerTick, &list, NULL, nil) == noErr) {
+                _cueOffset += cueFrames;
+                if (_cueOffset == _cue.length / sizeof(int16_t)) _cue = nil;
                 _head = (_head + take) % queueCapacity; _count -= take; _sent += take;
             }
             [_output unlock];

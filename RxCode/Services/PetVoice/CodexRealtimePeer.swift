@@ -20,6 +20,7 @@ nonisolated final class CodexRealtimePeer: NSObject, RTCPeerConnectionDelegate, 
 
     private static let initializeSSL: Void = { _ = RTCInitializeSSL() }()
     private let factory: RTCPeerConnectionFactory
+    private let processesMicrophoneAudio: Bool
 
     private let onStateChange: @Sendable (State) -> Void
     private let lock = NSLock()
@@ -29,9 +30,10 @@ nonisolated final class CodexRealtimePeer: NSObject, RTCPeerConnectionDelegate, 
     private var eventsChannel: RTCDataChannel?
     private var remoteSpeechEnergy = PetRemoteSpeechEnergy()
 
-    init(device: PetRTCDevice? = nil, onStateChange: @escaping @Sendable (State) -> Void) {
+    init(device: PetRTCDevice? = nil, pairedDevice: PairedVoiceAudioDevice? = nil, onStateChange: @escaping @Sendable (State) -> Void) {
         _ = Self.initializeSSL
-        factory = device?.makeFactory() ?? RTCPeerConnectionFactory()
+        processesMicrophoneAudio = pairedDevice == nil
+        factory = pairedDevice?.makeFactory ?? device?.makeFactory() ?? RTCPeerConnectionFactory()
         self.onStateChange = onStateChange
         super.init()
     }
@@ -45,11 +47,13 @@ nonisolated final class CodexRealtimePeer: NSObject, RTCPeerConnectionDelegate, 
             throw VoiceError.unavailable("Failed to create WebRTC peer connection.")
         }
 
+        // A paired phone already processed its microphone before sending audio to the Mac.
+        let processing = String(processesMicrophoneAudio)
         let audioConstraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: [
-            "googEchoCancellation": "true",
-            "googNoiseSuppression": "true",
-            "googAutoGainControl": "true",
-            "googHighpassFilter": "true",
+            "googEchoCancellation": processing,
+            "googNoiseSuppression": processing,
+            "googAutoGainControl": processing,
+            "googHighpassFilter": processing,
         ])
         let source = factory.audioSource(with: audioConstraints)
         let micTrack = factory.audioTrack(with: source, trackId: "rxcode-mic")

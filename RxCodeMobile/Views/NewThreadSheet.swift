@@ -34,7 +34,7 @@ struct NewThreadSheet: View {
     @State private var selectedProvider: AgentProvider?
     @State private var selectedModelID: String?
     @State private var selectedEffort: String?
-    @State private var selectedPermissionMode: PermissionMode = .default
+    @State private var selectedPermissionMode: PermissionMode = .auto
     @State private var didSeedPermissionMode = false
     @State private var hasPickedModelSettings = false
 

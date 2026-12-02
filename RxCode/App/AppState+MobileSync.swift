@@ -60,6 +60,9 @@ extension AppState {
 
     func setupMobileSyncBridge() {
         let center = NotificationCenter.default
+        mobileSyncObservers.append(center.addObserver(forName: .agentArtworkChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.scheduleAgentHubBroadcast() }
+        })
         let snapshotObserver = center.addObserver(
             forName: .mobileSyncSnapshotRequested,
             object: nil,

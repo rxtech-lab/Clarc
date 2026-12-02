@@ -15,6 +15,7 @@ struct LocalRuntimesSheet: View {
     @State private var status: String?
     @State private var errorMessage: String?
     @State private var pendingRemoval: LocalRuntimeComponent?
+    @State private var confirmsAutoReviewRemoval = false
 
     private var store: LocalModelStore { appState.localModels }
 
@@ -29,6 +30,13 @@ struct LocalRuntimesSheet: View {
                     Text("Engines")
                 } footer: {
                     Text("llama.cpp and stable-diffusion.cpp are downloaded from their official GitHub releases; a Homebrew copy is used when RxCode has not installed one. MLX ships with RxCode and updates with it. Uninstalling an engine keeps its models on disk.")
+                }
+                Section {
+                    autoReviewRow
+                } header: {
+                    Text("Components")
+                } footer: {
+                    Text("In Auto mode, the Auto review model judges actions from ACP agents that have no auto mode of their own. Low-risk actions run; risky ones ask you first. It runs on this Mac with llama.cpp.")
                 }
             }
             .formStyle(.grouped)
@@ -68,6 +76,12 @@ struct LocalRuntimesSheet: View {
             case .mlx:
                 Text("The MLX engine will be turned off and any loaded MLX model unloaded. MLX models stay on disk and run again after you reinstall the engine.")
             }
+        }
+        .alert("Remove the Auto Review Model?", isPresented: $confirmsAutoReviewRemoval) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) { removeAutoReviewModel() }
+        } message: {
+            Text("The model is deleted from this Mac. Until you install it again or pick another reviewer, Auto mode asks you about every action from ACP agents that have no auto mode of their own.")
         }
         .alert("Something Went Wrong", isPresented: Binding(
             get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
@@ -255,6 +269,85 @@ struct LocalRuntimesSheet: View {
             .fixedSize()
             .controlSize(.small)
             .disabled(working != nil)
+        }
+    }
+
+    // MARK: - Auto review model
+
+    private var autoReviewRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "checkmark.shield")
+                .font(.system(size: ClaudeTheme.size(16)))
+                .foregroundStyle(ClaudeTheme.accent)
+                .frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Auto Review Model")
+                    .font(.system(size: ClaudeTheme.size(13), weight: .medium))
+                Text("Jev-Style-2B-Decision-v4 · Q4_K_M · 1.27 GB")
+                    .font(.system(size: ClaudeTheme.size(11), design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Text("A local decision model that rates how risky an agent's action is.")
+                    .font(.system(size: ClaudeTheme.size(11)))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                if let download = store.autoReviewDownload {
+                    ProgressView(value: download.fraction)
+                        .controlSize(.small)
+                        .frame(maxWidth: 220)
+                } else if store.autoReviewModel != nil {
+                    stateText("Installed", systemImage: "checkmark.circle.fill", color: ClaudeTheme.statusSuccess)
+                } else {
+                    stateText("Not installed", systemImage: "arrow.down.circle", color: .secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            if store.autoReviewDownload != nil {
+                EmptyView()
+            } else if store.autoReviewModel == nil {
+                Button("Install") { installAutoReviewModel() }
+                    .controlSize(.small)
+                    .disabled(working != nil)
+            } else {
+                Menu("Manage…") {
+                    Button("Remove…", role: .destructive) { confirmsAutoReviewRemoval = true }
+                }
+                .fixedSize()
+                .controlSize(.small)
+                .disabled(working != nil)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func installAutoReviewModel() {
+        working = String(localized: "Downloading the Auto review model…")
+        Task {
+            defer { working = nil }
+            do {
+                try await store.installAutoReviewModel()
+                // Installing the model is a clear sign it should do the reviewing.
+                var settings = PermissionReviewSettings.load()
+                if settings.reviewer == .appleIntelligence, FoundationModelSummarizationService.unavailabilityReason != nil {
+                    settings.reviewer = .decisionModel(id: PermissionReviewSettings.defaultDecisionModelID)
+                    settings.save()
+                }
+                showStatus(String(localized: "The Auto review model is installed."))
+            } catch is CancellationError {
+                showStatus(String(localized: "Download cancelled."))
+            } catch LocalModelDownloader.DownloadError.cancelled {
+                showStatus(String(localized: "Download cancelled."))
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func removeAutoReviewModel() {
+        working = String(localized: "Removing the Auto review model…")
+        Task {
+            defer { working = nil }
+            await store.removeAutoReviewModel()
+            showStatus(String(localized: "The Auto review model was removed."))
         }
     }
 

@@ -62,15 +62,13 @@ nonisolated enum ComputerControl {
 
     // MARK: Displays
 
-    static func displays() async -> [Display] {
-        let names: [CGDirectDisplayID: String] = await MainActor.run {
-            var names: [CGDirectDisplayID: String] = [:]
-            for screen in NSScreen.screens {
-                if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
-                    names[CGDirectDisplayID(number.uint32Value)] = screen.localizedName
-                }
+    @MainActor
+    static func displays() -> [Display] {
+        var names: [CGDirectDisplayID: String] = [:]
+        for screen in NSScreen.screens {
+            if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                names[number.uint32Value] = screen.localizedName
             }
-            return names
         }
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
