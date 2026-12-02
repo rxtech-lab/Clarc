@@ -242,7 +242,7 @@ final class AppStateSteeringTests: XCTestCase {
         let state = appState.stateForSession(sessionKey)
         XCTAssertEqual(state.messages.filter { $0.role == .user }.map(\.agentHasRead), [true, true])
         XCTAssertFalse(state.isStreaming)
-        XCTAssertEqual(state.unconsumedSteerIDs.count, 0)
+        XCTAssertEqual(state.pendingSteers.count, 0)
         XCTAssertEqual(state.messages.last?.role, .assistant)
         XCTAssertEqual(state.messages.last?.content, "PINEAPPLE", "The steered turn's reply opens its own bubble")
     }
@@ -250,11 +250,12 @@ final class AppStateSteeringTests: XCTestCase {
     /// A steer the CLI folded into the running turn is echoed before that
     /// turn's `result`, which then ends the stream as usual.
     func testResultAfterTheSteerIsTakenEndsTheTurn() async throws {
+        appState.agentProfiles = [AgentProfile(id: project.id, name: "Receipt test")]
         await mockBackend.setAcceptsSteering(true)
         await mockBackend.enqueueScript(
             [
                 .systemInit(sessionId: sessionKey),
-                .userReplay("finish the feature"),
+                .assistantText("Starting work."),
                 .userReplay("also say PINEAPPLE", delay: 0.5),
                 .assistantText("Done. PINEAPPLE"),
                 .result(sessionId: sessionKey),
@@ -270,8 +271,9 @@ final class AppStateSteeringTests: XCTestCase {
 
         _ = await appState.awaitStreamCompletion(streamId: streamId, timeout: 5, acceptsPartial: false)
         let state = appState.stateForSession(sessionKey)
+        XCTAssertEqual(state.messages.filter { $0.role == .user }.map(\.agentHasRead), [true, true])
         XCTAssertFalse(state.isStreaming)
-        XCTAssertEqual(state.unconsumedSteerIDs.count, 0)
+        XCTAssertEqual(state.pendingSteers.count, 0)
     }
 
     func testSteerAllQueuedAsOneJoinsTheQueueIntoOneSteer() async {

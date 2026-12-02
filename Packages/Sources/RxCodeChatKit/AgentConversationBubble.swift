@@ -36,6 +36,7 @@ public nonisolated struct AgentBubbleLayout: Equatable, Sendable {
     /// Received tapbacks, keyed by `AgentMessageMarkup.key` of the bubble text.
     public var reactions: [String: AgentBubbleReactions]
 
+    var showsReceipt = true
     var receivedTapback: AgentTapbackDelivery?
 
     public init(startsRun: Bool = true, endsRun: Bool = true, timestamp: Date? = nil, reactions: [String: AgentBubbleReactions] = [:]) {
@@ -65,6 +66,8 @@ extension ChatTranscriptListItem {
         }
         guard !messageIndices.isEmpty else { return items }
         var result = items
+        var latestReadIndex: Int?
+        var latestDeliveredIndex: Int?
         var previous: ChatMessage?
         var layouts: [AgentBubbleLayout] = []
         for index in messageIndices {
@@ -75,6 +78,14 @@ extension ChatTranscriptListItem {
             layout.startsRun = startsRun
             layout.endsRun = true
             layout.timestamp = showsTime ? message.timestamp : nil
+            if message.role == .user, let read = message.agentHasRead {
+                if read {
+                    latestReadIndex = index
+                    latestDeliveredIndex = nil
+                } else {
+                    latestDeliveredIndex = index
+                }
+            }
             layouts.append(layout)
             previous = message
         }
@@ -82,6 +93,9 @@ extension ChatTranscriptListItem {
             layouts[offset].endsRun = false
         }
         for (offset, index) in messageIndices.enumerated() {
+            if case .message(let message) = items[index].kind, message.agentHasRead != nil {
+                layouts[offset].showsReceipt = index == latestReadIndex || index == latestDeliveredIndex
+            }
             result[index].agentLayout = layouts[offset]
         }
         return result
@@ -227,7 +241,7 @@ public struct AgentConversationBubble: View {
             ForEach(Array(pieces.enumerated()), id: \.element.id) { index, piece in
                 row(piece, hasTail: index == tailIndex)
             }
-            if isOutgoing, let read = message.agentHasRead {
+            if isOutgoing, layout.showsReceipt, let read = message.agentHasRead {
                 Text(read ? "Read" : "Delivered", bundle: .module)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)

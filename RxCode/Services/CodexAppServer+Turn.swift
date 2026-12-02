@@ -112,7 +112,8 @@ extension CodexAppServer {
                         if method == "item/started" || method == "item/completed",
                            let item = params["item"]?.objectValue, item["type"]?.stringValue == "userMessage",
                            let id = item["id"]?.stringValue, seenUserItems.insert(id).inserted {
-                            continuation.yield(.user(UserMessage(toolUseId: nil, content: "", isError: false, isReplay: true)))
+                            let text = item["content"]?.arrayValue?.compactMap { $0["text"]?.stringValue }.joined(separator: "\n") ?? ""
+                            continuation.yield(.user(UserMessage(toolUseId: nil, content: text, isError: false, isReplay: true)))
                         }
                         if isEphemeral, method == "item/started" || method == "item/completed",
                            params["item"]?.objectValue?["type"]?.stringValue == "agentMessage" {

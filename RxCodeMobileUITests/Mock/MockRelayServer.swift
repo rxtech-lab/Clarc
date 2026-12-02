@@ -89,10 +89,10 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
         queue.sync { confirmationDecisions[id] }
     }
 
-    func sendMessageUpdate(_ message: ChatMessage, in sessionID: String) {
+    func sendMessageUpdate(_ message: ChatMessage, in sessionID: String, kind: SessionUpdatePayload.Kind = .messageUpdated) {
         queue.sync {
             guard let connection else { return }
-            send(.sessionUpdate(.init(sessionID: sessionID, kind: .messageUpdated, message: message)), on: connection)
+            send(.sessionUpdate(.init(sessionID: sessionID, kind: kind, message: message)), on: connection)
         }
     }
 

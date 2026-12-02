@@ -412,7 +412,7 @@ extension AppState {
             state.computerUseWindows.removeAll()
             state.lastStreamEventDate = nil
             state.liveBackgroundTaskIds.removeAll()
-            state.unconsumedSteerIDs.removeAll()
+            state.pendingSteers.removeAll()
             if fireStopHooks { state.queueFlushDeferred = false }
             for idx in state.messages.indices where state.messages[idx].role == .assistant {
                 let hasPendingTool = state.messages[idx].blocks.contains {

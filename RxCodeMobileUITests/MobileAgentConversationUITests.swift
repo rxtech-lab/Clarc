@@ -254,6 +254,15 @@ final class MobileAgentConversationUITests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: 5), .completed)
 
+        var followup = ChatMessage(role: .user, content: "And check Friday")
+        followup.agentHasRead = false
+        server.sendMessageUpdate(followup, in: thread, kind: .messageAppended)
+        XCTAssertTrue(app.staticTexts["Delivered"].waitForExistence(timeout: 5))
+        followup.agentHasRead = true
+        server.sendMessageUpdate(followup, in: thread)
+        XCTAssertTrue(app.staticTexts["Delivered"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "Read").count, 1)
+
         // On the next launch the Mac has no transcript to return. The agent
         // and the conversation must remain available from local storage.
         app.terminate()

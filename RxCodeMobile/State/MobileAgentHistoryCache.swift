@@ -34,7 +34,14 @@ nonisolated struct MobileAgentHistory: Codable, Sendable {
                     || (nextPageBefore != nil && !prefix.contains { $0.id == nextPageBefore }) {
             nextPageBefore = first.id
         }
-        messages = prefix + page + messages[end...]
+        // A snapshot captured before a live receipt can arrive after it.
+        let readIDs = Set(previous.lazy.filter { $0.agentHasRead == true }.map(\.id))
+        let refreshed = page.map { message in
+            var message = message
+            if readIDs.contains(message.id) { message.agentHasRead = true }
+            return message
+        }
+        messages = prefix + refreshed + messages[end...]
     }
 }
 

@@ -57,7 +57,18 @@ struct SessionStreamState {
     /// turn's last tool call is run by the CLI as a turn of its own after this
     /// one's `result`, so while this is non-zero that `result` only yields and
     /// the process is kept alive for the steered turn.
-    var unconsumedSteerIDs: [UUID] = []
+    var pendingSteers: [PendingSteer] = []
+
+    final class PendingSteer {
+        let id: UUID
+        let prompt: String
+        var acknowledged = false
+
+        init(id: UUID, prompt: String) {
+            self.id = id
+            self.prompt = prompt
+        }
+    }
 
     /// Last time any stream event (system / assistant / tool result / etc.) arrived
     /// for the active stream. Updated in `processStream` and polled by the

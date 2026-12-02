@@ -643,7 +643,7 @@ extension AppState {
             state.computerUseWindows.removeAll()
             state.lastStreamEventDate = nil
             state.liveBackgroundTaskIds.removeAll()
-            state.unconsumedSteerIDs.removeAll()
+            state.pendingSteers.removeAll()
 
             if trackUnreadCompletion {
                 let id = resolveCurrentSessionId(sessionKey)

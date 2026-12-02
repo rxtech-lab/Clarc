@@ -38,6 +38,26 @@ struct AgentConversationBubbleTests {
         #expect(ChatTranscriptListItem.items(for: messages).allSatisfy { $0.agentLayout == nil })
     }
 
+    @Test("read and delivered receipts follow the latest outgoing messages")
+    func groupedReceipts() {
+        var first = ChatMessage(role: .user, content: "First")
+        first.agentHasRead = true
+        var next = ChatMessage(role: .user, content: "Next")
+        next.agentHasRead = false
+        let reply = ChatMessage(role: .assistant, content: "Working on it")
+
+        func visibleReceiptIDs() -> [UUID] {
+            ChatTranscriptListItem.items(for: [first, reply, next], agentConversation: true).compactMap {
+                guard case .message(let message) = $0.kind, message.agentHasRead != nil,
+                      $0.agentLayout?.showsReceipt == true else { return nil }
+                return message.id
+            }
+        }
+        #expect(visibleReceiptIDs() == [first.id, next.id])
+        next.agentHasRead = true
+        #expect(visibleReceiptIDs() == [next.id])
+    }
+
     @Test("layout spans settled and live rows and skips accessories")
     func combinedLayout() {
         let now = Date()

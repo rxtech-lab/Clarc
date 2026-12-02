@@ -405,11 +405,17 @@ extension AppState {
                 case .user(let userMessage):
                     logger.debug("[Stream:UI] event #\(eventCount) .user (gap=\(String(format: "%.1f", gap))s, toolUseId=\(userMessage.toolUseId ?? "none"))")
                     if userMessage.isReplay {
-                        if sawPromptReplay {
+                        // A provider can start answering the original prompt without
+                        // replaying it. Its first echo can then be the follow-up.
+                        let echoesFollowup = !userMessage.content.isEmpty
+                            && userMessage.content != preflight.resolvedPrompt
+                            && userMessage.content == stateForSession(sessionKey).pendingSteers.first?.prompt
+                        if sawPromptReplay || echoesFollowup {
                             updateState(sessionKey) { state in
-                                guard !state.unconsumedSteerIDs.isEmpty else { return }
-                                let id = state.unconsumedSteerIDs.removeFirst()
-                                if let i = state.messages.lastIndex(where: { $0.id == id }), state.messages[i].agentHasRead == false {
+                                guard !state.pendingSteers.isEmpty else { return }
+                                let pending = state.pendingSteers.removeFirst()
+                                pending.acknowledged = true
+                                if let i = state.messages.lastIndex(where: { $0.id == pending.id }), state.messages[i].agentHasRead == false {
                                     state.messages[i].agentHasRead = true
                                 }
                             }

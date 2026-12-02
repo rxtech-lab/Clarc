@@ -4,6 +4,16 @@ import XCTest
 @testable import RxCodeMobile
 
 final class MobileAgentHistoryTests: XCTestCase {
+    func testOlderSnapshotPreservesLiveReadReceipt() {
+        var delivered = ChatMessage(role: .user, content: "Follow-up")
+        delivered.agentHasRead = false
+        var read = delivered
+        read.agentHasRead = true
+        var history = MobileAgentHistory(messages: [read])
+        history.apply([delivered], hasMore: false)
+        XCTAssertEqual(history.messages, [read])
+    }
+
     func testDisjointRefreshKeepsCachedHistoryAndFillsTheGapInOrder() {
         let messages = (0..<8).map { ChatMessage(role: .user, content: "Message \($0)") }
         var history = MobileAgentHistory(messages: Array(messages[0...2]))

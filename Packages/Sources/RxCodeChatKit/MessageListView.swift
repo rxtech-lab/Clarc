@@ -186,6 +186,9 @@ struct MessageListView: View {
             .onChange(of: chatBridge.interruptedSessionID) { rebuildSettledItems() }
             .onChange(of: windowState.focusMode) { rebuildSettledItems() }
             .onChange(of: isAgentConversation) { rebuildSettledItems() }
+            .onChange(of: isAgentConversation ? chatBridge.messages.last(where: { $0.agentHasRead == true })?.id : nil) {
+                rebuildSettledItems()
+            }
             .onChange(of: chatBridge.messages.last?.id) { _, _ in
                 handleLastMessageChange()
             }

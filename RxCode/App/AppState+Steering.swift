@@ -52,7 +52,16 @@ extension AppState {
             return true
         }
 
-        guard await backend.steer(streamId: streamId, prompt: prompt) else { return false }
+        // The stream consumer may receive the replay before steer() returns.
+        let pending = SessionStreamState.PendingSteer(id: message.id, prompt: prompt)
+        if provider == .claudeCode || provider == .codex {
+            updateState(sessionID) { $0.pendingSteers.append(pending) }
+        }
+        guard await backend.steer(streamId: streamId, prompt: prompt) else {
+            updateState(resolveCurrentSessionId(sessionID)) { $0.pendingSteers.removeAll { $0 === pending } }
+            return false
+        }
+        if message.agentHasRead != nil { message.agentHasRead = pending.acknowledged }
         let key = resolveCurrentSessionId(sessionID)
         flushPendingUpdates(for: key, forceText: true)
         updateState(key) { state in
@@ -62,7 +71,6 @@ extension AppState {
             state.messages.append(message)
             if state.activeStreamId == streamId {
                 state.needsNewMessage = true
-                if provider == .claudeCode || provider == .codex { state.unconsumedSteerIDs.append(message.id) }
             }
         }
         await CodingAnalyticsRecorder.shared.update(turnID: streamId, prompt: text)
