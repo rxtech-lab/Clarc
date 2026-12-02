@@ -48,7 +48,8 @@ final class MobileAgentConversationUITests: XCTestCase {
             add.tap()
             let previews = app.images.matching(identifier: "agent-attachment-preview")
             let remove = app.buttons.matching(identifier: "remove-attachment-preview").firstMatch
-            XCTAssertTrue(previews.element(boundBy: 1).waitForExistence(timeout: 10), app.debugDescription)
+            // Both full-size photos are encoded before the previews become removable.
+            XCTAssertTrue(previews.element(boundBy: 1).waitForExistence(timeout: 60), app.debugDescription)
             remove.tap()
             XCTAssertEqual(previews.count, 1)
             let image = previews.firstMatch

@@ -10336,9 +10336,6 @@
         }
       }
     },
-    "Release Control" : {
-
-    },
     "Release Failed" : {
 
     },
@@ -11556,6 +11553,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "范围"
+          }
+        }
+      }
+    },
+    "screen.control.release" : {
+      "comment" : "Button to give up remote control of the Mac.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Release"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제어 해제"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "释放控制"
           }
         }
       }

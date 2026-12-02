@@ -113,7 +113,10 @@ struct MobileAgentScreenView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea(.container)
         }
-        .overlay(alignment: .top) { controls }
+        .overlay(alignment: .top) { topControls }
+        .overlay(alignment: .bottom) {
+            if screen.hasControl { controlActions }
+        }
         .sheet(isPresented: $showingDisplays) {
             NavigationStack {
                 List(screen.status?.displays ?? []) { display in
@@ -217,7 +220,7 @@ struct MobileAgentScreenView: View {
         screen.input(.click, x: Double(point.x), y: Double(point.y))
     }
 
-    private var controls: some View {
+    private var topControls: some View {
         HStack(spacing: 8) {
             Button("Close Mac Screen", systemImage: "xmark") {
                 MobileHaptics.buttonTap()
@@ -234,22 +237,9 @@ struct MobileAgentScreenView: View {
                 .labelStyle(.iconOnly)
                 .buttonBorderShape(.circle)
             }
-            if screen.hasControl {
-                Button(showingKeyboard ? "Hide Keyboard" : "Show Keyboard",
-                       systemImage: showingKeyboard ? "keyboard.chevron.compact.down" : "keyboard") {
-                    MobileHaptics.buttonTap()
-                    showingKeyboard.toggle()
-                }
-                .labelStyle(.iconOnly)
-                .buttonBorderShape(.circle)
-            }
-            if screen.status?.status == .active && (screen.hasControl || state.agentHub.remoteAccess.allowsControl) {
-                Button(screen.hasControl ? "Release Control" : "Control",
-                       systemImage: screen.hasControl ? "hand.raised" : "cursorarrow.click") {
-                    MobileHaptics.buttonTap()
-                    let request = ScreenShareRequestPayload(action: screen.hasControl ? .releaseControl : .requestControl,
-                                                            sessionID: screen.status?.sessionID)
-                    Task { try? await state.sendAgentPayload(.screenShareRequest(request)) }
+            if !screen.hasControl && screen.status?.status == .active && state.agentHub.remoteAccess.allowsControl {
+                Button("Control", systemImage: "cursorarrow.click") {
+                    sendControlRequest(.requestControl)
                 }
             }
         }
@@ -257,5 +247,35 @@ struct MobileAgentScreenView: View {
         .controlSize(.large)
         .padding(.horizontal, 12)
         .padding(.top, 8)
+    }
+
+    private var controlActions: some View {
+        HStack(spacing: 8) {
+            Button(showingKeyboard ? "Hide Keyboard" : "Show Keyboard",
+                   systemImage: showingKeyboard ? "keyboard.chevron.compact.down" : "keyboard") {
+                MobileHaptics.buttonTap()
+                showingKeyboard.toggle()
+            }
+            .labelStyle(.iconOnly)
+            .buttonBorderShape(.circle)
+            Button {
+                sendControlRequest(.releaseControl)
+            } label: {
+                Label {
+                    Text("screen.control.release", tableName: nil, comment: "Button to give up remote control of the Mac.")
+                } icon: {
+                    Image(systemName: "hand.raised")
+                }
+            }
+        }
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .padding(.bottom, 8)
+    }
+
+    private func sendControlRequest(_ action: ScreenShareRequestPayload.Action) {
+        MobileHaptics.buttonTap()
+        let request = ScreenShareRequestPayload(action: action, sessionID: screen.status?.sessionID)
+        Task { try? await state.sendAgentPayload(.screenShareRequest(request)) }
     }
 }

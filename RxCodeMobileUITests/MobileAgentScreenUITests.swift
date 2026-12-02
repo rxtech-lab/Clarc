@@ -89,6 +89,11 @@ final class MobileAgentScreenUITests: XCTestCase {
         app.buttons["Hide Keyboard"].tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
 
+        let release = viewer.buttons["Release"]
+        let showKeyboard = viewer.buttons["Show Keyboard"]
+        XCTAssertGreaterThan(release.frame.midY, viewer.frame.midY)
+        XCTAssertEqual(showKeyboard.frame.midY, release.frame.midY, accuracy: 2)
+
         display.pinch(withScale: 4, velocity: 3)
         let center = viewer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.tap()
@@ -124,7 +129,8 @@ final class MobileAgentScreenUITests: XCTestCase {
         app.buttons["Show Keyboard"].tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         XCTAssertLessThanOrEqual(display.frame.maxY, keyboard.frame.minY + 2)
-        app.buttons["Release Control"].tap()
+        XCTAssertLessThanOrEqual(release.frame.maxY, keyboard.frame.minY + 2)
+        release.tap()
         waitUntil { server.receivedScreenRequests.contains { $0.action == .releaseControl && $0.sessionID == sessionID } }
         server.sendScreenState(.init(sessionID: sessionID, status: .active))
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
