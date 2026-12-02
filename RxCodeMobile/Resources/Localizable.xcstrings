@@ -226,9 +226,6 @@
         }
       }
     },
-    "%@, Working" : {
-
-    },
     "%@. Tap to answer." : {
       "localizations" : {
         "ko" : {
@@ -283,6 +280,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld"
+          }
+        }
+      }
+    },
+    "%lld × %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld × %2$lld"
           }
         }
       }
@@ -826,6 +833,9 @@
           }
         }
       }
+    },
+    "Add a caption or send" : {
+
     },
     "Add a project from your Mac" : {
       "localizations" : {
@@ -1622,6 +1632,12 @@
         }
       }
     },
+    "Attach File or Photo" : {
+
+    },
+    "Attachment" : {
+
+    },
     "Attachment Auto-Preview" : {
       "localizations" : {
         "en" : {
@@ -1748,9 +1764,6 @@
           }
         }
       }
-    },
-    "Available Tools" : {
-
     },
     "Awaiting the Draft" : {
 
@@ -2099,6 +2112,9 @@
     "Call %@" : {
 
     },
+    "Call This Phone" : {
+
+    },
     "Cancel" : {
       "localizations" : {
         "en" : {
@@ -2220,6 +2236,12 @@
     "Choose assistant" : {
 
     },
+    "Choose Display" : {
+
+    },
+    "Choose File" : {
+
+    },
     "Choose from Photos" : {
       "localizations" : {
         "en" : {
@@ -2263,6 +2285,9 @@
           }
         }
       }
+    },
+    "Choose Photos" : {
+
     },
     "Choose Scan CI Updates from the repository's actions menu to run the first scan." : {
 
@@ -2738,9 +2763,6 @@
     "Confirmation needed: %@. Tap to review." : {
 
     },
-    "Confirmation required before execution" : {
-
-    },
     "Connect a Mac first." : {
       "localizations" : {
         "en" : {
@@ -2917,9 +2939,6 @@
     "Connected" : {
 
     },
-    "Connected · Tools discovered" : {
-
-    },
     "Connected Chats" : {
 
     },
@@ -2992,6 +3011,7 @@
       }
     },
     "Connection" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -3340,6 +3360,9 @@
 
     },
     "Couldn't Start Thread" : {
+
+    },
+    "Couldn’t Switch Display" : {
 
     },
     "CPU" : {
@@ -4063,6 +4086,22 @@
         }
       }
     },
+    "Delete Message" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지 삭제"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除消息"
+          }
+        }
+      }
+    },
     "Delete Project" : {
       "localizations" : {
         "ko" : {
@@ -4213,6 +4252,22 @@
     },
     "Deleting webhook…" : {
 
+    },
+    "Delivered" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전송됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已送达"
+          }
+        }
+      }
     },
     "Delivery" : {
 
@@ -4601,6 +4656,7 @@
 
     },
     "Disconnected" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5913,9 +5969,6 @@
     "Flowcy stops managing releases for this repository. Existing GitHub releases are not affected." : {
 
     },
-    "Flowcy Tools" : {
-
-    },
     "Focus mode" : {
       "localizations" : {
         "en" : {
@@ -6954,6 +7007,9 @@
     "Loading folders…" : {
 
     },
+    "Loading image…" : {
+
+    },
     "Loading messages" : {
       "localizations" : {
         "ko" : {
@@ -7546,9 +7602,6 @@
 
     },
     "Message %@…" : {
-
-    },
-    "Message Delivery" : {
 
     },
     "Message Flowcy…" : {
@@ -9053,6 +9106,38 @@
         }
       }
     },
+    "Not Delivered · Tap to Resend" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전송되지 않음 · 탭하여 다시 보내기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未送达 · 轻点重新发送"
+          }
+        }
+      }
+    },
+    "Not delivered. %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전송되지 않음. %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未送达。%@"
+          }
+        }
+      }
+    },
     "Not signed in" : {
       "localizations" : {
         "ko" : {
@@ -9843,6 +9928,9 @@
     "Planning request" : {
 
     },
+    "Preparing attachment" : {
+
+    },
     "Previous change" : {
       "localizations" : {
         "ko" : {
@@ -10163,9 +10251,6 @@
         }
       }
     },
-    "Read access" : {
-
-    },
     "Recent Releases" : {
 
     },
@@ -10173,9 +10258,6 @@
 
     },
     "Recognition Language" : {
-
-    },
-    "Reconnect" : {
 
     },
     "Reconnecting in %llds" : {
@@ -10428,7 +10510,13 @@
     "Remove All" : {
 
     },
+    "Remove All Attachments" : {
+
+    },
     "Remove all queued comments?" : {
+
+    },
+    "Remove Attachment" : {
 
     },
     "Remove Delay" : {
@@ -11858,7 +11946,36 @@
 
     },
     "Sending…" : {
-
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보내는 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在发送…"
+          }
+        }
+      }
+    },
+    "Sends the message again" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지를 다시 보냅니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新发送消息"
+          }
+        }
+      }
     },
     "Sent today" : {
 
@@ -13836,9 +13953,6 @@
         }
       }
     },
-    "Tools use your signed-in Flowcy account." : {
-
-    },
     "Touch and hold a passage in the plan to comment on it." : {
 
     },
@@ -14317,8 +14431,40 @@
         }
       }
     },
+    "Upload progress" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업로드 진행률"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上传进度"
+          }
+        }
+      }
+    },
     "Uploading document…" : {
 
+    },
+    "Uploading…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업로드 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在上传…"
+          }
+        }
+      }
     },
     "URL" : {
       "localizations" : {
@@ -14845,9 +14991,6 @@
     "Workflows Scanned" : {
 
     },
-    "Working" : {
-
-    },
     "Working Directory" : {
       "localizations" : {
         "en" : {
@@ -15045,6 +15188,9 @@
 
     },
     "Your project cards will appear here." : {
+
+    },
+    "Your reaction didn’t reach your Mac. Reconnect and try again." : {
 
     },
     "Your Tasks" : {

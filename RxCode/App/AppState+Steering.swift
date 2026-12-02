@@ -26,14 +26,15 @@ extension AppState {
 
     func steerActiveStream(
         text: String, attachments: [Attachment], sessionID: String, projectID: UUID, fallbackProvider: AgentProvider,
-        preparedPrompt: String? = nil
+        preparedPrompt: String? = nil, messageID: UUID = UUID()
     ) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let state = stateForSession(sessionID)
         guard state.isStreaming, let streamId = state.activeStreamId,
               !trimmed.isEmpty || !attachments.isEmpty else { return false }
         let resolved = preparedPrompt == nil ? AttachmentFactory.resolvingClipboardImages(attachments).resolved : attachments
-        let message = ChatMessage(role: .user, content: text, attachments: resolved)
+        var message = ChatMessage(id: messageID, role: .user, content: text, attachments: resolved)
+        if isAgentProject(projectID) { message.agentHasRead = false }
         let prompt = preparedPrompt ?? buildPromptWithAttachments(trimmed, attachments: resolved)
         let provider = state.agentProvider ?? fallbackProvider
         let backend = backend(for: provider)
@@ -61,7 +62,7 @@ extension AppState {
             state.messages.append(message)
             if state.activeStreamId == streamId {
                 state.needsNewMessage = true
-                if provider == .claudeCode { state.unconsumedSteerCount += 1 }
+                if provider == .claudeCode || provider == .codex { state.unconsumedSteerIDs.append(message.id) }
             }
         }
         await CodingAnalyticsRecorder.shared.update(turnID: streamId, prompt: text)
@@ -71,6 +72,8 @@ extension AppState {
 
     func recordACPSteeredMessage(_ message: ChatMessage, confirmed: Bool, sessionID: String) {
         guard !stateForSession(sessionID).messages.contains(where: { $0.id == message.id }) else { return }
+        var message = message
+        if message.agentHasRead != nil { message.agentHasRead = confirmed }
         flushPendingUpdates(for: sessionID, forceText: true)
         updateState(sessionID) { state in
             if let index = state.messages.lastIndex(where: { $0.role == .assistant && $0.isStreaming }) {

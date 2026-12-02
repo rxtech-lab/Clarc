@@ -4,6 +4,72 @@ import XCTest
 
 @MainActor
 final class AgentPromptDispatchTests: XCTestCase {
+    func testAgentRenameUpdatesAndPersistsOnlyTheCallingAgent() async throws {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AgentHubStore(rootURL: folder)
+        state.agentHubStoreInstance = store
+        state.agentHubLoaded = true
+
+        let session = "agent-rename-test"
+        var agent = AgentProfile(name: "Calendar", instructions: "Check upcoming events.")
+        agent.primarySessionId = session
+        let teammate = AgentProfile(name: "Scout")
+        state.agentProfiles = [agent, teammate]
+        state.registerAgentSession(session, projectId: agent.id)
+
+        let tool = IDEToolRegistry.agentRenameTool.name
+        XCTAssertTrue(state.agentHubTools(forSession: session).contains { $0.name == tool })
+        let result = try await state.ideHandleToolCall(
+            name: tool, arguments: .object(["name": .string("  Agenda\n")]), sessionKey: session
+        )
+        let text = try XCTUnwrap(result["content"]?[0]?["text"]?.stringValue)
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(text.utf8)), ["name": "Agenda"])
+
+        let saved = try XCTUnwrap(state.agentProfile(id: agent.id))
+        XCTAssertEqual(saved.name, "Agenda")
+        XCTAssertEqual(saved.primarySessionId, session)
+        XCTAssertEqual(saved.subagentProjectId, agent.subagentProjectId)
+        XCTAssertEqual(saved.instructions, agent.instructions)
+        XCTAssertEqual(state.agentProfile(id: teammate.id)?.name, teammate.name)
+        let prompt = state.agentPromptContext(projectId: agent.id, sessionKey: session, provider: .codex, model: nil, hasIDETools: true)
+        XCTAssertTrue(prompt.hasPrefix("# You are Agenda"))
+
+        await state.agentHubPersistenceTask?.value
+        let persisted = await store.load().agents
+        XCTAssertEqual(persisted.map(\.id), [agent.id, teammate.id])
+        XCTAssertEqual(persisted.map(\.name), ["Agenda", "Scout"])
+    }
+
+    func testAgentRenameRejectsUnownedSessionsAndInvalidArguments() async throws {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let agent = AgentProfile(name: "Calendar")
+        state.agentProfiles = [agent]
+        state.registerAgentSession("conversation", projectId: agent.id)
+        state.registerAgentSession("subagent", projectId: agent.subagentProjectId)
+        let tool = IDEToolRegistry.agentRenameTool.name
+        let arguments: JSONValue = .object(["name": .string("Agenda")])
+
+        for session in ["subagent", "ordinary-thread"] {
+            XCTAssertFalse(state.agentHubTools(forSession: session).contains { $0.name == tool })
+            do {
+                _ = try await state.ideHandleToolCall(name: tool, arguments: arguments, sessionKey: session)
+                XCTFail("Unexpected rename from \(session)")
+            } catch IDEToolError.notSupported { }
+        }
+
+        let invalid: [JSONValue] = [.object(["name": .string(" \n")]), .object([:]),
+                                    .object(["name": .string("Agenda"), "agent_id": .string(UUID().uuidString)])]
+        for arguments in invalid {
+            do {
+                _ = try await state.ideHandleToolCall(name: tool, arguments: arguments, sessionKey: "conversation")
+                XCTFail("Unexpected rename with invalid arguments")
+            } catch IDEToolError.invalidArguments { }
+        }
+        XCTAssertEqual(state.agentProfile(id: agent.id)?.name, agent.name)
+    }
+
     func testStartupErrorReturnsWithoutWaitingForAnIDAndTheSameThreadCanRetry() async throws {
         let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let project = Project(name: "Recovering checkout", path: NSTemporaryDirectory())

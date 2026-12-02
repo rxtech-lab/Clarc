@@ -117,9 +117,23 @@ final class DesktopVoiceCallHost {
 
     func allowedEndpoints(for conversation: VoiceCallConversation) -> Set<String> {
         guard capabilities.supports(.agent), let sync else { return [] }
+        let agentMayCall = agentAllowsCalls(conversation)
         return Set(sync.pairedDevices.filter {
-            $0.voiceCalls?.supports(.agent) == true && hasPermission(for: conversation, on: $0)
+            $0.voiceCalls?.supports(.agent) == true && (agentMayCall || hasPermission(for: conversation, on: $0))
         }.map(\.pubkeyHex))
+    }
+
+    /// An agent's own conversation may ring every paired iPhone while the
+    /// agent's "Call paired phones" setting is on. Other threads, including
+    /// the agent's subagents, need the per-conversation grant.
+    private func agentAllowsCalls(_ conversation: VoiceCallConversation) -> Bool {
+        guard case let .thread(projectID, sessionID, _, _) = conversation,
+              let app = media?.resolve(conversation)?.0,
+              let owner = app.agentOwning(projectId: projectID), owner.role == .conversation else { return false }
+        // A teammate's request is answered in the agent's project too, but it
+        // isn't the user's chat.
+        let label = app.allSessionSummaries.first { $0.id == app.resolveCurrentSessionId(sessionID) }?.threadLabel
+        return owner.agent.callsPhone && label != AgentJob.collaborationThreadLabel
     }
 
     func hasPermission(for conversation: VoiceCallConversation, on device: PairedDevice) -> Bool {

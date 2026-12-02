@@ -381,6 +381,7 @@ extension ACPService {
             isEphemeral: isEphemeral
         )
         entry.continuation = continuation
+        entry.permissionMode = permissionMode
         entry.hasDebateQuestionTool = isEphemeral && mcpServers.contains { $0["name"]?.stringValue == "rxcode-ide" }
         entry.currentStreamId = streamId
         sessions[bootstrapKey] = entry
@@ -545,6 +546,7 @@ extension ACPService {
         mutateSession(poolKey) { e in
             e.currentStreamId = streamId
             e.continuation = continuation
+            e.permissionMode = permissionMode
             e.liveToolCalls.removeAll()
             e.planEmitted = false
             e.planSyntheticId = "acp-plan-\(UUID().uuidString)"

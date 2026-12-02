@@ -59,11 +59,16 @@ struct WorkspaceBrowserView: View {
                 if browser.activeEngine == .webkit {
                     BrowserExtensionActions { sheet = .manageExtensions }
                 }
+                Button {
+                    sheet = .engine
+                } label: {
+                    Label(browser.activeEngine.shortTitle, systemImage: browser.activeEngine.systemImage)
+                }
+                .buttonStyle(.borderless)
+                .fixedSize()
+                .help("Change browser engine")
+                .accessibilityIdentifier("browser-engine")
                 Menu {
-                    Button("Browser Engine: \(browser.activeEngine.shortTitle)…", systemImage: browser.activeEngine.systemImage) {
-                        sheet = .engine
-                    }
-                    Divider()
                     Button("Import Cookies from Chrome…", systemImage: "square.and.arrow.down") { sheet = .importCookies }
                         .disabled(browser.cookieImportStatus == .importing)
                     Divider()
@@ -83,6 +88,7 @@ struct WorkspaceBrowserView: View {
             .padding(.leading, 8)
             .padding(.trailing, 10)
             .padding(.vertical, 5)
+            .fixedSize(horizontal: false, vertical: true)
             .background(ClaudeTheme.surfaceSecondary.opacity(0.5))
             ClaudeThemeDivider()
             if let tab = browser.selectedTab {
@@ -246,8 +252,9 @@ private struct BrowserPageView: View {
             .buttonStyle(.borderless)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            .fixedSize(horizontal: false, vertical: true)
             ClaudeThemeDivider()
-            ZStack(alignment: .top) {
+            Color.clear.overlay(alignment: .top) {
                 Group {
                     if let chromeController = tab.chromeController {
                         ChromeBrowserView(controller: chromeController)
@@ -268,6 +275,11 @@ private struct BrowserPageView: View {
                         Label("Couldn’t load page", systemImage: "globe")
                     } description: { Text(failure) } actions: {
                         Button("Try Again") { tab.reload() }
+                        if tab.engine == .chrome {
+                            Button("Switch to WebKit") {
+                                BrowserEngineManager.shared.selectedEngine = .webkit
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(ClaudeTheme.background)
@@ -279,6 +291,7 @@ private struct BrowserPageView: View {
                 }
                 if tab.isLoading { ProgressView().progressViewStyle(.linear).controlSize(.mini) }
             }
+            .clipped()
         }
         .background {
             Button("Focus Address", action: focusAddress)

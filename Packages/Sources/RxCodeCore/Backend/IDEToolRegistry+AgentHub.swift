@@ -36,6 +36,18 @@ extension IDEToolRegistry {
         ], required: ["action"])
     )
 
+    public static let agentRenameTool = IDETool(
+        name: "ide__agent_rename",
+        description: "Change your own display name in RxCode. The new name appears on your profile and in future conversations.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: .object([
+            "type": .string("object"),
+            "properties": .object(["name": string("Your new display name.")]),
+            "required": .array([.string("name")]),
+            "additionalProperties": .bool(false),
+        ])
+    )
+
     public static let agentSpawnSubagentTool = IDETool(
         name: "ide__agent_spawn_subagent",
         description: "Delegate a self-contained job to a subagent that works in the background in its own thread. Returns the job id immediately; you are told in your conversation when it finishes, with its report. Write the prompt so it can be done without asking questions. Optionally pick another provider/model from ide__list_agent_models.",
@@ -110,7 +122,7 @@ extension IDEToolRegistry {
 
     public static let callUserTool = IDETool(
         name: "ide__call_user",
-        description: "Invite the user to a voice call in this conversation on the iPhones they have enabled for it.",
+        description: "Call the user's iPhone, like a phone call from a person: it rings with the system incoming-call screen, even when the phone is locked. If they answer, you keep talking by voice in this same conversation. Returns at once with status ringing; the call stops ringing after about 45 seconds if they don't pick up. Call when something is urgent, when talking is clearly easier than texting, or when the user asked you to call. Don't call for routine updates. Takes no arguments.",
         visibility: .alwaysIDEOnly,
         inputSchema: .object(["type": .string("object"), "properties": .object([:]), "additionalProperties": .bool(false)])
     )
@@ -161,7 +173,7 @@ extension IDEToolRegistry {
     ) -> [IDETool] {
         var tools = [agentMemoryTool]
         if isConversation {
-            tools += [agentSpawnSubagentTool, agentRunBackgroundTaskTool, agentJobsTool, agentScheduleTool]
+            tools += [agentRenameTool, agentSpawnSubagentTool, agentRunBackgroundTaskTool, agentJobsTool, agentScheduleTool]
             if hasTeammates { tools.append(agentContactTool) }
         }
         if notifiesPhone { tools.append(agentNotifyUserTool) }
@@ -175,7 +187,7 @@ extension IDEToolRegistry {
 
     /// Every agent and computer-use tool name, for dispatch.
     public static let agentHubToolNames: Set<String> = [
-        agentMemoryTool.name, agentSpawnSubagentTool.name, agentRunBackgroundTaskTool.name, agentJobsTool.name,
+        agentMemoryTool.name, agentRenameTool.name, agentSpawnSubagentTool.name, agentRunBackgroundTaskTool.name, agentJobsTool.name,
         agentScheduleTool.name, agentContactTool.name, agentNotifyUserTool.name, computerScreenshotTool.name, computerActionTool.name,
         computerDelegateTool.name,
     ]

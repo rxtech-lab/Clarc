@@ -8,6 +8,7 @@ final class ScreenShareService {
     private var peer: String?
     private var session: UUID?
     private var displayID: UInt32?
+    private var displays: [ScreenShareDisplay] = []
     private var granted = false
     private var inputSequence: UInt64 = 0
     private var acknowledged: UInt64 = 0
@@ -40,8 +41,23 @@ final class ScreenShareService {
 
     private func publishState() {
         guard let peer, let session else { return }
-        let state = ScreenShareStatePayload(sessionID: session, status: .active, controlGranted: granted, activeDisplayID: displayID)
+        let state = ScreenShareStatePayload(sessionID: session, status: .active, controlGranted: granted, displays: displays, activeDisplayID: displayID)
         Task { await MobileSyncService.shared.send(.screenShareState(state), toHex: peer) }
+    }
+
+    @discardableResult
+    private func refreshDisplays(preferred: UInt32? = nil) -> Bool {
+        let available = ComputerControl.displays().map {
+            ScreenShareDisplay(id: $0.id, name: $0.name, width: Int($0.frame.width), height: Int($0.frame.height))
+        }
+        let selected = [preferred, displayID].compactMap { $0 }.first { id in
+            available.contains { $0.id == id }
+        } ?? available.first?.id
+        let changed = displays != available || displayID != selected
+        if selected != displayID { inputTask?.cancel() }
+        displays = available
+        displayID = selected
+        return changed
     }
 
     func handle(_ request: ScreenShareRequestPayload, from sender: String) async {
@@ -55,7 +71,8 @@ final class ScreenShareService {
             let id = UUID()
             peer = sender
             session = id
-            displayID = request.displayID
+            displayID = nil
+            refreshDisplays(preferred: request.displayID)
             inputSequence = 0
             acknowledged = 0
             lastContact = .now
@@ -67,6 +84,11 @@ final class ScreenShareService {
         lastContact = .now
         switch request.action {
         case .stop: stop()
+        case .selectDisplay:
+            refreshDisplays(preferred: request.displayID)
+            publishState()
+        case .keepAlive:
+            if refreshDisplays() { publishState() }
         case .requestControl, .releaseControl:
             granted = request.action == .requestControl && policy.allowsControl && ComputerControl.hasAccessibilityAccess()
             if !granted { inputTask?.cancel() }
@@ -82,14 +104,25 @@ final class ScreenShareService {
 
     private func capture(sessionID: UUID, peer: String) async {
         var sequence: UInt64 = 0
+        var lastDisplayID: UInt32?
         var lastFrame = Date.distantPast
         do {
             while !Task.isCancelled && session == sessionID {
                 guard MobileSyncService.shared.isPairedPeer(peer), Date.now.timeIntervalSince(lastContact) < 15 else { stop(); return }
-                if sequence <= acknowledged || Date.now.timeIntervalSince(lastFrame) >= 2 {
-                    let frame = try await ComputerControl.capture(displayID: displayID, maxDimension: 1024, quality: 0.48, showsCursor: true)
+                if lastDisplayID != displayID || sequence <= acknowledged || Date.now.timeIntervalSince(lastFrame) >= 2 {
+                    guard let target = displayID else { throw ComputerControl.ControlError.displayUnavailable }
+                    let frame: ComputerControl.Capture
+                    do {
+                        frame = try await ComputerControl.capture(displayID: target, maxDimension: 1024, quality: 0.48, showsCursor: true)
+                    } catch {
+                        guard session == sessionID, !Task.isCancelled else { return }
+                        if refreshDisplays() { publishState() }
+                        if displayID != nil && target != displayID { continue }
+                        throw error
+                    }
                     guard session == sessionID, !Task.isCancelled, MobileSyncService.shared.isPairedPeer(peer) else { return }
-                    displayID = frame.display.id
+                    guard target == displayID else { continue }
+                    lastDisplayID = target
                     sequence += 1
                     lastFrame = .now
                     await MobileSyncService.shared.send(.screenFrame(.init(sessionID: sessionID, seq: sequence, displayID: frame.display.id,
@@ -104,15 +137,15 @@ final class ScreenShareService {
 
     func input(_ event: RemoteInputPayload, from sender: String) {
         guard granted, peer == sender, session == event.sessionID, event.seq > inputSequence, event.isWellFormed,
-              let displayID else { return }
+              let displayID, event.displayID == nil || event.displayID == displayID else { return }
         inputSequence = event.seq
         let previous = inputTask
         inputTask = Task {
             await previous?.value
-            guard !Task.isCancelled, granted, session == event.sessionID, MobileSyncService.shared.isPairedPeer(sender) else { return }
+            guard !Task.isCancelled, granted, self.displayID == displayID, session == event.sessionID, MobileSyncService.shared.isPairedPeer(sender) else { return }
             do {
                 let display = try await ComputerControl.display(id: displayID)
-                guard !Task.isCancelled, granted, session == event.sessionID else { return }
+                guard !Task.isCancelled, granted, self.displayID == displayID, session == event.sessionID else { return }
                 let point = ComputerControl.point(fractionX: event.x ?? 0.5, y: event.y ?? 0.5, in: display.frame)
                 switch event.kind {
                 case .click: try await ComputerControl.click(at: point)
@@ -127,7 +160,7 @@ final class ScreenShareService {
                 case .key: try ComputerControl.press(event.key ?? "")
                 case .unsupported: break
                 }
-            } catch { if session == event.sessionID { stop(message: error.localizedDescription) } }
+            } catch { if !Task.isCancelled, self.displayID == displayID, session == event.sessionID { stop(message: error.localizedDescription) } }
         }
     }
 }

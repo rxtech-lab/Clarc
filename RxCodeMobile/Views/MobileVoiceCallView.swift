@@ -42,19 +42,32 @@ private struct MobileCallPresentation: ViewModifier {
 }
 
 struct MobileVoiceCallButton: View {
-    let target: VoiceCallTarget
-    let desktop: PairedDesktop
+    var target: VoiceCallTarget?
+    var desktop: PairedDesktop?
+    var onPair: (() -> Void)?
     private let calls = MobileCallCoordinator.shared
     var body: some View {
         Button {
             MobileHaptics.buttonTap()
             if calls.current != nil { calls.showing = true }
-            else { calls.dial(target, desktop: desktop) }
+            else if let desktop, let target, desktop.voiceCalls?.supports(.phone) == true {
+                calls.dial(target, desktop: desktop)
+            } else if desktop == nil, let onPair {
+                onPair()
+            } else {
+                calls.failure = String(localized: "Voice calling is unavailable on this Mac.")
+            }
         } label: {
             Label(calls.current == nil ? "Call" : "Current Call", systemImage: calls.current == nil ? "phone" : "phone.fill")
         }
-        .accessibilityLabel(calls.current == nil ? "Call \(target.title)" : "Show call with \(calls.title)")
+        .accessibilityLabel(accessibilityTitle)
         .accessibilityIdentifier("mobile-voice-call")
+    }
+
+    private var accessibilityTitle: Text {
+        if calls.current != nil { return Text("Show call with \(calls.title)") }
+        if let target { return Text("Call \(target.title)") }
+        return desktop == nil ? Text("Pair a Mac to call") : Text("Call")
     }
 }
 

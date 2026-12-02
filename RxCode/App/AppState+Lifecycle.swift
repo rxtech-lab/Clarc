@@ -33,8 +33,10 @@ extension AppState {
             let codex = self.codex
             let claude = self.claude
             let ideMCPServer = self.ideMCPServer
+            let autoReview = PermissionAutoReviewService(store: localModels)
             Task { [acp] in
                 await acp.setPermissionServer(permission)
+                await acp.setAutoReview { request in await autoReview.review(request) }
                 await codex.setPermissionServer(permission)
                 await claude.setPermissionServer(permission)
                 await ideMCPServer.setHandler(self)

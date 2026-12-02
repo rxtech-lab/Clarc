@@ -21,6 +21,8 @@ struct ChatSettingsTab: View {
                 ClaudeThemeDivider()
                 permissionModeSection
                 ClaudeThemeDivider()
+                AutoReviewSettingsSection()
+                ClaudeThemeDivider()
                 effortSection
                 ClaudeThemeDivider()
                 focusModeSection

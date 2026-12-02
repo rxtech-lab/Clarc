@@ -1,0 +1,150 @@
+import Foundation
+import RxCodeCore
+import Testing
+@testable import RxCodeChatKit
+
+@Suite("Agent conversation bubbles")
+@MainActor
+struct AgentConversationBubbleTests {
+    @Test("a reply splits into one bubble per paragraph, keeping code fences whole")
+    func paragraphs() {
+        let text = "Done!\n\nThe build passed.\nAll 12 tests green.\n\n```swift\nlet a = 1\n\nlet b = 2\n```\n\n\nAnything else?"
+        #expect(agentMessageParagraphs(text) == [
+            "Done!",
+            "The build passed.\nAll 12 tests green.",
+            "```swift\nlet a = 1\n\nlet b = 2\n```",
+            "Anything else?",
+        ])
+        #expect(agentMessageParagraphs("  \n\n ").isEmpty)
+    }
+
+    @Test("runs from one sender stack, and a long pause shows the time again")
+    func layout() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let messages = [
+            ChatMessage(role: .user, content: "Hi", timestamp: start),
+            ChatMessage(role: .assistant, content: "Hey!", timestamp: start.addingTimeInterval(5)),
+            ChatMessage(role: .assistant, content: "What's up?", timestamp: start.addingTimeInterval(6)),
+            ChatMessage(role: .assistant, content: "Later", timestamp: start.addingTimeInterval(7200)),
+        ]
+        let items = ChatTranscriptListItem.items(for: messages, agentConversation: true)
+        let layouts = try items.map { try #require($0.agentLayout) }
+        #expect(layouts == [
+            AgentBubbleLayout(startsRun: true, endsRun: true, timestamp: start),
+            AgentBubbleLayout(startsRun: true, endsRun: false, timestamp: nil),
+            AgentBubbleLayout(startsRun: false, endsRun: true, timestamp: nil),
+            AgentBubbleLayout(startsRun: true, endsRun: true, timestamp: start.addingTimeInterval(7200)),
+        ])
+        #expect(ChatTranscriptListItem.items(for: messages).allSatisfy { $0.agentLayout == nil })
+    }
+
+    @Test("layout spans settled and live rows and skips accessories")
+    func combinedLayout() {
+        let now = Date()
+        let settled = ChatTranscriptListItem.items(
+            for: [ChatMessage(role: .assistant, content: "One", timestamp: now)], agentConversation: true
+        )
+        let live = ChatTranscriptListItem.items(
+            for: [ChatMessage(role: .assistant, content: "Two", isStreaming: true, timestamp: now.addingTimeInterval(1))],
+            agentConversation: true
+        )
+        let accessory = ChatTranscriptListItem.accessory(.init(id: "top", kind: .topPadding))
+        let combined = ChatTranscriptListItem.applyingAgentLayout([accessory] + settled + live)
+        #expect(combined[0].agentLayout == nil)
+        #expect(combined[1].agentLayout?.endsRun == false)
+        #expect(combined[2].agentLayout?.startsRun == false)
+        #expect(combined[2].agentLayout?.timestamp == nil)
+    }
+
+    @Test("typing shows while the agent works, not while its reply text streams")
+    func typing() {
+        let user = ChatMessage(role: .user, content: "Hi")
+        #expect(!ChatTranscriptListItem.agentShowsTyping(messages: [user], isStreaming: false))
+        #expect(ChatTranscriptListItem.agentShowsTyping(messages: [user], isStreaming: true))
+        let tool = ChatMessage(role: .assistant, blocks: [.toolCall(ToolCall(id: "t", name: "Bash", input: [:]))], isStreaming: true)
+        #expect(ChatTranscriptListItem.agentShowsTyping(messages: [user, tool], isStreaming: true))
+        let text = ChatMessage(role: .assistant, content: "Hello", isStreaming: true)
+        #expect(!ChatTranscriptListItem.agentShowsTyping(messages: [user, text], isStreaming: true))
+    }
+
+    @Test("replies and tapbacks round trip through their message text")
+    func markup() throws {
+        let reply = AgentMessageMarkup.reply(to: "Want me to ship\n it?", text: "Yes, go")
+        #expect(reply == "> ↩︎ Want me to ship it?\n\nYes, go")
+        let parsed = AgentMessageMarkup.parseReply(reply)
+        #expect(parsed.quote == "Want me to ship it?")
+        #expect(parsed.text == "Yes, go")
+        #expect(AgentMessageMarkup.parseReply("> just a quote\n\nhi").quote == nil)
+
+        for tapback in AgentTapback.allCases {
+            let text = AgentMessageMarkup.tapback(tapback, on: "Done!")
+            let parsedTapback = try #require(AgentMessageMarkup.parseTapback(text))
+            #expect(parsedTapback.tapback == tapback)
+            #expect(parsedTapback.quote == "Done!")
+        }
+        #expect(AgentMessageMarkup.tapback(.love, on: "Done!") == "[Tapback] Loved “Done!”")
+        let removed = try #require(AgentMessageMarkup.parseTapback(AgentMessageMarkup.tapback(nil, on: "Done!")))
+        #expect(removed.tapback == nil)
+        #expect(AgentMessageMarkup.parseTapback("Loved “Done!”") == nil)
+
+        let long = String(repeating: "word ", count: 80)
+        #expect(AgentMessageMarkup.key(AgentMessageMarkup.quote(long)) == AgentMessageMarkup.key(long))
+    }
+
+    @Test("tapbacks are hidden and land as reactions on the bubble they quote")
+    func tapbackFolding() throws {
+        let reply = ChatMessage(role: .assistant, content: "On it.\n\nWant me to ship it?")
+        let messages = [
+            ChatMessage(role: .user, content: "Check the build"),
+            reply,
+            ChatMessage(role: .user, content: AgentMessageMarkup.tapback(.love, on: "Want me to ship it?")),
+            ChatMessage(role: .user, content: AgentMessageMarkup.tapback(.like, on: "Want me to ship it?")),
+            ChatMessage(role: .user, content: AgentMessageMarkup.tapback(.laugh, on: "On it.")),
+            ChatMessage(role: .user, content: AgentMessageMarkup.tapback(nil, on: "On it.")),
+            ChatMessage(role: .user, content: AgentMessageMarkup.tapback(.like, on: "Nothing says this")),
+        ]
+        let items = ChatTranscriptListItem.items(for: messages, agentConversation: true)
+        #expect(items.count == 2)
+        let reactions = try #require(items.last?.agentLayout?.reactions)
+        #expect(reactions == [AgentMessageMarkup.key("Want me to ship it?"): AgentBubbleReactions(user: .like)])
+    }
+    @Test("user and agent can react independently to the same user message")
+    func ownMessageTapback() {
+        let first = ChatMessage(role: .user, content: "Ready")
+        let second = ChatMessage(role: .user, content: "Ready")
+        let agent = ChatMessage(role: .assistant, content: AgentMessageMarkup.tapback(.love, on: "Ready"))
+        func tap(_ value: AgentTapback?, on message: ChatMessage) -> ChatMessage {
+            ChatMessage(role: .user, content: AgentMessageMarkup.tapback(value, on: "Ready", ownMessageID: message.id))
+        }
+        let history = [first, second, agent, tap(.like, on: first), tap(.laugh, on: second)]
+        let both = ChatTranscriptListItem.items(for: history, agentConversation: true)
+        #expect(both.count == 2)
+        #expect(both[0].agentLayout?.reactions["Ready"] == AgentBubbleReactions(user: .like))
+        #expect(both[1].agentLayout?.reactions["Ready"] == AgentBubbleReactions(user: .laugh, agent: .love))
+        let removed = ChatTranscriptListItem.items(for: history + [tap(nil, on: second)], agentConversation: true)
+        #expect(removed[1].agentLayout?.reactions["Ready"] == AgentBubbleReactions(agent: .love))
+    }
+
+    @Test("agent tapbacks target the latest matching user body and preserve the accompanying reply")
+    func incomingTapback() throws {
+        let previous = ChatMessage(role: .user, content: "Ship it")
+        let quoted = ChatMessage(role: .user, content: AgentMessageMarkup.reply(to: "Ready?", text: "Ship it"))
+        let reply = AgentMessageMarkup.reply(to: "Ship it", text: "On its way.")
+        let reaction = ChatMessage(role: .assistant, content: AgentMessageMarkup.tapback(.like, on: "Ship it") + "\n\n" + reply)
+        let items = ChatTranscriptListItem.items(for: [previous, quoted, reaction], agentConversation: true)
+        #expect(items.count == 3)
+        #expect(items[0].agentLayout?.reactions.isEmpty == true)
+        #expect(items[1].agentLayout?.reactions == ["Ship it": AgentBubbleReactions(agent: .like)])
+        #expect(items[1].agentLayout?.receivedTapback?.messageID == reaction.id)
+        guard case .message(let visible) = items[2].kind else { Issue.record("Missing reply"); return }
+        #expect(visible.content == reply)
+        #expect(agentTextParagraphs(of: visible) == ["On its way."])
+
+        let removal = ChatMessage(role: .assistant, content: AgentMessageMarkup.tapback(nil, on: "Ship it"))
+        let removed = ChatTranscriptListItem.items(for: [quoted, removal], agentConversation: true)
+        #expect(removed.count == 1)
+        #expect(removed.first?.agentLayout?.reactions.isEmpty == true)
+        #expect(removed.first?.agentLayout?.receivedTapback == nil)
+    }
+
+}

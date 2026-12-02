@@ -542,9 +542,10 @@ extension AppState {
         evictFromWindowQueueMirrors(sessionID: sessionID, queuedID: next.id)
         broadcastMobileSessionStatus(sessionID: sessionID)
 
-        if let provider = next.voiceProvider, provider != (state.agentProvider ?? summary.agentProvider) {
+        // Older versions queued voice turns alongside text messages.
+        if next.voiceProvider != nil {
             recordStreamCompletion(streamId: next.id, sessionId: sessionID, assistantText: "",
-                                   error: "The thread changed agents before this spoken turn could start.")
+                                   error: "The voice call has ended.")
             updateState(sessionID) { $0.queueFlushDeferred = true }
             return
         }

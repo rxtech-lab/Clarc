@@ -851,6 +851,9 @@
         }
       }
     },
+    "Agent: %@" : {
+
+    },
     "agentProvider: agent this command applies to (claudeCode, codex, acp). Use null or omit it for all agents." : {
       "localizations" : {
         "en" : {
@@ -1218,6 +1221,9 @@
           }
         }
       }
+    },
+    "Cancel Reply" : {
+
     },
     "Change color theme" : {
       "localizations" : {
@@ -2174,6 +2180,9 @@
     "Deleting…" : {
 
     },
+    "Delivered" : {
+
+    },
     "Delivery" : {
 
     },
@@ -2370,6 +2379,9 @@
           }
         }
       }
+    },
+    "Dislike" : {
+
     },
     "Dismiss" : {
 
@@ -2695,6 +2707,9 @@
       }
     },
     "Edit Value" : {
+
+    },
+    "Emphasize" : {
 
     },
     "Enable" : {
@@ -3136,6 +3151,9 @@
 
     },
     "H3 guidance is fixed at 1.0. A fixed seed helps compare settings. Quality settings apply to future local video generations across windows." : {
+
+    },
+    "Ha ha" : {
 
     },
     "Height: %lld px" : {
@@ -3705,6 +3723,9 @@
     "Last Page" : {
 
     },
+    "Like" : {
+
+    },
     "List available skills" : {
       "localizations" : {
         "en" : {
@@ -3795,6 +3816,9 @@
           }
         }
       }
+    },
+    "Love" : {
+
     },
     "made in %lld min %lld s" : {
       "localizations" : {
@@ -4856,6 +4880,12 @@
     "Quality" : {
 
     },
+    "Question" : {
+
+    },
+    "Read" : {
+
+    },
     "Read file" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5109,6 +5139,15 @@
           }
         }
       }
+    },
+    "Reply" : {
+
+    },
+    "Reply to %@" : {
+
+    },
+    "Replying to" : {
+
     },
     "Reset" : {
       "localizations" : {
@@ -6528,6 +6567,9 @@
     "This view could not be displayed." : {
 
     },
+    "Today %@" : {
+
+    },
     "Todos" : {
       "localizations" : {
         "en" : {
@@ -6846,6 +6888,9 @@
 
     },
     "Type what to say, or attach audio to transcribe…" : {
+
+    },
+    "Typing…" : {
 
     },
     "Unable to Save" : {
@@ -7255,6 +7300,12 @@
           }
         }
       }
+    },
+    "Yesterday %@" : {
+
+    },
+    "You: %@" : {
+
     },
     "Your messages" : {
 

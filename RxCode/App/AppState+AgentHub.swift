@@ -186,25 +186,28 @@ extension AppState {
     func sendMessageToAgent(
         _ agentId: UUID,
         text: String,
-        displayText: String? = nil
+        displayText: String? = nil,
+        attachments: [Attachment] = [],
+        messageID: UUID = UUID()
     ) async throws -> String {
         guard let agent = agentProfile(id: agentId) else { throw AgentHubError.unknownAgent }
-        let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = buildPromptWithAttachments(trimmed, attachments: attachments)
         guard !prompt.isEmpty else { throw AgentHubError.emptyMessage }
         try await ensureAgentWorkingDirectory(agent)
 
         if let summary = agentConversationSummary(agent) {
             let delivered = await steerActiveStream(
-                text: displayText ?? prompt, attachments: [], sessionID: resolveCurrentSessionId(summary.id),
+                text: displayText ?? trimmed, attachments: attachments, sessionID: resolveCurrentSessionId(summary.id),
                 projectID: agent.id, fallbackProvider: summary.agentProvider ?? selectedAgentProvider,
-                preparedPrompt: prompt
+                preparedPrompt: prompt, messageID: messageID
             )
             // The thread may acquire its native ID while the backend handles the follow-up.
             let sessionId = resolveCurrentSessionId(summary.id)
             if delivered { return sessionId }
             let result = try await sendCrossProject(
                 projectId: agent.id, threadId: sessionId, prompt: prompt,
-                displayText: displayText ?? prompt, waitForResponse: false
+                displayText: displayText ?? trimmed, attachments: attachments, messageID: messageID, waitForResponse: false
             )
             if let error = result.error { throw AgentHubError.sendFailed(error) }
             return result.threadId
@@ -212,7 +215,7 @@ extension AppState {
 
         let config = resolvedAgentConfig(agent)
         let result = try await sendCrossProject(
-            projectId: agent.id, threadId: nil, prompt: prompt, displayText: displayText ?? prompt,
+            projectId: agent.id, threadId: nil, prompt: prompt, displayText: displayText ?? trimmed, attachments: attachments, messageID: messageID,
             agentProvider: config.provider, model: config.model, effort: config.effort,
             permissionMode: config.permissionMode, waitForResponse: false
         )
@@ -388,7 +391,8 @@ extension AppState {
         provider: AgentProvider,
         model: String?,
         hasIDETools: Bool,
-        resumesNativeSession: Bool = true
+        resumesNativeSession: Bool = true,
+        forVoiceCall: Bool = false
     ) -> String {
         guard let owner = agentOwning(projectId: projectId) else { return "" }
         registerAgentSession(sessionKey, projectId: projectId)
@@ -400,6 +404,9 @@ extension AppState {
                 isEnabled: $0.isEnabled, nextRun: $0.nextRunDate()
             )
         }
+        let continuity = owner.role == .conversation
+            ? agentContinuity(sessionKey: sessionKey, resumesNativeSession: resumesNativeSession)
+            : nil
         return AgentPromptBuilder.context(
             agent: agent,
             role: owner.role,
@@ -407,13 +414,15 @@ extension AppState {
             jobs: agentJobs.filter { $0.agentId == agent.id },
             schedules: schedules,
             teammates: agentTeammates(of: agent.id),
-            continuity: owner.role == .conversation
-                ? agentContinuity(sessionKey: sessionKey, resumesNativeSession: resumesNativeSession)
-                : nil,
+            continuity: continuity,
             provider: provider,
             model: model,
             hasIDETools: hasIDETools,
-            hasPairedPhone: !MobileSyncService.shared.pairedDevices.isEmpty
+            hasPairedPhone: !MobileSyncService.shared.pairedDevices.isEmpty,
+            canCallPhone: !forVoiceCall && hasIDETools && !voiceCallTools(forSession: sessionKey).isEmpty,
+            // Teammate requests have no continuity; their reply goes to another
+            // agent. A voice call is spoken, not texted.
+            chatsWithUser: continuity != nil && !forVoiceCall
         )
     }
 

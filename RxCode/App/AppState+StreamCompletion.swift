@@ -227,6 +227,7 @@ extension AppState {
     func applySessionIdRedirect(from pendingKey: String, to realSessionId: String) {
         logger.info("[IDE_SEND_THREAD] session id redirect pendingKey=\(pendingKey, privacy: .public) realSession=\(realSessionId, privacy: .public)")
         sessionIdRedirect[pendingKey] = realSessionId
+        WorkspacePreviewSession.redirectThread(from: pendingKey, to: realSessionId, defaults: workspaceDefaults)
         if threadStore.renameRateLimitTaskCosts(from: pendingKey, to: realSessionId) {
             rateLimitHistoryRevision += 1
         }

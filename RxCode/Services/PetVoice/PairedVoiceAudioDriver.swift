@@ -4,7 +4,7 @@ import RxAgentVoice
 import os
 
 nonisolated enum LocalCallAudioMetrics {
-    enum Event: Hashable { case driver, microphoneRequest, hardwareStart, soundPlayer, standaloneSpeaker, ringbackStarted, ringbackStopped }
+    enum Event: Hashable { case driver, microphoneRequest, hardwareStart, soundPlayer, standaloneSpeaker, ringbackStarted, ringbackStopped, connectedCue }
     private static let counts = OSAllocatedUnfairLock(initialState: [Event: Int]())
     static func record(_ event: Event) { counts.withLock { $0[event, default: 0] += 1 } }
     static var snapshot: [Event: Int] { counts.withLock { $0 } }

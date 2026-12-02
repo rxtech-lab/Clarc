@@ -36,6 +36,15 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
 
     public let id: String
     public let kind: Kind
+    /// Set on message rows of an agent conversation, which draws them as
+    /// messaging-app bubbles.
+    public var agentLayout: AgentBubbleLayout?
+
+    public init(id: String, kind: Kind, agentLayout: AgentBubbleLayout? = nil) {
+        self.id = id
+        self.kind = kind
+        self.agentLayout = agentLayout
+    }
 
     public var isUserMessage: Bool {
         guard case .message(let message) = kind else { return false }
@@ -66,7 +75,8 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
         agentConversation: Bool = false
     ) -> [ChatTranscriptListItem] {
         if agentConversation {
-            return messages.compactMap { message in
+            let folded = foldingTapbacks(messages)
+            let rows = applyingAgentLayout(folded.messages.compactMap { message in
                 guard !message.isCompactBoundary else { return nil }
                 var visible = message
                 // show_ui is a message to the user. Its rendered content, like
@@ -78,6 +88,14 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
                 guard !visible.blocks.isEmpty || !visible.attachmentPaths.isEmpty else { return nil }
                 visible.duration = nil
                 return .message(visible)
+            })
+            guard !folded.reactions.isEmpty else { return rows }
+            return rows.map { row in
+                guard case .message(let message) = row.kind, let reactions = folded.reactions[message.id] else { return row }
+                var row = row
+                row.agentLayout?.reactions = reactions
+                row.agentLayout?.receivedTapback = folded.deliveries[message.id]
+                return row
             }
         }
         return chatMessageGroups(messages, minGroupSize: transientGroupMinSize).compactMap { group in
@@ -92,7 +110,13 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
 
 public struct ChatTranscriptList<AccessoryContent: View>: View {
     @Environment(\.showsTranscriptMessageSlider) private var showsMessageSlider
+    @Environment(\.isAgentConversation) private var isAgentConversation
+    @State private var latestAudibleTapback = Date()
     @State private var navigation = TranscriptMessageNavigation()
+    #if os(iOS)
+    @State private var tapbackSelection: AgentTapbackSelection?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
     private let items: [ChatTranscriptListItem]
     private let isStreaming: Bool
     private let shouldScrollToBottom: Bool
@@ -103,6 +127,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
     private let onLoadError: (MessageListLoadDirection, Error) -> Void
     private let rowPadding: EdgeInsets
     private let accessibilityIdentifier: String?
+    private let messageImages: ((ChatMessage, String) -> AnyView)?
     private let accessoryContent: (ChatTranscriptAccessory) -> AccessoryContent
 
     public init(
@@ -116,6 +141,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         onLoadError: @escaping (MessageListLoadDirection, Error) -> Void = { _, _ in },
         rowPadding: EdgeInsets? = nil,
         accessibilityIdentifier: String? = nil,
+        messageImages: ((ChatMessage, String) -> AnyView)? = nil,
         @ViewBuilder accessoryContent: @escaping (ChatTranscriptAccessory) -> AccessoryContent
     ) {
         self.items = items
@@ -128,6 +154,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         self.onLoadError = onLoadError
         self.rowPadding = rowPadding ?? Self.defaultRowPadding
         self.accessibilityIdentifier = accessibilityIdentifier
+        self.messageImages = messageImages
         self.accessoryContent = accessoryContent
     }
 
@@ -142,7 +169,9 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
             isStreaming: isStreaming && !readingHistory,
             shouldScrollToBottom: shouldScrollToBottom,
             scrollToBottomAnimated: scrollToBottomAnimated,
-            userMessagePinning: readingHistory ? .never : .whileStreaming,
+            // A conversation with an agent reads like a messaging app: new
+            // messages land at the bottom instead of pinning the user's to the top.
+            userMessagePinning: readingHistory || isAgentConversation ? .never : .whileStreaming,
             bottomInset: readingPosition?.reservedTailHeight ?? 0,
             isAtBottom: Binding(
                 get: { !readingHistory && isAtBottom },
@@ -155,7 +184,10 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
             onLoadError: onLoadError
         ) { item in
             rowContent(for: item)
-                .padding(rowPadding)
+                #if os(iOS)
+                .environment(\.presentTapbackPicker, { tapbackSelection = $0 })
+                #endif
+                .padding(item.agentLayout == nil ? rowPadding : agentRowPadding)
                 .background {
                     TranscriptScrollReader(surface: navigation.surface)
                         .frame(width: 0, height: 0)
@@ -171,6 +203,16 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
                 }
             }
         }
+        #if os(iOS)
+        .accessibilityHidden(tapbackSelection != nil)
+        .overlay {
+            if let tapbackSelection {
+                AgentTapbackPicker(selection: tapbackSelection) { self.tapbackSelection = nil }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+            }
+        }
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.26, bounce: 0.12), value: tapbackSelection != nil)
+        #endif
         .onChange(of: shouldScrollToBottom) { _, requested in
             if requested { navigation.followLatest() }
         }
@@ -179,6 +221,12 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         }
         .onChange(of: showsMessageSlider, initial: true) {
             navigation.showsSlider = showsMessageSlider
+        }
+        .onAppear { latestAudibleTapback = Date() }
+        .onChange(of: isAgentConversation ? items.compactMap { $0.agentLayout?.receivedTapback }.max { $0.timestamp < $1.timestamp } : nil) { _, delivery in
+            guard let delivery, delivery.timestamp > latestAudibleTapback else { return }
+            latestAudibleTapback = delivery.timestamp
+            AgentTapbackSound.play()
         }
         .onDisappear { navigation.reset() }
         .accessibilityElement(children: .contain)
@@ -191,7 +239,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
     private func rowsReleasingPin(on latestUserID: String?) -> [ChatTranscriptListItem] {
         items.map { item in
             guard item.id == latestUserID else { return item }
-            return ChatTranscriptListItem(id: "unpinned-\(item.id)", kind: item.kind)
+            return ChatTranscriptListItem(id: "unpinned-\(item.id)", kind: item.kind, agentLayout: item.agentLayout)
         }
     }
 
@@ -199,9 +247,12 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
     private func rowContent(for item: ChatTranscriptListItem) -> some View {
         switch item.kind {
         case .message(let message):
-            ChatTranscriptMessageRow(item: item)
+            ChatTranscriptMessageRow(item: item, mobileImages: messageImages)
                 .equatable()
-                .transition(messageFadeTransition(role: message.role))
+                // UIKit can assign the same hosting cell to another message on scroll.
+                .id(message.id)
+                .transition(messageImages != nil && !message.localChatImagePaths.isEmpty
+                            ? .identity : messageFadeTransition(role: message.role))
         case .transientGroup:
             ChatTranscriptMessageRow(item: item)
                 .equatable()
@@ -220,6 +271,12 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         )
     }
 
+    /// Bubbles in a run sit close together; each bubble adds the gap between
+    /// senders itself.
+    private var agentRowPadding: EdgeInsets {
+        EdgeInsets(top: AgentBubbleMetrics.runSpacing / 2, leading: rowPadding.leading, bottom: AgentBubbleMetrics.runSpacing / 2, trailing: rowPadding.trailing)
+    }
+
     private static var defaultRowPadding: EdgeInsets {
         #if os(macOS)
         EdgeInsets(top: 8, leading: 20, bottom: 24, trailing: 20)
@@ -234,15 +291,36 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
 /// markdown and tool history can skip that repeated rendering work.
 struct ChatTranscriptMessageRow: View, Equatable {
     let item: ChatTranscriptListItem
+    var mobileImages: ((ChatMessage, String) -> AnyView)? = nil
 
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.item == rhs.item }
     var body: some View {
         switch item.kind {
         case .message(let message):
-            ChatMessageBubble(message: message)
+            if let layout = item.agentLayout, message.role == .user, let mobileImages {
+                AgentConversationBubble(message: message, layout: layout, imagePreview: { mobileImages(message, $0) })
+            } else {
+                VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {
+                    row(message)
+                    if let mobileImages {
+                        ForEach(message.localChatImagePaths, id: \.self) { path in
+                            mobileImages(message, path)
+                        }
+                    }
+                }
+            }
         case .transientGroup(let messages):
             ChatTransientGroupSummaryView(messages: messages)
         case .accessory:
             EmptyView()
+        }
+    }
+
+    @ViewBuilder private func row(_ message: ChatMessage) -> some View {
+        if let layout = item.agentLayout {
+            AgentConversationBubble(message: message, layout: layout)
+        } else {
+            ChatMessageBubble(message: message)
         }
     }
 }

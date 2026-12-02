@@ -25,6 +25,10 @@ struct MobileChatView: View {
     /// Off when a host owns the navigation bar, such as an agent's ongoing
     /// conversation in the Agent tab, where the title is the agent picker.
     var showsThreadToolbar = true
+    var attachmentAgent: AgentHubAgent?
+    /// Shared by the composer and the transcript, which shows an attachment
+    /// as a pending bubble until the Mac's copy of the message arrives.
+    @State private var attachmentDraft = MobileAgentAttachmentDraft()
     @State var isNearBottom: Bool = true
     @State var showingQueueSheet = false
     /// Set once the thread has been scrolled to its newest message on open.
@@ -115,6 +119,9 @@ struct MobileChatView: View {
     @State var minimumThreadLoadElapsed = false
     @State var isThreadLoadingOverlayVisible = true
     @State var threadLoadingHideTask: Task<Void, Never>?
+    /// The agent message the next send replies to (agent conversations only).
+    @State var agentReplyQuote: String?
+    @State var tapbackError: String?
 
     private static let bottomAnchorID = "message-list-bottom"
     private static let endOfScreenAnchorID = "message-list-end-of-screen"
@@ -155,10 +162,10 @@ struct MobileChatView: View {
                 packageScrollRequestTask = nil
             }
             .navigationBarTitleDisplayMode(.inline)
-            .navigationTitle(title)
+            .navigationTitle(showsThreadToolbar ? title : "")
             .toolbar {
                 if showsThreadToolbar { threadActionsToolbar }
-                if state.isDesktopTaskSyncReady, let desktop = state.activePairedDesktop, desktop.voiceCalls?.supports(.phone) == true,
+                if let desktop = state.activePairedDesktop, desktop.voiceCalls?.supports(.phone) == true,
                    let session = state.sessions.first(where: { $0.id == resolvedSessionID && !$0.isArchived }),
                    let provider = session.voiceProvider {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -283,6 +290,7 @@ struct MobileChatView: View {
                 }
             }
             .mobileStatusToast($confirmationError)
+            .mobileStatusToast($tapbackError)
             .onChange(of: sessionConfirmations) { old, confirmations in
                 // A prompt settled elsewhere (desktop or another device) closes
                 // the now-stale alert; a newly queued one opens right away.
@@ -357,7 +365,10 @@ struct MobileChatView: View {
     private var activeThreadLayout: some View {
         ZStack(alignment: .bottom) {
             MobileChatTranscript(
+                state: state,
                 snapshot: MobileChatTranscriptSnapshot(
+                    peer: state.pairedDesktopPubkey,
+                    agentConversation: isAgentConversation,
                     sessionID: resolvedSessionID,
                     items: mobileTranscriptItems,
                     isStreaming: isStreaming,
@@ -370,7 +381,8 @@ struct MobileChatView: View {
                     tailSpacer: minTailSpacer
                 ),
                 isAtBottom: $isNearBottom,
-                loadMorePrevious: loadMorePreviousMessages
+                loadMorePrevious: loadMorePreviousMessages,
+                pendingAttachment: attachmentAgent == nil ? nil : attachmentDraft
             )
             .equatable()
             .background {
@@ -406,6 +418,16 @@ struct MobileChatView: View {
             }
             .onChange(of: messages.last?.id) { _, _ in
                 guard let last = messages.last else { return }
+                if last.role == .user, awaitingSentUserMessage, isAgentConversation {
+                    // Agent conversations read like a messaging app: the sent
+                    // message lands at the bottom instead of pinning to the top.
+                    awaitingSentUserMessage = false
+                    autoScrollEnabled = true
+                    didEstablishInitialScroll = true
+                    isInitialMessageListHidden = false
+                    requestPackageScrollToBottom(reason: "send")
+                    return
+                }
                 if last.role == .user, awaitingSentUserMessage {
                     awaitingSentUserMessage = false
                     autoScrollEnabled = false
@@ -420,6 +442,12 @@ struct MobileChatView: View {
                 }
                 // MessageList owns content following and preserves the user's
                 // anchor; a second request here restarts its scroll animation.
+            }
+            .onChange(of: attachmentDraft.pending?.id) { _, id in
+                if id != nil { requestPackageScrollToBottom(reason: "send") }
+            }
+            .onChange(of: syncedPendingAttachmentID) { _, id in
+                if let id { attachmentDraft.clearPending(id: id) }
             }
             .onChange(of: isStreaming) { _, streaming in
                 if !streaming {
@@ -484,6 +512,9 @@ struct MobileChatView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 MobileChatComposer(
+                    attachment: attachmentDraft,
+                    attachmentAgent: attachmentAgent,
+                    replyQuote: $agentReplyQuote,
                     isStreaming: !isAgentConversation && isStreaming,
                     onSend: handleSend,
                     onStop: handleStop,
@@ -533,6 +564,7 @@ struct MobileChatView: View {
                 .zIndex(3)
             }
         }
+        .environment(\.agentConversationActions, isAgentConversation ? agentConversationActions : nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-screen")
         .environment(\.openURL, OpenURLAction { url in
@@ -542,6 +574,12 @@ struct MobileChatView: View {
             }
             return .systemAction
         })
+    }
+
+    private var syncedPendingAttachmentID: UUID? {
+        guard let pending = attachmentDraft.pending,
+              messages.contains(where: { $0.id == pending.id }) else { return nil }
+        return pending.id
     }
 
     private var mobileTranscriptItems: [ChatTranscriptListItem] {
@@ -558,6 +596,11 @@ struct MobileChatView: View {
         items += ChatTranscriptListItem.items(for: currentMessages, agentConversation: isAgentConversation)
         if shouldShowEndLoadingIndicator {
             items.append(.accessory(.init(id: "mobile-end-loading-indicator", kind: .loadingNext)))
+        } else if isAgentConversation, ChatTranscriptListItem.agentShowsTyping(messages: currentMessages, isStreaming: isStreaming) {
+            items.append(.accessory(.init(id: ChatTranscriptListItem.agentTypingAccessoryID, kind: .streamingIndicator)))
+        }
+        if attachmentAgent != nil, attachmentDraft.pending != nil, syncedPendingAttachmentID == nil {
+            items.append(.accessory(.init(id: MobileChatTranscript.pendingAttachmentAccessoryID, kind: .custom)))
         }
         items.append(.accessory(.init(id: "mobile-bottom-spacer", kind: .custom)))
         #if DEBUG
@@ -696,6 +739,29 @@ struct MobileChatView: View {
         await state.requestThreadChanges(sessionID: resolvedSessionID)
     }
 
+    // MARK: - Replies and tapbacks
+
+    /// Swipe or menu Reply quotes a bubble above the composer; a tapback is
+    /// sent to the agent right away.
+    private var agentConversationActions: AgentConversationActions {
+        AgentConversationActions(
+            reply: { text in
+                MobileHaptics.buttonTap()
+                withAnimation(.snappy(duration: 0.2)) { agentReplyQuote = AgentMessageMarkup.quote(text) }
+            },
+            react: { tapback, text, ownMessageID in
+                MobileHaptics.buttonTap()
+                let message = AgentMessageMarkup.tapback(tapback, on: text, ownMessageID: ownMessageID)
+                Task {
+                    if !(await state.sendUserMessage(message, sessionID: sessionID)) {
+                        MobileHaptics.connectionError()
+                        tapbackError = String(localized: "Your reaction didn’t reach your Mac. Reconnect and try again.")
+                    }
+                }
+            }
+        )
+    }
+
     // MARK: - Scroll to bottom button
 
     private func scrollToBottomButton() -> some View {
@@ -736,6 +802,10 @@ struct MobileChatView: View {
 /// its collection view cells. MobileInputBar clears the draft before sending.
 private struct MobileChatComposer: View {
     @Environment(\.isAgentConversation) private var isAgentConversation
+    @EnvironmentObject private var state: MobileAppState
+    let attachment: MobileAgentAttachmentDraft
+    let attachmentAgent: AgentHubAgent?
+    @Binding var replyQuote: String?
     let isStreaming: Bool
     let onSend: (String) async -> Bool
     let onStop: () -> Void
@@ -744,15 +814,38 @@ private struct MobileChatComposer: View {
     @State private var deliveryFailed = false
 
     var body: some View {
-        MobileInputBar(text: $text, isStreaming: isStreaming, onSend: { message in
-            Task {
-                if !(await onSend(message)), isAgentConversation {
-                    text = text.isEmpty ? message : message + "\n" + text
-                    deliveryFailed = true
-                    MobileHaptics.connectionError()
+        VStack(spacing: 6) {
+            if isAgentConversation, let quote = replyQuote {
+                AgentReplyComposerPreview(quote: quote) {
+                    MobileHaptics.buttonTap()
+                    withAnimation(.snappy(duration: 0.2)) { replyQuote = nil }
                 }
+                .padding(.horizontal, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-        }, onStop: onStop, onResume: onResume)
+            MobileInputBar(text: $text, isStreaming: isStreaming, onSend: { message in
+                let quote = isAgentConversation ? replyQuote : nil
+                if !attachment.files.isEmpty, let agent = attachmentAgent {
+                    // The message moves into the transcript as a pending bubble,
+                    // which reports progress and offers a retry if it fails.
+                    if quote != nil { withAnimation(.snappy(duration: 0.2)) { replyQuote = nil } }
+                    let caption = quote.map { AgentMessageMarkup.reply(to: $0, text: message) } ?? message
+                    Task { _ = try? await attachment.send(caption: caption, to: agent, in: state) }
+                    return
+                }
+                if quote != nil { withAnimation(.snappy(duration: 0.2)) { replyQuote = nil } }
+                Task {
+                    if !(await onSend(quote.map { AgentMessageMarkup.reply(to: $0, text: message) } ?? message)), isAgentConversation {
+                        text = text.isEmpty ? message : message + "\n" + text
+                        replyQuote = quote
+                        deliveryFailed = true
+                        MobileHaptics.connectionError()
+                    }
+                }
+            }, onStop: onStop, onResume: onResume, canSendWithoutText: attachment.hasAttachments, attachmentDraft: attachmentAgent == nil ? nil : attachment)
+        }
+        .mobileAttachmentFeedback(attachment)
+        .animation(.snappy(duration: 0.2), value: replyQuote)
         .alert("Could Not Send Message", isPresented: $deliveryFailed) {
             Button("OK", role: .cancel) {}
         } message: {

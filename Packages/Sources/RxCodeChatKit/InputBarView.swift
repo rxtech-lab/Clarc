@@ -93,6 +93,15 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
 
             topAccessory
 
+            if isAgentConversation, let quote = windowState.agentReplyQuote {
+                AgentReplyComposerPreview(quote: quote) {
+                    withAnimation(.easeOut(duration: 0.2)) { windowState.agentReplyQuote = nil }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 6)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             inputComposer
             .padding(.horizontal, 14)
             .padding(.top, 16)
@@ -601,6 +610,11 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
             windowState.attachments = []
             resetIMEState()
             return
+        }
+
+        if isAgentConversation, let quote = windowState.agentReplyQuote {
+            windowState.inputText = AgentMessageMarkup.reply(to: quote, text: windowState.inputText)
+            windowState.agentReplyQuote = nil
         }
 
         chatBridge.markUserSendRequested()

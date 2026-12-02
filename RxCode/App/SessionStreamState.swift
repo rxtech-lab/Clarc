@@ -52,12 +52,12 @@ struct SessionStreamState {
     /// progress" instead of tearing the turn down on that yield `result`.
     var liveBackgroundTaskIds: Set<String> = []
 
-    /// Steers delivered to the running Claude turn that the CLI has not yet
-    /// echoed back (`--replay-user-messages`). A steer that arrives after the
+    /// Steers awaiting a Claude prompt replay or a Codex user-message item.
+    /// A Claude steer that arrives after the
     /// turn's last tool call is run by the CLI as a turn of its own after this
     /// one's `result`, so while this is non-zero that `result` only yields and
     /// the process is kept alive for the steered turn.
-    var unconsumedSteerCount = 0
+    var unconsumedSteerIDs: [UUID] = []
 
     /// Last time any stream event (system / assistant / tool result / etc.) arrived
     /// for the active stream. Updated in `processStream` and polled by the

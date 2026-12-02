@@ -318,7 +318,8 @@ actor PermissionServer {
         toolInput: [String: JSONValue],
         mode: PermissionMode?,
         autoApproveReadOnlyBash: Bool = true,
-        agentReviewsAuto: Bool = false
+        agentReviewsAuto: Bool = false,
+        reviewNote: String? = nil
     ) async -> PermissionDecision {
         // Honor grants the user already made ("Allow this tool for the session",
         // "Always allow this command", auto mode) so non-Claude transports don't
@@ -336,7 +337,8 @@ actor PermissionServer {
             toolInput: toolInput,
             runToken: "",
             streamPermissionMode: mode,
-            sessionId: sessionId
+            sessionId: sessionId,
+            reviewNote: reviewNote
         )
         let outcome = await withTaskCancellationHandler {
             await waitForDecision(request, autoApproveReadOnlyBash: autoApproveReadOnlyBash)

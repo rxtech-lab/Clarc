@@ -32,6 +32,9 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
     public var duration: TimeInterval?
     public var isError: Bool
 
+    /// Set for outgoing agent conversation messages with delivery tracking.
+    public var agentHasRead: Bool?
+
     public var isCompactBoundary: Bool
 
     public init(
@@ -71,11 +74,13 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, role, blocks, isStreaming, isResponseComplete, timestamp, attachmentPaths, duration, isError, isCompactBoundary
+        case agentHasRead
         case content, toolCalls
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        agentHasRead = try container.decodeIfPresent(Bool.self, forKey: .agentHasRead)
         id = try container.decode(UUID.self, forKey: .id)
         role = try container.decode(Role.self, forKey: .role)
         isStreaming = try container.decodeIfPresent(Bool.self, forKey: .isStreaming) ?? false
@@ -105,6 +110,7 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(agentHasRead, forKey: .agentHasRead)
         try container.encode(id, forKey: .id)
         try container.encode(role, forKey: .role)
         try container.encode(blocks, forKey: .blocks)

@@ -116,7 +116,7 @@ struct RootView: View {
             Tab("Tasks", systemImage: "checklist", value: FlowcyTab.tasks) {
                 NavigationStack {
                     MobileTasksDashboardView(onOpenChat: { _ in openRemote() })
-                        .toolbar { FlowcyRemoteToolbar() }
+                        .toolbar { FlowcyRemoteToolbar(showsCall: true) }
                 }
             }
             Tab("Projects", systemImage: "square.grid.2x2", value: FlowcyTab.projects) {
@@ -192,12 +192,19 @@ extension EnvironmentValues {
 /// Attach to navigation column content so SwiftUI keeps the menu when columns collapse.
 struct FlowcyRemoteToolbar: ToolbarContent {
     var compactOnly = false
+    var showsCall = false
     @State private var showingPairedComputers = false
     @Environment(\.flowcyRemoteActions) private var actions
     @EnvironmentObject private var state: MobileAppState
 
     var body: some ToolbarContent {
         if let actions, !compactOnly || actions.showInSidebar {
+            if showsCall {
+                ToolbarItem(placement: .topBarTrailing) {
+                    MobileVoiceCallButton(target: state.activePairedDesktop?.voiceCalls?.pet,
+                                          desktop: state.activePairedDesktop, onPair: actions.connect)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Connect New Remote", systemImage: "plus") {

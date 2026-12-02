@@ -72,7 +72,7 @@ extension AppState {
             )
         }
         guard let summary = allSessionSummaries.first(where: { $0.id == resolvedID }),
-              let project = projects.first(where: { $0.id == summary.projectId }) ?? agentVirtualProject(id: summary.projectId)
+              let project = sessionProject(id: summary.projectId)
         else {
             return nil
         }

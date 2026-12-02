@@ -11,19 +11,19 @@ final class DesktopCallWindowPresenter: NSObject, NSWindowDelegate {
 
     /// Shows the window of the current thread call. Pet calls never open it:
     /// the desktop pet and its companion panel already show the call.
-    func show(activate: Bool = true) {
+    func show() {
         let thread = DesktopThreadCall.shared
         if let invite = MobileSyncService.shared.voiceCalls.active?.invitation {
             guard case .thread = invite.conversation else { return }
-            show(.paired(invite.id), title: invite.title, activate: activate)
+            show(.paired(invite.id), title: invite.title)
         } else if let id = thread.generation, let target = thread.target {
-            show(.thread(id), title: target.title, activate: activate)
+            show(.thread(id), title: target.title)
         }
     }
 
-    func show(_ owner: DesktopCallWindow.Owner, title: String, activate: Bool = true) {
+    func show(_ owner: DesktopCallWindow.Owner, title: String) {
         if let window, self.owner == owner {
-            if activate { window.makeKeyAndOrderFront(nil) }
+            window.makeKeyAndOrderFront(nil)
             return
         }
         window?.delegate = nil
@@ -45,8 +45,8 @@ final class DesktopCallWindowPresenter: NSObject, NSWindowDelegate {
         window.delegate = self
         self.window = window
         window.center()
-        if activate { window.makeKeyAndOrderFront(nil); NSApp.activate() }
-        else { window.orderFront(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
     }
 
     func windowWillClose(_ notification: Notification) {

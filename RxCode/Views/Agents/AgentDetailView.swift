@@ -146,8 +146,42 @@ struct AgentDetailView: View {
                 }
             })
             .environment(\.showsTranscriptMessageSlider, false)
+            // A messaging-app transcript: bubbles, no pinned prompt, sends
+            // go straight to the agent even while it is replying. Subagent
+            // threads keep the full transcript of their tool work.
+            .environment(\.isAgentConversation, !isSubagentThread)
+            .environment(\.agentConversationActions, isSubagentThread ? nil : conversationActions)
             .modifier(ChatDetailModifiers())
+            .onChange(of: window.currentSessionId) { _, _ in window.agentReplyQuote = nil }
         }
+    }
+
+    /// Swipe or menu Reply quotes a bubble in the composer; a tapback goes
+    /// straight to the agent. Tapbacks only reach the ongoing conversation.
+    private var conversationActions: AgentConversationActions {
+        let isConversation = window.currentSessionId != nil
+            && window.currentSessionId == state.agentConversationSummary(agent)?.id
+        return AgentConversationActions(
+            reply: { text in
+                withAnimation(.easeOut(duration: 0.2)) { window.agentReplyQuote = AgentMessageMarkup.quote(text) }
+            },
+            react: isConversation ? { tapback, text, ownMessageID in
+                let agentID = agent.id
+                Task {
+                    do {
+                        try await state.sendMessageToAgent(agentID, text: AgentMessageMarkup.tapback(tapback, on: text, ownMessageID: ownMessageID))
+                    } catch {
+                        window.errorMessage = error.localizedDescription
+                        window.showError = true
+                    }
+                }
+            } : nil
+        )
+    }
+
+    private var isSubagentThread: Bool {
+        guard let id = window.currentSessionId else { return false }
+        return state.allSessionSummaries.first { $0.id == id }?.projectId == agent.subagentProjectId
     }
 
     private func openThread(_ sessionId: String) {

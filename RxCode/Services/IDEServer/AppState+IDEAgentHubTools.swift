@@ -23,6 +23,9 @@ extension AppState {
         switch name {
         case IDEToolRegistry.agentMemoryTool.name:
             return try handleAgentMemoryTool(agent: agent, arguments: arguments)
+        case IDEToolRegistry.agentRenameTool.name:
+            try requireConversation(owner.role, tool: name)
+            return try handleAgentRenameTool(agent: agent, arguments: arguments)
         case IDEToolRegistry.agentSpawnSubagentTool.name:
             try requireConversation(owner.role, tool: name)
             return try handleSpawnSubagentTool(agent: agent, arguments: arguments, sessionKey: sessionKey)
@@ -68,6 +71,18 @@ extension AppState {
         guard role == .conversation else {
             throw IDEToolError.notSupported("\(tool) is only available in the agent's own conversation, not in subagents.")
         }
+    }
+
+    private func handleAgentRenameTool(agent: AgentProfile, arguments: JSONValue) throws -> JSONValue {
+        guard arguments.objectValue?.count == 1,
+              let name = arguments["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else {
+            throw IDEToolError.invalidArguments("Pass only name with a non-empty display name.")
+        }
+        var updated = agent
+        updated.name = name
+        let saved = upsertAgent(updated)
+        return jsonTextResult(.object(["name": .string(saved.displayName)]))
     }
 
     // MARK: Teammates
@@ -408,7 +423,7 @@ extension AppState {
             displayID: displayID, maxDimension: AgentScreenshotGeometry.maxDimension, quality: 0.72, showsCursor: true
         )
         AgentScreenshotGeometry.latest[capture.display.id] = (capture.width, capture.height, capture.display.frame)
-        let displays = await ComputerControl.displays()
+        let displays = ComputerControl.displays()
         var lines: [String] = []
         if let note { lines.append(note) }
         lines.append("Screenshot of display_id=\(capture.display.id) (\(capture.display.name)), \(capture.width)×\(capture.height) pixels. Use these pixel coordinates with ide__computer_action.")

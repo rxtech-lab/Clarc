@@ -3,6 +3,22 @@ import XCTest
 
 final class MobileVoiceInputUITests: XCTestCase {
     @MainActor
+    func testUnpairedCallOpensPairingFromAgentTab() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launch()
+        let agent = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agent.waitForExistence(timeout: 20))
+        agent.tap()
+        let call = app.navigationBars.buttons["mobile-voice-call"].firstMatch
+        XCTAssertTrue(call.waitForExistence(timeout: 10))
+        call.tap()
+        XCTAssertTrue(app.buttons["Scan QR Code"].waitForExistence(timeout: 10))
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(call.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testFlowcyVoiceRecordReviewAndEdit() {
         continueAfterFailure = false
         let app = XCUIApplication()

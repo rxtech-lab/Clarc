@@ -205,6 +205,18 @@ nonisolated struct DecisionTool: HarnessTool {
         let prepare: @Sendable (_ status: @escaping @Sendable (String) -> Void) async throws
             -> (baseURL: URL, contextSize: Int, readout: DecisionReadout)
         var nativeScores: (@Sendable (String, DecisionRequest, @escaping @Sendable (String) -> Void) async throws -> ([Double], DecisionReadout))? = nil
+
+        /// Raw scores for each rendered option and the readout that calibrates
+        /// them: in-process MLX when available, else the model's llama-server.
+        func scores(
+            state: String, request: DecisionRequest, status: @escaping @Sendable (String) -> Void
+        ) async throws -> (scores: [Double], readout: DecisionReadout) {
+            if let nativeScores { return try await nativeScores(state, request, status) }
+            let prepared = try await prepare(status)
+            let scores = try await DecisionScorer(baseURL: prepared.baseURL, readout: prepared.readout,
+                                                  contextSize: prepared.contextSize).scores(state: state, request: request)
+            return (scores, prepared.readout)
+        }
     }
 
     let job: @Sendable (_ modelID: String) async -> Job?
@@ -255,16 +267,7 @@ nonisolated struct DecisionTool: HarnessTool {
             }
             status("Judging \(DecisionReadout.renderedOptions(request).count) options…")
             let state = Self.state(question: request.question, context: prompt.pastedTexts, sources: sources)
-            let scores: [Double]
-            let readout: DecisionReadout
-            if let nativeScores = job.nativeScores {
-                (scores, readout) = try await nativeScores(state, request, status)
-            } else {
-                let prepared = try await job.prepare(status)
-                readout = prepared.readout
-                scores = try await DecisionScorer(baseURL: prepared.baseURL, readout: readout,
-                                                 contextSize: prepared.contextSize).scores(state: state, request: request)
-            }
+            let (scores, readout) = try await job.scores(state: state, request: request, status: status)
             let probabilities = readout.probabilities(scores)
             let names = request.isStatement ? ["False", "True"] : request.options.map(\.name)
             let details = request.isStatement ? ["The statement does not hold", "The statement holds"] : request.options.map(\.detail)

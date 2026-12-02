@@ -464,6 +464,19 @@ extension ACPService {
         mutateSession(key) { $0.permissionRequests[id] = task }
     }
 
+    /// Answers a permission request with the agent's first option of `kind`.
+    func sendSelectedOption(key: String, id: JSONValue, params: JSONValue, kind: String) {
+        let optionId = params.objectValue?["options"]?.arrayValue?
+            .first { $0.objectValue?["kind"]?.stringValue == kind }?
+            .objectValue?["optionId"]?.stringValue ?? kind
+        sendResult(key: key, id: id, result: .object([
+            "outcome": .object([
+                "outcome": .string("selected"),
+                "optionId": .string(optionId)
+            ])
+        ]))
+    }
+
     func sendCancelledPermission(key: String, id: JSONValue) {
         sendResult(key: key, id: id, result: .object([
             "outcome": .object(["outcome": .string("cancelled")])
@@ -528,15 +541,41 @@ extension ACPService {
             return
         }
 
+        // Auto mode with no native auto mode on the agent: RxCode's reviewer
+        // approves low-risk actions. Questions and computer control always reach
+        // the user.
+        var reviewNote: String?
+        if entry.permissionMode == .auto,
+           entry.modeSelector?.isAutoActive != true,
+           let autoReview,
+           !Self.isAskUserPermission(params),
+           !ComputerUsePresentation.recognizes(toolName) {
+            let review = await autoReview(PermissionReviewRequest(
+                agentName: entry.spec.displayName,
+                projectPath: entry.cwd,
+                toolTitle: toolName,
+                toolKind: toolCall["kind"]?.stringValue,
+                toolInput: toolInput
+            ))
+            guard isCurrent() else { return }
+            if review.isLowRisk {
+                logger.info("[ACP] auto review approved tool=\(toolName, privacy: .public) reviewer=\(review.reviewer, privacy: .public)")
+                sendSelectedOption(key: key, id: id, params: params, kind: "allow_once")
+                return
+            }
+            reviewNote = review.reason
+        }
+
         let decision = await server.requestDecision(
             toolUseId: toolCallId,
             sessionId: entry.agentSessionId,
             toolName: toolName,
             toolInput: toolInput,
             mode: nil,
-            // Auto runs through the agent's own auto mode when it has one. A request
-            // that still reaches RxCode goes to the user, never a blanket approval.
-            agentReviewsAuto: true
+            // Auto runs through the agent's own auto mode or RxCode's reviewer
+            // above. A request that still gets here goes to the user.
+            agentReviewsAuto: true,
+            reviewNote: reviewNote
         )
         guard isCurrent() else { return }
         logger.info("[ACP] permission decision tool=\(toolName, privacy: .public) decision=\(String(describing: decision), privacy: .public)")

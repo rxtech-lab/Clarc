@@ -25,8 +25,9 @@ struct WorkspaceBrowserHost: ViewModifier {
                 appState: appState,
                 windowState: windowState,
                 openDocument: opensLinksInSheet ? nil : { url in
+                    let preview = design.preview
                     revealInspector(.preview)
-                    Task { await design.open(.document(url)) }
+                    Task { await preview.open(.document(url)) }
                 },
                 openWebPage: { url in
                     revealBrowser().open(url)

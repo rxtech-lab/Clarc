@@ -16,7 +16,7 @@ nonisolated struct PlanningTurn: Sendable {
 
 /// Collects both the incremental SDK protocol and the legacy CLI wire frames.
 /// A completed assistant block replaces its streamed preview exactly once.
-private nonisolated struct PlanningTurnBuffer {
+nonisolated struct AgentTurnBuffer {
     enum Change { case none, text, tools }
 
     var completed = ""
@@ -189,7 +189,7 @@ extension AppState {
         do {
             let turn = try await withThrowingTaskGroup(of: PlanningTurn.self) { group in
                 group.addTask {
-                    var buffer = PlanningTurnBuffer()
+                    var buffer = AgentTurnBuffer()
                     var publishAt = clock.now
                     for await event in stream {
                         try Task.checkCancellation()

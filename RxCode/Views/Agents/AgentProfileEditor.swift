@@ -127,6 +127,9 @@ struct AgentProfileEditor: View {
 
                 Section("Capabilities") {
                     Toggle("Notify paired phones", isOn: $profile.notifiesPhone)
+                    Toggle("Call paired phones", isOn: $profile.callsPhone)
+                        .help("Lets this agent ring your iPhone with a voice call from its conversation.")
+                        .accessibilityIdentifier("agent-calls-phone")
                     Toggle("Allow computer use", isOn: $profile.computerUse.isEnabled)
                     if profile.computerUse.isEnabled {
                         Picker("Computer use", selection: $profile.computerUse.mode) {

@@ -160,6 +160,9 @@ public struct AgentRequestPayload: Codable, Sendable {
         case newConversation
         /// Sends `text` to the agent's conversation, starting it when needed.
         case sendMessage
+        case attachmentService
+        case sendAttachment
+        case fetchChatImage
         case addMemory
         case updateMemory
         case deleteMemory
@@ -182,6 +185,26 @@ public struct AgentRequestPayload: Codable, Sendable {
     public var agent: AgentProfile?
     public var agentID: UUID?
     public var text: String?
+    public struct ChatImage: Codable, Sendable {
+        public let sessionID: String
+        public let messageID: UUID
+        public let path: String
+        public init(sessionID: String, messageID: UUID, path: String) {
+            self.sessionID = sessionID
+            self.messageID = messageID
+            self.path = path
+        }
+    }
+    /// Only registration and ticket operations cross the paired connection.
+    public enum AttachmentServiceRequest: Codable, Sendable {
+        case register(size: Int)
+        case downloadURL(ticket: String)
+        case discard(ticket: String)
+    }
+    public var attachmentService: AttachmentServiceRequest?
+    public var chatImage: ChatImage?
+    public var attachments: [AgentAttachmentReference]?
+    public var attachment: AgentAttachmentReference?
     public var memory: AgentMemoryNote?
     public var memoryID: UUID?
     public var schedule: ScheduledTask?
@@ -195,6 +218,10 @@ public struct AgentRequestPayload: Codable, Sendable {
         agent: AgentProfile? = nil,
         agentID: UUID? = nil,
         text: String? = nil,
+        attachment: AgentAttachmentReference? = nil,
+        attachments: [AgentAttachmentReference]? = nil,
+        chatImage: ChatImage? = nil,
+        attachmentService: AttachmentServiceRequest? = nil,
         memory: AgentMemoryNote? = nil,
         memoryID: UUID? = nil,
         schedule: ScheduledTask? = nil,
@@ -206,6 +233,10 @@ public struct AgentRequestPayload: Codable, Sendable {
         self.operation = operation
         self.agent = agent
         self.agentID = agentID
+        self.attachmentService = attachmentService
+        self.chatImage = chatImage
+        self.attachments = attachments
+        self.attachment = attachment
         self.text = text
         self.memory = memory
         self.memoryID = memoryID
@@ -225,7 +256,14 @@ public struct AgentResultPayload: Codable, Sendable {
     /// The conversation thread a send or open resolved to.
     public let sessionID: String?
 
-    public init(clientRequestID: UUID, ok: Bool, error: String? = nil, agentID: UUID? = nil, sessionID: String? = nil) {
+    public var attachment: AgentAttachmentReference?
+
+    public var messageID: UUID?
+    public var registration: AgentAttachmentTransfer.Registration?
+    public var downloadURL: URL?
+
+    public init(clientRequestID: UUID, ok: Bool, error: String? = nil, agentID: UUID? = nil, sessionID: String? = nil, attachment: AgentAttachmentReference? = nil) {
+        self.attachment = attachment
         self.clientRequestID = clientRequestID
         self.ok = ok
         self.error = error
@@ -409,6 +447,8 @@ public struct RemoteInputPayload: Codable, Sendable {
     public let sessionID: UUID
     /// Increases per event so a duplicate delivery is applied once.
     public let seq: UInt64
+    /// The display visible when the viewer generated this input.
+    public let displayID: UInt32?
     public let kind: Kind
     public let x: Double?
     public let y: Double?
@@ -425,6 +465,7 @@ public struct RemoteInputPayload: Codable, Sendable {
         sessionID: UUID,
         seq: UInt64,
         kind: Kind,
+        displayID: UInt32? = nil,
         x: Double? = nil,
         y: Double? = nil,
         toX: Double? = nil,
@@ -436,6 +477,7 @@ public struct RemoteInputPayload: Codable, Sendable {
     ) {
         self.sessionID = sessionID
         self.seq = seq
+        self.displayID = displayID
         self.kind = kind
         self.x = x
         self.y = y

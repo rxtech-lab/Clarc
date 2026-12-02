@@ -36,6 +36,7 @@ extension AppState {
         prompt: String,
         displayText: String? = nil,
         attachments: [Attachment] = [],
+        messageID: UUID = UUID(),
         newThreadWorktree: (path: String, branch: String?)? = nil,
         agentProvider: AgentProvider? = nil,
         model: String? = nil,
@@ -158,6 +159,7 @@ extension AppState {
             prompt,
             displayText: displayText ?? prompt,
             attachments: attachments,
+            messageID: messageID,
             debugLogPrefix: "[IDE_SEND_THREAD]",
             includeIDEMCP: includeIDEMCP,
             in: window

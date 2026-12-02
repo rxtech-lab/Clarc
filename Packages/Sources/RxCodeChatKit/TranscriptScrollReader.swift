@@ -69,6 +69,10 @@ final class TranscriptScrollSurface: NSObject {
         scroll.reflectScrolledClipView(clip)
         return clip.documentVisibleRect.maxY >= table.bounds.maxY - 1
     }
+
+    func scrollWheel(with event: NSEvent) {
+        table?.enclosingScrollView?.scrollWheel(with: event)
+    }
 }
 
 struct TranscriptScrollReader: NSViewRepresentable {

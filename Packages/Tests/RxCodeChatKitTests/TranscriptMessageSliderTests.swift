@@ -85,17 +85,12 @@ struct TranscriptMessageSliderTests {
                 "Finishing a turn must keep the same part of the message in view.")
         let beforeWheel = clip.bounds.minY
         let point = host.convert(CGPoint(x: scroll.bounds.midX, y: scroll.bounds.midY), from: scroll)
-        func scrollWheel(_ lines: Int32) throws {
-            let hit = try #require(host.hitTest(point))
-            let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
-                                             wheel1: lines, wheel2: 0, wheel3: 0))
-            hit.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
-        }
-        try scrollWheel(4)
-        #expect(clip.bounds.minY < beforeWheel, "A wheel notch should scroll a settled thread.")
+        try scrollWheel(4, at: point, in: host)
+        #expect(try await waitForLayout(in: host) { clip.bounds.minY < beforeWheel },
+                "A wheel notch should scroll a settled thread.")
         let earlier = clip.bounds.minY
-        try scrollWheel(-4)
-        #expect(clip.bounds.minY > earlier)
+        try scrollWheel(-4, at: point, in: host)
+        #expect(try await waitForLayout(in: host) { clip.bounds.minY > earlier })
     }
 
     @Test(arguments: [true, false])
@@ -161,6 +156,10 @@ struct TranscriptMessageSliderTests {
         }
         let appeared = try await waitForLayout(in: host, until: sliderTakesPointer)
         try #require(appeared, "The slider must receive the pointer over the trailing edge after scrolling.")
+        let beforeWheel = clip.bounds.minY
+        try scrollWheel(4, at: middle, in: host)
+        try #require(await waitForLayout(in: host) { clip.bounds.minY < beforeWheel },
+                     "Scrolling over the slider should move the transcript.")
         let stops = TranscriptMessageStop.stops(in: model.items)
         let target = stops[stops.count / 2].row
         func selectedRowIsAligned() -> Bool {
@@ -196,6 +195,16 @@ struct TranscriptMessageSliderTests {
             table.numberOfRows == model.items.count + 1 && model.isAtBottom
                 && abs(clip.bounds.minY - table.rect(ofRow: model.items.count - 1).minY) < 40
         })
+    }
+
+    private func scrollWheel(_ lines: Int32, at point: CGPoint, in host: NSView) throws {
+        let hit = try #require(host.hitTest(point))
+        let window = try #require(host.window)
+        let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                         wheel1: lines, wheel2: 0, wheel3: 0))
+        let screenPoint = window.convertPoint(toScreen: host.convert(point, to: nil))
+        wheel.location = CGPoint(x: screenPoint.x, y: CGDisplayBounds(CGMainDisplayID()).height - screenPoint.y)
+        hit.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
     }
 
     private func waitForScrollableTable(in host: NSView) async throws -> NSTableView? {

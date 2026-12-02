@@ -18,6 +18,7 @@ final class DesktopThreadCall {
     private(set) var failure: String?
     private(set) var usesPhoneAudio = false
     private(set) var generation: UUID?
+    private var localResponder: ThreadVoiceResponder?
     private var stopping = false
     private var lifecycleTask: Task<Void, Never>?
     private var connectingSound: PetToolSoundPlayer?
@@ -78,6 +79,9 @@ final class DesktopThreadCall {
             guard generation == token else { return }
             await stopConnectingSound()
             guard generation == token else { return }
+            if session.lifecycle == .active, let local = audio as? PetVoiceAudioDriver {
+                local.playConnectedCue()
+            }
             lifecycleTask = Task { @MainActor [weak self] in
                 for await lifecycle in Observations({ session.lifecycle }) {
                     guard !Task.isCancelled, let self, generation == token else { return }
@@ -114,6 +118,7 @@ final class DesktopThreadCall {
         let synthesizer = PetLocalSpeechSynthesizer { synthesis }
         let responder = ThreadVoiceResponder(app: app, projectID: project, threadID: thread, provider: provider,
                                              onTurnStarted: { phoneAudio?.beginAssistantTurn() })
+        localResponder = responder
         let engine = PipelineVoiceEngine(recognizer: recognizer, synthesizer: synthesizer.asSDKAdapter(),
                                          responder: responder)
         return VoiceSession(engine: engine, audio: audio)
@@ -128,6 +133,8 @@ final class DesktopThreadCall {
         lifecycleTask = nil
         session?.setMuted(true)
         await session?.stop()
+        await localResponder?.close()
+        localResponder = nil
         session = nil
         target = nil
         usesPhoneAudio = false

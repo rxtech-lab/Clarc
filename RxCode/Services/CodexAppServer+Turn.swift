@@ -28,6 +28,7 @@ extension CodexAppServer {
             let ideInstructions = !isEphemeral && Self.includesIDEServer(mcpConfigOverrides) ? Self.ideToolsDeveloperInstructions : nil
             var turnStarted = false
             var turnCompleted = false
+            var seenUserItems = Set<String>()
             var finalUsage: UsageInfo?
             // Thread-cumulative usage before this turn's first request, and the
             // latest cumulative snapshot. Their difference is this turn's usage.
@@ -108,6 +109,11 @@ extension CodexAppServer {
                         )
                     } else {
                         let params = object["params"]?.objectValue ?? [:]
+                        if method == "item/started" || method == "item/completed",
+                           let item = params["item"]?.objectValue, item["type"]?.stringValue == "userMessage",
+                           let id = item["id"]?.stringValue, seenUserItems.insert(id).inserted {
+                            continuation.yield(.user(UserMessage(toolUseId: nil, content: "", isError: false, isReplay: true)))
+                        }
                         if isEphemeral, method == "item/started" || method == "item/completed",
                            params["item"]?.objectValue?["type"]?.stringValue == "agentMessage" {
                             // Keep message boundaries so a progress update doesn't run into a plan heading.

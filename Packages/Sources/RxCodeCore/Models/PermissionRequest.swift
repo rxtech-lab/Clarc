@@ -14,6 +14,8 @@ public struct PermissionRequest: Identifiable, Sendable {
     /// CLI session this hook belongs to. Used by the UI to decide whether to auto-present
     /// (only when the user is viewing this session) versus simply queueing for later.
     public let sessionId: String?
+    /// Why Auto review sent this request to the user instead of approving it.
+    public let reviewNote: String?
 
     public init(
         id: String,
@@ -21,7 +23,8 @@ public struct PermissionRequest: Identifiable, Sendable {
         toolInput: [String: JSONValue],
         runToken: String,
         streamPermissionMode: PermissionMode? = nil,
-        sessionId: String? = nil
+        sessionId: String? = nil,
+        reviewNote: String? = nil
     ) {
         self.id = id
         self.toolName = toolName
@@ -29,6 +32,7 @@ public struct PermissionRequest: Identifiable, Sendable {
         self.runToken = runToken
         self.streamPermissionMode = streamPermissionMode
         self.sessionId = sessionId
+        self.reviewNote = reviewNote
     }
 }
 

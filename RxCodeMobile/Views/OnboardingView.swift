@@ -134,6 +134,12 @@ struct OnboardingView: View {
             Task { await loadAndDecode(item: newItem) }
         }
         .toolbar {
+            if !showsCancelButton && !state.isPaired {
+                ToolbarItem(placement: .topBarTrailing) {
+                    MobileVoiceCallButton(onPair: { showScanOptions = true })
+                        .disabled(state.pairingStatus == .inProgress)
+                }
+            }
             if showsCancelButton {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {

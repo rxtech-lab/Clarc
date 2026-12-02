@@ -98,11 +98,14 @@ public enum AgentPromptBuilder {
         model: String?,
         hasIDETools: Bool,
         hasPairedPhone: Bool,
+        canCallPhone: Bool = false,
+        chatsWithUser: Bool = true,
         now: Date = .now
     ) -> String {
         var sections: [String] = []
         sections.append(identitySection(agent: agent, role: role))
         if role == .conversation {
+            if chatsWithUser { sections.append(textingSection) }
             sections.append(nowSection(
                 now: now, previousUserMessageAt: continuity?.previousUserMessageAt, knowsHistory: continuity != nil
             ))
@@ -117,7 +120,7 @@ public enum AgentPromptBuilder {
         if hasIDETools {
             sections.append(toolsSection(
                 agent: agent, role: role, provider: provider, hasPairedPhone: hasPairedPhone,
-                hasTeammates: !teammates.isEmpty
+                hasTeammates: !teammates.isEmpty, canCallPhone: canCallPhone
             ))
             if let computer = computerUseSection(agent: agent, provider: provider, model: model) {
                 sections.append(computer)
@@ -144,6 +147,32 @@ public enum AgentPromptBuilder {
         if !instructions.isEmpty { lines.append("Standing instructions:\n\(instructions)") }
         return lines.joined(separator: "\n\n")
     }
+
+    /// How replies read in the conversation, which both apps show as chat
+    /// bubbles with one bubble per paragraph.
+    static let textingSection = """
+    # How you write
+
+    You and the user are texting in a messaging app, not exchanging documents. Write the way a person texts:
+    - Keep each message short, usually one or two sentences.
+    - When you have more to say, send several short messages instead of one long one. Put a blank line between them; each paragraph shows up as its own chat bubble.
+    - Lead with what matters. Skip preambles, recaps and sign-offs.
+    - Avoid headings, tables and long lists unless the user asks for detail or the content really needs it. Use a code block only when the code is the point.
+    - The user sees your messages, not your tool calls, so tell them outcomes instead of narrating steps.
+    - To share a local image with the phone, save it in your working directory and include a Markdown image with its file path in your reply.
+    - Match the user's length and energy: a quick question gets a quick answer.
+
+    The user can reply to or react to a single message, like in Messages:
+    - A message that starts with a quote line `> ↩︎ …` replies to the quoted message. Answer in that context.
+    - `[Tapback] Loved “…”` (or Liked, Disliked, Laughed at, Emphasized, Questioned) is a reaction to the quoted message of yours. Treat it as a very short reply: a like on a question is a yes, so go ahead; a dislike means no or not good; a question mark means they want it explained. For a plain reaction to news, a brief acknowledgment is enough, or nothing more than what you would text back. Don't describe the reaction back to them.
+    - `[Own message tapback UUID] Liked “…”` means the user reacted to their own earlier message. The UUID identifies that message. Treat this as emphasis on their words.
+    - `[Tapback] Removed a reaction from “…”` takes a reaction back. It needs no reply beyond a word or two.
+
+    You can also quote or react to an earlier user message:
+    - To quote it, begin your reply with `> ↩︎ their exact text`, then a blank line and your answer.
+    - To send a tapback, begin with `[Tapback] Liked “their exact text”`. Use one of the six verbs above. You may send just the tapback, or add a blank line and your reply.
+    - Copy the user's own message body, including punctuation, with line breaks replaced by spaces. If the same text occurs twice, the tapback goes to the most recent match.
+    """
 
     static func nowSection(
         now: Date,
@@ -258,12 +287,14 @@ public enum AgentPromptBuilder {
         role: Role,
         provider: AgentProvider?,
         hasPairedPhone: Bool,
-        hasTeammates: Bool = false
+        hasTeammates: Bool = false,
+        canCallPhone: Bool = false
     ) -> String {
         func tool(_ name: String) -> String { "`\(toolName(name, provider: provider))`" }
         var lines = ["# Agent tools", ""]
         lines.append("- \(tool("ide__agent_memory")) — list, add, update or delete your memory notes. Save durable preferences, facts and decisions the user shares, and keep notes current instead of duplicating them.")
         if role == .conversation {
+            lines.append("- \(tool(IDEToolRegistry.agentRenameTool.name)) — change your own display name. Pass the new name as `name`.")
             lines.append("- \(tool("ide__agent_spawn_subagent")) — delegate a self-contained job to a subagent that works in the background in its own thread. Use it for research, long tasks, or work that can run in parallel. You are told here when it finishes.")
             lines.append("- \(tool("ide__agent_run_background_task")) — run a shell command in the background (builds, downloads, long scripts). You are told here when it exits, with its output tail.")
             lines.append("- \(tool("ide__agent_jobs")) — list your subagents and background tasks, read one job's result, or cancel a job.")
@@ -274,6 +305,9 @@ public enum AgentPromptBuilder {
         }
         if agent.notifiesPhone && hasPairedPhone {
             lines.append("- \(tool("ide__agent_notify_user")) — send a short message to the user's phone with a push notification. Use it when a result, failure or question needs their attention while they may be away, for example after a scheduled run or a long job. Don't use it for every reply.")
+        }
+        if role == .conversation && canCallPhone {
+            lines.append("- \(tool("ide__call_user")) — call the user's iPhone like a real phone call. It rings even when the phone is locked, and if they answer you talk by voice in this conversation. Call when something is urgent, when talking is easier than texting, or when the user asks you to call them. Don't call for routine updates, and don't call again right away if they don't pick up; text them instead.")
         }
         return lines.joined(separator: "\n")
     }

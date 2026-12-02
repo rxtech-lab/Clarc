@@ -329,16 +329,31 @@ struct MessageListView: View {
                 agentConversation: isAgentConversation
             )
         }
-        items += displayed.rows
-
-        if !windowState.focusMode {
-            let activeMessages = activeResponseMessages(from: chatBridge.messages)
+        let activeMessages = windowState.focusMode ? [] : activeResponseMessages(from: messages)
+        if isAgentConversation && activeMessages.contains(where: {
+            $0.content.hasPrefix(AgentMessageMarkup.tapbackPrefix) || $0.content.hasPrefix(AgentMessageMarkup.ownTapbackPrefix)
+        }) {
+            // Live tapbacks can target any earlier user message.
+            items += ChatTranscriptListItem.items(for: displayed.messages + activeMessages, agentConversation: true)
+        } else {
+            items += displayed.rows
             let transientMinSize = activeMessages.contains(where: \.isStreaming) ? 1 : 2
             items += ChatTranscriptListItem.items(for: activeMessages, transientGroupMinSize: transientMinSize, agentConversation: isAgentConversation)
+            if isAgentConversation && !activeMessages.isEmpty {
+                items = ChatTranscriptListItem.applyingAgentLayout(items)
+            }
         }
 
         if shouldShowEndLoadingIndicator {
             items.append(.accessory(.init(id: "desktop-end-loading-indicator", kind: .loadingNext)))
+        }
+
+        if isAgentConversation {
+            if !chatBridge.hasPendingPlanDecision,
+               ChatTranscriptListItem.agentShowsTyping(messages: messages, isStreaming: chatBridge.isStreaming) {
+                items.append(.accessory(.init(id: ChatTranscriptListItem.agentTypingAccessoryID, kind: .streamingIndicator)))
+            }
+            return items
         }
 
         if !chatBridge.isStreaming, !chatBridge.isLoadingFromDisk,
@@ -358,6 +373,8 @@ struct MessageListView: View {
         switch accessory.kind {
         case .topPadding:
             Color.clear.frame(height: 16)
+        case .streamingIndicator where accessory.id == ChatTranscriptListItem.agentTypingAccessoryID:
+            AgentTypingBubble()
         case .loadingNext, .streamingIndicator:
             HStack(alignment: .top, spacing: 0) {
                 StreamingIndicatorView(
@@ -410,6 +427,9 @@ struct MessageListView: View {
         logScrollState("lastMessageChange")
         if last.role != .user {
             requestScrollToBottomIfAtBottom(wasAtBottom)
+        } else if isAgentConversation {
+            // Nothing pins a sent message here; bring it into view at the bottom.
+            requestScrollToBottom()
         }
     }
 

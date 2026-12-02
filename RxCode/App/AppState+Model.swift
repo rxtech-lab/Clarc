@@ -507,7 +507,7 @@ extension AppState {
         case .plan:
             return String(localized: "Read and plan only. No edits or commands.")
         case .auto:
-            return String(localized: "The agent's own reviewer approves safe actions and blocks risky ones: Claude's auto mode, Codex auto review, or an ACP agent's auto mode. You are asked when the agent has no auto mode.")
+            return String(localized: "Safe actions run and risky ones ask first. Claude and Codex judge this with their own auto modes. ACP agents use their own auto mode when they have one, otherwise RxCode's Auto Review.")
         case .bypassPermissions:
             return String(localized: "Run every action without asking.")
         }

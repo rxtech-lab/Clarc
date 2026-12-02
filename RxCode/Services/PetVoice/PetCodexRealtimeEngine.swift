@@ -27,9 +27,7 @@ struct PetCodexRealtimeEngine: VoiceEngine {
         /// seeded into the realtime session so the speaking model sees persona, memory and history.
         var realtimeContext: String = ""
         var threadInstructions: String?
-        var resumeThreadID: String?
         var recentConversation: [CodexRealtimeInitialItem] = []
-        var onFinalTranscript: (@Sendable (Bool, String) async -> Void)?
     }
 
     let prepareLaunch: @Sendable () async throws -> LaunchParameters
@@ -220,7 +218,6 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
     private var eventReaderTask: Task<Void, Never>?
     private var levelPollingTask: Task<Void, Never>?
     private var currentAssistantItemID: String?
-    private var assistantTranscript = ""
     private var receivedAssistantDeltas = false
     private var receivedUserDeltas = false
     private var lastAssistantFinal: String?
@@ -274,7 +271,6 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
 
             let realtimeSession = try await client.startRealtime(
                 workingDirectory: launch.workingDirectory,
-                resumeThreadID: launch.resumeThreadID,
                 instructions: launch.threadInstructions ?? instructions,
                 initialItems: (launch.realtimeContext.isEmpty ? [] : [.init(role: .developer, text: launch.realtimeContext)]) + launch.recentConversation,
                 voice: launch.voice.isEmpty ? nil : launch.voice,
@@ -453,7 +449,6 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
             let normalized = receivedAssistantDeltas ? delta : String(delta.drop(while: \.isWhitespace))
             receivedAssistantDeltas = true
             if !normalized.isEmpty {
-                assistantTranscript += normalized
                 output.yield(.assistantText(itemID: itemID, delta: normalized))
             }
 
@@ -465,7 +460,6 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
                     output.yield(.userSpeechStopped)
                     if !receivedUserDeltas { await launch.onUserTurn() }
                     output.yield(.userTranscript(itemID: UUID().uuidString, text: text, isFinal: true))
-                    await launch.onFinalTranscript?(true, text)
                 }
                 receivedUserDeltas = false
             } else {
@@ -475,9 +469,6 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
                     output.yield(.assistantText(itemID: itemID, delta: text))
                 }
                 output.yield(.assistantDone(itemID: itemID))
-                let completed = text.isEmpty ? assistantTranscript : text
-                assistantTranscript = ""
-                if !completed.isEmpty { await launch.onFinalTranscript?(false, completed) }
                 await notifications.responseFinished()
                 currentAssistantItemID = nil
                 receivedAssistantDeltas = false

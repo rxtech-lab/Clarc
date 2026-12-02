@@ -138,6 +138,9 @@ struct MobileAgentEditorSheet: View {
 
                 Section("Capabilities") {
                     Toggle("Notify This Phone", isOn: $profile.notifiesPhone)
+                    Toggle("Call This Phone", isOn: $profile.callsPhone)
+                        .accessibilityIdentifier("agent-calls-phone")
+                        .onChange(of: profile.callsPhone) { _, _ in MobileHaptics.buttonTap() }
                     Toggle("Allow Computer Use", isOn: $profile.computerUse.isEnabled)
                     if profile.computerUse.isEnabled {
                         Picker("Computer Use", selection: $profile.computerUse.mode) {

@@ -45,7 +45,7 @@ extension AppState {
             }
             guard MobileSyncService.shared.isPairedPeer(peer) else { return }
             await MobileSyncService.shared.send(.agentResult(result), toHex: peer)
-            await sendAgentHub(to: peer)
+            if request.operation != .fetchChatImage && request.operation != .attachmentService { await sendAgentHub(to: peer) }
         default: break
         }
     }
@@ -82,6 +82,53 @@ extension AppState {
             guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
             let session = try await sendMessageToAgent(id, text: request.text ?? "")
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id, sessionID: session)
+        case .attachmentService:
+            guard let action = request.attachmentService else { throw AgentAttachmentTransfer.TransferError.invalid }
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true)
+            switch action {
+            case .register(let size):
+                guard let token = await rxAuth.accessToken() else {
+                    throw AgentHubError.sendFailed("Sign in to Flowcy on the paired Mac to send attachments.")
+                }
+                result.registration = try await AgentAttachmentTransfer.register(size: size, token: token)
+            case .downloadURL(let ticket):
+                result.downloadURL = try await AgentAttachmentTransfer.downloadURL(ticket: ticket)
+            case .discard(let ticket):
+                await AgentAttachmentTransfer.discard(ticket: ticket)
+            }
+            return result
+        case .fetchChatImage:
+            guard let image = request.chatImage else { throw AgentAttachmentTransfer.TransferError.invalid }
+            let ref = try await uploadChatImage(image)
+            return .init(clientRequestID: request.clientRequestID, ok: true, attachment: ref)
+        case .sendAttachment:
+            guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
+            let refs = request.attachments ?? request.attachment.map { [$0] } ?? []
+            guard !refs.isEmpty else { throw AgentAttachmentTransfer.TransferError.invalid }
+            defer { Task { for ref in refs { await AgentAttachmentTransfer.discard(ref) } } }
+            let folder = AttachmentFactory.attachmentsDirectory.appendingPathComponent(UUID().uuidString)
+            var attachments: [Attachment] = []
+            do {
+                for (index, ref) in refs.enumerated() {
+                    let data = try await AgentAttachmentTransfer.download(ref)
+                    let attachment = try await Task.detached(priority: .userInitiated) {
+                        let directory = folder.appendingPathComponent(String(index))
+                        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                        let file = directory.appendingPathComponent(ref.filename)
+                        try data.write(to: file, options: .atomic)
+                        guard let item = AttachmentFactory.fromFileURL(file) else { throw AgentAttachmentTransfer.TransferError.invalid }
+                        return item
+                    }.value
+                    attachments.append(attachment)
+                }
+            } catch {
+                await Task.detached { try? FileManager.default.removeItem(at: folder) }.value
+                throw error
+            }
+            let session = try await sendMessageToAgent(id, text: request.text ?? "", attachments: attachments, messageID: request.clientRequestID)
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id, sessionID: session)
+            result.messageID = request.clientRequestID
+            return result
         case .openConversation:
             guard let id = request.agentID, let agent = agentProfile(id: id) else { throw AgentHubError.unknownAgent }
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id,
@@ -90,4 +137,28 @@ extension AppState {
             throw AgentHubError.sendFailed(String(localized: "Unsupported phone action."))
         }
     }
+    private func uploadChatImage(_ request: AgentRequestPayload.ChatImage) async throws -> AgentAttachmentReference {
+        let session = resolveCurrentSessionId(request.sessionID)
+        guard let message = await fullMobileMessages(for: session)?.first(where: { $0.id == request.messageID }),
+              message.localChatImagePaths.contains(request.path),
+              let summary = allSessionSummaries.first(where: { $0.id == session }),
+              let project = sessionProject(id: summary.projectId) else { throw AgentAttachmentTransfer.TransferError.invalid }
+        let root = URL(fileURLWithPath: summary.worktreePath ?? project.path, isDirectory: true)
+        let url = URL(fileURLWithPath: request.path, relativeTo: root).standardizedFileURL.resolvingSymlinksInPath()
+        let roots = [root, URL(fileURLWithPath: project.path), AttachmentFactory.attachmentsDirectory]
+        let attached = message.attachmentPaths.contains { $0.isImage && $0.path == url.path }
+        guard attached || Self.isPath(url.path, underAnyProject: roots.map { $0.resolvingSymlinksInPath().path }) else {
+            throw AgentHubError.sendFailed("Save the image in the conversation’s project to share it.")
+        }
+        let prepared = try await Task.detached(priority: .utility) {
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw AgentAttachmentTransfer.TransferError.invalid
+            }
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            return try AgentAttachmentTransfer.prepareUpload(data, filename: url.lastPathComponent, requiresImage: true)
+        }.value
+        guard let token = await rxAuth.accessToken() else { throw AgentHubError.sendFailed("Sign in to Flowcy on the Mac to share images.") }
+        return try await AgentAttachmentTransfer.upload(prepared.data, filename: prepared.filename, token: token) { _, _ in }
+    }
+
 }

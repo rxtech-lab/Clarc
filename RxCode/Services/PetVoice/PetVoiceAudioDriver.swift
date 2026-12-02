@@ -252,6 +252,9 @@ class PetVoiceAudioDriver: VoiceAudioDriver {
             cuePlayer.play()
         }
         cuePlayer.scheduleBuffer(buffer, completionHandler: nil)
+        #if DEBUG
+        LocalCallAudioMetrics.record(.connectedCue)
+        #endif
         return true
     }
 

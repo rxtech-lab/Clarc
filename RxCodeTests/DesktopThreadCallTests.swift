@@ -24,36 +24,31 @@ final class DesktopThreadCallTests: XCTestCase {
         return (app, project, id, backend)
     }
 
-    func testTwoFinalUtterancesUseBoundThreadAndWaitForTheQueuedReply() async throws {
+    func testLocalSpeechContinuesInCallWithoutWritingTextHistory() async throws {
         let (app, project, id, backend) = fixture()
-        let (gate, release) = AsyncStream<Void>.makeStream()
-        defer { release.finish() }
-        await backend.enqueueScript([.systemInit(sessionId: id), .assistantText("Earlier typed reply"),
-                                     .result(sessionId: id) { for await _ in gate { break } }], forCwd: project.path)
+        let voiceID = UUID().uuidString
+        let typed = ChatMessage(role: .user, content: "A typed question")
+        app.updateState(id) { $0.messages = [typed] }
         for reply in ["First spoken reply", "Second spoken reply"] {
-            await backend.enqueueScript([.systemInit(sessionId: id), .assistantText(reply), .result(sessionId: id)],
+            await backend.enqueueScript([.systemInit(sessionId: voiceID), .assistantText(reply), .result(sessionId: voiceID)],
                                         forCwd: project.path)
         }
-        let window = WindowState()
-        window.selectedProject = project
-        window.currentSessionId = id
-        let startingTurn = await app.sendPrompt("A typed question", in: window)
-        XCTAssertNotNil(startingTurn)
         let responder = ThreadVoiceResponder(app: app, projectID: project.id, threadID: id, provider: .codex)
         let first = try await responder.respond(to: "First spoken question")
-        XCTAssertEqual(app.threadStore.loadQueue(sessionKey: id).map(\.text), ["First spoken question"])
-        window.selectedProject = RxCodeCore.Project(name: "Other project", path: "/tmp/other")
-        window.currentSessionId = "unrelated"
-        release.finish()
         await expect(first, toSay: "First spoken reply", responder: responder)
         let second = try await responder.respond(to: "Second spoken question")
         await expect(second, toSay: "Second spoken reply", responder: responder)
+        await responder.close()
         let requests = await backend.receivedRequests
-        XCTAssertEqual(requests.map(\.sessionId), [id, id, id])
-        XCTAssertTrue(requests.allSatisfy { $0.cwd == project.path })
-        XCTAssertEqual(app.stateForSession(id).messages.filter { $0.role == .user }.map(\.content),
-                       ["A typed question", "First spoken question", "Second spoken question"])
-        XCTAssertTrue(app.stateForSession("unrelated").messages.isEmpty)
+        XCTAssertEqual(requests.map(\.sessionId), [nil, voiceID])
+        XCTAssertNotEqual(requests.first?.clientSessionKey, id)
+        XCTAssertEqual(requests.last?.history.map(\.content), [typed.content, "First spoken question", "First spoken reply"])
+        XCTAssertEqual(app.stateForSession(id).messages.map(\.id), [typed.id])
+        XCTAssertTrue(app.threadStore.loadQueue(sessionKey: id).isEmpty)
+        XCTAssertNil(app.sessionStates[voiceID])
+        let persistence = try XCTUnwrap(app.persistence as? MockAppStatePersistence)
+        let saves = await persistence.savedSessions()
+        XCTAssertTrue(saves.isEmpty)
     }
 
     private func expect(_ stream: AsyncStream<AgentEvent>, toSay reply: String, responder: ThreadVoiceResponder) async {
@@ -108,6 +103,7 @@ final class DesktopThreadCallTests: XCTestCase {
         XCTAssertEqual(request.id, "voice-approval")
         await app.respondToPermission(request, decision: .allow, in: window)
         await expect(response, toSay: reply, responder: responder)
+        await responder.close()
         XCTAssertTrue(window.pendingPermissions.isEmpty)
     }
 
@@ -384,6 +380,7 @@ final class DesktopThreadCallTests: XCTestCase {
                 host.releaseAnswersForTesting(invite.id)
                 #endif
             }
+            XCTAssertNil(DesktopCallWindowPresenter.shared.window)
             XCTAssertEqual(host.active?.phase, .accepted(endpoint: phone))
             let deadline = ContinuousClock.now.advanced(by: .seconds(12))
             while DesktopThreadCall.shared.session?.lifecycle != .active && pet.voiceSession?.lifecycle != .active
@@ -397,6 +394,7 @@ final class DesktopThreadCallTests: XCTestCase {
                 XCTAssertEqual(pet.voiceSession?.lifecycle, .active)
                 XCTAssertEqual(pet.remoteVoiceCallID, invite.id)
             }
+            XCTAssertNil(DesktopCallWindowPresenter.shared.window)
             pet.playVoiceConnectedSound()
             pet.refreshToolSounds()
             host.end(invite.id)
@@ -424,7 +422,7 @@ final class DesktopThreadCallTests: XCTestCase {
         }
         let call = DesktopThreadCall()
         for reply in ["Blue bicycle.", "Green train."] {
-            await backend.enqueueScript([.systemInit(sessionId: id), .assistantText(reply), .result(sessionId: id)],
+            await backend.enqueueScript([.systemInit(sessionId: "voice-session"), .assistantText(reply), .result(sessionId: "voice-session")],
                                         forCwd: project.path)
         }
         let hardware = PetController.shared.makeLocalCallAudio(for: .localPipeline)
@@ -449,15 +447,14 @@ final class DesktopThreadCallTests: XCTestCase {
         let replies = session.transcript.filter { !$0.isUser && $0.isFinal }.map(\.text)
         XCTAssertEqual(spoken.map(Self.words), ["please repeat blue bicycle", "please repeat green train"])
         XCTAssertEqual(replies.map(Self.words), ["blue bicycle", "green train"])
-        let messages = app.stateForSession(id).messages
-        XCTAssertEqual(messages.filter { $0.role == .user }.map(\.content), spoken)
-        XCTAssertEqual(messages.filter { $0.role == .assistant && !$0.content.isEmpty }.map(\.content), replies)
+        XCTAssertTrue(app.stateForSession(id).messages.isEmpty)
         await call.end()
         XCTAssertFalse(hardware.captureEnabled)
+        XCTAssertEqual(LocalCallAudioMetrics.snapshot[.connectedCue, default: 0], sounds[.connectedCue, default: 0] + 1)
         XCTAssertGreaterThan(LocalCallAudioMetrics.snapshot[.ringbackStarted, default: 0], sounds[.ringbackStarted, default: 0])
         XCTAssertGreaterThan(LocalCallAudioMetrics.snapshot[.ringbackStopped, default: 0], sounds[.ringbackStopped, default: 0])
         let requests = await backend.receivedRequests
-        if liveID == nil { XCTAssertEqual(requests.map(\.sessionId), [id, id]) }
+        if liveID == nil { XCTAssertEqual(requests.map(\.sessionId), [nil, "voice-session"]) }
     }
 
     func testAgentVoiceSelectionAndRealtimeHistory() async throws {
@@ -466,13 +463,10 @@ final class DesktopThreadCallTests: XCTestCase {
         app.agentProfiles = [profile]
         app.updateState(id) { $0.messages = [ChatMessage(role: .user, content: "Remember the blue bicycle.")] }
         let launch = try await app.prepareAgentVoiceLaunch(projectID: project.id, thread: id, agent: profile, transport: .websocket)
-        XCTAssertEqual(launch.resumeThreadID, id)
         XCTAssertTrue(launch.realtimeContext.contains("Harbor"))
         XCTAssertTrue(launch.realtimeContext.contains(profile.instructions))
         XCTAssertEqual(launch.recentConversation.map(\.text), ["Remember the blue bicycle."])
-        await launch.onFinalTranscript?(true, "What color was it?")
-        await launch.onFinalTranscript?(false, "Blue.")
-        XCTAssertEqual(app.stateForSession(id).messages.map(\.content), ["Remember the blue bicycle.", "What color was it?", "Blue."])
+        XCTAssertEqual(app.stateForSession(id).messages.map(\.content), ["Remember the blue bicycle."])
         let requests = await backend.receivedRequests
         XCTAssertTrue(requests.isEmpty)
         await app.ideMCPServer.release(sessionKey: launch.sessionKey)
@@ -513,13 +507,12 @@ final class DesktopThreadCallTests: XCTestCase {
             await call.end()
             throw error
         }
+        let replies = session.transcript.filter { !$0.isUser && $0.isFinal }.map { Self.words($0.text) }
         await call.end()
-        let messages = app.stateForSession(id).messages
-        XCTAssertEqual(messages.filter { $0.role == .user }.count, 2)
-        let replies = messages.filter { $0.role == .assistant }.map { Self.words($0.content) }
+        XCTAssertTrue(app.stateForSession(id).messages.isEmpty)
         XCTAssertEqual(replies.count, 2)
-        XCTAssertTrue(replies.first?.contains("blue bicycle") == true, String(describing: messages.map(\.content)))
-        XCTAssertTrue(replies.last?.contains("green train") == true, String(describing: messages.map(\.content)))
+        XCTAssertTrue(replies.first?.contains("blue bicycle") == true, String(describing: replies))
+        XCTAssertTrue(replies.last?.contains("green train") == true, String(describing: replies))
         let requests = await backend.receivedRequests
         XCTAssertTrue(requests.isEmpty)
     }
@@ -587,15 +580,16 @@ final class DesktopThreadCallTests: XCTestCase {
                 try phone.play(VoiceAudioFrame(data: data, format: format))
                 let deadline = ContinuousClock.now.advanced(by: .seconds(35))
                 while ContinuousClock.now < deadline {
-                    let history = app.stateForSession(id).messages
-                    if history.count == 2 * (index + 1), audibleFrames > before,
+                    let replies = call.session?.transcript.filter { !$0.isUser && $0.isFinal }
+                    if replies?.count == index + 1, audibleFrames > before,
                        ContinuousClock.now - lastAudible > .milliseconds(900) { break }
                     if let failure = call.failure { throw VoiceError.unavailable(failure) }
                     try await Task.sleep(for: .milliseconds(100))
                 }
-                let history = app.stateForSession(id).messages
-                XCTAssertEqual(history.map(\.role), Array(repeating: [RxCodeCore.Role.user, .assistant], count: index + 1).flatMap { $0 })
-                XCTAssertTrue(history.last.map { Self.words($0.content).contains(phrase) } == true, String(describing: history.map(\.content)))
+                let replies = call.session?.transcript.filter { !$0.isUser && $0.isFinal }.map(\.text) ?? []
+                XCTAssertEqual(replies.count, index + 1)
+                XCTAssertTrue(replies.last.map { Self.words($0).contains(phrase) } == true, String(describing: replies))
+                XCTAssertTrue(app.stateForSession(id).messages.isEmpty)
                 XCTAssertGreaterThan(audibleFrames, before)
                 try await Task.sleep(for: .seconds(1))
             }

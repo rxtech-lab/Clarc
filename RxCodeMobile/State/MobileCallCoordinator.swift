@@ -9,24 +9,52 @@ import os
 @MainActor
 protocol MobileConnectionTone {
     func start()
+    func playConnected()
     func stop()
 }
 
 @MainActor
 final class MobileAgentConnectionTone: MobileConnectionTone {
     private var player: AVAudioPlayer?
+    private var ownsPlaybackSession = false
+
+    /// Pairing runs before there is a CallKit audio session.
+    func startPairing() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+            ownsPlaybackSession = true
+            start()
+            if player?.isPlaying != true { stop() }
+        } catch {
+            stop()
+        }
+    }
 
     func start() {
-        guard let url = AgentConnectionSound.url else { return }
+        play(AgentConnectionSound.url, loops: -1, volume: 0.25)
+    }
+
+    func playConnected() {
+        play(AgentConnectionSound.connectedURL, loops: 0, volume: 1)
+    }
+
+    private func play(_ url: URL?, loops: Int, volume: Float) {
+        guard let url else { return }
         player = try? AVAudioPlayer(contentsOf: url)
-        player?.volume = 0.25
-        player?.numberOfLoops = -1
+        player?.volume = volume
+        player?.numberOfLoops = loops
         player?.play()
     }
 
     func stop() {
         player?.stop()
         player = nil
+        if ownsPlaybackSession {
+            ownsPlaybackSession = false
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 }
 
@@ -71,6 +99,7 @@ final class MobileCallCoordinator {
     /// When the call first connected; drives the call screen's duration timer.
     private(set) var connectedAt: Date?
     private var interruption: NSObjectProtocol?
+    private var interruptedCallID: UUID?
     private let transmit: ((Payload, String) async throws -> Void)?
     private let logger = Logger(subsystem: "app.rxlab.rxcodemobile", category: "VoiceCall")
     var localEndpoint: String { app?.localPublicKeyHex ?? "" }
@@ -90,11 +119,29 @@ final class MobileCallCoordinator {
         self.app = app
         guard interruption == nil else { return }
         interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            if type == AVAudioSession.InterruptionType.began.rawValue {
-                MainActor.assumeIsolated { if let self, let id = self.current?.id { self.activated(false, id: id) } }
-            }
+            guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            MainActor.assumeIsolated { self?.handleInterruption(type, options: options) }
         }
+    }
+
+    private func handleInterruption(_ type: AVAudioSession.InterruptionType, options: AVAudioSession.InterruptionOptions) {
+        guard let call = current else { return }
+        switch type {
+        case .began:
+            guard call.audioActive else { return }
+            interruptedCallID = call.id
+            current?.setAudioActive(false, for: call.id)
+        case .ended:
+            guard interruptedCallID == call.id else { return }
+            interruptedCallID = nil
+            guard options.contains(.shouldResume) else { return }
+            current?.setAudioActive(true, for: call.id)
+        @unknown default:
+            return
+        }
+        updateIO()
     }
 
     func dial(_ target: VoiceCallTarget, desktop: PairedDesktop) {
@@ -339,6 +386,8 @@ final class MobileCallCoordinator {
 
     func activated(_ active: Bool, id: UUID) {
         guard current?.id == id else { return }
+        // A CallKit transition supersedes any pending interruption resume.
+        interruptedCallID = nil
         current?.setAudioActive(active, for: id)
         updateIO()
     }
@@ -350,17 +399,23 @@ final class MobileCallCoordinator {
 
     private func updateIO() {
         let shouldPlay = current?.audioActive == true && !hasConnected
-            && current?.invitation?.origin == .phone && isThreadCall
+            && current?.invitation?.origin == .phone
         if shouldPlay != tonePlaying {
             tonePlaying = shouldPlay
             if shouldPlay { tone.start() } else { tone.stop() }
         }
         let enable = current?.captureAllowed == true && connected
+        if ioEnabled && !enable && isThreadCall {
+            tone.stop()
+        }
         peer?.setSending(enable && !muted)
         if enable != ioEnabled {
             ioEnabled = enable
             audio.enable(enable)
-            if enable { audioEnableRequests += 1 }
+            if enable {
+                if audioEnableRequests == 0 && isThreadCall { tone.playConnected() }
+                audioEnableRequests += 1
+            }
             if let id = current?.id {
                 logger.info("Call \(id, privacy: .public) requested device I/O \(enable)")
             }
@@ -432,6 +487,7 @@ final class MobileCallCoordinator {
     }
     private func finish(_ id: UUID, reason: VoiceCallEndReason) {
         guard current?.id == id else { return }
+        interruptedCallID = nil
         current?.end(reason)
         updateIO()
         terminal[id] = (reason, Date.now.addingTimeInterval(120))

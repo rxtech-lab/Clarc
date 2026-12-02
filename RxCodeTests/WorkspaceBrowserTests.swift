@@ -179,89 +179,165 @@ final class WorkspaceBrowserTests: XCTestCase {
         XCTAssertNotEqual(browser.selectedID, first.id)
     }
 
+    private func makePresentedPreviewDesign(window: WindowState, defaults: WorkspaceDefaults) -> WorkspaceDesignSession {
+        window.generalRoute = nil
+        let design = WorkspaceDesignSession(window: window, defaults: defaults)
+        design.setChatPresented(true, id: UUID())
+        return design
+    }
+
     func testInspectorPreviewRestoresDocumentAndRemembersClose() async {
         let defaults = WorkspaceDefaults(workspaceID: UUID().uuidString)
         let key = defaults.key(AppStorageKeys.rightInspectorLayout)
         defer { UserDefaults.standard.removeObject(forKey: key) }
-        let window = WindowState()
-        window.restoreInspectorLayout(forKey: key)
-        window.inspectorMode = .preview
-        let document = WorkspaceDesignSession.Source.document(URL(fileURLWithPath: "/tmp/design.md"))
-        let original = WorkspaceDesignSession(window: window, defaults: defaults)
-        await original.open(document)
+        let document = WorkspacePreviewSession.Source.document(URL(fileURLWithPath: "/tmp/design.md"))
+        do {
+            let window = WindowState()
+            window.currentSessionId = "design"
+            window.restoreInspectorLayout(forKey: key)
+            window.inspectorMode = .preview
+            let original = makePresentedPreviewDesign(window: window, defaults: defaults)
+            await original.preview.open(document)
+        }
 
         let reopened = WindowState()
+        reopened.currentSessionId = "design"
         reopened.restoreInspectorLayout(forKey: key)
         XCTAssertEqual(reopened.inspectorMode, .preview)
-        let restored = WorkspaceDesignSession(window: reopened, defaults: defaults)
-        await restored.restorePreviewIfNeeded()
-        XCTAssertEqual(restored.source, document)
+        do {
+            let restored = makePresentedPreviewDesign(window: reopened, defaults: defaults)
+            await restored.preview.restorePreviewIfNeeded()
+            XCTAssertEqual(restored.preview.source, document)
+            restored.preview.reset()
+        }
 
-        let otherWindow = WindowState()
-        let other = WorkspaceDesignSession(window: otherWindow, defaults: defaults)
-        await other.restorePreviewIfNeeded()
-        XCTAssertNil(other.source)
-
-        restored.reset()
-        let afterClose = WorkspaceDesignSession(window: reopened, defaults: defaults)
-        await afterClose.restorePreviewIfNeeded()
-        XCTAssertNil(afterClose.source)
+        let afterClose = makePresentedPreviewDesign(window: reopened, defaults: defaults)
+        await afterClose.preview.restorePreviewIfNeeded()
+        XCTAssertNil(afterClose.preview.source)
+        XCTAssertEqual(afterClose.preview.savedPreviews.map(\.source), [document])
     }
 
     func testInspectorPreviewRestoresCapturedImageWithoutLiveTarget() async throws {
+        struct StoredPreviewHistory: Encodable {
+            let entries: [WorkspacePreviewSession.PreviewEntry]
+            let selectedID: UUID
+        }
         let defaults = WorkspaceDefaults(workspaceID: UUID().uuidString)
         let window = WindowState()
-        let directory = AppSupport.workspaceScopedURL(id: defaults.workspaceID).appending(path: "Previews")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appending(path: window.inspectorLayout.browserID.uuidString + ".plist")
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 2,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
             bytesPerRow: 0, bitsPerPixel: 0))
         let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         let file = URL(fileURLWithPath: "/tmp/Panel.swift")
-        let sources: [WorkspaceDesignSession.Source] = [
+        let sources: [WorkspacePreviewSession.Source] = [
             .target(DesignTarget(platform: .macOS, identifier: "offline", name: "Design")),
             .swift(file: file, root: file.deletingLastPathComponent(), index: 2, workspace: "tab", scheme: "App")
         ]
-        for source in sources {
-            try PropertyListEncoder().encode(WorkspaceDesignSession.SavedPreview(source: source, imageData: data)).write(to: url)
-            let restored = WorkspaceDesignSession(window: window, defaults: defaults)
+        for (offset, source) in sources.enumerated() {
+            let threadID = "design-\(offset)"
+            window.currentSessionId = threadID
+            let url = WorkspacePreviewSession.indexURL(for: threadID, defaults: defaults)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let entry = WorkspacePreviewSession.PreviewEntry(id: UUID(), source: source)
+            try data.write(to: entry.imageURL(beside: url))
+            try PropertyListEncoder().encode(StoredPreviewHistory(entries: [entry], selectedID: entry.id)).write(to: url)
+            let design = makePresentedPreviewDesign(window: window, defaults: defaults)
+            let restored = design.preview
             await restored.restorePreviewIfNeeded()
             XCTAssertEqual(restored.source, source)
             XCTAssertEqual(restored.image?.size, CGSize(width: 4, height: 2))
             XCTAssertNil(restored.error)
-            let document = WorkspaceDesignSession.Source.document(file)
+            let document = WorkspacePreviewSession.Source.document(file)
             await restored.open(document)
-            let next = WorkspaceDesignSession(window: window, defaults: defaults)
-            await next.restorePreviewIfNeeded()
-            XCTAssertEqual(next.savedPreviews.map(\.source), [document, source])
-            await next.open(source, useSavedImage: true)
-            XCTAssertEqual(next.image?.size, CGSize(width: 4, height: 2))
+            XCTAssertEqual(restored.savedPreviews.map(\.source), [document, source])
+            await restored.open(source, useSavedImage: true)
+            XCTAssertEqual(restored.image?.size, CGSize(width: 4, height: 2))
         }
     }
 
-    func testPreviewHistoryRemembersFilesAndSelectionAcrossSessions() async {
+    func testPreviewHistoryFollowsTheSelectedThread() async {
         let defaults = WorkspaceDefaults(workspaceID: UUID().uuidString)
         let window = WindowState()
-        let first = WorkspaceDesignSession.Source.document(URL(fileURLWithPath: "/tmp/one/design.md"))
-        let second = WorkspaceDesignSession.Source.document(URL(fileURLWithPath: "/tmp/two/design.md"))
-        let initial = WorkspaceDesignSession(window: window, defaults: defaults)
-        await initial.open(first)
-        // A tool can open a new source before the inspector appears on relaunch.
-        let next = WorkspaceDesignSession(window: window, defaults: defaults)
-        await next.open(second)
-        XCTAssertEqual(next.savedPreviews.map(\.source), [second, first])
-        await next.open(first, useSavedImage: true)
-        let reopened = WorkspaceDesignSession(window: window, defaults: defaults)
-        await reopened.restorePreviewIfNeeded()
-        XCTAssertEqual(reopened.savedPreviews.map(\.source), [first, second])
-        XCTAssertEqual(reopened.source, first)
-        reopened.reset()
-        let closed = WorkspaceDesignSession(window: window, defaults: defaults)
-        await closed.restorePreviewIfNeeded()
-        XCTAssertNil(closed.source)
-        XCTAssertEqual(closed.savedPreviews.map(\.source), [first, second])
+        let first = WorkspacePreviewSession.Source.document(URL(fileURLWithPath: "/tmp/one/design.md"))
+        let second = WorkspacePreviewSession.Source.document(URL(fileURLWithPath: "/tmp/two/design.md"))
+        let design = makePresentedPreviewDesign(window: window, defaults: defaults)
+
+        window.currentSessionId = "first"
+        await design.preview.open(first)
+        window.currentSessionId = "second"
+        XCTAssertNil(design.preview.source)
+        await design.preview.restorePreviewIfNeeded()
+        XCTAssertTrue(design.preview.savedPreviews.isEmpty)
+        await design.preview.open(second)
+
+        window.currentSessionId = nil
+        XCTAssertNil(design.preview.source)
+        await design.preview.open(first)
+        XCTAssertEqual(design.preview.source, first)
+        XCTAssertTrue(design.preview.savedPreviews.isEmpty)
+
+        window.currentSessionId = "first"
+        await design.preview.restorePreviewIfNeeded()
+        XCTAssertEqual(design.preview.savedPreviews.map(\.source), [first])
+        XCTAssertEqual(design.preview.source, first)
+        window.currentSessionId = "second"
+        await design.preview.restorePreviewIfNeeded()
+        XCTAssertEqual(design.preview.savedPreviews.map(\.source), [second])
+        XCTAssertEqual(design.preview.source, second)
+
+        window.generalRoute = .tasks
+        XCTAssertEqual(window.currentSessionId, "second")
+        XCTAssertNil(design.preview.source)
+        XCTAssertTrue(design.preview.savedPreviews.isEmpty)
+        window.generalRoute = nil
+        await design.preview.restorePreviewIfNeeded()
+        XCTAssertEqual(design.preview.source, second)
+    }
+
+    func testBackgroundDocumentPreviewIsSavedForTheCallingThread() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("Design.md")
+        try "# Design".write(to: file, atomically: true, encoding: .utf8)
+        let app = AppState(startBackgroundServices: false)
+        let defaults = WorkspaceDefaults(workspaceID: UUID().uuidString)
+        let project = Project(name: "Design", path: root.path)
+        app.allSessionSummaries = [ChatSession(id: "background", projectId: project.id).summary]
+        let window = WindowState()
+        window.selectedProject = project
+        window.currentSessionId = "foreground"
+        window.inspectorMode = .changes
+        let design = makePresentedPreviewDesign(window: window, defaults: defaults)
+        app.designSessions[ObjectIdentifier(window)] = design
+
+        _ = try await app.handleDesignTool("ide__document_preview", arguments: ["path": "Design.md"], sessionKey: "background")
+
+        XCTAssertEqual(window.inspectorMode, .changes)
+        XCTAssertTrue(design.preview.savedPreviews.isEmpty)
+        XCTAssertNil(design.preview.source)
+        window.currentSessionId = "background"
+        await design.preview.restorePreviewIfNeeded()
+        XCTAssertEqual(design.preview.savedPreviews.map(\.source.title), ["Design.md"])
+        XCTAssertEqual(design.preview.source?.title, "Design.md")
+    }
+
+    func testPreviewHistorySurvivesThreadIDPromotion() async {
+        let defaults = WorkspaceDefaults(workspaceID: UUID().uuidString)
+        let window = WindowState()
+        window.currentSessionId = "pending"
+        let document = WorkspacePreviewSession.Source.document(URL(fileURLWithPath: "/tmp/design.md"))
+        do {
+            let design = makePresentedPreviewDesign(window: window, defaults: defaults)
+            await design.preview.open(document)
+            WorkspacePreviewSession.redirectThread(from: "pending", to: "permanent", defaults: defaults)
+            window.currentSessionId = "permanent"
+            XCTAssertEqual(design.preview.source, document)
+        }
+        let reopened = makePresentedPreviewDesign(window: window, defaults: defaults)
+        await reopened.preview.restorePreviewIfNeeded()
+        XCTAssertEqual(reopened.preview.savedPreviews.map(\.source), [document])
+        XCTAssertEqual(reopened.preview.source, document)
     }
 
     func testInspectorBrowserRestoresPagesAcrossDestinationAndToolSplits() throws {

@@ -32,6 +32,9 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
     public var computerUse: AgentComputerUseSettings
     /// Whether the agent may push messages to paired phones.
     public var notifiesPhone: Bool
+    /// Whether the agent may ring paired iPhones with a voice call from its
+    /// conversation, like a phone call from a person.
+    public var callsPhone: Bool
     /// Folder the agent works in. `nil` uses the agent's own home folder in the
     /// workspace's storage.
     public var workingDirectory: String?
@@ -70,6 +73,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
         agent: TaskAgentConfig = TaskAgentConfig(),
         computerUse: AgentComputerUseSettings = AgentComputerUseSettings(),
         notifiesPhone: Bool = true,
+        callsPhone: Bool = true,
         workingDirectory: String? = nil,
         primarySessionId: String? = nil,
         createdAt: Date = .now,
@@ -88,6 +92,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
         self.agent = agent
         self.computerUse = computerUse
         self.notifiesPhone = notifiesPhone
+        self.callsPhone = callsPhone
         self.workingDirectory = workingDirectory
         self.primarySessionId = primarySessionId
         self.createdAt = createdAt
@@ -127,7 +132,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case id, subagentProjectId, name, symbol, colorHex, petLookId, voiceMode, tone, personality, instructions, agent
-        case computerUse, notifiesPhone, workingDirectory, primarySessionId, phoneMessages, createdAt, updatedAt
+        case computerUse, notifiesPhone, callsPhone, workingDirectory, primarySessionId, phoneMessages, createdAt, updatedAt
     }
 
     /// Tolerates missing keys so records written by older or newer builds load.
@@ -146,6 +151,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
         agent = (try? c.decodeIfPresent(TaskAgentConfig.self, forKey: .agent)) ?? TaskAgentConfig()
         computerUse = (try? c.decodeIfPresent(AgentComputerUseSettings.self, forKey: .computerUse)) ?? AgentComputerUseSettings()
         notifiesPhone = (try? c.decodeIfPresent(Bool.self, forKey: .notifiesPhone)) ?? true
+        callsPhone = (try? c.decodeIfPresent(Bool.self, forKey: .callsPhone)) ?? true
         workingDirectory = try? c.decodeIfPresent(String.self, forKey: .workingDirectory)
         phoneMessages = try c.decodeIfPresent([PhoneMessage].self, forKey: .phoneMessages) ?? []
         primarySessionId = try? c.decodeIfPresent(String.self, forKey: .primarySessionId)

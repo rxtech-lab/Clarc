@@ -87,6 +87,13 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
         queue.sync { confirmationDecisions[id] }
     }
 
+    func sendMessageUpdate(_ message: ChatMessage, in sessionID: String) {
+        queue.sync {
+            guard let connection else { return }
+            send(.sessionUpdate(.init(sessionID: sessionID, kind: .messageUpdated, message: message)), on: connection)
+        }
+    }
+
     func setMessages(_ messages: [ChatMessage], for sessionID: String) {
         queue.sync { dynamicMessagesBySession[sessionID] = messages }
     }

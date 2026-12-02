@@ -1,3 +1,4 @@
+import AVFAudio
 import CallKit
 import RxCodeCore
 import UIKit
@@ -39,6 +40,8 @@ final class MobileCallCoordinatorTests: XCTestCase {
 
     private final class Tone: MobileConnectionTone {
         var changes: [Bool] = []
+        var connectedCount = 0
+        func playConnected() { connectedCount += 1 }
         func start() { changes.append(true) }
         func stop() { changes.append(false) }
     }
@@ -81,6 +84,41 @@ final class MobileCallCoordinatorTests: XCTestCase {
         }
     }
 
+    func testConnectedChimeIsBundledAndCanPlayOnce() throws {
+        let player = try AVAudioPlayer(contentsOf: XCTUnwrap(AgentConnectionSound.connectedURL))
+        XCTAssertEqual(player.duration, 0.33, accuracy: 0.01)
+        XCTAssertEqual(player.numberOfLoops, 0)
+    }
+
+    func testAudioResumesAfterInterruptionOnlyWhileCallKitStillOwnsTheSession() throws {
+        let (app, phone, _, audio, invite) = try outgoingCall { _, _ in }
+        var ledger = VoiceCallLedger()
+        _ = ledger.invite(invite)
+        let accepted = try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))
+        phone.receive(.state(accepted), from: invite.host)
+        phone.mediaConnected(invite.id)
+        phone.activated(true, id: invite.id)
+
+        func post(_ type: AVAudioSession.InterruptionType, options: AVAudioSession.InterruptionOptions = []) {
+            NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: [
+                AVAudioSessionInterruptionTypeKey: type.rawValue,
+                AVAudioSessionInterruptionOptionKey: options.rawValue,
+            ])
+        }
+        post(.began)
+        post(.ended, options: .shouldResume)
+        XCTAssertEqual(audio.changes, [true, false, true])
+        post(.began)
+        post(.ended)
+        XCTAssertFalse(phone.ioEnabled)
+        phone.activated(true, id: invite.id)
+        post(.began)
+        phone.activated(false, id: invite.id)
+        post(.ended, options: .shouldResume)
+        XCTAssertFalse(phone.ioEnabled)
+        phone.performEnd(invite.id)
+    }
+
     func testThreadTonePausesAndStopsBeforeTransmission() throws {
         let tone = Tone()
         let target = VoiceCallConversation.thread(projectID: UUID(), sessionID: "t", provider: .codex)
@@ -99,16 +137,19 @@ final class MobileCallCoordinatorTests: XCTestCase {
         let accepted = try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))
         phone.receive(.state(accepted), from: invite.host)
         phone.mediaConnected(invite.id)
+        XCTAssertEqual(tone.connectedCount, 1)
         phone.mediaDisconnected(invite.id)
         phone.activated(true, id: invite.id)
         phone.mediaConnected(invite.id)
         phone.performEnd(invite.id)
-        XCTAssertEqual(tone.changes, [true, false, true, false])
+        XCTAssertEqual(tone.connectedCount, 1)
+        XCTAssertEqual(tone.changes.filter { $0 }.count, 2)
         let desktop = try XCTUnwrap(app.activePairedDesktop)
         phone.dial(.init(conversation: target, title: "Again"), desktop: desktop)
         phone.activated(true, id: invite.id)
         phone.activated(true, id: try XCTUnwrap(phone.current?.id))
-        XCTAssertEqual(tone.changes, [true, false, true, false, true])
+        XCTAssertEqual(tone.changes.filter { $0 }.count, 3)
+        XCTAssertEqual(tone.connectedCount, 1)
         phone.reset()
         XCTAssertEqual(tone.changes.last, false)
     }
@@ -126,27 +167,40 @@ final class MobileCallCoordinatorTests: XCTestCase {
             }
             phone.activated(true, id: invite.id)
             XCTAssertEqual(tone.changes, [true, false])
+            XCTAssertEqual(tone.connectedCount, 0)
             withExtendedLifetime(app) {}
         }
     }
 
-    func testIncomingThreadAndOutgoingPetStaySilent() throws {
+    func testIncomingThreadWaitsForConnectionAndPetHasNoAgentCue() throws {
         let tone = Tone()
         let (app, phone, _, _, outgoing) = try outgoingCall(tone: tone) { _, _ in }
         phone.activated(true, id: outgoing.id)
+        XCTAssertEqual(tone.changes, [true])
+        var petLedger = VoiceCallLedger()
+        _ = petLedger.invite(outgoing)
+        phone.receive(.state(try XCTUnwrap(petLedger.apply(.answer, id: outgoing.id, from: app.localPublicKeyHex))), from: outgoing.host)
+        phone.mediaConnected(outgoing.id)
+        XCTAssertEqual(tone.changes, [true, false])
+        XCTAssertEqual(tone.connectedCount, 0)
         phone.performEnd(outgoing.id)
-        let (other, incoming, _, _, _, _) = try setupCall(pushFirst: true, tone: tone)
+        let incomingTone = Tone()
+        let (other, incoming, _, _, _, _) = try setupCall(pushFirst: true, tone: incomingTone)
         let invite = VoiceCallInvitation(origin: .agent, host: "host", endpoints: [other.localPublicKeyHex],
             conversation: .thread(projectID: UUID(), sessionID: "t", provider: .codex), title: "Agent", expiresAt: .now.addingTimeInterval(30))
         var ledger = VoiceCallLedger()
         incoming.receive(.state(try XCTUnwrap(ledger.invite(invite))), from: invite.host)
         incoming.activated(true, id: invite.id)
-        XCTAssertTrue(tone.changes.isEmpty)
+        XCTAssertTrue(incomingTone.changes.isEmpty)
+        XCTAssertEqual(incomingTone.connectedCount, 0)
+        incoming.receive(.state(try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: other.localPublicKeyHex))), from: invite.host)
+        incoming.mediaConnected(invite.id)
+        XCTAssertEqual(incomingTone.connectedCount, 1)
         incoming.reset()
         withExtendedLifetime(app) {}
     }
 
-    func testAudioGrantedAfterConnectionSkipsTone() throws {
+    func testFirstUsableAudioPlaysChimeAfterMediaReconnects() throws {
         let tone = Tone()
         let (app, phone, _, _, invite) = try outgoingCall(tone: tone, conversation:
             .thread(projectID: UUID(), sessionID: "t", provider: .codex)) { _, _ in }
@@ -154,8 +208,13 @@ final class MobileCallCoordinatorTests: XCTestCase {
         _ = ledger.invite(invite)
         phone.receive(.state(try XCTUnwrap(ledger.apply(.answer, id: invite.id, from: app.localPublicKeyHex))), from: invite.host)
         phone.mediaConnected(invite.id)
+        XCTAssertEqual(tone.connectedCount, 0)
+        phone.mediaDisconnected(invite.id)
         phone.activated(true, id: invite.id)
+        XCTAssertEqual(tone.connectedCount, 0)
+        phone.mediaConnected(invite.id)
         XCTAssertTrue(tone.changes.isEmpty)
+        XCTAssertEqual(tone.connectedCount, 1)
         phone.performEnd(invite.id)
     }
 

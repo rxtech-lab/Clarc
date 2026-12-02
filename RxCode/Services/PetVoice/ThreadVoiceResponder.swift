@@ -2,9 +2,8 @@ import Foundation
 import RxAgentCore
 import RxAgentVoice
 import RxCodeCore
-import RxCodeSync
 
-/// Speech uses the same thread, model, queue and approval handlers as typed input.
+/// Local speech has its own provider session and in-memory replay history for the duration of the call.
 @MainActor
 final class ThreadVoiceResponder: VoiceResponder {
     private weak var app: AppState?
@@ -12,7 +11,11 @@ final class ThreadVoiceResponder: VoiceResponder {
     private let threadID: String
     private let provider: RxCodeCore.AgentProvider
     private let onTurnStarted: () -> Void
-    private var waiting: Task<Void, Never>?
+    private let callKey = UUID().uuidString
+    private var nativeID: String?
+    private var history: [ChatMessage] = []
+    private var turn: Task<Void, Never>?
+    private var closed = false
 
     init(app: AppState, projectID: UUID, threadID: String, provider: RxCodeCore.AgentProvider, onTurnStarted: @escaping () -> Void = {}) {
         self.app = app
@@ -23,50 +26,100 @@ final class ThreadVoiceResponder: VoiceResponder {
     }
 
     func respond(to text: String) async throws -> AsyncStream<AgentEvent> {
+        await cancel()
+        guard !closed, let app else { throw VoiceError.invalidState }
         onTurnStarted()
-        guard let app else { throw VoiceError.invalidState }
-        let id = app.resolveCurrentSessionId(threadID)
-        guard let summary = app.allSessionSummaries.first(where: { $0.id == id && $0.projectId == projectID }),
-              let project = app.sessionProject(id: projectID),
-              (app.sessionStates[id]?.agentProvider ?? summary.agentProvider) == provider else {
-            throw VoiceError.unavailable("This conversation or its selected agent has changed.")
-        }
-        let window = WindowState()
-        window.selectedProject = project
-        window.currentSessionId = id
-        window.sessionAgentProvider = provider
-        window.sessionPermissionMode = app.sessionStates[id]?.permissionMode ?? summary.permissionMode
-        window.sessionPlanMode = app.sessionStates[id]?.planMode ?? false
-        guard let streamID = await app.sendPrompt(text, displayText: text, voiceProvider: provider, in: window) else {
-            throw VoiceError.unavailable("The spoken turn could not start in this conversation.")
-        }
-        try Task.checkCancellation()
         let (stream, output) = AsyncStream<AgentEvent>.makeStream()
-        let task = Task { @MainActor in
+        let task = Task {
             defer { output.finish() }
-            let completion = await withTaskCancellationHandler {
-                guard !Task.isCancelled else { return nil as AppState.StreamCompletion? }
-                return await app.awaitStreamCompletion(streamId: streamID, timeout: 3600, acceptsPartial: false)
-            } onCancel: {
-                Task { @MainActor in app.streamCompletionWaiters.removeValue(forKey: streamID)?.resume(with: nil) }
+            do {
+                let reply = try await spokenReply(to: text, app: app)
+                try Task.checkCancellation()
+                history.append(ChatMessage(role: .user, content: text))
+                history.append(ChatMessage(role: .assistant, content: reply))
+                output.yield(.textDelta(reply))
+            } catch {
+                if !Task.isCancelled { output.yield(.failed(.agentReported(error.localizedDescription))) }
             }
-            guard !Task.isCancelled else { return }
-            guard let completion, completion.sessionId == app.resolveCurrentSessionId(id) else {
-                output.yield(.failed(.agentReported("The spoken turn ended without a response.")))
-                return
-            }
-            if let error = completion.error { output.yield(.failed(.agentReported(error))) }
-            else if !completion.assistantText.isEmpty { output.yield(.textDelta(completion.assistantText)) }
         }
-        waiting = task
-        output.onTermination = { _ in task.cancel() }
+        turn = task
+        output.onTermination = { reason in if case .cancelled = reason { task.cancel() } }
         return stream
     }
 
+    private func spokenReply(to text: String, app: AppState) async throws -> String {
+        let id = app.resolveCurrentSessionId(threadID)
+        guard let summary = app.allSessionSummaries.first(where: { $0.id == id && $0.projectId == projectID && !$0.isArchived }),
+              let project = app.sessionProject(id: projectID) else { throw VoiceError.invalidState }
+        await app.hydrateSessionIfNeeded(summary: summary, project: project)
+        let state = app.stateForSession(id)
+        guard (state.agentProvider ?? summary.agentProvider) == provider else {
+            throw VoiceError.unavailable("This conversation’s agent has changed.")
+        }
+        let cwd = state.worktreePath ?? summary.worktreePath ?? project.path
+        let mode = state.permissionMode ?? summary.permissionMode ?? app.permissionMode
+        let sendMode = state.planMode == true ? RxCodeCore.PermissionMode.plan : mode
+        let streamID = UUID()
+        let preflight = await app.resolveStreamPreflight(
+            streamId: streamID, prompt: text, cwd: cwd, cliSessionId: nativeID, sessionKey: id,
+            ideAllocationKey: callKey, agentProvider: provider, model: state.model ?? summary.model,
+            effort: state.effort(fallingBackTo: summary.effort), permissionMode: sendMode, registerMode: mode,
+            projectId: projectID, includeIDEMCP: true, includePriorContext: false, streamStart: .now
+        )
+        let hooks = provider == .claudeCode && !sendMode.skipsHookPipeline
+            ? try await app.permission.writeHookSettingsFile() : nil
+        try Task.checkCancellation()
+        let backend = app.backend(for: provider)
+        let request = BackendSendRequest(
+            streamId: streamID, prompt: preflight.resolvedPrompt, cwd: cwd, sessionId: nativeID,
+            model: preflight.resolvedModel, effort: preflight.resolvedEffort, permissionMode: preflight.resolvedSendMode,
+            planMode: sendMode == .plan, hookSettingsPath: hooks, mcpClaudeConfigPath: preflight.mcpClaudeConfigPath,
+            extraSystemPrompt: preflight.extraSystemPrompt, mcpCodexOverrides: preflight.mcpCodexOverrides,
+            acpMCPServers: preflight.acpMCPServers, acpSpec: preflight.acpSpec, clientSessionKey: callKey,
+            mcpServers: preflight.mcpRecords, ideBridgeCommand: preflight.ideBridgeCommand,
+            history: state.messages + history
+        )
+        let events: AsyncStream<StreamEvent>
+        if let early = preflight.earlyStream { events = early } else { events = await backend.send(request) }
+        do {
+            var buffer = AgentTurnBuffer()
+            for await event in events {
+                try Task.checkCancellation()
+                if case .system(let info) = event, let sid = info.sessionId {
+                    await app.permission.registerSession(sid: sid, projectKey: cwd, mode: mode)
+                }
+                if case .result(let result) = event, !result.isTaskNotification {
+                    guard !result.isError, !buffer.finalText.isEmpty else {
+                        let detail = await backend.consumeStderr(for: streamID) ?? buffer.failure
+                        throw VoiceError.unavailable(detail ?? "The agent could not finish this voice turn.")
+                    }
+                    if !result.sessionId.isEmpty { nativeID = result.sessionId }
+                    await backend.finalize(streamId: streamID)
+                    return buffer.finalText
+                }
+                _ = buffer.receive(event)
+            }
+            throw VoiceError.unavailable("The call ended before the agent replied.")
+        } catch {
+            await backend.cancel(streamId: streamID)
+            await backend.finalize(streamId: streamID)
+            throw error
+        }
+    }
+
     func cancel() async {
-        // Interruption stops speaking. The accepted chat turn and any approval
-        // already shown in the thread continue through their normal lifecycle.
-        waiting?.cancel()
-        waiting = nil
+        let task = turn
+        turn = nil
+        task?.cancel()
+        await task?.value
+    }
+
+    func close() async {
+        closed = true
+        await cancel()
+        await app?.ideMCPServer.release(sessionKey: callKey)
+        if provider == .acp { await app?.acp.killSession(key: callKey) }
+        nativeID = nil
+        history.removeAll()
     }
 }

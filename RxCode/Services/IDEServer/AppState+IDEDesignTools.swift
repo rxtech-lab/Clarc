@@ -26,18 +26,24 @@ extension AppState {
             guard file.path.hasPrefix(root.path + "/"), (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
                 throw IDEToolError.invalidArguments("Choose an existing file within the project.")
             }
-            window.inspectorMode = .preview
-            showRightSidebar = true
+            let preview = design.preview(for: key)
+            let isOpen = design.openThreadID.map(resolveCurrentSessionId) == key
+            if isOpen {
+                window.inspectorMode = .preview
+                showRightSidebar = true
+            }
             if name == "ide__document_preview" {
-                await design.open(.document(file))
-                return textResult("Opened \(file.lastPathComponent) in the preview inspector.")
+                await preview.open(.document(file))
+                return textResult(isOpen
+                    ? "Opened \(file.lastPathComponent) in the preview inspector."
+                    : "Saved \(file.lastPathComponent) to this thread's previews.")
             }
             let index = arguments["preview_index"]?.numberValue ?? 0
             guard (0...999).contains(index), index.rounded() == index else { throw IDEToolError.invalidArguments("Invalid preview index.") }
-            let source = WorkspaceDesignSession.Source.swift(file: file, root: root, index: Int(index), workspace: arguments["xcode_tab"]?.stringValue ?? "", scheme: arguments["scheme"]?.stringValue ?? "")
-            await design.open(source)
-            guard design.source == source, let image = design.image, let data = designPNG(image) else {
-                throw IDEToolError.handlerFailed(design.error ?? "The preview selection changed.")
+            let source = WorkspacePreviewSession.Source.swift(file: file, root: root, index: Int(index), workspace: arguments["xcode_tab"]?.stringValue ?? "", scheme: arguments["scheme"]?.stringValue ?? "")
+            await preview.open(source)
+            guard preview.source == source, let image = preview.image, let data = designPNG(image) else {
+                throw IDEToolError.handlerFailed(preview.error ?? "The preview selection changed.")
             }
             return try designImageResult(data)
         }
