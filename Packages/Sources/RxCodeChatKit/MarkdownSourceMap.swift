@@ -42,6 +42,16 @@ struct MarkdownSourceMap {
                           rendered: rendered, literal: literal.location != NSNotFound))
     }
 
+    mutating func recordDiagramLabel(_ node: MermaidFlowchart.Node, in position: AttributedString.MarkdownSourcePosition?,
+                                     at offset: Int) {
+        guard let position, let block = Range(position, in: markdown) else { return }
+        let declaration = source.range(of: node.declaration, options: .literal, range: NSRange(block, in: markdown))
+        guard declaration.location != NSNotFound else { return }
+        let label = source.range(of: node.label, options: [.literal, .backwards], range: declaration)
+        guard label.location != NSNotFound else { return }
+        spans.append(Span(source: label, rendered: NSRange(location: offset, length: label.length), literal: true))
+    }
+
     func renderedRanges(for range: NSRange) -> [NSRange] {
         spans.compactMap { span in
             let intersection = NSIntersectionRange(range, span.source)
@@ -50,6 +60,37 @@ struct MarkdownSourceMap {
             let end = renderedOffset(NSMaxRange(intersection), in: span)
             return end > start ? NSRange(location: start, length: end - start) : nil
         }
+    }
+
+    /// The source span covering a rendered range. Offsets inside spans that
+    /// do not match their source literally widen to the whole span.
+    func sourceRange(forRendered range: NSRange) -> NSRange? {
+        var start: Int?
+        var end: Int?
+        for span in spans {
+            let intersection = NSIntersectionRange(range, span.rendered)
+            guard intersection.length > 0 else { continue }
+            let first = sourceOffset(intersection.location, in: span, roundingUp: false)
+            let last = sourceOffset(NSMaxRange(intersection), in: span, roundingUp: true)
+            start = min(start ?? first, first)
+            end = max(end ?? last, last)
+        }
+        guard let start, let end, end > start else { return nil }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// Keeps rendered offsets aligned after text is inserted into the storage.
+    mutating func shiftRendered(from offset: Int, by length: Int) {
+        for index in spans.indices where spans[index].rendered.location >= offset {
+            spans[index].rendered.location += length
+        }
+    }
+
+    private func sourceOffset(_ offset: Int, in span: Span, roundingUp: Bool) -> Int {
+        if offset <= span.rendered.location { return span.source.location }
+        if offset >= NSMaxRange(span.rendered) { return NSMaxRange(span.source) }
+        if span.literal { return span.source.location + offset - span.rendered.location }
+        return roundingUp ? NSMaxRange(span.source) : span.source.location
     }
 
     func insertionPoint(for sourceOffset: Int) -> Int {

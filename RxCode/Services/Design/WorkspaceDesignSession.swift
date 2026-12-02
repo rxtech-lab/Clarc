@@ -1,18 +1,71 @@
 import AppKit
+import OSLog
 import RxCodeCore
 
 @MainActor @Observable
 final class WorkspaceDesignSession {
-    enum Source: Equatable {
+    nonisolated enum Source: Codable, Equatable, Sendable {
         case target(DesignTarget)
-        case swift(file: URL, root: URL, index: Int, workspace: String)
+        case swift(file: URL, root: URL, index: Int, workspace: String, scheme: String = "")
         case document(URL)
         var title: String {
             switch self {
             case .target(let target): target.name
-            case .swift(let file, _, _, _), .document(let file): file.lastPathComponent
+            case .swift(let file, _, _, _, _), .document(let file): file.lastPathComponent
             }
         }
+    }
+
+    nonisolated struct SavedPreview: Codable, Sendable {
+        let source: Source
+        let imageData: Data?
+    }
+
+    nonisolated struct PreviewEntry: Codable, Identifiable, Equatable, Sendable {
+        let id: UUID
+        let source: Source
+
+        func imageURL(beside index: URL) -> URL {
+            index.deletingLastPathComponent().appending(path: id.uuidString + ".image")
+        }
+    }
+
+    nonisolated private struct PreviewHistory: Codable, Equatable, Sendable {
+        var entries: [PreviewEntry] = []
+        var selectedID: UUID?
+
+        static func read(from url: URL) throws -> Self {
+            guard FileManager.default.fileExists(atPath: url.path) else { return Self() }
+            let data = try Data(contentsOf: url)
+            let decoder = PropertyListDecoder()
+            if let history = try? decoder.decode(Self.self, from: data) { return history }
+            let legacy = try decoder.decode(SavedPreview.self, from: data)
+            let entry = PreviewEntry(id: UUID(), source: legacy.source)
+            let history = Self(entries: [entry], selectedID: entry.id)
+            try legacy.imageData?.write(to: entry.imageURL(beside: url), options: .atomic)
+            try history.write(to: url)
+            return history
+        }
+
+        func write(to url: URL) throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try PropertyListEncoder().encode(self).write(to: url, options: .atomic)
+        }
+    }
+
+    private var history = PreviewHistory()
+    var savedPreviews: [PreviewEntry] { history.entries }
+    @ObservationIgnored private var loadedHistoryURL: URL?
+    @ObservationIgnored private var transientImages: [UUID: Data] = [:]
+
+    // Serialize disk operations so a slow capture write cannot undo a later reset.
+    private static let previewIO = DispatchQueue(label: "app.rxlab.rxcode.preview-persistence", qos: .utility)
+
+    private var savedPreviewURL: URL? {
+        guard let inspectorDefaults, let window else { return nil }
+        return AppSupport.workspaceScopedURL(id: inspectorDefaults.workspaceID)
+            .appending(path: "Previews", directoryHint: .isDirectory)
+            .appending(path: window.inspectorLayout.browserID.uuidString + ".plist")
     }
 
     let browser: WorkspaceBrowser
@@ -47,29 +100,119 @@ final class WorkspaceDesignSession {
         return browser
     }
 
-    func open(_ source: Source) async {
+    private func loadHistoryIfNeeded() async {
+        guard let url = savedPreviewURL, loadedHistoryURL != url else { return }
+        let saved: PreviewHistory = await withCheckedContinuation { continuation in
+            Self.previewIO.async {
+                do {
+                    continuation.resume(returning: try PreviewHistory.read(from: url))
+                } catch {
+                    Logger(subsystem: "app.rxlab.flowcy.code", category: "Preview").error("Could not load preview history: \(error.localizedDescription)")
+                    continuation.resume(returning: PreviewHistory())
+                }
+            }
+        }
+        guard url == savedPreviewURL, loadedHistoryURL != url else { return }
+        loadedHistoryURL = url
+        history = saved
+        source = nil
+        image = nil
+        error = nil
+    }
+
+    func restorePreviewIfNeeded() async {
+        guard !loading else { return }
+        let id = loadID
+        await loadHistoryIfNeeded()
+        guard !Task.isCancelled, loadID == id, source == nil,
+              let entry = history.entries.first(where: { $0.id == history.selectedID }) else { return }
+        await open(entry.source, useSavedImage: true)
+    }
+
+    private func persistHistory() {
+        guard let url = savedPreviewURL else { return }
+        let snapshot = history
+        Self.previewIO.async {
+            do { try snapshot.write(to: url) }
+            catch {
+                Logger(subsystem: "app.rxlab.flowcy.code", category: "Preview").error("Could not save preview history: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func savedImage(for entry: PreviewEntry) async -> NSImage? {
+        guard let index = savedPreviewURL else { return transientImages[entry.id].flatMap(Self.previewImage) }
+        let data: Data? = await withCheckedContinuation { continuation in
+            Self.previewIO.async {
+                continuation.resume(returning: try? Data(contentsOf: entry.imageURL(beside: index)))
+            }
+        }
+        return data.flatMap(Self.previewImage)
+    }
+
+    private func saveImage(_ data: Data, for entry: PreviewEntry) {
+        guard let index = savedPreviewURL else {
+            transientImages[entry.id] = data
+            return
+        }
+        Self.previewIO.async {
+            do { try data.write(to: entry.imageURL(beside: index), options: .atomic) }
+            catch {
+                Logger(subsystem: "app.rxlab.flowcy.code", category: "Preview").error("Could not save preview image: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private static func previewImage(_ data: Data) -> NSImage? {
+        guard let bitmap = NSBitmapImageRep(data: data), let cgImage = bitmap.cgImage else { return nil }
+        return NSImage(cgImage: cgImage, size: CGSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh))
+    }
+
+    func open(_ source: Source, useSavedImage: Bool = false) async {
         let id = UUID()
         loadID = id
+        loading = true
+        defer { if loadID == id { loading = false } }
+        let indexURL = savedPreviewURL
+        await loadHistoryIfNeeded()
+        guard loadID == id, indexURL == savedPreviewURL else { return }
+        let entry = history.entries.first { $0.source == source } ?? PreviewEntry(id: UUID(), source: source)
+        if history.entries.first != entry || history.selectedID != entry.id {
+            history.entries.removeAll { $0.id == entry.id }
+            history.entries.insert(entry, at: 0)
+            history.selectedID = entry.id
+            persistHistory()
+        }
         self.source = source
         image = nil
         error = nil
-        loading = true
-        defer { if loadID == id { loading = false } }
         do {
+            if case .document = source { return }
+            if useSavedImage {
+                let cached = await savedImage(for: entry)
+                guard loadID == id else { return }
+                if let cached {
+                    image = cached
+                    return
+                }
+            }
             let data: Data
             switch source {
             case .target(let target): data = try await devices.capture(target)
-            case .swift(let file, let root, let index, let workspace):
-                data = try await XcodeDesignPreview.render(file: file, project: root, index: index, workspaceID: workspace)
+            case .swift(let file, let root, let index, let workspace, let scheme):
+                data = try await XcodeDesignPreview.render(file: file, project: root, index: index, workspaceID: workspace, scheme: scheme)
             case .document: return
             }
             guard loadID == id else { return }
-            guard let bitmap = NSBitmapImageRep(data: data), let cgImage = bitmap.cgImage else { throw IDEToolError.handlerFailed("The preview returned an unreadable image.") }
-            image = NSImage(cgImage: cgImage, size: CGSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh))
+            guard let preview = Self.previewImage(data) else { throw IDEToolError.handlerFailed("The preview returned an unreadable image.") }
+            image = preview
+            saveImage(data, for: entry)
         } catch { if loadID == id { self.error = error.localizedDescription } }
     }
 
     func reset() {
+        history.selectedID = nil
+        persistHistory()
         loadID = UUID()
         source = nil
         image = nil
@@ -86,7 +229,7 @@ final class WorkspaceDesignSession {
         case .target(let target):
             let element = try? await devices.inspect(target, at: fraction, pixels: image.size)
             details = "\(target.id)\n\(target.name)\n\(String((element ?? "Selected screenshot region").prefix(2600)))"
-        case .swift(let file, _, let index, _): details = "SwiftUI preview #\(index + 1)\n\(file.path)"
+        case .swift(let file, _, let index, _, _): details = "SwiftUI preview #\(index + 1)\n\(file.path)"
         case .document(let file): details = file.path
         }
         return DesignSelection(title: source.title, context: "\(details)\n\(location)", image: image, point: point)

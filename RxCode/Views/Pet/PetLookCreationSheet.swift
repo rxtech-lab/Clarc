@@ -155,7 +155,7 @@ struct PetLookCreationSheet: View {
     private func synchronize() {
         bridge.messages = session.messages
         bridge.isStreaming = session.isRunning
-        bridge.agentProvider = session.chatAgent?.provider ?? controller.configuration.customAgent?.provider ?? appState.selectedAgentProvider
+        bridge.agentProvider = session.chatAgent?.provider ?? controller.generalAgent(in: appState)?.provider ?? appState.selectedAgentProvider
     }
 }
 

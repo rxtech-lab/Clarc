@@ -1667,6 +1667,9 @@
     "^[%lld change](inflect: true)" : {
 
     },
+    "^[%lld comment](inflect: true) queued" : {
+
+    },
     "^[%lld hook](inflect: true)" : {
       "localizations" : {
         "ko" : {
@@ -1692,6 +1695,9 @@
           }
         }
       }
+    },
+    "^[%lld queued comment](inflect: true)" : {
+
     },
     "↑↓ Select  ↵ Confirm  esc Cancel" : {
       "localizations" : {
@@ -2123,6 +2129,9 @@
 
     },
     "A memory note can't be empty." : {
+
+    },
+    "A planning model is unavailable on this Mac. Update the planner or reviewers." : {
 
     },
     "a teammate" : {
@@ -3147,6 +3156,9 @@
       }
     },
     "Add to .gitignore…" : {
+
+    },
+    "Add to Message" : {
 
     },
     "Add to projects" : {
@@ -6010,6 +6022,9 @@
     "Choose a target" : {
 
     },
+    "Choose Agent…" : {
+
+    },
     "Choose an account" : {
 
     },
@@ -6144,6 +6159,9 @@
           }
         }
       }
+    },
+    "Choose the agent your pet is. Each agent picks its pet look in the Agents tab." : {
+
     },
     "Choose the project, prompt, agent, and timing." : {
       "localizations" : {
@@ -6363,6 +6381,9 @@
       }
     },
     "Claimed" : {
+
+    },
+    "Classic Pet" : {
 
     },
     "Claude CLI Installation Check" : {
@@ -7208,7 +7229,13 @@
     "Comment (optional)" : {
 
     },
+    "Comment added to your next message" : {
+
+    },
     "Comment on Preview" : {
+
+    },
+    "Comment on the selected text" : {
 
     },
     "Comment on the visible preview" : {
@@ -7537,6 +7564,12 @@
       }
     },
     "Configure Pet & Voice…" : {
+
+    },
+    "Configure Planner and Reviewers…" : {
+
+    },
+    "Configure the planner and reviewers before running this task." : {
 
     },
     "Configure what Flowcy does automatically on your repositories." : {
@@ -8111,6 +8144,9 @@
           }
         }
       }
+    },
+    "Copy the selected text" : {
+
     },
     "Could not check for updates. Retry from Manage." : {
 
@@ -9131,9 +9167,6 @@
           }
         }
       }
-    },
-    "Customize Look…" : {
-
     },
     "Cut and publish semantic releases — all from one app." : {
       "localizations" : {
@@ -10892,6 +10925,12 @@
     "Download more voices in Read & Speak settings, or turn off the language filter." : {
 
     },
+    "Download plan" : {
+
+    },
+    "Download Plan" : {
+
+    },
     "Download Secret" : {
       "localizations" : {
         "ko" : {
@@ -11840,6 +11879,9 @@
           }
         }
       }
+    },
+    "End Call" : {
+
     },
     "End Voice Mode" : {
 
@@ -15932,8 +15974,21 @@
         }
       }
     },
+    "Line %lld" : {
+
+    },
     "Line counts unavailable" : {
 
+    },
+    "Lines %lld–%lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Lines %1$lld–%2$lld"
+          }
+        }
+      }
     },
     "Link" : {
       "localizations" : {
@@ -16727,6 +16782,9 @@
         }
       }
     },
+    "Manage Looks…" : {
+
+    },
     "Manage MCP servers once in RxCode, then enable or disable them globally or per project." : {
       "localizations" : {
         "ko" : {
@@ -16993,6 +17051,9 @@
           }
         }
       }
+    },
+    "Markdown (.md)…" : {
+
     },
     "Markdown content" : {
       "localizations" : {
@@ -18499,6 +18560,9 @@
     "No Agents Yet" : {
 
     },
+    "No agents yet. Create one in the Agents tab, then choose it here." : {
+
+    },
     "No AI usage yet" : {
 
     },
@@ -18947,6 +19011,9 @@
     "No Log" : {
 
     },
+    "No look, shows the classic pet" : {
+
+    },
     "No macOS Chrome for Testing release was found." : {
 
     },
@@ -19238,6 +19305,9 @@
           }
         }
       }
+    },
+    "No Queued Comments" : {
+
     },
     "No README" : {
 
@@ -21441,6 +21511,9 @@
         }
       }
     },
+    "PDF (.pdf)…" : {
+
+    },
     "Pending" : {
 
     },
@@ -21629,6 +21702,9 @@
 
     },
     "Pet Companion" : {
+
+    },
+    "Pet Looks" : {
 
     },
     "Pet Notice" : {
@@ -22661,6 +22737,9 @@
         }
       }
     },
+    "Queued Comments" : {
+
+    },
     "Quick Add" : {
       "localizations" : {
         "zh-Hans" : {
@@ -23551,6 +23630,12 @@
         }
       }
     },
+    "Remove All" : {
+
+    },
+    "Remove all queued comments?" : {
+
+    },
     "Remove attachment" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -23698,6 +23783,9 @@
           }
         }
       }
+    },
+    "Remove this comment" : {
+
     },
     "Remove this delay?" : {
       "localizations" : {
@@ -24445,6 +24533,9 @@
         }
       }
     },
+    "Review comments that will be sent with your message" : {
+
+    },
     "Review instructions" : {
 
     },
@@ -24465,6 +24556,9 @@
       }
     },
     "Review Pending Confirmation" : {
+
+    },
+    "Review queued comments" : {
 
     },
     "Review the CLI setup check" : {
@@ -24720,6 +24814,7 @@
 
     },
     "Run the agent with --permission-mode plan so it proposes a plan before editing" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -25234,6 +25329,9 @@
           }
         }
       }
+    },
+    "Saved Previews" : {
+
     },
     "Saved Setup" : {
 
@@ -26279,6 +26377,9 @@
     "Select Text in Preview" : {
 
     },
+    "Select text in the plan and choose Comment to add one." : {
+
+    },
     "Select text in the visible preview using Live Text" : {
 
     },
@@ -26304,7 +26405,13 @@
         }
       }
     },
+    "Selected text: %@" : {
+
+    },
     "Selected Voice" : {
+
+    },
+    "Selection" : {
 
     },
     "Send" : {
@@ -26507,6 +26614,12 @@
         }
       }
     },
+    "Sent together with your next message." : {
+
+    },
+    "Sent with your next message." : {
+
+    },
     "Separate sites with commas, such as github.com, vercel.com. macOS asks before RxCode can read Chrome Safe Storage. Cookies stay on this Mac." : {
 
     },
@@ -26593,6 +26706,9 @@
           }
         }
       }
+    },
+    "Set by %@. Change it in the agent's settings in the Agents tab, or choose another agent." : {
+
     },
     "Set the summarization model" : {
       "localizations" : {
@@ -29911,6 +30027,9 @@
     "The planner’s response will appear here." : {
 
     },
+    "The planning debate stopped before the plan was ready." : {
+
+    },
     "The preview uses the latest saved usage. Widget layouts adapt to the widget size." : {
 
     },
@@ -30232,6 +30351,9 @@
       }
     },
     "These apply in Audio Studio. Pet speech uses the voice and seed above." : {
+
+    },
+    "These comments haven’t been sent yet." : {
 
     },
     "These instructions are included with every agent turn in this project, after the global prompt." : {
@@ -32020,6 +32142,9 @@
         }
       }
     },
+    "Uses the look from Manage Looks and the model from General Agent." : {
+
+    },
     "Uses the model picked by the current thread. No extra configuration needed." : {
       "localizations" : {
         "ko" : {
@@ -32670,6 +32795,9 @@
         }
       }
     },
+    "What should change here?" : {
+
+    },
     "What should the host change?" : {
 
     },
@@ -33178,6 +33306,9 @@
       }
     },
     "Xcode Recommendations" : {
+
+    },
+    "Xcode scheme (automatic)" : {
 
     },
     "Xcode workspace or tab (optional)" : {

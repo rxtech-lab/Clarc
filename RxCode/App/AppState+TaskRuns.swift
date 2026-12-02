@@ -88,6 +88,61 @@ extension AppState {
             return
         }
         guard admitTaskRun(task) else { return }
+        // Rehydrate the task's images through the same factory the composer
+        // uses, so in-memory image data is materialized to disk before send.
+        let attachments = task.attachments.map { Attachment(dto: $0) }
+        let (resolved, tempFilePaths) = AttachmentFactory.resolvingClipboardImages(attachments)
+
+        let board = taskBoard(for: task.projectId)
+        let displayText = task.agentPrompt(
+            storyTitle: board.story(id: task.storyId)?.title,
+            typeName: board.itemType(id: task.typeId)?.name
+        )
+        let fullPrompt = buildPromptWithAttachments(displayText, attachments: resolved)
+
+        // Mark the task running before sending so the card already sits in a
+        // chat column while the prompt is dispatched. A task started from a
+        // non-chat column ("Run with Agent") goes to the first chat column.
+        var linked = task
+        linked.attentionReason = nil
+        linked.isQueued = false
+        if !board.column(for: task.status).triggersChat, let chatColumn = board.firstChatColumn {
+            linked.status = chatColumn.id
+        }
+        if task.agent.planMode {
+            guard task.agent.hasPlanParticipants, let reviewers = task.agent.planReviewers,
+                  let provider = task.agent.provider, let model = task.agent.model else {
+                updateTaskAttention(task.id, reason: String(localized: "Configure the planner and reviewers before running this task."))
+                return
+            }
+            let planner = AgentModel(provider: provider, id: model, displayName: modelDisplayLabel(model, provider: provider))
+            let configuration = PlanConfiguration(planner: planner, hostOverride: task.agent.planHost, reviewers: reviewers)
+            let catalog = Set(codingModelSections.flatMap(\.models).map(\.key))
+            guard ([planner, configuration.host] + reviewers.map(\.model)).allSatisfy({ catalog.contains($0.key) }) else {
+                updateTaskAttention(task.id, reason: String(localized: "A planning model is unavailable on this Mac. Update the planner or reviewers."))
+                return
+            }
+            let id = UUID()
+            linked.sessionKey = id.uuidString
+            // The run is already admitted. Moving the card via upsertTask would dispatch it again.
+            updateBoard(task.projectId) { board in
+                guard let index = board.tasks.firstIndex(where: { $0.id == task.id }) else { return }
+                linked.updatedAt = Date()
+                board.tasks[index] = linked
+            }
+            do {
+                try await startCodingPlan(id: id, goal: fullPrompt, source: "", configuration: configuration,
+                                          project: project, worktreePath: nil, worktreeBranch: nil, in: nil)
+                AnalyticsService.shared.log(.projectTaskRunStarted)
+            } catch {
+                if var current = self.task(id: task.id), current.sessionKey == id.uuidString {
+                    current.sessionKey = task.sessionKey
+                    upsertTask(current)
+                    updateTaskAttention(task.id, reason: error.localizedDescription)
+                }
+            }
+            return
+        }
         // The stream only needs session context, not a visible window. Using
         // the board's window here briefly reveals the new chat before the
         // route can be restored, and also replaces its current chat selection.
@@ -110,29 +165,7 @@ extension AppState {
         if let mode = task.agent.permissionMode {
             setSessionPermissionMode(mode, in: window)
         }
-        window.sessionPlanMode = task.agent.planMode
 
-        // Rehydrate the task's images through the same factory the composer
-        // uses, so in-memory image data is materialized to disk before send.
-        let attachments = task.attachments.map { Attachment(dto: $0) }
-        let (resolved, tempFilePaths) = AttachmentFactory.resolvingClipboardImages(attachments)
-
-        let board = taskBoard(for: task.projectId)
-        let displayText = task.agentPrompt(
-            storyTitle: board.story(id: task.storyId)?.title,
-            typeName: board.itemType(id: task.typeId)?.name
-        )
-        let fullPrompt = buildPromptWithAttachments(displayText, attachments: resolved)
-
-        // Mark the task running before sending so the card already sits in a
-        // chat column while the prompt is dispatched. A task started from a
-        // non-chat column ("Run with Agent") goes to the first chat column.
-        var linked = task
-        linked.attentionReason = nil
-        linked.isQueued = false
-        if !board.column(for: task.status).triggersChat, let chatColumn = board.firstChatColumn {
-            linked.status = chatColumn.id
-        }
         upsertTask(linked)
 
         // `sendPrompt` dispatches the stream on a detached task and returns as
@@ -535,6 +568,18 @@ extension AppState {
         setTaskCompletionLabel(resolved, parentThreadId: parentThreadId, verified: verified)
     }
 
+    func finishTaskDebate(_ room: CodingPlanRoom, projectID: UUID) {
+        let sessionID = room.plan.id.uuidString
+        guard let card = taskBoard(for: projectID).tasks.first(where: { $0.sessionKey == sessionID }),
+              taskBoard(for: projectID).column(for: card.status).triggersChat else { return }
+        if room.plan.nextStep == nil {
+            applyTaskTrigger(.sessionStop, sessionKey: sessionID)
+        } else {
+            updateTaskAttention(card.id, reason: room.plan.lastError ?? String(localized: "The planning debate stopped before the plan was ready."))
+        }
+        dispatchQueuedTasks(in: projectID)
+    }
+
     private func updateTaskAttention(_ id: UUID, reason: String?) {
         guard let task = self.task(id: id) else { return }
         var board = taskBoard(for: task.projectId)
@@ -547,6 +592,7 @@ extension AppState {
                 board.tasks[i].sortIndex = board.appendSortIndex(for: target.id)
             }
         }
+        board.tasks[i].isQueued = false
         board.tasks[i].attentionReason = reason
         board.tasks[i].updatedAt = Date()
         setTaskBoard(board, for: task.projectId)

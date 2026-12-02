@@ -6,6 +6,8 @@ import RxCodeCore
 public struct ToolActivityGroupView: View {
     let tools: [ToolCall]
     let isStreaming: Bool
+    /// The outcome the agent reported when it finished this activity.
+    let completionTitle: String?
     @State private var isExpanded = false
     @State private var showingActivitySheet = false
     @State private var selectedID: String?
@@ -13,10 +15,11 @@ public struct ToolActivityGroupView: View {
     /// Interactive json-render views drawn inline above the group instead of folded into it.
     private let views: [ToolCall]
 
-    public init(tools: [ToolCall], isStreaming: Bool = false) {
+    public init(tools: [ToolCall], isStreaming: Bool = false, completionTitle: String? = nil) {
         self.tools = tools.filter { !JSONUITool.matches($0) }
         self.views = tools.filter { JSONUITool.matches($0) }
         self.isStreaming = isStreaming
+        self.completionTitle = completionTitle
     }
 
     public var body: some View {
@@ -54,7 +57,9 @@ public struct ToolActivityGroupView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Group {
-                                if let latest = tools.last {
+                                if let completionTitle {
+                                    Text(verbatim: completionTitle)
+                                } else if let latest = tools.last {
                                     ToolActionLabel(latest)
                                 } else {
                                     Text("Tool calls")
@@ -231,6 +236,8 @@ enum ToolActivityPresentation {
 
     /// One-line hint of what the call targeted, taken from its most descriptive argument.
     static func preview(for tool: ToolCall) -> String? {
+        // A computer-use title is already the row's label, and its script is not a useful hint.
+        if ComputerUsePresentation.actionLabel(name: tool.name, input: tool.input) != nil { return nil }
         let input = tool.displayInput
         let filtered: [String: JSONValue]
         if tool.actionNameIdentifier != tool.name {

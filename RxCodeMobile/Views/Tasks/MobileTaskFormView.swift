@@ -13,6 +13,7 @@ struct MobileTaskFormView: View {
 
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @State private var showingPlanSetup = false
     @State private var showsParentTasks = false
     @State private var parentSearch = ""
 
@@ -26,6 +27,7 @@ struct MobileTaskFormView: View {
 
     private var canSave: Bool {
         !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (!task.agent.planMode || task.agent.hasPlanParticipants)
             && !isSaving && (!state.usesCloudTasks || task.parentTaskIds.count <= 1)
     }
 
@@ -136,6 +138,12 @@ struct MobileTaskFormView: View {
         }
         .interactiveDismissDisabled(isSaving)
         .mobileTaskErrorAlert($errorMessage)
+        .sheet(isPresented: $showingPlanSetup) {
+            MobileDebateSetup(projectID: task.projectId, agent: task.agent, action: .configure {
+                task.agent.configurePlan($0)
+            })
+            .mobileSheetPresentation([.large])
+        }
         .sheet(isPresented: $showsParentTasks) {
             NavigationStack {
                 List {
@@ -192,55 +200,65 @@ struct MobileTaskFormView: View {
 
     private var agentSection: some View {
         Section {
-            Menu {
-                Button {
-                    task.agent.provider = nil
-                    task.agent.model = nil
-                    task.agent.effort = nil
-                    rememberAgent()
-                    MobileHaptics.buttonTap()
-                } label: {
-                    if !task.agent.isAssigned {
-                        Label("Unassigned", systemImage: "checkmark")
-                    } else {
-                        Text("Unassigned")
+            if !task.agent.planMode {
+                Menu {
+                    Button {
+                        task.agent.provider = nil
+                        task.agent.model = nil
+                        task.agent.effort = nil
+                        rememberAgent()
+                        MobileHaptics.buttonTap()
+                    } label: {
+                        if !task.agent.isAssigned {
+                            Label("Unassigned", systemImage: "checkmark")
+                        } else {
+                            Text("Unassigned")
+                        }
                     }
-                }
-                ForEach(state.taskModelSections) { section in
-                    Section(section.title) {
-                        ForEach(section.models, id: \.key) { model in
-                            Button {
-                                if task.agent.provider != model.provider || task.agent.model != model.id {
-                                    let levels = state.desktopSettings?.reasoningLevels(for: model.provider, model: model.id) ?? []
-                                    task.agent.effort = levels.first { $0.id == task.agent.effort }?.id
-                                }
-                                task.agent.provider = model.provider
-                                task.agent.model = model.id
-                                rememberAgent()
-                                MobileHaptics.buttonTap()
-                            } label: {
-                                if task.agent.provider == model.provider && task.agent.model == model.id {
-                                    Label(model.displayName, systemImage: "checkmark")
-                                } else {
-                                    Text(model.displayName)
+                    ForEach(state.taskModelSections) { section in
+                        Section(section.title) {
+                            ForEach(section.models, id: \.key) { model in
+                                Button {
+                                    if task.agent.provider != model.provider || task.agent.model != model.id {
+                                        let levels = state.desktopSettings?.reasoningLevels(for: model.provider, model: model.id) ?? []
+                                        task.agent.effort = levels.first { $0.id == task.agent.effort }?.id
+                                    }
+                                    task.agent.provider = model.provider
+                                    task.agent.model = model.id
+                                    rememberAgent()
+                                    MobileHaptics.buttonTap()
+                                } label: {
+                                    if task.agent.provider == model.provider && task.agent.model == model.id {
+                                        Label(model.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(model.displayName)
+                                    }
                                 }
                             }
                         }
                     }
+                } label: {
+                    LabeledContent("Model") {
+                        Text(state.taskAgentLabel(task.agent))
+                            .foregroundStyle(task.agent.isAssigned ? .primary : .secondary)
+                    }
                 }
-            } label: {
-                LabeledContent("Model") {
-                    Text(state.taskAgentLabel(task.agent))
-                        .foregroundStyle(task.agent.isAssigned ? .primary : .secondary)
+                MobileTaskThinkingLevelRow(provider: task.agent.provider, model: task.agent.model,
+                                           effort: task.agent.effort) { effort in
+                    task.agent.effort = effort
+                    rememberAgent()
                 }
             }
-            MobileTaskThinkingLevelRow(provider: task.agent.provider, model: task.agent.model,
-                                       effort: task.agent.effort) { effort in
-                task.agent.effort = effort
-                rememberAgent()
+            Toggle("Plan mode", isOn: Binding(get: { task.agent.planMode }, set: { enabled in
+                MobileHaptics.buttonTap()
+                if enabled { showingPlanSetup = true } else { task.agent.planMode = false }
+            }))
+            if task.agent.planMode {
+                Button("Configure Planner and Reviewers…") {
+                    MobileHaptics.buttonTap()
+                    showingPlanSetup = true
+                }
             }
-            Toggle("Plan mode", isOn: $task.agent.planMode)
-                .disabled(!task.agent.isAssigned)
         } header: {
             Text("Agent")
         } footer: {

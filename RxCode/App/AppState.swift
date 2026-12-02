@@ -32,6 +32,7 @@ final class AppState: IDEToolHandling {
     // MARK: - Per-Session State (shared — managed independently by session ID regardless of window)
 
     /// Shared across windows so each plan has at most one active debate.
+    @ObservationIgnored var creatingMobileDebates: Set<UUID> = []
     @ObservationIgnored var codingPlanRooms: [UUID: CodingPlanRoom] = [:]
     /// Plan thread IDs with a debate turn running. Observable so sidebar rows show progress.
     var debatingCodingPlanIDs: Set<String> = []

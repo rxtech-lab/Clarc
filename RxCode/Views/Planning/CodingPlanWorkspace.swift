@@ -21,6 +21,8 @@ struct CodingPlanWorkspace: View {
     @State private var debatePosition = ScrollPosition(idType: String.self)
     @State private var debateFraction: CGFloat = 0.5
     @State private var radio = CodingPlanRadioPlayer()
+    @State private var showingQueuedComments = false
+    @State private var status: String?
     @GestureState private var dividerTranslation: CGFloat = 0
 
     private var plan: CodingPlan { room.plan }
@@ -66,6 +68,9 @@ struct CodingPlanWorkspace: View {
         .planningError($debateError)
         .sheet(isPresented: $showingReviewers) {
             CodingPlanReviewersSheet(room: room, addReviewer: addReviewer)
+        }
+        .sheet(isPresented: $showingQueuedComments) {
+            CodingPlanQueuedCommentsSheet(room: room)
         }
         .sheet(item: $newReviewer) { reviewer in
             CodingPlanReviewerSheet(reviewer: reviewer, title: "Add Reviewer", save: addReviewer)
@@ -198,6 +203,7 @@ struct CodingPlanWorkspace: View {
             if plan.approvedVersionID == nil {
                 messageComposer
                     .padding(.bottom, 12)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: room.queuedComments.count)
             }
         }
         .frame(maxWidth: 640)
@@ -223,7 +229,43 @@ struct CodingPlanWorkspace: View {
         try appState.addCodingPlanReviewer(reviewer, to: room, cwd: cwd)
     }
 
+    private var canSend: Bool {
+        !room.queuedComments.isEmpty || !messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var queuedCommentsButton: some View {
+        Button { showingQueuedComments = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "text.bubble.fill").accessibilityHidden(true)
+                Text("^[\(room.queuedComments.count) comment](inflect: true) queued").monospacedDigit()
+                Image(systemName: "chevron.up").imageScale(.small).accessibilityHidden(true)
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(ClaudeTheme.accentText)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(ClaudeTheme.accent.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Review comments that will be sent with your message")
+        .accessibilityIdentifier("coding-plan-queued-comments")
+    }
+
     private var messageComposer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !room.queuedComments.isEmpty {
+                queuedCommentsButton.transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            messageInputRow
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: ClaudeTheme.cornerRadiusPill))
+        .disabled(room.isHandingOff)
+    }
+
+    private var messageInputRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             MarkdownDescriptionEditor(
                 text: $messageDraft,
@@ -238,21 +280,17 @@ struct CodingPlanWorkspace: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(ClaudeTheme.accent)
-            .disabled(messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(!canSend)
             .accessibilityLabel("Send message")
             .accessibilityIdentifier("coding-plan-send")
             .help("Send to the next speaker")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 10)
-        .padding(.vertical, 10)
-        .glassEffect(.regular, in: .rect(cornerRadius: ClaudeTheme.cornerRadiusPill))
-        .disabled(room.isHandingOff)
     }
 
     private func sendMessage() {
+        guard canSend else { return }
         do {
-            try appState.sendCodingPlanMessage(messageDraft, to: room, cwd: cwd)
+            try appState.sendCodingPlanDraft(messageDraft, to: room, cwd: cwd)
             messageDraft = ""
         } catch {
             debateError = error.localizedDescription
@@ -392,7 +430,21 @@ struct CodingPlanWorkspace: View {
                         .help("Dotted underlines mark changes. Click one to see the original text and comments.")
                         .accessibilityIdentifier("coding-plan-change-count")
                 }
+                if !room.queuedComments.isEmpty, plan.approvedVersionID == nil {
+                    Button { showingQueuedComments = true } label: {
+                        Label("\(room.queuedComments.count)", systemImage: "text.bubble")
+                            .monospacedDigit()
+                    }
+                    .fixedSize()
+                    .help("Review queued comments")
+                    .accessibilityLabel("^[\(room.queuedComments.count) queued comment](inflect: true)")
+                    .accessibilityIdentifier("coding-plan-header-queued-comments")
+                }
                 if !plan.versions.isEmpty { versionsMenu }
+                CodingPlanDownloadMenu(
+                    markdown: page.markdown,
+                    versionNumber: plan.versions.firstIndex { $0.id == page.versionID }.map { $0 + 1 }
+                )
             }
             .padding(.horizontal, 16).frame(height: 46)
             Divider()
@@ -404,10 +456,18 @@ struct CodingPlanWorkspace: View {
                         ScrollView {
                             Group {
                                 if case .writing = page.id {
-                                    MarkdownContentView(text: page.markdown, showsTrailingCursor: true, fadeNewText: !reduceMotion)
+                                    if page.markdown.contains("```mermaid") {
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            MarkdownContentView(text: page.markdown)
+                                            Text(verbatim: "▍").foregroundStyle(.secondary).accessibilityHidden(true)
+                                        }
+                                    } else {
+                                        MarkdownContentView(text: page.markdown, showsTrailingCursor: true, fadeNewText: !reduceMotion)
+                                    }
                                 } else {
                                     TrackedPlanMarkdown(markdown: page.markdown, edits: page.edits, reviewer: page.reviewer,
-                                        animateEdits: page.animateEdits, addComment: commentAction(for: page.versionID))
+                                        animateEdits: page.animateEdits, addComment: commentAction(for: page.versionID),
+                                        queueComment: queueAction(for: page))
                                 }
                             }
                             .frame(maxWidth: 820, alignment: .leading)
@@ -422,6 +482,7 @@ struct CodingPlanWorkspace: View {
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: page.id)
         }
+        .overlay(alignment: .top) { statusOverlay }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("coding-plan-document")
     }
@@ -459,6 +520,37 @@ struct CodingPlanWorkspace: View {
         }
         return DocumentPage(id: id, markdown: version.markdown, edits: version.edits, reviewer: reviewer,
                             versionID: version.id, animateEdits: selectedVersionID == nil && newestArrival == version.id)
+    }
+
+    private func queueAction(for page: DocumentPage) -> ((String, NSRange?, String) -> Void)? {
+        guard plan.approvedVersionID == nil, !room.isHandingOff else { return nil }
+        let versionNumber = page.versionID.flatMap { id in plan.versions.firstIndex { $0.id == id } }.map { $0 + 1 }
+        let markdown = page.markdown
+        return { quote, range, comment in
+            room.queuedComments.append(CodingPlanQueuedComment(
+                quote: quote, lines: CodingPlanQueuedComment.lines(for: range, in: markdown),
+                versionNumber: versionNumber, comment: comment))
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                status = String(localized: "Comment added to your next message")
+            }
+        }
+    }
+
+    @ViewBuilder private var statusOverlay: some View {
+        if let status {
+            Label(status, systemImage: "checkmark.circle.fill")
+                .font(.callout.weight(.medium))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .glassEffect(.regular, in: .capsule)
+                .padding(.top, 54)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                .accessibilityIdentifier("coding-plan-status")
+                .task(id: status) {
+                    try? await Task.sleep(for: .seconds(1.8))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(reduceMotion ? nil : .easeIn(duration: 0.2)) { self.status = nil }
+                }
+        }
     }
 
     private func commentAction(for versionID: UUID?) -> ((Int, String) throws -> Void)? {

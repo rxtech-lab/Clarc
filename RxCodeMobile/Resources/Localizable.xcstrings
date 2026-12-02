@@ -226,6 +226,9 @@
         }
       }
     },
+    "%@, Working" : {
+
+    },
     "%@. Tap to answer." : {
       "localizations" : {
         "ko" : {
@@ -432,6 +435,9 @@
         }
       }
     },
+    "%lld questions pending" : {
+
+    },
     "%lld queued" : {
       "localizations" : {
         "ko" : {
@@ -542,6 +548,12 @@
         }
       }
     },
+    "^[%lld comment](inflect: true) queued" : {
+
+    },
+    "^[%lld queued comment](inflect: true). Tap to review." : {
+
+    },
     "+%lld" : {
       "localizations" : {
         "ko" : {
@@ -600,6 +612,9 @@
 
     },
     "1 day" : {
+
+    },
+    "1 question pending" : {
 
     },
     "1 selected" : {
@@ -920,6 +935,9 @@
         }
       }
     },
+    "Add Comment" : {
+
+    },
     "Add Delay" : {
       "localizations" : {
         "ko" : {
@@ -1054,6 +1072,9 @@
       }
     },
     "Add Repository" : {
+
+    },
+    "Add Reviewer" : {
 
     },
     "Add the root (.) or each child project directory. For shared lockfiles, include the workspace root and each child project you want to update. Auto Detect picks the package manager from repository configuration and lockfiles." : {
@@ -1307,6 +1328,9 @@
     "An administrator must enable models in Flowcy settings." : {
 
     },
+    "Another call is already in progress on your Mac." : {
+
+    },
     "another device" : {
 
     },
@@ -1381,6 +1405,9 @@
       }
     },
     "Appearance" : {
+
+    },
+    "Approves this version and starts a new thread on your Mac to implement it." : {
 
     },
     "Archive" : {
@@ -1617,6 +1644,9 @@
         }
       }
     },
+    "Audio route" : {
+
+    },
     "Auto · %@" : {
 
     },
@@ -1719,6 +1749,9 @@
     "Available Tools" : {
 
     },
+    "Awaiting the Draft" : {
+
+    },
     "Bash" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1765,6 +1798,9 @@
       }
     },
     "Behavior" : {
+
+    },
+    "Being written on your Mac" : {
 
     },
     "Branch" : {
@@ -2054,6 +2090,12 @@
         }
       }
     },
+    "Call" : {
+
+    },
+    "Call %@" : {
+
+    },
     "Cancel" : {
       "localizations" : {
         "en" : {
@@ -2138,6 +2180,9 @@
     "Chats and review feedback appear here after this task runs on your Mac." : {
 
     },
+    "Check your connection and try again." : {
+
+    },
     "Checking account…" : {
       "localizations" : {
         "ko" : {
@@ -2155,6 +2200,9 @@
       }
     },
     "Checks %@'s GitHub Actions for outdated versions and opens a pull request when updates are needed." : {
+
+    },
+    "Choose a model" : {
 
     },
     "Choose a Model" : {
@@ -2415,6 +2463,9 @@
         }
       }
     },
+    "Close Mac Screen" : {
+
+    },
     "Close PR" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2554,6 +2605,15 @@
           }
         }
       }
+    },
+    "Comment" : {
+
+    },
+    "Comment added to your next message" : {
+
+    },
+    "Comment…" : {
+
     },
     "Commit All Changes" : {
       "localizations" : {
@@ -3051,6 +3111,9 @@
     "Copied %@." : {
 
     },
+    "Copy" : {
+
+    },
     "Copy File" : {
 
     },
@@ -3072,6 +3135,9 @@
     "Could Not Enable Feature" : {
 
     },
+    "Could Not Implement Plan" : {
+
+    },
     "Could Not Install Token" : {
 
     },
@@ -3088,6 +3154,9 @@
 
     },
     "Could Not Save Webhook" : {
+
+    },
+    "Could Not Send Message" : {
 
     },
     "Could Not Sign Out" : {
@@ -3625,6 +3694,9 @@
         }
       }
     },
+    "Current Call" : {
+
+    },
     "Current Folder" : {
 
     },
@@ -3811,6 +3883,15 @@
           }
         }
       }
+    },
+    "Debate" : {
+
+    },
+    "Debate host" : {
+
+    },
+    "Debate unavailable" : {
+
     },
     "Default" : {
       "localizations" : {
@@ -5895,6 +5976,9 @@
         }
       }
     },
+    "Follow Live Plan" : {
+
+    },
     "Follow Up" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6096,6 +6180,9 @@
         }
       }
     },
+    "Hang Up" : {
+
+    },
     "Has its own task board" : {
 
     },
@@ -6120,6 +6207,9 @@
           }
         }
       }
+    },
+    "Hide Keyboard" : {
+
     },
     "Hide Project Card" : {
 
@@ -6167,6 +6257,9 @@
           }
         }
       }
+    },
+    "Host" : {
+
     },
     "How it talks and behaves" : {
 
@@ -6247,10 +6340,19 @@
         }
       }
     },
+    "Implement" : {
+
+    },
+    "Implement Plan" : {
+
+    },
     "Implementation" : {
 
     },
     "Implementation evidence" : {
+
+    },
+    "Implementations" : {
 
     },
     "Import JSON File" : {
@@ -6648,6 +6750,9 @@
     "Last seen %@ ago" : {
 
     },
+    "Latest" : {
+
+    },
     "Latest Release" : {
 
     },
@@ -6681,6 +6786,19 @@
     "Light" : {
 
     },
+    "Line %lld" : {
+
+    },
+    "Lines %lld–%lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Lines %1$lld–%2$lld"
+          }
+        }
+      }
+    },
     "Linked Tasks" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6713,6 +6831,9 @@
           }
         }
       }
+    },
+    "Live plan" : {
+
     },
     "Load more" : {
       "localizations" : {
@@ -6762,6 +6883,9 @@
 
     },
     "Loading conversation…" : {
+
+    },
+    "Loading debate…" : {
 
     },
     "Loading environments…" : {
@@ -7424,6 +7548,9 @@
     "Message Flowcy…" : {
 
     },
+    "Message the debate…" : {
+
+    },
     "Message…" : {
       "localizations" : {
         "en" : {
@@ -7580,6 +7707,12 @@
         }
       }
     },
+    "Mute" : {
+
+    },
+    "Muted" : {
+
+    },
     "Name" : {
       "localizations" : {
         "en" : {
@@ -7666,6 +7799,9 @@
 
     },
     "New Chat" : {
+
+    },
+    "New Debate" : {
 
     },
     "New environment" : {
@@ -8004,7 +8140,13 @@
     "No Cloud Models" : {
 
     },
+    "No coding models are available on the Mac." : {
+
+    },
     "No Columns" : {
+
+    },
+    "No Comments" : {
 
     },
     "No Connected Chats" : {
@@ -9072,6 +9214,9 @@
     "On-device language availability depends on your device and installed dictation languages. Audio is never sent to a speech recognition server." : {
 
     },
+    "Only the selected text is quoted." : {
+
+    },
     "Only workflows with a workflow_dispatch trigger can be started from Flowcy." : {
 
     },
@@ -9140,6 +9285,9 @@
     "Open Conversation" : {
 
     },
+    "Open Debate" : {
+
+    },
     "Open failing CI run" : {
       "localizations" : {
         "en" : {
@@ -9161,6 +9309,9 @@
           }
         }
       }
+    },
+    "Open Implementation" : {
+
     },
     "Open in Browser" : {
       "localizations" : {
@@ -9241,6 +9392,9 @@
 
     },
     "Opens the project. Long press and drag to reorder." : {
+
+    },
+    "Opens this version of the plan" : {
 
     },
     "Opens todos and thread summary" : {
@@ -9495,6 +9649,9 @@
         }
       }
     },
+    "Passage" : {
+
+    },
     "Passing" : {
       "localizations" : {
         "en" : {
@@ -9634,6 +9791,9 @@
     "Plan" : {
 
     },
+    "Plan approved" : {
+
+    },
     "Plan ID" : {
 
     },
@@ -9663,6 +9823,15 @@
 
     },
     "Planned features" : {
+
+    },
+    "Planner" : {
+
+    },
+    "Planning debate" : {
+
+    },
+    "Planning request" : {
 
     },
     "Previous change" : {
@@ -9948,6 +10117,9 @@
 
     },
     "Queued" : {
+
+    },
+    "Queued Comments" : {
 
     },
     "Queued Messages" : {
@@ -10244,6 +10416,12 @@
         }
       }
     },
+    "Remove All" : {
+
+    },
+    "Remove all queued comments?" : {
+
+    },
     "Remove Delay" : {
       "localizations" : {
         "ko" : {
@@ -10325,6 +10503,9 @@
           }
         }
       }
+    },
+    "Remove Reviewer" : {
+
     },
     "Remove this delay?" : {
       "localizations" : {
@@ -10600,6 +10781,9 @@
     "Resume" : {
 
     },
+    "Resuming…" : {
+
+    },
     "Retry" : {
       "localizations" : {
         "en" : {
@@ -10628,7 +10812,7 @@
     "Retry Response" : {
 
     },
-    "Return" : {
+    "Retry Task Refresh" : {
 
     },
     "Return to your request to generate a new draft." : {
@@ -10657,6 +10841,9 @@
       }
     },
     "Review Draft" : {
+
+    },
+    "Review instructions" : {
 
     },
     "Review project briefings" : {
@@ -10716,6 +10903,9 @@
           }
         }
       }
+    },
+    "Reviewers" : {
+
     },
     "Revise Request" : {
 
@@ -11595,6 +11785,9 @@
         }
       }
     },
+    "Select part of the passage to quote only that text." : {
+
+    },
     "Select which Mac this device controls. Removing one pairing does not reset this device's identity." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -11629,6 +11822,9 @@
         }
       }
     },
+    "Selection" : {
+
+    },
     "Send" : {
       "localizations" : {
         "zh-Hans" : {
@@ -11656,6 +11852,9 @@
 
     },
     "Sent today" : {
+
+    },
+    "Sent with your next message." : {
 
     },
     "Serious" : {
@@ -11832,6 +12031,12 @@
 
     },
     "Show as Pet on Mac" : {
+
+    },
+    "Show call with %@" : {
+
+    },
+    "Show Keyboard" : {
 
     },
     "Show Sidebar" : {
@@ -12119,6 +12324,9 @@
         }
       }
     },
+    "Speaker" : {
+
+    },
     "SSE" : {
       "localizations" : {
         "ko" : {
@@ -12136,6 +12344,9 @@
       }
     },
     "Standalone project" : {
+
+    },
+    "Start" : {
 
     },
     "Start %@?" : {
@@ -12210,6 +12421,9 @@
         }
       }
     },
+    "Start Debate" : {
+
+    },
     "Start Release" : {
 
     },
@@ -12253,6 +12467,12 @@
           }
         }
       }
+    },
+    "Starting debate…" : {
+
+    },
+    "Starting implementation…" : {
+
     },
     "Starting on %@…" : {
 
@@ -12369,6 +12589,9 @@
           }
         }
       }
+    },
+    "Stopping…" : {
+
     },
     "Storage" : {
 
@@ -12728,6 +12951,9 @@
     "Tasks unavailable" : {
 
     },
+    "Tasks Unavailable" : {
+
+    },
     "Template" : {
       "localizations" : {
         "ko" : {
@@ -13012,6 +13238,9 @@
           }
         }
       }
+    },
+    "The planner’s response will appear here." : {
+
     },
     "The pull request is closed on GitHub without merging." : {
 
@@ -13598,6 +13827,12 @@
     "Tools use your signed-in Flowcy account." : {
 
     },
+    "Touch and hold a passage in the plan to comment on it." : {
+
+    },
+    "Touch and hold a passage to comment on it." : {
+
+    },
     "Transport" : {
       "localizations" : {
         "en" : {
@@ -13699,9 +13934,6 @@
           }
         }
       }
-    },
-    "Type on Mac" : {
-
     },
     "Type your answer…" : {
       "localizations" : {
@@ -13931,6 +14163,9 @@
 
     },
     "Unmark as Release Workflow" : {
+
+    },
+    "Unmute" : {
 
     },
     "Unrecognized pairing link. Generate a new QR code on your Mac." : {
@@ -14198,6 +14433,9 @@
         }
       }
     },
+    "Use planner" : {
+
+    },
     "Use Share to open this file." : {
       "localizations" : {
         "zh-Hans" : {
@@ -14226,6 +14464,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用 Workspace"
+          }
+        }
+      }
+    },
+    "v%lld · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "v%1$lld · %2$@"
           }
         }
       }
@@ -14411,6 +14659,9 @@
     "Views" : {
 
     },
+    "Voice Call" : {
+
+    },
     "Voice Input" : {
 
     },
@@ -14474,6 +14725,12 @@
           }
         }
       }
+    },
+    "What should change here?" : {
+
+    },
+    "What should the plan cover?" : {
+
     },
     "What should we build in %@?" : {
       "localizations" : {
@@ -14568,6 +14825,9 @@
 
     },
     "Workflows Scanned" : {
+
+    },
+    "Working" : {
 
     },
     "Working Directory" : {
@@ -14692,6 +14952,9 @@
       }
     },
     "Yesterday" : {
+
+    },
+    "Your draft is saved in the composer. Reconnect to your Mac to send it." : {
 
     },
     "your Mac" : {

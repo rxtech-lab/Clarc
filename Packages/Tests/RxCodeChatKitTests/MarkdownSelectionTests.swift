@@ -50,6 +50,42 @@ struct MarkdownSelectionTests {
         #expect(link?.absoluteString == "file:///tmp/project/guide.md#example")
     }
 
+    @Test("Plan diagrams display ordered native labels and retain review annotations")
+    func diagramInPlan() throws {
+        let markdown = """
+        First, choose a file.
+
+        ```mermaid
+        flowchart TD
+            B --> C["Save the result"]
+            A["Choose a file"] --> B["Preview changes"]
+        ```
+
+        Check the saved file.
+        """
+        let range = (markdown as NSString).range(of: "Preview changes")
+        let view = MarkdownTextView(usingTextLayoutManager: false)
+        view.display(text: markdown, baseURL: nil, style: .rxCodeChat, markedRanges: [range])
+        let storage = try #require(view.textStorage)
+        #expect(storage.string == "First, choose a file.\nChoose a file\n↓\nPreview changes\n↓\nSave the result\nCheck the saved file.")
+        let label = (storage.string as NSString).range(of: "Preview changes")
+        #expect(storage.attribute(.markdownAnnotation, at: label.location, effectiveRange: nil) as? Int == 0)
+        let paragraph = storage.attribute(.paragraphStyle, at: label.location, effectiveRange: nil) as? NSParagraphStyle
+        #expect(paragraph?.textBlocks.first is NSTextTableBlock)
+        #expect(view.measure(width: 240, expandsHorizontally: true).height > 0)
+    }
+
+    @Test("Unsupported diagrams keep all their Mermaid source")
+    func unsupportedDiagrams() {
+        for body in ["sequenceDiagram\nA->>B: Save", "flowchart TD\nA --> B\nA --> C",
+                     "flowchart TD\nA --> B --> A", "flowchart TD\nA --> B\nC --> D",
+                     "flowchart TD\nA -->"] {
+            let view = MarkdownTextView(usingTextLayoutManager: false)
+            view.display(text: "```mermaid\n" + body + "\n```", baseURL: nil, style: .rxCodeChat)
+            #expect(view.string.contains(body))
+        }
+    }
+
     private func markdownView(in view: NSView) -> MarkdownTextView? {
         (view as? MarkdownTextView) ?? view.subviews.lazy.compactMap { markdownView(in: $0) }.first
     }
@@ -101,6 +137,35 @@ struct MarkdownSelectionTests {
         #expect(layout.temporaryAttribute(.strikethroughStyle, atCharacterIndex: 15, effectiveRange: nil) != nil)
         view.display(text: "New", baseURL: nil, style: .rxCodeChat)
         #expect(layout.temporaryAttribute(.strikethroughStyle, atCharacterIndex: 1, effectiveRange: nil) == nil)
+    }
+
+    @Test("Settled selections report their text, bounds, and source Markdown range")
+    func selectionMapsToSource() async throws {
+        let markdown = "# Plan\n\n- First **bold** step\n- Second step\n\nLast line."
+        let view = MarkdownTextView(usingTextLayoutManager: false)
+        var reported: [MarkdownTextSelection?] = []
+        view.onSelect = { reported.append($0) }
+        view.display(text: markdown, baseURL: nil, style: .rxCodeChat, tracksSource: true)
+        _ = view.measure(width: 400, expandsHorizontally: true)
+
+        let rendered = view.string as NSString
+        let bold = rendered.range(of: "bold step")
+        view.setSelectedRange(bold)
+        await Task.yield()
+        let selection = try #require(reported.last ?? nil)
+        #expect(selection.text == "bold step")
+        #expect(!selection.bounds.isEmpty)
+        let source = try #require(selection.sourceRange)
+        #expect((markdown as NSString).substring(with: source) == "bold** step")
+
+        let span = rendered.range(of: "Second step\nLast")
+        let multiline = try #require(view.selection(for: span)?.sourceRange)
+        #expect((markdown as NSString).substring(with: multiline) == "Second step\n\nLast")
+
+        selection.clear()
+        await Task.yield()
+        #expect(view.selectedRange().length == 0)
+        #expect(reported.last.map { $0 == nil } == true)
     }
 
 }

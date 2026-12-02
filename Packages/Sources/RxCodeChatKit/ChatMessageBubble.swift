@@ -23,6 +23,7 @@ private struct CompactChatMessageBubble: View {
 
     private enum RenderBlock: Identifiable {
         case text(MessageBlock)
+        case completion(id: String, AgentDirective)
         case tool(ToolCall)
         case transientTools(id: String, tools: [ToolCall])
 
@@ -30,6 +31,8 @@ private struct CompactChatMessageBubble: View {
             switch self {
             case .text(let block):
                 return block.id
+            case .completion(let id, _):
+                return id
             case .tool(let toolCall):
                 return toolCall.id
             case .transientTools(let id, _):
@@ -81,6 +84,8 @@ private struct CompactChatMessageBubble: View {
             if let text = messageBlock.text, !text.isEmpty {
                 assistantText(text)
             }
+        case .completion(_, let directive):
+            ActivityCompletionRow(directive: directive)
         case .tool(let toolCall):
             if toolCall.name == "AskUserQuestion" {
                 AskUserQuestionView(toolCall: toolCall)
@@ -175,6 +180,17 @@ private struct CompactChatMessageBubble: View {
             }
         }
 
+        func appendTextPieces(_ block: MessageBlock) {
+            guard let text = block.text else { return }
+            for (index, piece) in chatTextPieces(text).enumerated() {
+                let id = index == 0 ? block.id : "\(block.id)-\(index)"
+                switch piece {
+                case .markdown(let markdown): appendText(.text(markdown, id: id))
+                case .completion(let directive): result.append(.completion(id: id, directive))
+                }
+            }
+        }
+
         func flushTransientTools() {
             guard !pendingTransientTools.isEmpty else { return }
             let startId = pendingTransientGroupStartId ?? pendingTransientTools[0].id
@@ -189,7 +205,7 @@ private struct CompactChatMessageBubble: View {
         for block in message.blocks {
             if block.isText {
                 flushTransientTools()
-                appendText(block)
+                appendTextPieces(block)
                 continue
             }
 

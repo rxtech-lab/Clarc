@@ -2,12 +2,22 @@ import Foundation
 import RxCodeCore
 
 enum XcodeDesignPreview {
-    nonisolated static func render(file: URL, project: URL, index: Int, workspaceID: String = "") async throws -> Data {
+    // The first JIT link for a large macOS app can take several minutes.
+    nonisolated static let renderTimeoutSeconds = 14 * 60
+
+    nonisolated static func render(file: URL, project: URL, index: Int, workspaceID: String = "", scheme: String = "") async throws -> Data {
         let connection = MCPAppConnection(detail: .init(name: "Xcode", scope: .project, transport: .stdio, url: nil,
-            command: "/usr/bin/xcrun", args: ["mcpbridge"], env: [:], projectPath: project.path), timeoutSeconds: 150)
+            command: "/usr/bin/xcrun", args: ["mcpbridge"], env: [:], projectPath: project.path),
+            timeoutSeconds: renderTimeoutSeconds + 30)
         let schema: [JSONValue]
         do { schema = try await connection.nativeToolDescriptors() }
         catch { throw IDEToolError.handlerFailed("Open the project in Xcode and allow external agents in Xcode Settings → Intelligence. \(error.localizedDescription)") }
+        return try await render(file: file, project: project, index: index, workspaceID: workspaceID, scheme: scheme,
+                                schema: schema, callNativeTool: connection.callNativeTool)
+    }
+
+    nonisolated static func render(file: URL, project: URL, index: Int, workspaceID: String, scheme: String,
+                                   schema: [JSONValue], callNativeTool: (String, [String: JSONValue]) async throws -> JSONValue) async throws -> Data {
         guard let renderer = schema.first(where: { $0["name"]?.stringValue == "RenderPreview" }),
               let properties = renderer["inputSchema"]?["properties"]?.objectValue else {
             throw IDEToolError.handlerFailed("Xcode did not advertise RenderPreview. Check external agent access in Xcode Settings → Intelligence.")
@@ -24,7 +34,7 @@ enum XcodeDesignPreview {
             else if workspaceKey == "workspaceIdentifier",
                     schema.contains(where: { $0["name"]?.stringValue == "XcodeOpenWorkspace" }),
                     let workspace {
-                let opened = try await connection.callNativeTool("XcodeOpenWorkspace", arguments: ["path": .string(workspace.path)])
+                let opened = try await callNativeTool("XcodeOpenWorkspace", ["path": .string(workspace.path)])
                 if opened["isError"]?.boolValue == true { throw IDEToolError.handlerFailed(textBlocks(opened).joined(separator: "\n")) }
                 guard let id = matchingWorkspace(in: opened, root: workspace.path) else {
                     throw IDEToolError.handlerFailed("Xcode opened the project without returning its workspace identifier.")
@@ -33,7 +43,7 @@ enum XcodeDesignPreview {
             }
             else {
                 let listTool = schema.contains { $0["name"]?.stringValue == "XcodeListWorkspaces" } ? "XcodeListWorkspaces" : "XcodeListWindows"
-                let listing = try await connection.callNativeTool(listTool, arguments: [:])
+                let listing = try await callNativeTool(listTool, [:])
                 if listing["isError"]?.boolValue == true { throw IDEToolError.handlerFailed(textBlocks(listing).joined(separator: "\n")) }
                 guard let id = matchingWorkspace(in: listing, root: root) else {
                     throw IDEToolError.handlerFailed("Open this project in Xcode or enter its workspace tab identifier in the preview sheet.")
@@ -48,12 +58,75 @@ enum XcodeDesignPreview {
         guard path.hasPrefix(sourceRoot + "/") else {
             throw IDEToolError.invalidArguments("The Swift source is outside the selected Xcode workspace.")
         }
-        args[pathKey] = .string(String(path.dropFirst(sourceRoot.count + 1)))
+        let context = args
+        let available = Set(schema.compactMap { $0["name"]?.stringValue })
+        func call(_ tool: String, _ fields: [String: JSONValue] = [:]) async throws -> JSONValue {
+            try await callNativeTool(tool, context.merging(fields) { _, field in field })
+        }
+        var sourcePath = String(path.dropFirst(sourceRoot.count + 1))
+        if available.contains("XcodeRead") {
+            let read = try await call("XcodeRead", ["filePath": .string(path), "limit": .number(1)])
+            if let resolved = payload(read)?["filePath"]?.stringValue { sourcePath = resolved }
+        }
+        args[pathKey] = .string(sourcePath)
+        if properties["timeout"] != nil { args["timeout"] = .number(Double(renderTimeoutSeconds)) }
         if properties["previewDefinitionIndexInFile"] != nil { args["previewDefinitionIndexInFile"] = .number(Double(index)) }
-        let output = try await connection.callNativeTool("RenderPreview", arguments: args)
-        if output["isError"]?.boolValue == true { throw IDEToolError.handlerFailed(textBlocks(output).joined(separator: "\n")) }
-        if let data = try snapshot(in: output) { return data }
-        throw IDEToolError.handlerFailed(textBlocks(output).first ?? "Xcode returned no preview screenshot.")
+
+        func switchScheme(_ name: String) async throws {
+            guard available.contains("XcodeSwitchScheme") else {
+                throw IDEToolError.handlerFailed("Select the scheme '\(name)' in Xcode, then render the preview again.")
+            }
+            let result = try await call("XcodeSwitchScheme", ["schemeName": .string(name)])
+            if result["isError"]?.boolValue == true { throw IDEToolError.handlerFailed(diagnostic(result)) }
+        }
+
+        let requested = scheme.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !requested.isEmpty { try await switchScheme(requested) }
+        var output = try await callNativeTool("RenderPreview", args)
+        if requested.isEmpty, diagnostic(output).localizedCaseInsensitiveContains("Active scheme does not build this file") {
+            let required = ["XcodeListSchemes", "GetFileCompilerFlags", "XcodeSwitchScheme"]
+            guard required.allSatisfy(available.contains) else {
+                throw IDEToolError.handlerFailed("Select a scheme in Xcode that builds \(file.lastPathComponent), then render the preview again.")
+            }
+            let listing = try await call("XcodeListSchemes")
+            if listing["isError"]?.boolValue == true { throw IDEToolError.handlerFailed(diagnostic(listing)) }
+            let schemes = payload(listing)?["schemes"]?.arrayValue ?? []
+            var candidates: [String] = []
+            for entry in schemes where entry["isActive"]?.boolValue == false {
+                guard let name = entry["name"]?.stringValue,
+                      schemes.filter({ $0["name"]?.stringValue == name }).count == 1 else { continue }
+                // Default schemes share their target's name. Verify source membership before switching.
+                let flags = try await call("GetFileCompilerFlags", ["filePath": .string(sourcePath), "targetName": .string(name)])
+                if flags["isError"]?.boolValue != true, payload(flags)?["compilerFlags"]?.stringValue != nil {
+                    candidates.append(name)
+                }
+                if candidates.count > 1 { break }
+            }
+            guard candidates.count == 1, let candidate = candidates.first else {
+                let names = schemes.compactMap { ($0["disambiguatedName"] ?? $0["name"])?.stringValue }
+                let choices = names.isEmpty ? "" : " Available schemes: " + names.joined(separator: ", ") + "."
+                throw IDEToolError.handlerFailed("Choose a scheme that builds \(file.lastPathComponent) in the preview sheet or pass its name as scheme." + choices)
+            }
+            try await switchScheme(candidate)
+            output = try await callNativeTool("RenderPreview", args)
+        }
+        if output["isError"]?.boolValue != true, let data = try snapshot(in: output) { return data }
+        throw IDEToolError.handlerFailed(diagnostic(output))
+    }
+
+    nonisolated private static func payload(_ result: JSONValue) -> JSONValue? {
+        result["structuredContent"] ?? textBlocks(result).compactMap {
+            try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8))
+        }.first
+    }
+
+    nonisolated static func diagnostic(_ result: JSONValue) -> String {
+        let body = payload(result)
+        if let data = body?["data"]?.stringValue { return data }
+        if let errors = body?["errors"]?.arrayValue?.compactMap({ $0["message"]?.stringValue }), !errors.isEmpty {
+            return errors.joined(separator: "\n")
+        }
+        return textBlocks(result).first ?? "Xcode returned no preview screenshot."
     }
 
     nonisolated static func workspaceFile(for source: URL, in root: URL) -> URL? {

@@ -76,9 +76,13 @@ struct PetCompanionView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     ConversationCallButton(target: .init(conversation: .pet(scope: controller.voiceHistoryScope(in: appState)),
-                                                         title: controller.character.displayName), hasCall: hasCall) {
+                                                         title: controller.character.displayName), hasCall: hasCall,
+                                           endsCall: controller.hasVoiceSession) {
                         tapDebouncer.run("voice") {
-                            if hasCall { DesktopCallWindowPresenter.shared.show() }
+                            // A pet call shows in this panel and on the desktop pet, so the
+                            // button ends it instead of opening the call window.
+                            if controller.hasVoiceSession { Task { await controller.stopVoice() } }
+                            else if hasCall { DesktopCallWindowPresenter.shared.show() }
                             else { Task { await controller.startVoice() } }
                         }
                     }
@@ -255,7 +259,7 @@ struct PetCompanionView: View {
 
     private var activeModeSubtitle: String {
         if !controller.isVoiceActive {
-            let agent = controller.configuration.customAgent ?? appState.defaultTaskAgent()
+            let agent = controller.generalAgent(in: appState) ?? appState.defaultTaskAgent()
             return "General Agent: \(appState.taskAgentLabel(agent))"
         }
         switch controller.configuration.voiceMode {
@@ -263,7 +267,7 @@ struct PetCompanionView: View {
             let transport = controller.configuration.codexTransport == .webRTC ? "WebRTC" : "WebSocket"
             return "Codex Realtime (\(transport)) · Voice: \(controller.configuration.codexVoice.capitalized)"
         case .localPipeline:
-            let agent = controller.configuration.customAgent ?? appState.defaultTaskAgent()
+            let agent = controller.generalAgent(in: appState) ?? appState.defaultTaskAgent()
             let agentLabel = appState.taskAgentLabel(agent)
             let voiceLabel: String
             if let selection = controller.configuration.flowcyVoice {

@@ -103,6 +103,63 @@ final class iPhoneNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func testCreateDebateAndSendFollowUp() throws {
+        let r = try UITestRunner.launch(.phone, on: self).robot
+        r.tap(r.projectsTab, "Projects")
+        r.tap(r.anyProjectRow, "Project")
+        r.tap(r.app.buttons["project-new-thread"], "New Thread")
+        let draft = r.app.descendants(matching: .any)["new-thread-input"].firstMatch
+        r.tap(draft, "Thread prompt")
+        draft.typeText("Plan backups")
+        let planMode = r.app.buttons["Plan mode"]
+        if !planMode.isHittable {
+            draft.swipeUp()
+        }
+        XCTAssertTrue(r.waitForHittable(planMode, timeout: 5), "Plan mode should be reachable below the composer")
+        planMode.tap()
+        let goal = r.app.descendants(matching: .any)["debate-goal"].firstMatch
+        r.assertExists(goal, "Planning request")
+        XCTAssertEqual(goal.value as? String, "Plan backups")
+        r.tap(r.app.buttons["Start Debate"], "Start Debate")
+        r.assertExists(r.app.staticTexts["Draft from the Mac"], "Mac debate contribution")
+        r.tap(r.app.buttons["Plan"], "Plan tab")
+        let passage = r.app.descendants(matching: .any).matching(identifier: "debate-plan-passage").element(boundBy: 1)
+        r.assertExists(passage, "Plan passage")
+        passage.press(forDuration: 1.0)
+        r.tap(r.app.buttons["Comment…"], "Comment on passage")
+        let comment = r.app.descendants(matching: .any)["debate-comment-text"].firstMatch
+        r.assertExists(comment, "Comment field")
+        comment.typeText("Run hourly")
+        r.tap(r.app.buttons["debate-add-comment"], "Add comment")
+        r.assertExists(r.app.descendants(matching: .any)["debate-queued-comments"].firstMatch, "Queued comments pill")
+        let input = r.app.descendants(matching: .any)["chat-input"].firstMatch
+        r.tap(input, "Debate composer")
+        input.typeText("Consider offline use")
+        r.tap(r.app.buttons["send-button"], "Send message")
+        r.assertExists(r.app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Consider offline use")).firstMatch,
+                       "Saved user contribution")
+        r.navigateBack()
+        r.assertExists(r.app.descendants(matching: .any)["thread-plan-label"].firstMatch, "Plan label on the thread row")
+    }
+
+    @MainActor
+    func testImplementDebatePlanOpensImplementationThread() throws {
+        let r = try UITestRunner.launch(.phone, on: self).robot
+        r.tap(r.projectsTab, "Projects")
+        r.tap(r.anyProjectRow, "Project")
+        r.tap(r.app.buttons["project-new-thread"], "New Thread")
+        r.tap(r.app.buttons["Plan mode"], "Plan mode")
+        let goal = r.app.descendants(matching: .any)["debate-goal"].firstMatch
+        r.tap(goal, "Planning request")
+        goal.typeText("Plan backups")
+        r.tap(r.app.buttons["Start Debate"], "Start Debate")
+        r.tap(r.app.buttons["debate-implement"], "Implement")
+        r.assertExists(r.app.descendants(matching: .any)["debate-implement-model"].firstMatch, "Implementation model")
+        r.tap(r.app.buttons["debate-implement-start"], "Start implementation")
+        r.assertExists(r.app.descendants(matching: .any)["chat-screen"].firstMatch, "Implementation thread")
+    }
+
+    @MainActor
     func testSyncedCodingPlanShowsVersionAndImplementationState() throws {
         let r = try UITestRunner.launch(.phone, on: self, includePlan: true).robot
         r.tap(r.briefingTab, "Briefing")

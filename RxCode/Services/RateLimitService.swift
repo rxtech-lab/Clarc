@@ -16,27 +16,26 @@ actor RateLimitService {
 
     private var authFailed = false
 
-    /// In-memory copy of the Claude Code OAuth tokens. The
-    /// `Claude Code-credentials` Keychain item is owned by the *Claude Code*
-    /// app, not RxCode, so every read of it pops the macOS "wants to use
-    /// confidential information" prompt once RxCode is re-signed (its signature
-    /// is never on that item's ACL). Reading it once per launch and serving the
-    /// rest from memory keeps that prompt to a single appearance. The network
-    /// refresh updates this copy in place (we never write back to the Keychain),
-    /// and it's cleared only when auth fails — so a credential the user freshly
-    /// logged into Claude Code with is still picked up on the next poll.
+    /// In-memory copy of the Claude Code OAuth tokens, read from the
+    /// `Claude Code-credentials` Keychain item that the Claude Code CLI owns.
+    /// The item is read through `/usr/bin/security` (see
+    /// `KeychainHelper.readForeign`), which is already on the item's ACL, so the
+    /// read never triggers the macOS "wants to use confidential information"
+    /// prompt. The cache only avoids spawning a subprocess on every poll. It's
+    /// dropped when the token expires or the API rejects it, so the next poll
+    /// picks up whatever Claude Code most recently stored.
     private var cachedTokens: OAuthTokens?
 
     /// The in-flight read of the Claude Code Keychain item, if any. While the
     /// macOS permission prompt is unanswered this stays pending, and later
     /// polls join it instead of raising a second prompt.
     private var keychainReadTask: Task<Void, Never>?
-    /// Set when a Keychain read came back empty (prompt denied or no Claude
-    /// Code login). Until then polls skip the Keychain entirely.
+    /// Set when a Keychain read came back empty (no Claude Code login). Until
+    /// then polls skip the Keychain entirely.
     private var keychainRetryAfter: Date?
-    private let keychainRetryBackoff: TimeInterval = 60 * 60  // 1 hour
+    private let keychainRetryBackoff: TimeInterval = 5 * 60  // 5 minutes
     /// How long a caller waits on the Keychain read before falling back to the
-    /// cached usage. A read without a prompt returns in milliseconds.
+    /// cached usage. The `security` subprocess normally returns in milliseconds.
     private let keychainWaitTimeout: Duration = .seconds(5)
 
     func fetchUsage(forceRefresh: Bool = false) async -> RateLimitUsage? {
@@ -45,9 +44,17 @@ actor RateLimitService {
             return nil
         }
 
-        guard let tokens = await readOAuthTokens() else {
+        guard var tokens = await readOAuthTokens() else {
             logger.debug("[RateLimit] OAuth token not found in Keychain")
             return nil
+        }
+
+        // Claude Code refreshes its own token and stores the result in the
+        // Keychain. Prefer that copy to refreshing here, which would rotate the
+        // refresh token out from under the CLI.
+        if isExpired(tokens.rawOauth) {
+            cachedTokens = nil
+            if let reread = await readOAuthTokens() { tokens = reread }
         }
 
         // If the token is expired, attempt to refresh it first
@@ -81,17 +88,14 @@ actor RateLimitService {
     // MARK: - Keychain
 
     private func readOAuthTokens() async -> OAuthTokens? {
-        // Serve from memory whenever possible — see `cachedTokens`. Only the
-        // first miss (or the first poll after an auth failure cleared it)
-        // touches the foreign Keychain item that triggers the prompt.
+        // Serve from memory whenever possible — see `cachedTokens`.
         if let cachedTokens { return cachedTokens }
 
-        // A read that came back empty (prompt denied, item missing) backs off
-        // so background polls don't re-raise the prompt every few minutes.
+        // A read that came back empty (no Claude Code login) backs off so
+        // background polls don't spawn `security` every time.
         if let keychainRetryAfter, Date() < keychainRetryAfter { return nil }
 
-        // At most one read in flight, so an unanswered prompt is never stacked
-        // with another one.
+        // At most one read in flight.
         let read: Task<Void, Never>
         if let keychainReadTask {
             read = keychainReadTask
@@ -100,20 +104,21 @@ actor RateLimitService {
             keychainReadTask = read
         }
 
-        // The read blocks for as long as the macOS permission prompt is up,
-        // which is indefinitely when the user is away. Don't hold the caller
-        // hostage: give up waiting after a short grace period and let the read
-        // land in `cachedTokens` whenever the user answers.
+        // Don't hold the caller hostage if the subprocess stalls: give up
+        // waiting after a short grace period and let the read land in
+        // `cachedTokens` whenever it finishes.
         await Self.waitForCompletion(of: read, timeout: keychainWaitTimeout)
         return cachedTokens
     }
 
     private func performKeychainRead() async {
-        // Off the main thread: `SecItemCopyMatching` blocks synchronously
-        // while the permission prompt is shown, and on the main actor that
-        // froze the whole app until someone typed the password.
+        // Read via `/usr/bin/security`, not `SecItemCopyMatching`: the item
+        // belongs to the Claude Code CLI, and a direct read pops the Keychain
+        // password prompt again every time the CLI rewrites the item or
+        // RxCode is re-signed, even after "Always Allow". Off the main thread
+        // because the subprocess call blocks.
         let raw = await Task.detached(priority: .utility) {
-            KeychainHelper.readString(service: "Claude Code-credentials")
+            KeychainHelper.readForeignString(service: "Claude Code-credentials")
         }.value
         keychainReadTask = nil
 

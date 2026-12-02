@@ -139,6 +139,15 @@ struct MobileChatView: View {
     private static let pinToTopAnimationSeconds: Double = 0.32
 
     var body: some View {
+        if state.sessionSummary(sessionID: sessionID)?.threadLabel == ChatSession.codingPlanLabel {
+            MobileDebateView(sessionID: resolvedSessionID)
+                .id("\(state.pairedDesktopPubkey)/\(resolvedSessionID)")
+        } else {
+            regularChat
+        }
+    }
+
+    private var regularChat: some View {
         activeThreadLayout
             .animation(.easeInOut(duration: 0.25), value: shouldShowThreadLoading)
             .onDisappear {

@@ -67,6 +67,17 @@ public enum ComputerUsePresentation {
             || name.hasPrefix("cua_repl.")
     }
 
+    /// The step a call describes in its `title` argument, such as "Opening the upload menu".
+    /// Codex asks for this present-progressive title on each computer-use call, and it reads
+    /// better than a label guessed from the tool name.
+    public static func actionLabel(name: String, input: [String: JSONValue]) -> String? {
+        guard recognizes(name),
+              let title = input["title"]?.stringValue?.split(whereSeparator: \.isNewline).first?
+                .trimmingCharacters(in: .whitespaces),
+              !title.isEmpty else { return nil }
+        return title.count > 80 ? String(title.prefix(79)) + "…" : title
+    }
+
     public static func summary(name: String, input: [String: JSONValue]) -> String? {
         guard recognizes(name) else { return nil }
         let action = input["action"]?.objectValue

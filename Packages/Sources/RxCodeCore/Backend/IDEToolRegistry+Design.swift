@@ -34,8 +34,8 @@ extension IDEToolRegistry {
             tool("app_inspect", "Describe the Mac accessibility element at normalized x/y from the window’s top left.", point, ["target_id","x","y"]),
             tool("app_click", "Click the specified Mac window at normalized x/y.", point, ["target_id","x","y"]),
             tool("app_type", "Type into the focused text control of the specified Mac window.", ["target_id": string, "text": string], ["target_id","text"]),
-            tool("swiftui_preview", "Render a SwiftUI preview through Xcode MCP, display it in the inspector, and return the screenshot.", [
-                "path": string, "preview_index": .object(["type": .string("integer"), "minimum": .number(0)]), "xcode_tab": string
+            tool("swiftui_preview", "Render a SwiftUI preview through Xcode MCP, display it in the inspector, and return the screenshot. Pass scheme to select an Xcode build scheme explicitly.", [
+                "path": string, "preview_index": .object(["type": .string("integer"), "minimum": .number(0)]), "xcode_tab": string, "scheme": string
             ], ["path"]),
             tool("document_preview", "Show a project PDF, Markdown, or other document in the Preview tab of the right inspector.", ["path": string], ["path"])
         ]

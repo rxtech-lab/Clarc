@@ -17,6 +17,7 @@ struct SelectableMarkdownView: NSViewRepresentable {
     let markedRanges: [NSRange]
     let strikeProgress: CGFloat?
     let openAnnotation: ((Int, CGRect) -> Void)?
+    var onSelect: ((MarkdownTextSelection?) -> Void)?
 
     func makeNSView(context: Context) -> MarkdownTextView {
         MarkdownTextView(usingTextLayoutManager: false)
@@ -31,7 +32,9 @@ struct SelectableMarkdownView: NSViewRepresentable {
             }
         }
         view.openAnnotation = openAnnotation
-        view.display(text: text, baseURL: baseURL, style: style, markedRanges: markedRanges, striking: strikeProgress != nil)
+        view.onSelect = onSelect
+        view.display(text: text, baseURL: baseURL, style: style, markedRanges: markedRanges, striking: strikeProgress != nil,
+                     tracksSource: onSelect != nil)
         if let strikeProgress { view.setStrikeProgress(strikeProgress) }
     }
 
@@ -44,6 +47,18 @@ struct SelectableMarkdownView: NSViewRepresentable {
     }
 }
 
+/// A settled text selection in a selectable Markdown view.
+public struct MarkdownTextSelection {
+    /// The selected text as displayed.
+    public let text: String
+    /// The UTF-16 range of the selection in the source Markdown, when known.
+    public let sourceRange: NSRange?
+    /// The selection's bounds in the Markdown view's coordinate space.
+    public let bounds: CGRect
+    /// Collapses the selection in the text view.
+    public let clear: @MainActor () -> Void
+}
+
 final class MarkdownTextView: NSTextView, NSTextViewDelegate {
     private struct Input: Equatable {
         var text: String
@@ -52,6 +67,7 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
         var metrics: [CGFloat]
         var markedRanges: [NSRange]
         var striking: Bool
+        var tracksSource: Bool
     }
 
     private var input: Input?
@@ -59,6 +75,13 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
     private var imageTasks: [Task<Void, Never>] = []
     var openLink: ((URL) -> Void)?
     var openAnnotation: ((Int, CGRect) -> Void)?
+    /// Receives the settled selection: after the mouse is released, after
+    /// keyboard selection changes, and `nil` when the selection collapses.
+    var onSelect: ((MarkdownTextSelection?) -> Void)?
+    private var sourceMap: MarkdownSourceMap?
+    private var isTrackingMouse = false
+    private var isApplyingInput = false
+    private var reportedSelection: NSRange?
     private var strikeRanges: [NSRange] = []
     private var strikeProgress: CGFloat = 0
 
@@ -67,12 +90,13 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
         imageTasks.removeAll()
     }
 
-    func display(text: String, baseURL: URL?, style: MarkdownStyle, markedRanges: [NSRange] = [], striking: Bool = false) {
+    func display(text: String, baseURL: URL?, style: MarkdownStyle, markedRanges: [NSRange] = [], striking: Bool = false,
+                 tracksSource: Bool = false) {
         let next = Input(text: text, baseURL: baseURL,
                          colors: [style.bodyColor, style.secondaryColor, style.accentColor, style.codeTextColor,
                                   style.codeBackground, style.codeHeaderBackground, style.borderColor, style.tableHeaderBackground],
                          metrics: [style.bodyFontSize, style.lineSpacing, style.blockSpacing],
-                         markedRanges: markedRanges, striking: striking)
+                         markedRanges: markedRanges, striking: striking, tracksSource: tracksSource)
         guard input != next else { return }
         let previousSelection = input?.text == text ? selectedRange() : nil
         input = next
@@ -92,13 +116,18 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
         // attributes would recolor every annotated passage in the accent color.
         linkTextAttributes = [.cursor: NSCursor.pointingHand]
 
-        let document = MarkdownTextDocument(text: text, baseURL: baseURL, style: style, markedRanges: markedRanges, striking: striking)
+        let document = MarkdownTextDocument(text: text, baseURL: baseURL, style: style, markedRanges: markedRanges,
+                                            striking: striking, tracksSource: tracksSource)
         setStrikeProgress(0)
         strikeRanges = document.strikeRanges
+        sourceMap = document.sourceMap
+        isApplyingInput = true
         textStorage?.setAttributedString(document.content)
         if let previousSelection, NSMaxRange(previousSelection) <= document.content.length {
             setSelectedRange(previousSelection)
         }
+        isApplyingInput = false
+        reportSelection()
 
         for item in codeButtons { item.button.removeFromSuperview() }
         codeButtons = document.codeBlocks.enumerated().map { index, block in
@@ -163,6 +192,48 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
         }
     }
 
+    override func mouseDown(with event: NSEvent) {
+        // NSTextView tracks the drag inside mouseDown, so the selection has
+        // settled when it returns.
+        isTrackingMouse = true
+        super.mouseDown(with: event)
+        isTrackingMouse = false
+        reportSelection()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard !isTrackingMouse, !isApplyingInput else { return }
+        reportSelection()
+    }
+
+    private func reportSelection() {
+        guard let onSelect else { return }
+        let range = selectedRange()
+        let current = range.length > 0 ? range : nil
+        guard current != reportedSelection else { return }
+        reportedSelection = current
+        // Selection can change while SwiftUI updates this view; report afterwards.
+        Task { @MainActor [weak self] in
+            guard let self, self.reportedSelection == current else { return }
+            onSelect(current.flatMap { self.selection(for: $0) })
+        }
+    }
+
+    func selection(for range: NSRange) -> MarkdownTextSelection? {
+        guard let layoutManager, let textContainer, let storage = textStorage, NSMaxRange(range) <= storage.length else { return nil }
+        let text = storage.attributedSubstring(from: range).string
+            .replacingOccurrences(of: "⌫", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let bounds = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        return MarkdownTextSelection(text: text, sourceRange: sourceMap?.sourceRange(forRendered: range), bounds: bounds) { [weak self] in
+            guard let self, self.selectedRange() == range else { return }
+            self.setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
+        }
+    }
+
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         if let openAnnotation, let storage = textStorage, (0..<storage.length).contains(charIndex),
            let index = storage.attribute(.markdownAnnotation, at: charIndex, effectiveRange: nil) as? Int,
@@ -216,7 +287,7 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
     }
 }
 
-private final class MarkdownTextDocument {
+final class MarkdownTextDocument {
     struct ImageRequest {
         var url: URL
         var range: NSRange
@@ -226,16 +297,19 @@ private final class MarkdownTextDocument {
     private(set) var codeBlocks: [(header: Int, code: String)] = []
     private(set) var images: [ImageRequest] = []
     private(set) var strikeRanges: [NSRange] = []
-    private var sourceMap: MarkdownSourceMap?
+    private(set) var sourceMap: MarkdownSourceMap?
     private let style: MarkdownStyle
     private let baseURL: URL?
+    private let highlightCode: Bool
     private var tables: [Int: NSTextTable] = [:]
     private var quoteBlocks: [Int: NSTextTableBlock] = [:]
 
-    init(text: String, baseURL: URL?, style: MarkdownStyle, markedRanges: [NSRange], striking: Bool) {
+    init(text: String, baseURL: URL?, style: MarkdownStyle, markedRanges: [NSRange], striking: Bool,
+         tracksSource: Bool = false, highlightCode: Bool = true) {
+        self.highlightCode = highlightCode
         self.style = style
         self.baseURL = baseURL
-        if !markedRanges.isEmpty { sourceMap = MarkdownSourceMap(markdown: text) }
+        if !markedRanges.isEmpty || tracksSource { sourceMap = MarkdownSourceMap(markdown: text) }
         let parsed = (try? AttributedString(markdown: text, options: .init(
             failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: sourceMap != nil)))
             ?? AttributedString(text)
@@ -275,6 +349,7 @@ private final class MarkdownTextDocument {
             }
             let marker = NSAttributedString(string: "⌫", attributes: attributes)
             content.insert(marker, at: offset)
+            sourceMap?.shiftRendered(from: offset, by: marker.length)
             for i in codeBlocks.indices where codeBlocks[i].header >= offset { codeBlocks[i].header += marker.length }
             for i in images.indices where images[i].range.location >= offset { images[i].range.location += marker.length }
         }
@@ -394,6 +469,10 @@ private final class MarkdownTextDocument {
     }
 
     private func appendCode(_ source: String, language: String?, paragraph: NSMutableParagraphStyle, position: AttributedString.MarkdownSourcePosition?) {
+        if language?.lowercased() == "mermaid", let diagram = MermaidFlowchart(source) {
+            appendFlowchart(diagram, paragraph: paragraph, position: position)
+            return
+        }
         let code = source.hasSuffix("\n") ? String(source.dropLast()) : source
         let table = NSTextTable()
         table.numberOfColumns = 1
@@ -407,7 +486,7 @@ private final class MarkdownTextDocument {
         paragraph.textBlocks = [blockCell(table: table, row: 1, column: 0, background: style.codeBackground, padding: 12)]
         let size = style.bodyFontSize * 0.88
         let start = content.length
-        if let language, !language.isEmpty, !code.isEmpty {
+        if highlightCode, let language, !language.isEmpty, !code.isEmpty {
             let highlighted = NSMutableAttributedString(attributedString: SyntaxHighlighter.highlightNS(
                 code, language: language, fontSize: size, colors: ThemeStore.shared.colors
             ))
@@ -418,6 +497,29 @@ private final class MarkdownTextDocument {
         }
         sourceMap?.record(position, in: content, from: start, codeBlock: true)
         append("\n", font: .monospacedSystemFont(ofSize: size, weight: .regular), color: style.codeTextColor, paragraph: paragraph)
+    }
+
+    private func appendFlowchart(_ diagram: MermaidFlowchart, paragraph: NSMutableParagraphStyle,
+                                 position: AttributedString.MarkdownSourcePosition?) {
+        let table = NSTextTable()
+        table.numberOfColumns = 1
+        table.setValue(100, type: .percentageValueType, for: .width)
+        paragraph.alignment = .center
+        let font = NSFont.systemFont(ofSize: style.bodyFontSize, weight: .medium)
+        for (index, node) in diagram.steps.enumerated() {
+            if index > 0 {
+                paragraph.textBlocks = [blockCell(table: table, row: index * 2 - 1, column: 0,
+                                                  background: .clear, padding: 2)]
+                append("↓\n", font: font, color: style.accentColor, paragraph: paragraph)
+            }
+            let box = blockCell(table: table, row: index * 2, column: 0, background: style.codeBackground, padding: 8)
+            box.setWidth(1, type: .absoluteValueType, for: .border)
+            box.setBorderColor(NSColor(style.borderColor))
+            paragraph.textBlocks = [box]
+            let start = content.length
+            append(node.label + "\n", font: font, color: style.bodyColor, paragraph: paragraph)
+            sourceMap?.recordDiagramLabel(node, in: position, at: start)
+        }
     }
 
     private func tableCell(column: Int, components: [PresentationIntent.IntentType]) -> NSTextTableBlock? {

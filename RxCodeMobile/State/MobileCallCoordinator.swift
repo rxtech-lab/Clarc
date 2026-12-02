@@ -41,6 +41,8 @@ final class MobileCallCoordinator {
     private var pendingEnds: [UUID: (host: String, action: VoiceCallAction)] = [:]
     private var startRequested = false
     private(set) var hasConnected = false
+    /// When the call first connected; drives the call screen's duration timer.
+    private(set) var connectedAt: Date?
     private var interruption: NSObjectProtocol?
     private let transmit: ((Payload, String) async throws -> Void)?
     private let logger = Logger(subsystem: "app.rxlab.rxcodemobile", category: "VoiceCall")
@@ -90,6 +92,7 @@ final class MobileCallCoordinator {
         failure = nil
         connected = false
         hasConnected = false
+        connectedAt = nil
         muted = false
         audioEnableRequests = 0
         showing = true
@@ -293,6 +296,7 @@ final class MobileCallCoordinator {
             timeout = nil
             if !hasConnected {
                 hasConnected = true
+                connectedAt = Date()
                 if call.invitation?.origin == .phone { system.connected(call.id) }
             }
             // An incoming answer must complete before CallKit activates the microphone.

@@ -38,7 +38,6 @@ struct CodingPlanSetupSheet: View {
     @State private var projectID: UUID
     @State private var goal: String
     @State private var configuration: CodingPlan.Configuration
-    @State private var reviewerEditor: CodingPlan.Reviewer?
     @State private var starting = false
     @State private var error: String?
 
@@ -72,47 +71,7 @@ struct CodingPlanSetupSheet: View {
                         LabeledContent("Source chat", value: title)
                     }
                 }
-                Section {
-                    PlanModelPicker(title: "Planner", model: $configuration.planner)
-                        .accessibilityIdentifier("coding-plan-planner")
-                    Toggle("Use planner as host", isOn: Binding(
-                        get: { configuration.hostOverride == nil },
-                        set: { configuration.hostOverride = $0 ? nil : configuration.planner }
-                    ))
-                    if configuration.hostOverride != nil {
-                        PlanModelPicker(title: "Host", model: Binding(
-                            get: { configuration.host }, set: { configuration.hostOverride = $0 }
-                        ))
-                    }
-                } header: {
-                    Text("Debate host")
-                } footer: {
-                    Text("The planner drafts first. The host sets a review agenda, then resolves the reviewers’ feedback into a final plan.")
-                }
-                Section("Reviewers") {
-                    ForEach(Array(configuration.reviewers.enumerated()), id: \.element.id) { index, reviewer in
-                        Button {
-                            reviewerEditor = reviewer
-                        } label: {
-                            HStack {
-                                Label("Reviewer \(index + 1)", systemImage: "person.crop.circle")
-                                Spacer()
-                                Text(appState.modelDisplayLabel(reviewer.model.id, provider: reviewer.model.provider))
-                                    .foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right").font(.caption)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("coding-plan-reviewer-\(index)")
-                    }
-                    Button {
-                        reviewerEditor = .init(model: configuration.planner, prompt: "")
-                    } label: {
-                        Label("Add Reviewer…", systemImage: "plus")
-                    }
-                    .accessibilityIdentifier("coding-plan-add-reviewer")
-                }
+                CodingPlanParticipants(configuration: $configuration)
             }
             .formStyle(.grouped)
             .navigationTitle("Plan Mode")
@@ -129,16 +88,6 @@ struct CodingPlanSetupSheet: View {
         .interactiveDismissDisabled(starting)
         .disabled(starting)
         .overlay { if starting { PlanningProgress(label: "Starting debate…") } }
-        .sheet(item: $reviewerEditor) { reviewer in
-            let index = configuration.reviewers.firstIndex { $0.id == reviewer.id }
-            CodingPlanReviewerSheet(reviewer: reviewer, title: index == nil ? "Add Reviewer" : "Reviewer",
-                remove: index != nil && configuration.reviewers.count > 1 ? {
-                    configuration.reviewers.removeAll { $0.id == reviewer.id }
-                } : nil) { edited in
-                if let index { configuration.reviewers[index] = edited }
-                else { configuration.reviewers.append(edited) }
-            }
-        }
         .planningError($error)
     }
 
@@ -156,6 +105,90 @@ struct CodingPlanSetupSheet: View {
                 dismiss()
             } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+struct CodingPlanParticipants: View {
+    @Environment(AppState.self) private var appState
+    @Binding var configuration: PlanConfiguration
+    @State private var reviewerEditor: PlanReviewer?
+
+    var body: some View {
+        Group {
+            Section {
+                PlanModelPicker(title: "Planner", model: $configuration.planner)
+                    .accessibilityIdentifier("coding-plan-planner")
+                Toggle("Use planner as host", isOn: Binding(
+                    get: { configuration.hostOverride == nil },
+                    set: { configuration.hostOverride = $0 ? nil : configuration.planner }
+                ))
+                if configuration.hostOverride != nil {
+                    PlanModelPicker(title: "Host", model: Binding(
+                        get: { configuration.host }, set: { configuration.hostOverride = $0 }
+                    ))
+                }
+            } header: {
+                Text("Debate host")
+            } footer: {
+                Text("The planner drafts first. The host sets a review agenda, then resolves the reviewers’ feedback into a final plan.")
+            }
+            Section("Reviewers") {
+                ForEach(Array(configuration.reviewers.enumerated()), id: \.element.id) { index, reviewer in
+                    Button {
+                        reviewerEditor = reviewer
+                    } label: {
+                        HStack {
+                            Label("Reviewer \(index + 1)", systemImage: "person.crop.circle")
+                            Spacer()
+                            Text(appState.modelDisplayLabel(reviewer.model.id, provider: reviewer.model.provider))
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("coding-plan-reviewer-\(index)")
+                }
+                Button {
+                    reviewerEditor = .init(model: configuration.planner, prompt: "")
+                } label: {
+                    Label("Add Reviewer…", systemImage: "plus")
+                }
+                .accessibilityIdentifier("coding-plan-add-reviewer")
+            }
+        }
+        .sheet(item: $reviewerEditor) { reviewer in
+            let index = configuration.reviewers.firstIndex { $0.id == reviewer.id }
+            CodingPlanReviewerSheet(reviewer: reviewer, title: index == nil ? "Add Reviewer" : "Reviewer",
+                remove: index != nil && configuration.reviewers.count > 1 ? {
+                    configuration.reviewers.removeAll { $0.id == reviewer.id }
+                } : nil) { edited in
+                if let index { configuration.reviewers[index] = edited }
+                else { configuration.reviewers.append(edited) }
+            }
+        }
+    }
+}
+
+struct TaskPlanSetupSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var configuration: PlanConfiguration
+    let save: (PlanConfiguration) -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form { CodingPlanParticipants(configuration: $configuration) }
+                .formStyle(.grouped)
+                .navigationTitle("Plan Mode")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") { save(configuration); dismiss() }
+                            .disabled(configuration.reviewers.isEmpty)
+                    }
+                }
+        }
+        .frame(minWidth: 480, idealWidth: 540, minHeight: 450, maxHeight: .infinity)
     }
 }
 

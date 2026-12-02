@@ -41,7 +41,12 @@ final class PetController {
 
     let looks: PetLookStore
     @ObservationIgnored private let configurationDefaults: UserDefaults
-    var character: PetCharacter { looks.selected.character }
+    var character: PetCharacter {
+        let agent = agentProfile
+        var result = look(for: agent).character
+        if let agent { result.displayName = agent.displayName }
+        return result
+    }
     var petState = PetState()
 
     struct ChatEntry: Identifiable {
@@ -276,7 +281,7 @@ final class PetController {
         if old.petSize != new.petSize && new.isEnabled {
             panelController.updatePanelLayout()
         }
-        if isVoiceActive && (old.voiceMode != new.voiceMode
+        if isVoiceActive && (old.voiceMode != new.voiceMode || old.agentProfileId != new.agentProfileId
             || old.conversationLanguageIdentifier != new.conversationLanguageIdentifier) {
             Task { await restartVoiceSession() }
         } else if old.microphoneDeviceUID != new.microphoneDeviceUID || old.speakerDeviceUID != new.speakerDeviceUID {
@@ -291,7 +296,7 @@ final class PetController {
                 }
             }
         }
-        if old.customAgent != new.customAgent || old.pinnedProjectId != new.pinnedProjectId
+        if old.customAgent != new.customAgent || old.agentProfileId != new.agentProfileId || old.pinnedProjectId != new.pinnedProjectId
             || old.conversationLanguageIdentifier != new.conversationLanguageIdentifier {
             textResumeSessionID = nil
             textConversationID = UUID()
@@ -347,7 +352,6 @@ final class PetController {
         guard voiceStartGeneration == generation else { return }
         voiceConversationTitle = title
         voiceAppState = boundApp
-        DesktopCallWindowPresenter.shared.show()
         standaloneSpeaker.stop()
 
         if !configuration.isEnabled {

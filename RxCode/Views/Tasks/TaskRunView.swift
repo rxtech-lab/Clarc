@@ -236,7 +236,7 @@ struct TaskRunView: View {
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.circle)
                 .disabled(!canSend)
-                .help(isAgentRunning ? "Queue this follow-up until the current response ends" : "Send the follow-up to this task's thread")
+                .help(isAgentRunning && !appState.isTaskDebate(task) ? "Queue this follow-up until the current response ends" : "Send the follow-up to this task's thread")
             }
         }
         .padding(.horizontal, 14)
@@ -312,6 +312,7 @@ struct TaskRunView: View {
 
     private func composerPrompt(_ task: ProjectTask) -> String {
         if !hasThread { return String(localized: "No thread to follow up in") }
+        if appState.isTaskDebate(task) { return String(localized: "Message the debate…") }
         if isAgentRunning { return String(localized: "Queue a follow-up…") }
         if appState.isStatusLocked(task) { return String(localized: "Wait for the agent to finish…") }
         return String(localized: "Ask the agent for a follow-up…")
@@ -330,7 +331,7 @@ struct TaskRunView: View {
         isSending = true
         Task {
             let accepted: Bool
-            if appState.isAgentRunning(for: task) {
+            if appState.isAgentRunning(for: task), !appState.isTaskDebate(task) {
                 accepted = appState.queueTaskFollowUp(task, text: text, attachments: attachments)
             } else {
                 accepted = await appState.sendTaskFollowUp(task, text: text, attachments: attachments)
