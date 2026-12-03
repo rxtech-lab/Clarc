@@ -25,20 +25,33 @@ import XCTest
     }
 
     func testDeviceInventoryAndPlayerAcknowledgmentWithoutAnInputDriver() async throws {
-        let data = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: data) }
-        let player = try XCTUnwrap(Bundle.main.url(forResource: "RxCodeDesignPlayer", withExtension: "app"))
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = root.appending(path: "Data", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        let player = root.appending(path: "Bundled.app", directoryHint: .isDirectory)
+        let signature = player.appending(path: "_CodeSignature", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: signature, withIntermediateDirectories: true)
+        // The simulated installed copy needs a build fingerprint even when Xcode disables signing.
+        let info = ["CFBundleExecutable": "Player", "CFBundleVersion": "1",
+                    "CFBundleIdentifier": DesignPlayerRequest.bundleID, "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: player.appending(path: "Info.plist"))
+        try Data("executable fixture".utf8).write(to: player.appending(path: "Player"))
+        try Data("resource seal fixture".utf8).write(to: signature.appending(path: "CodeResources"))
+        let installed = root.appending(path: "Installed.app", directoryHint: .isDirectory)
+        try FileManager.default.copyItem(at: player, to: installed)
         actor Simctl {
             var commands: [String] = []
             var acknowledges = true
             func sendStaleAck() { acknowledges = false }
-            func run(_ args: [String], data: URL, player: URL) throws -> Data {
+            func run(_ args: [String], data: URL, installed: URL) throws -> Data {
                 commands.append(args[0])
                 switch args[0] {
                 case "list":
                     if args[1] == "runtimes" { return Data(#"{"runtimes":[{"identifier":"test.iOS-26","version":"26.0","isAvailable":true}]}"#.utf8) }
                     return Data(#"{"devices":{"test.iOS-26":[{"udid":"off","name":"iPad","deviceTypeIdentifier":"test.iPad-Air","state":"Shutdown","isAvailable":true},{"udid":"on","name":"Phone","deviceTypeIdentifier":"test.iPhone-17","state":"Booted","isAvailable":true},{"udid":"duo","name":"Fold","deviceTypeIdentifier":"test.iPhone-Duo","state":"Booted","isAvailable":true}]}}"#.utf8)
-                case "get_app_container": return Data((args.last == "app" ? player.path : data.path).utf8)
+                case "get_app_container": return Data((args.last == "app" ? installed.path : data.path).utf8)
                 case "openurl":
                     let url = try XCTUnwrap(args.last.flatMap(URL.init(string:)))
                     let request = try XCTUnwrap(DesignPlayerRequest(url: url))
@@ -53,7 +66,7 @@ import XCTest
         }
         let cli = Simctl()
         let simulator = DesignSimulatorSession(player: player, acknowledgmentTimeout: .milliseconds(240)) { args, _ in
-            try await cli.run(args, data: data, player: player)
+            try await cli.run(args, data: data, installed: installed)
         }
         let devices = try await simulator.devices()
         XCTAssertEqual(devices.map(\.id), ["on", "off"])
