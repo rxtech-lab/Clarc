@@ -155,16 +155,19 @@ final class DesktopVoiceCallHost {
 
     func inviteAgent(_ conversation: VoiceCallConversation) -> VoiceCallInvitation? {
         guard active == nil, media?.available == true, capabilities.supports(.agent),
-              let sync, let title = resolveTitle?(conversation) else { return nil }
+              let sync, let (app, title) = media?.resolve(conversation) else { return nil }
         let eligible = allowedEndpoints(for: conversation)
         guard !eligible.isEmpty else { return nil }
-        var agentProfileID: UUID?
+        var agent: AgentProfile?
         if case let .thread(projectID, _, _, _) = conversation {
-            agentProfileID = media?.resolve(conversation)?.0.agentOwning(projectId: projectID)?.agent.id
+            agent = app.agentProfile(id: projectID)
         }
         let invite = VoiceCallInvitation(origin: .agent, host: sync.localPublicKeyHex, endpoints: eligible,
-                                         conversation: conversation, title: title, expiresAt: Date.now.addingTimeInterval(45),
-                                         agentProfileID: agentProfileID)
+                                         conversation: conversation, title: agent?.name ?? title, expiresAt: Date.now.addingTimeInterval(45),
+                                         agentProfileID: agent?.id, avatar: agent.map {
+                                             VoiceCallAvatar(symbol: $0.symbol, colorHex: $0.colorHex,
+                                                             png: PetController.shared.looks.thumbnail(for: $0.petLookId))
+                                         })
         guard let state = ledger.invite(invite) else { return nil }
         publish(state)
         Task { [weak self] in

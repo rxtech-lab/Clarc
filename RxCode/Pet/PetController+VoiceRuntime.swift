@@ -173,7 +173,6 @@ extension PetController {
             role: toolRole
         ) + CodexAppServer.toolRoleOverrides(toolRole)
         let bareOverrides = CodexConfigOverrideParser.extractBareOverrides(from: rawPairs)
-            + PetCodexRealtimeEngine.ideToolApprovalOverrides
         return PetCodexRealtimeEngine.LaunchParameters(
             workingDirectory: URL(fileURLWithPath: cwdPath),
             transportPreference: transport,
@@ -322,7 +321,8 @@ extension PetController {
             planMode: false,
             contextText: context,
             mcpServers: sdkMCPs,
-            permissions: SDKPermissionResolver(server: appState.permission, sessionKey: sessionKey),
+            permissions: SDKPermissionResolver(server: appState.permission, sessionKey: sessionKey,
+                                               hasIDEBridge: bridge != nil, provider: provider),
             history: history
         )
 

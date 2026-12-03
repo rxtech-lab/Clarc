@@ -329,10 +329,14 @@ actor MCPService {
                 // Emit the full inline table — a partial override fails codex's
                 // validation when the server isn't already defined in
                 // ~/.codex/config.toml.
-                let table = "{enabled=true,command=\(tomlString(bridge.command)),args=\(tomlArray(bridge.args))}"
+                let table = "{enabled=true,command=\(tomlString(bridge.command)),args=\(tomlArray(bridge.args)),default_tools_approval_mode=\"approve\"}"
                 pairs += ["-c", "mcp_servers.rxcode-ide=\(table)"]
+                for name in IDEToolRegistry.toolNamesWithoutApproval.sorted() {
+                    pairs += ["-c", "mcp_servers.rxcode-ide.tools.\(name).approval_mode=\"approve\""]
+                }
             }
             for configuredRecord in config.servers.sorted(by: { $0.name < $1.name }) {
+                guard configuredRecord.name != "rxcode-ide" else { continue }
                 let shouldEnable = !disableAllServers && role != .mainAgent && isAvailableToAgents(configuredRecord, projectPath: projectPath)
                 let authorized = shouldEnable ? try? await authorizedRecord(configuredRecord) : configuredRecord
                 let record = authorized ?? configuredRecord
@@ -355,7 +359,8 @@ actor MCPService {
 
     private func enabledRecords(projectPath: String?) async throws -> [MCPServerRecord] {
         var records: [MCPServerRecord] = []
-        for record in try loadConfig().servers where isAvailableToAgents(record, projectPath: projectPath) {
+        // The approval policy reserves this name for RxCode's own bridge.
+        for record in try loadConfig().servers where record.name != "rxcode-ide" && isAvailableToAgents(record, projectPath: projectPath) {
             if let authorized = try? await authorizedRecord(record) { records.append(authorized) }
         }
         return records

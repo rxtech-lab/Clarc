@@ -67,6 +67,19 @@ public enum VoiceCallOrigin: String, Codable, Sendable {
     case phone, agent
 }
 
+/// Artwork for the in-app call screen, available independently of the active agent hub.
+public struct VoiceCallAvatar: Codable, Equatable, Sendable {
+    public let symbol: String
+    public let colorHex: String
+    public let png: Data?
+
+    public init(symbol: String, colorHex: String, png: Data?) {
+        self.symbol = symbol
+        self.colorHex = colorHex
+        self.png = png.flatMap { $0.count <= AgentHubAgent.maximumAvatarBytes ? $0 : nil }
+    }
+}
+
 public struct VoiceCallInvitation: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public let origin: VoiceCallOrigin
@@ -74,11 +87,14 @@ public struct VoiceCallInvitation: Identifiable, Codable, Equatable, Sendable {
     public let endpoints: Set<String>
     public var agentProfileID: UUID?
     public let conversation: VoiceCallConversation
+    public let avatar: VoiceCallAvatar?
     public let title: String
     public let expiresAt: Date
 
     public init(id: UUID = UUID(), origin: VoiceCallOrigin, host: String, endpoints: Set<String>,
-                conversation: VoiceCallConversation, title: String, expiresAt: Date, agentProfileID: UUID? = nil) {
+                conversation: VoiceCallConversation, title: String, expiresAt: Date, agentProfileID: UUID? = nil,
+                avatar: VoiceCallAvatar? = nil) {
+        self.avatar = avatar
         self.id = id
         self.origin = origin
         self.host = host

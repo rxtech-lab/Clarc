@@ -26,7 +26,28 @@ public enum IDEToolRegistry {
         ])
     )
 
-    public static let qualifiedAskUserName = "mcp__rxcode-ide__" + askUser.name
+    public static let mcpToolPrefix = "mcp__rxcode-ide__"
+    public static let qualifiedAskUserName = mcpToolPrefix + askUser.name
+
+    public static let readOnlyToolNames: Set<String> = [
+        "ide__flowcy_catalog", "ide__get_ci_status", "ide__search_docs",
+        "ide__get_running_jobs", "ide__get_job_output", "ide__get_projects", "ide__get_stories",
+        "ide__get_tasks", "ide__list_agent_models", JSONUITool.ideName, "ide__get_task_status",
+        "ide__list_coding_plans", "ide__list_coding_plan_versions", "ide__get_coding_plan_version",
+        "ide__get_threads", "ide__get_thread_messages", "ide__get_thread_detail",
+        "ide__memory_search", "memory_search", "ide__get_usage", "ide__get_integration_usage",
+        "ide__briefing_list", "ide__briefing_get", "ide__project_briefings", "ide__project_briefing_get",
+        "ide__skill_get",
+    ]
+
+    /// Registered tools can skip the backend prompt. Their handlers continue
+    /// to enforce availability, role restrictions, and action-specific consent.
+    public static let toolNamesWithoutApproval = Set(everyToolName)
+
+    public static func skipsApproval(forQualifiedName name: String) -> Bool {
+        guard name.hasPrefix(mcpToolPrefix) else { return false }
+        return toolNamesWithoutApproval.contains(String(name.dropFirst(mcpToolPrefix.count)))
+    }
 
     public static let allTools: [IDETool] = extensionDevelopmentTools + designTools + petCaptureTools + petInteractionTools + flowcyTools + mediaTools + [
         usageCardsTool,

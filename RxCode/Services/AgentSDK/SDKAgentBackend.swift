@@ -218,7 +218,10 @@ actor SDKAgentBackend: AgentBackend {
             : BackendToolPolicy.mainAgentLocalTools + localTools.map(\.name)
         let permissions: any PermissionResolving = request.isEphemeral
             ? PlanningToolPermissions(canAskUser: request.askUser != nil)
-            : SDKPermissionResolver(server: permissionServer, sessionKey: request.clientSessionKey)
+            : SDKPermissionResolver(server: permissionServer, sessionKey: request.clientSessionKey,
+                                    hasIDEBridge: request.ideBridgeCommand != nil,
+                                    provider: provider,
+                                    inProcessToolNames: Set(localTools.map(\.name)))
         return AgentSendRequest(
             turnID: request.streamId,
             threadID: Self.threadID(forSessionKey: request.clientSessionKey),

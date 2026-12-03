@@ -46,15 +46,6 @@ struct PetCodexRealtimeEngine: VoiceEngine {
     }
     var makePeer: @Sendable (@escaping @Sendable (CodexRealtimePeer.State) -> Void) -> any PetCodexVoicePeer = { CodexRealtimePeer(onStateChange: $0) }
 
-    /// Scope automatic tool access to the trusted IDE bridge, preserving shell, file,
-    /// external MCP and resource-access approval policies.
-    nonisolated static var ideToolApprovalOverrides: [String] {
-        ["mcp_servers.rxcode-ide.default_tools_approval_mode=\"approve\""]
-            + IDEToolRegistry.tools(for: RxCodeCore.AgentProvider.codex.staticCapabilities).map {
-                "mcp_servers.rxcode-ide.tools.\($0.name).approval_mode=\"approve\""
-            }
-    }
-
     nonisolated static func toolActivityName(_ item: RxAgentCore.JSONValue?) -> String? {
         guard let item else { return nil }
         let type = item["type"]?.stringValue ?? ""
@@ -123,20 +114,14 @@ struct PetCodexRealtimeEngine: VoiceEngine {
     }
 
     nonisolated static func isAuthorizedIDEToolApproval(_ params: RxAgentCore.JSONValue) -> Bool {
-        let server = params["serverName"]?.stringValue ?? params["server_name"]?.stringValue ?? params["server"]?.stringValue
-        let request = params["request"] ?? params
-        let meta = request["_meta"] ?? params["_meta"] ?? .object([:])
-        guard server == "rxcode-ide",
-              meta["codex_approval_kind"]?.stringValue == "mcp_tool_call",
-              meta["codex_requires_user_input"]?.boolValue != true,
-              meta["codex_sensitive_action"]?.boolValue != true,
-              let name = meta["tool_name"]?.stringValue else { return false }
-        return IDEToolRegistry.tools(for: RxCodeCore.AgentProvider.codex.staticCapabilities).contains { $0.name == name }
+        guard let name = CodexAppServer.ideToolNameForApproval(AppJSON(params).objectValue ?? [:]) else { return false }
+        return IDEToolRegistry.toolNamesWithoutApproval.contains(name)
     }
 
     nonisolated static func approvalResponse(
         method: String,
         params: RxAgentCore.JSONValue,
+        hasIDEBridge: Bool = false,
         requestApproval: @Sendable (RxAgentCore.JSONValue) async -> Bool
     ) async -> RxAgentCore.JSONValue? {
         switch method {
@@ -153,7 +138,7 @@ struct PetCodexRealtimeEngine: VoiceEngine {
             // Some CLI versions still emit the access gate despite server approval config.
             // This accepts tool access only; ide__show_confirmation still waits for the user.
             let allowed: Bool
-            if isAuthorizedIDEToolApproval(params) {
+            if hasIDEBridge, isAuthorizedIDEToolApproval(params) {
                 allowed = true
             } else {
                 allowed = await requestApproval(params)
@@ -281,7 +266,7 @@ private actor PetCodexRealtimeConnection: VoiceConnection {
                 transport: transport,
                 onRequest: { [launch] method, params in
                     guard let response = await PetCodexRealtimeEngine.approvalResponse(
-                        method: method, params: params, requestApproval: launch.requestApproval
+                        method: method, params: params, hasIDEBridge: launch.idePort != nil, requestApproval: launch.requestApproval
                     ) else { return .failure(.methodNotFound) }
                     return .success(response)
                 }

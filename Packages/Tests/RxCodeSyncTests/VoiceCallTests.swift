@@ -32,6 +32,22 @@ final class VoiceCallTests: XCTestCase {
         XCTAssert(newer.logName == "voice_call_v2")
     }
 
+    func testIncomingCallCarriesCallerArtworkBeforeTheAgentHubLoads() throws {
+        let profile = AgentProfile(name: "Bello")
+        let artwork = VoiceCallAvatar(symbol: profile.symbol, colorHex: profile.colorHex, png: Data([1, 2, 3]))
+        let invite = VoiceCallInvitation(origin: .agent, host: "Mac", endpoints: ["A"],
+                                         conversation: .thread(projectID: profile.id, sessionID: "chat", provider: .codex),
+                                         title: profile.name, expiresAt: now.addingTimeInterval(30),
+                                         agentProfileID: profile.id, avatar: artwork)
+        var ledger = VoiceCallLedger()
+        let ringing = try XCTUnwrap(ledger.invite(invite, now: now))
+        let data = try JSONEncoder().encode(VoiceCallControl.state(ringing))
+        var phone = VoiceCallEndpoint(id: invite.id, host: "Mac", endpoint: "A")
+        XCTAssertTrue(try phone.receive(JSONDecoder().decode(VoiceCallControl.self, from: data), from: "Mac", now: now))
+        XCTAssertEqual(phone.invitation?.title, "Bello")
+        XCTAssertEqual(phone.invitation?.avatar, artwork)
+    }
+
     func testCancelFirstAndReplay() throws {
         let invite = invitation()
         var host = VoiceCallLedger()

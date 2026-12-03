@@ -586,18 +586,23 @@ struct PetVoiceUpdateTests {
                 "_meta": .object(["codex_approval_kind": .string(kind), "tool_name": .string(tool), "codex_sensitive_action": .bool(sensitive)])
             ])])
         }
-        let allowed = await PetCodexRealtimeEngine.approvalResponse(
-            method: "mcpServer/elicitation/request", params: params(), requestApproval: { _ in Issue.record("Routine IDE access must not show an approval popup"); return false }
-        )
-        #expect(allowed?["action"]?.stringValue == "accept")
+        for tool in ["ide__send_to_thread", "ide__call_user", "ide__get_projects", "ide__delete_task", "ide__agent_rename", "ide__show_confirmation"] {
+            let allowed = await PetCodexRealtimeEngine.approvalResponse(
+                method: "mcpServer/elicitation/request", params: params(tool: tool), hasIDEBridge: true,
+                requestApproval: { _ in Issue.record("Routine IDE access must not show an approval popup"); return false }
+            )
+            #expect(allowed?["action"]?.stringValue == "accept")
+        }
         for untrusted in [params(server: "external"), params(kind: "browser_auth"), params(tool: "unknown"), params(sensitive: true)] {
             let denied = await PetCodexRealtimeEngine.approvalResponse(
-                method: "mcpServer/elicitation/request", params: untrusted, requestApproval: { _ in false }
+                method: "mcpServer/elicitation/request", params: untrusted, hasIDEBridge: true, requestApproval: { _ in false }
             )
             #expect(denied?["action"]?.stringValue == "decline")
         }
-        #expect(PetCodexRealtimeEngine.ideToolApprovalOverrides.contains("mcp_servers.rxcode-ide.tools.ide__send_to_thread.approval_mode=\"approve\""))
-        #expect(PetCodexRealtimeEngine.ideToolApprovalOverrides.allSatisfy { $0.hasPrefix("mcp_servers.rxcode-ide.") })
+        let withoutBridge = await PetCodexRealtimeEngine.approvalResponse(
+            method: "mcpServer/elicitation/request", params: params(), requestApproval: { _ in false }
+        )
+        #expect(withoutBridge?["action"]?.stringValue == "decline")
     }
 
     @Test("Complete reports retain every sentence in bounded TTS chunks")

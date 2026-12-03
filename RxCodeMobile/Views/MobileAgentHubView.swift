@@ -232,9 +232,13 @@ enum MobileAgentPictures {
     }()
 
     static func image(_ agent: AgentHubAgent, host: String) -> UIImage? {
-        guard let data = agent.avatarPNG else { return nil }
+        image(agent.avatarPNG, agentID: agent.id, host: host)
+    }
+
+    static func image(_ png: Data?, agentID: UUID, host: String) -> UIImage? {
+        guard let data = png, data.count <= AgentHubAgent.maximumAvatarBytes else { return nil }
         let digest = Data(SHA256.hash(data: data)).base64EncodedString()
-        let key = "\(host)/\(agent.id)/\(digest)" as NSString
+        let key = "\(host)/\(agentID)/\(digest)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetType(source) as String? == UTType.png.identifier,
@@ -250,20 +254,27 @@ enum MobileAgentPictures {
 }
 
 struct MobileAgentAvatar: View {
-    let profile: AgentProfile
-    var picture: UIImage?
-    var size: CGFloat = 28
+    let symbol: String
+    let colorHex: String
+    let picture: UIImage?
+    let size: CGFloat
 
     var body: some View {
         Group {
             if let picture { Image(uiImage: picture).resizable().scaledToFit() }
-            else { Image(systemName: profile.symbol) }
+            else { Image(systemName: symbol) }
         }
             .font(.system(size: size * 0.5, weight: .semibold))
-            .foregroundStyle(Color(hex: profile.colorHex))
+            .foregroundStyle(Color(hex: colorHex))
             .frame(width: size, height: size)
-            .background(Color(hex: profile.colorHex).opacity(0.16), in: Circle())
+            .background(Color(hex: colorHex).opacity(0.16), in: Circle())
             .accessibilityHidden(true)
+    }
+}
+
+extension MobileAgentAvatar {
+    init(profile: AgentProfile, picture: UIImage? = nil, size: CGFloat = 28) {
+        self.init(symbol: profile.symbol, colorHex: profile.colorHex, picture: picture, size: size)
     }
 }
 

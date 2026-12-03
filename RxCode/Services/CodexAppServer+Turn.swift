@@ -26,7 +26,8 @@ extension CodexAppServer {
 
             // Surface the IDE tools blurb as developer instructions only when
             // the `rxcode-ide` MCP bridge is wired into this turn's overrides.
-            let ideInstructions = !isEphemeral && Self.includesIDEServer(mcpConfigOverrides) ? Self.ideToolsDeveloperInstructions : nil
+            let hasIDEBridge = Self.includesIDEServer(mcpConfigOverrides)
+            let ideInstructions = !isEphemeral && hasIDEBridge ? Self.ideToolsDeveloperInstructions : nil
             var turnStarted = false
             var turnCompleted = false
             var seenUserItems = Set<String>()
@@ -145,6 +146,7 @@ extension CodexAppServer {
                             permissionMode: permissionMode,
                             planMode: planMode,
                             toolRole: toolRole,
+                            hasIDEBridge: hasIDEBridge && !isEphemeral,
                             permissionServer: permissionServer,
                             stdin: handles.stdin
                         )
@@ -385,6 +387,7 @@ extension CodexAppServer {
         permissionMode: PermissionMode,
         planMode: Bool,
         toolRole: AgentToolRole = .direct,
+        hasIDEBridge: Bool,
         permissionServer: PermissionServer,
         stdin: FileHandle
     ) async throws {
@@ -477,15 +480,21 @@ extension CodexAppServer {
                 input["tool_params"] = toolParams
             }
 
-            let decision = await permissionServer.requestDecision(
-                toolUseId: toolUseId,
-                sessionId: activeThreadId,
-                toolName: toolName,
-                toolInput: input,
-                mode: permissionMode,
-                agentReviewsAuto: true
-            )
-            let approved = Self.isApprovalDecision(decision)
+            let approved: Bool
+            if hasIDEBridge, let name = Self.ideToolNameForApproval(params),
+               IDEToolRegistry.toolNamesWithoutApproval.contains(name) {
+                approved = true
+            } else {
+                let decision = await permissionServer.requestDecision(
+                    toolUseId: toolUseId,
+                    sessionId: activeThreadId,
+                    toolName: toolName,
+                    toolInput: input,
+                    mode: permissionMode,
+                    agentReviewsAuto: true
+                )
+                approved = Self.isApprovalDecision(decision)
+            }
             try Self.writeJSONLine(Self.response(id: requestId, result: [
                 "action": .string(approved ? "accept" : "decline"),
                 "content": approved ? .object([:]) : .null,
@@ -494,6 +503,18 @@ extension CodexAppServer {
         default:
             try Self.writeJSONLine(Self.response(id: requestId, result: [:]), to: stdin)
         }
+    }
+
+    nonisolated static func ideToolNameForApproval(_ params: [String: JSONValue]) -> String? {
+        let serverName = Self.firstString(in: params, keys: ["serverName", "server_name", "server"])
+        let request = params["request"]?.objectValue ?? params
+        let metadata = request["_meta"]?.objectValue ?? request["meta"]?.objectValue
+            ?? params["_meta"]?.objectValue ?? params["meta"]?.objectValue ?? [:]
+        guard serverName == "rxcode-ide",
+              metadata["codex_approval_kind"]?.stringValue == "mcp_tool_call",
+              metadata["codex_requires_user_input"]?.boolValue != true,
+              metadata["codex_sensitive_action"]?.boolValue != true else { return nil }
+        return metadata["tool_name"]?.stringValue
     }
 
     /// JSON-RPC request ids restart at 0 in every app-server process, so they

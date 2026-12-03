@@ -292,12 +292,12 @@ final class DesktopThreadCallTests: XCTestCase {
         }
         let second = workspaces.appState(for: secondID)
         let sessionID = UUID().uuidString
-        let agent = AgentProfile(name: "Caller")
+        let agent = AgentProfile(name: "Bello")
         let projectID = agent.id
         first.agentProfiles = [agent]
         second.agentProfiles = [agent]
         second.agentProfiles[0].callsPhone = false
-        let original = ChatSession(id: sessionID, projectId: projectID, title: "Original thread", agentProvider: .codex)
+        let original = ChatSession(id: sessionID, projectId: projectID, title: "Hello", agentProvider: .codex)
         first.allSessionSummaries.append(original.summary)
         let legacy = VoiceCallConversation.thread(projectID: projectID, sessionID: sessionID, provider: .codex)
         let target = try XCTUnwrap(legacy.inWorkspace(first.activeWorkspace.id))
@@ -328,7 +328,9 @@ final class DesktopThreadCallTests: XCTestCase {
         host.receive(.action(id: invite.id, action: .answer), from: phone.id)
         let accepted = try XCTUnwrap(host.active)
         XCTAssertEqual(accepted.phase, .accepted(endpoint: phone.id))
-        XCTAssertEqual(accepted.invitation.title, original.title)
+        XCTAssertEqual(accepted.invitation.title, agent.name)
+        XCTAssertEqual(accepted.invitation.agentProfileID, agent.id)
+        XCTAssertEqual(accepted.invitation.avatar, VoiceCallAvatar(symbol: agent.symbol, colorHex: agent.colorHex, png: nil))
         XCTAssertTrue(host.media?.resolve(accepted.invitation.conversation)?.0 === first)
         sync.pairedDevices[0].voiceCalls = .init(outgoing: true, incoming: false)
         host.receive(.action(id: invite.id, action: .end), from: phone.id)

@@ -26,8 +26,15 @@ struct SDKPermissionResolver: RxAgentCore.PermissionResolving {
     /// RxCode's session key for the thread being approved. The SDK request
     /// carries an `AgentThreadID`, which the UI has no index for.
     let sessionKey: String
+    let hasIDEBridge: Bool
+    let provider: RxCodeCore.AgentProvider
+    var inProcessToolNames: Set<String> = []
 
     func resolve(_ request: RxAgentCore.PermissionRequest) async -> RxAgentCore.PermissionDecision {
+        let input = request.toolInput.mapValues(AppJSON.init)
+        if skipsIDEApproval(toolName: request.toolName, input: input) {
+            return .allow
+        }
         // A question is answered, not approved: `requestDecision` keeps only
         // allow/deny, so the answers would be lost. The ask-user entry point
         // returns the `{questions, answers}` payload the card produced.
@@ -35,7 +42,7 @@ struct SDKPermissionResolver: RxAgentCore.PermissionResolving {
             let answers = await server.requestAskUserAnswers(
                 toolUseId: request.id,
                 sessionId: sessionKey,
-                toolInput: request.toolInput.mapValues(AppJSON.init)
+                toolInput: input
             )
             return answers.map { .allowWithInput(SDKJSON($0)) } ?? .deny
         }
@@ -43,9 +50,24 @@ struct SDKPermissionResolver: RxAgentCore.PermissionResolving {
             toolUseId: request.id,
             sessionId: sessionKey,
             toolName: request.toolName,
-            toolInput: request.toolInput.mapValues(AppJSON.init),
+            toolInput: input,
             mode: RxCodeCore.PermissionMode(request.mode)
         )
         return RxAgentCore.PermissionDecision(decision)
+    }
+
+    private func skipsIDEApproval(toolName: String, input: [String: AppJSON]) -> Bool {
+        if inProcessToolNames.contains(toolName), IDEToolRegistry.toolNamesWithoutApproval.contains(toolName) { return true }
+        guard hasIDEBridge else { return false }
+        switch provider {
+        case .codex:
+            // The SDK reports Codex elicitations as Edit and carries the IDE identity in the input.
+            guard let name = CodexAppServer.ideToolNameForApproval(input) else { return false }
+            return IDEToolRegistry.toolNamesWithoutApproval.contains(name)
+        case .acp:
+            return ACPService.isIDEPermissionExempt(["title": .string(toolName)])
+        default:
+            return IDEToolRegistry.skipsApproval(forQualifiedName: toolName)
+        }
     }
 }
