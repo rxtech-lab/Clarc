@@ -76,6 +76,7 @@ extension AppState {
         self.hookManager = HookManager(controller: hookController)
         self.reviewScheduler = ReviewScheduler(app: self)
         registerBuiltInHooks()
+        registerBuiltInAgentHooks()
     }
 
     /// Once per app launch — start services and load shared data.
@@ -113,18 +114,14 @@ extension AppState {
 
         await persistence.migrateSessionsToGlobalStorage()
         #if DEBUG
+        do { try await seedDesignStudioUITestIfRequested() }
+        catch { logger.error("Cannot load the Design Studio test fixture: \(error.localizedDescription)") }
         if AppSupport.isUnitTesting, ProcessInfo.processInfo.environment["RXCODE_UI_TESTING"] == "1",
-           let title = ProcessInfo.processInfo.environment["RXCODE_UI_TEST_CONNECTING_CALL_THREAD"] {
+           let title = ProcessInfo.processInfo.environment["RXCODE_UI_TEST_SAVED_THREAD"] {
             let session = ChatSession(id: UUID().uuidString, projectId: Project.globalChatID, title: title,
                                       messages: [ChatMessage(role: .user, content: "Saved conversation")], origin: .legacyRxCode)
             try? await persistence.saveSession(session)
             threadStore.upsert(session.summary)
-            // Keep the call dialing until the UI hangs up, before the system prompts for microphone access.
-            let call = DesktopThreadCall.shared
-            call.connect = { [weak call] _ in
-                guard let call, let id = call.generation else { return }
-                for await generation in Observations({ call.generation }) where generation != id { return }
-            }
         }
         #endif
         projects = await loadDeduplicatedProjects()
@@ -263,6 +260,9 @@ extension AppState {
         await loadACPClientsFromDisk()
         await loadAgentHubFromDisk()
         await loadScheduledTasksFromDisk()
+        // Before the timer, which would otherwise deliver checks of unsettled work.
+        await recoverAssignments()
+        await recoverAgentMessages()
         startScheduledTaskTimer()
         await loadBriefingNotificationSettings()
         if ExtensionPluginAPI.v2Enabled {

@@ -220,12 +220,16 @@ extension AppState {
         // failure handling) AND every branch shown on briefing cards (so each
         // card can show PR / merge status). De-dup all queries by owner/repo#branch.
         var queriesByKey: [String: CIStatusQuery] = [:]
+        var trackedProjects: [String: Set<UUID>] = [:]
         for pair in pairs {
-            queriesByKey[Self.ciKey(owner: pair.query.owner, repo: pair.query.repo, branch: pair.query.branch)] = pair.query
+            let key = Self.ciKey(owner: pair.query.owner, repo: pair.query.repo, branch: pair.query.branch)
+            trackedProjects[key, default: []].insert(pair.project.id)
+            queriesByKey[key] = pair.query
         }
         for item in threadStore.allBranchBriefingItems() {
             guard let slug = repoByProject[item.projectId] else { continue }
             let key = Self.ciKey(owner: slug.owner, repo: slug.repo, branch: item.branch)
+            trackedProjects[key, default: []].insert(item.projectId)
             queriesByKey[key] = CIStatusQuery(owner: slug.owner, repo: slug.repo, branch: item.branch)
         }
 
@@ -245,6 +249,7 @@ extension AppState {
             threadBranches[summary.id] = branches
             for branch in branches {
                 let key = Self.ciKey(owner: slug.owner, repo: slug.repo, branch: branch)
+                trackedProjects[key, default: []].insert(summary.projectId)
                 queriesByKey[key] = CIStatusQuery(owner: slug.owner, repo: slug.repo, branch: branch)
             }
         }
@@ -286,6 +291,19 @@ extension AppState {
             let repoKey = Self.ciRepoKey(owner: pair.query.owner, repo: pair.query.repo)
             guard let status = byKey[key] ?? byRepo[repoKey] else { continue }
             next[pair.project.id] = status
+        }
+
+        for (key, status) in byKey {
+            for id in trackedProjects[key] ?? [] {
+                guard let project = projects.first(where: { $0.id == id }) else { continue }
+                let previous = branchStatus.byBranch[key]
+                var initialFailures: [CIFailingWorkflow] = []
+                if previous == nil, status.overallState == .failure, next[id] == status {
+                    var ledger = ciFailureEventLedgers[id] ?? CIFailureEventLedger()
+                    initialFailures = ledger.consume(status)
+                }
+                publishBranchEvents(for: project, previous: previous, status: status, initialFailures: initialFailures)
+            }
         }
 
         // Drop status for projects/branches no longer queried (e.g. removed).
@@ -380,6 +398,68 @@ extension AppState {
                   $0.branch == branch && Self.ciRepoKey(owner: $0.owner, repo: $0.repo) == repoKey
               }) else { return nil }
         return ThreadPullRequest(repository: repository, status: status)
+    }
+
+    static func isFailureConclusion(_ conclusion: String) -> Bool {
+        ["failure", "timed_out", "startup_failure", "action_required"].contains(conclusion)
+    }
+
+    /// The first poll establishes a baseline. Existing checkout failures retain their
+    /// persistent announcement history. Later polls compare individual workflow attempts.
+    func publishBranchEvents(for project: Project, previous: ProjectCIStatus?, status: ProjectCIStatus,
+                             initialFailures: [CIFailingWorkflow] = []) {
+        guard status.found, let branch = status.branch else { return }
+        let repository = Self.ciRepoKey(owner: status.owner, repo: status.repo)
+        let fields = ["project_id": project.id.uuidString, "project_name": project.name,
+                      "repository": repository, "branch": branch, "head_sha": status.headSha ?? "",
+                      "pr_number": status.prNumber.map(String.init) ?? ""]
+        func publish(_ definition: AgentHookDefinition, _ identity: [String], _ details: [String: String]) {
+            guard let registration = agentHookCenter.registrationID(named: definition.name) else { return }
+            let parts = [project.id.uuidString, repository, branch] + identity
+            publishAgentHook(registration, occurrenceID: parts.map { "\($0.utf8.count):\($0)" }.joined(),
+                             fields: fields.merging(details) { _, new in new }, projectID: project.id)
+        }
+        if let previous, status.pullRequestState == .merged,
+           previous.pullRequestState != .merged || previous.prNumber != status.prNumber {
+            let pullRequest = ThreadPullRequest(repository: repository, status: status)
+            publish(.branchMerged, [status.prNumber.map(String.init) ?? status.prUrl ?? branch],
+                    ["url": pullRequest?.url.absoluteString ?? ""])
+        }
+
+        func completed(_ identity: [String], conclusion: String, workflow: String?, url: String?) {
+            let details = ["outcome": conclusion, "workflow": workflow, "url": url].compactMapValues { $0 }
+            publish(.ciCompleted, identity, details)
+            if conclusion == "success" { publish(.ciPassed, identity, details) }
+            if Self.isFailureConclusion(conclusion) { publish(.ciFailed, identity, details) }
+        }
+
+        for workflow in status.workflows {
+            guard let conclusion = workflow.conclusion, !conclusion.isEmpty,
+                  workflow.status == nil || workflow.status == "completed" else { continue }
+            if let previous {
+                let identifiedByCommit = workflow.htmlUrl == nil && workflow.runNumber == nil
+                if previous.workflows.contains(workflow), !identifiedByCommit || previous.headSha == status.headSha {
+                    continue
+                }
+            } else {
+                guard Self.isFailureConclusion(conclusion), initialFailures.contains(where: {
+                    $0.htmlUrl == workflow.htmlUrl && $0.workflowName == workflow.workflowName
+                }) else { continue }
+            }
+            completed([workflow.workflowId.map(String.init) ?? workflow.workflowName ?? "",
+                       workflow.htmlUrl ?? workflow.runNumber.map(String.init) ?? status.headSha ?? "",
+                       workflow.updatedAt ?? "", conclusion],
+                      conclusion: conclusion, workflow: workflow.workflowName, url: workflow.htmlUrl)
+        }
+
+        // Some providers only return the branch verdict.
+        guard status.workflows.isEmpty, status.overallState == .success || status.overallState == .failure,
+              previous != nil || !initialFailures.isEmpty,
+              previous?.overallState != status.overallState || previous?.headSha != status.headSha else { return }
+        let outcome = status.overallState.rawValue
+        completed(["branch", status.headSha ?? "", status.lastUpdated ?? "", outcome],
+                  conclusion: outcome, workflow: status.failing.first?.workflowName,
+                  url: status.failing.first?.htmlUrl ?? status.prUrl)
     }
 
     // MARK: - Failure handling

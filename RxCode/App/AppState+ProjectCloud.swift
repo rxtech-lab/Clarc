@@ -488,7 +488,9 @@ extension AppState {
         var board = taskBoard(for: projectId)
         body(&board)
         board.cloudSync = sync
+        let previous = taskBoards[projectId]
         taskBoards[projectId] = board
+        publishTaskCompletions(from: previous, to: board, projectID: projectId)
     }
 
     private func syncStories(

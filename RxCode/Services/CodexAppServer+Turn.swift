@@ -13,6 +13,7 @@ extension CodexAppServer {
         planMode: Bool,
         isEphemeral: Bool = false,
         mcpConfigOverrides: [String],
+        toolRole: AgentToolRole = .direct,
         permissionServer: PermissionServer,
         continuation: AsyncStream<StreamEvent>.Continuation
     ) async {
@@ -42,6 +43,20 @@ extension CodexAppServer {
             var planItems: [TodoItem] = []
             var assistantTextBuffer = ""
             var rawLineCount = 0
+            var mainAgentInventory = MainAgentMCPInventory()
+
+            func openThread(config: [String: JSONValue] = [:]) throws {
+                let method = activeThreadId == nil ? "thread/start" : "thread/resume"
+                var params = activeThreadId == nil
+                    ? threadStartParams(threadId: nil, cwd: cwd, permissionMode: permissionMode, planMode: planMode,
+                                        ideInstructions: ideInstructions, isEphemeral: isEphemeral)
+                    : threadParams(threadId: activeThreadId, cwd: cwd)
+                if toolRole == .mainAgent {
+                    params["sandbox"] = .string("read-only")
+                    params["config"] = .object(config)
+                }
+                try Self.writeJSONLine(Self.request(id: 2, method: method, params: params), to: handles.stdin)
+            }
 
             for await line in handles.stdout.fileHandleForReading.lineStream() {
                 guard !Task.isCancelled else { break }
@@ -67,11 +82,20 @@ extension CodexAppServer {
                     case "1":
                         _ = try result(for: "initialize")
                         try Self.writeJSONLine(Self.notification(method: "initialized", params: [:]), to: handles.stdin)
-                        let method = activeThreadId == nil ? "thread/start" : "thread/resume"
-                        let params = method == "thread/start"
-                            ? threadStartParams(threadId: activeThreadId, cwd: cwd, permissionMode: permissionMode, planMode: planMode, ideInstructions: ideInstructions, isEphemeral: isEphemeral)
-                            : threadParams(threadId: activeThreadId, cwd: cwd)
-                        try Self.writeJSONLine(Self.request(id: 2, method: method, params: params), to: handles.stdin)
+                        if toolRole == .mainAgent {
+                            try Self.writeJSONLine(Self.request(id: 4, method: "config/read", params: ["cwd": .string(cwd)]), to: handles.stdin)
+                        } else {
+                            try openThread()
+                        }
+                    case "4":
+                        // Codex merges its own user and project MCP configuration
+                        // with our launch options. Disable inherited servers too.
+                        let effective = try result(for: "config/read")
+                        guard Self.includesIDEServer(mcpConfigOverrides),
+                              let config = Self.mainAgentThreadConfig(from: effective["config"]) else {
+                            throw CodexError.startupFailed(method: "config/read", directory: cwd, detail: "The main agent needs its RxCode tool connection.")
+                        }
+                        try openThread(config: config)
                     case "2":
                         let method = threadId == nil ? "thread/start" : "thread/resume"
                         let reply = try result(for: method)
@@ -81,9 +105,25 @@ extension CodexAppServer {
                         activeThreadId = resolvedID
                         continuation.yield(.system(SystemEvent(subtype: "init", sessionId: resolvedID, tools: nil,
                                                                model: model, claudeCodeVersion: nil)))
+                        if toolRole == .mainAgent {
+                            try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: ["threadId": .string(resolvedID)]), to: handles.stdin)
+                            continue
+                        }
+                        fallthrough
+                    case "5":
+                        guard let resolvedID = activeThreadId else { throw CodexError.startupFailed(method: "turn/start", directory: cwd, detail: "Missing thread ID.") }
+                        if id == "5" {
+                            let inventory = try result(for: "mcpServerStatus/list")
+                            if let cursor = try mainAgentInventory.nextCursor(after: inventory, cwd: cwd) {
+                                let params: [String: JSONValue] = ["threadId": .string(resolvedID), "cursor": .string(cursor)]
+                                try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: params), to: handles.stdin)
+                                continue
+                            }
+                        }
                         if !turnStarted {
                             var params = turnParams(threadId: resolvedID, prompt: prompt, cwd: cwd, model: model, permissionMode: permissionMode, planMode: planMode)
                             if isEphemeral { params["approvalPolicy"] = .string("never") }
+                            if toolRole == .mainAgent { Self.restrictToMainAgent(&params) }
                             try Self.writeJSONLine(Self.request(id: 3, method: "turn/start", params: params), to: handles.stdin)
                             turnStarted = true
                         }
@@ -104,6 +144,7 @@ extension CodexAppServer {
                             activeThreadId: activeThreadId,
                             permissionMode: permissionMode,
                             planMode: planMode,
+                            toolRole: toolRole,
                             permissionServer: permissionServer,
                             stdin: handles.stdin
                         )
@@ -343,10 +384,30 @@ extension CodexAppServer {
         activeThreadId: String?,
         permissionMode: PermissionMode,
         planMode: Bool,
+        toolRole: AgentToolRole = .direct,
         permissionServer: PermissionServer,
         stdin: FileHandle
     ) async throws {
         let params = object["params"]?.objectValue ?? [:]
+        if toolRole == .mainAgent {
+            switch method {
+            case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "request/approval",
+                 "item/permissions/requestApproval", "execCommandApproval", "applyPatchApproval":
+                // Not a question for the user: commands and edits belong to helpers.
+                try Self.writeJSONLine(Self.response(id: requestId, result: ["decision": .string("decline")]), to: stdin)
+                return
+            case "mcpServer/elicitation/request" where permissionMode == .bypassPermissions:
+                // Bypass means no prompts. The read-only sandbox needs an approval
+                // policy that asks, so RxCode answers for its own server.
+                let server = Self.firstString(in: params, keys: ["serverName", "server_name", "server"])
+                let accepted = server == "rxcode-ide"
+                try Self.writeJSONLine(Self.response(id: requestId, result: [
+                    "action": .string(accepted ? "accept" : "decline"), "content": accepted ? .object([:]) : .null, "_meta": .null,
+                ]), to: stdin)
+                return
+            default: break
+            }
+        }
         switch method {
         case "item/commandExecution/requestApproval",
              "item/fileChange/requestApproval",

@@ -15,6 +15,7 @@
 		101010112FCB100000000002 /* BranchBriefingPromptContextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 101010112FCB100000000001 /* BranchBriefingPromptContextTests.swift */; };
 		101010122FCB100000000002 /* AgentPromptDispatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 101010122FCB100000000001 /* AgentPromptDispatchTests.swift */; };
 		155EB86C89D944249176E662 /* GitRefBadgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 155EB86C89D944249176E661 /* GitRefBadgeTests.swift */; };
+		1A6E7400A0000000000000A2 /* AgentHookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A6E7400A0000000000000A1 /* AgentHookTests.swift */; };
 		33993F0F87CF4DB09F2813A8 /* AppStateProjectSwitchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4381E755142272EB2DAA9C96 /* AppStateProjectSwitchTests.swift */; };
 		36596E0C1F1F03A76E8EAC44 /* TaskRunQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82AB0A9F0F420072B6D65917 /* TaskRunQueueTests.swift */; };
 		46CD8FE2101F42CB9DA5A761 /* DesktopThreadCallTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A8E93A7B8A64A08BB7C3D1A /* DesktopThreadCallTests.swift */; };
@@ -111,6 +112,8 @@
 		D0C1E2A3B4C5D6E7F8091B2C /* HuggingFaceAuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C1E2A3B4C5D6E7F8091B2B /* HuggingFaceAuthTests.swift */; };
 		D305A1000000000000000001 /* RxCode/App/DesktopWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = D305A1000000000000000002 /* RxCode/App/DesktopWidgetIntents.swift */; };
 		D305A2000000000000000001 /* DesktopWidgetNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D305A2000000000000000002 /* DesktopWidgetNavigationTests.swift */; };
+		D35160000000000000000008 /* RxCodeDesignKit in Frameworks */ = {isa = PBXBuildFile; productRef = D35160000000000000000006 /* RxCodeDesignKit */; };
+		D35160000000000000000009 /* RxCodeDesignKit in Frameworks */ = {isa = PBXBuildFile; productRef = D35160000000000000000007 /* RxCodeDesignKit */; };
 		D38CA9781B15486DBE72D4F6 /* InspectorSplitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9985803656D548759AA787D6 /* InspectorSplitTests.swift */; };
 		DBCBD9F865514C5A891AD25F /* PetLookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58B5C06D33004DD98C6725D9 /* PetLookTests.swift */; };
 		DCA8CF4A05C959C4A6EB391F /* RxCodeCore in Frameworks */ = {isa = PBXBuildFile; productRef = CCDF9594876099576D4FD46E /* RxCodeCore */; };
@@ -191,6 +194,12 @@
 		FE0A11BB22CC33DD44EE5601 /* TaskBoardHookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0A11BB22CC33DD44EE5602 /* TaskBoardHookTests.swift */; };
 		FE0A11BB22CC33DD44EE5701 /* MarkdownDescriptionEditorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0A11BB22CC33DD44EE5702 /* MarkdownDescriptionEditorTests.swift */; };
 		FE0A11BB22CC33DD44EE5901 /* TaskCreationModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0A11BB22CC33DD44EE5902 /* TaskCreationModeTests.swift */; };
+		D35160000000000000000021 /* CodingPlanTests+Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000020 /* CodingPlanTests+Design.swift */; };
+		D35160000000000000000023 /* DesignSimulatorLookupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000022 /* DesignSimulatorLookupTests.swift */; };
+		D35160000000000000000025 /* CodingPlanUITests+DesignStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000024 /* CodingPlanUITests+DesignStudio.swift */; };
+		D35160000000000000000028 /* sample.rxdesign.json in Resources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000026 /* sample.rxdesign.json */; };
+		D35160000000000000000029 /* design-maestro-hierarchy.json in Resources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000027 /* design-maestro-hierarchy.json */; };
+		D3516000000000000000002A /* sample.rxdesign.json in Resources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000026 /* sample.rxdesign.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -214,6 +223,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 9FAFDA72455A43BA5125D11E;
 			remoteInfo = RxCodeDesktopWidget;
+		};
+		D3516000000000000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E67335302F7356F600FD26C7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D35160000000000000000001;
+			remoteInfo = RxCodeDesignPlayer;
 		};
 		DF22D8352FBE025D00E3ABFD /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -281,6 +297,7 @@
 		12713D8C937B4215BE3CBBCE /* DesktopThreadCallTests+LiveAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DesktopThreadCallTests+LiveAudio.swift"; sourceTree = "<group>"; };
 		155EB86C89D944249176E661 /* GitRefBadgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitRefBadgeTests.swift; sourceTree = "<group>"; };
 		156FC5ED42A7E52FDE23F140 /* PetRealtimeTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetRealtimeTransportTests.swift; sourceTree = "<group>"; };
+		1A6E7400A0000000000000A1 /* AgentHookTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AgentHookTests.swift; sourceTree = "<group>"; };
 		2D4FA5D7CC684E278F47961A /* CodingPlanTests+Broadcast.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "CodingPlanTests+Broadcast.swift"; sourceTree = "<group>"; };
 		308E9D66FBEB0549929D9E3A /* GlobalSessionPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalSessionPersistenceTests.swift; sourceTree = "<group>"; };
 		308F126F79C712472865BC80 /* TaskBoardHookTests+TaskTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "TaskBoardHookTests+TaskTools.swift"; sourceTree = "<group>"; };
@@ -366,6 +383,7 @@
 		D0C1E2A3B4C5D6E7F8091B2B /* HuggingFaceAuthTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HuggingFaceAuthTests.swift; sourceTree = "<group>"; };
 		D305A1000000000000000002 /* RxCode/App/DesktopWidgetIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RxCode/App/DesktopWidgetIntents.swift; sourceTree = SOURCE_ROOT; };
 		D305A2000000000000000002 /* DesktopWidgetNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWidgetNavigationTests.swift; sourceTree = "<group>"; };
+		D35160000000000000000002 /* RxCodeDesignPlayer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RxCodeDesignPlayer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DABD049CD0A5D38569FD5B47 /* RxCodeDesktopWidget.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = RxCodeDesktopWidget.entitlements; sourceTree = "<group>"; };
 		DD91B5F821965BD23C5EA360 /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
 		DE1D1CF0EDE34AD69E39EE41 /* PetVoiceUpdateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetVoiceUpdateTests.swift; sourceTree = "<group>"; };
@@ -417,6 +435,11 @@
 		FE0A11BB22CC33DD44EE5602 /* TaskBoardHookTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TaskBoardHookTests.swift; sourceTree = "<group>"; };
 		FE0A11BB22CC33DD44EE5702 /* MarkdownDescriptionEditorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MarkdownDescriptionEditorTests.swift; sourceTree = "<group>"; };
 		FE0A11BB22CC33DD44EE5902 /* TaskCreationModeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TaskCreationModeTests.swift; sourceTree = "<group>"; };
+		D35160000000000000000020 /* CodingPlanTests+Design.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodingPlanTests+Design.swift"; sourceTree = "<group>"; };
+		D35160000000000000000022 /* DesignSimulatorLookupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DesignSimulatorLookupTests.swift"; sourceTree = "<group>"; };
+		D35160000000000000000024 /* CodingPlanUITests+DesignStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodingPlanUITests+DesignStudio.swift"; sourceTree = "<group>"; };
+		D35160000000000000000026 /* sample.rxdesign.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "sample.rxdesign.json"; path = "Fixtures/sample.rxdesign.json"; sourceTree = SOURCE_ROOT; };
+		D35160000000000000000027 /* design-maestro-hierarchy.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "design-maestro-hierarchy.json"; path = "Fixtures/design-maestro-hierarchy.json"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -459,6 +482,11 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		D35160000000000000000003 /* RxCodeDesignPlayer */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RxCodeDesignPlayer;
+			sourceTree = "<group>";
+		};
 		DF22D82B2FBE025C00E3ABFD /* RxCodeWidget */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -533,6 +561,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D35160000000000000000005 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D35160000000000000000008 /* RxCodeDesignKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DF22D8232FBE025C00E3ABFD /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -596,6 +632,7 @@
 				E6C001022F9B000100000001 /* Sparkle in Frameworks */,
 				AB1100032FA0000100000500 /* RxCodeExtensionBuild in Frameworks */,
 				AB1100032FA0000100000600 /* RxCodeExtensionSDK in Frameworks */,
+				D35160000000000000000009 /* RxCodeDesignKit in Frameworks */,
 				E6D001032FA0000100000001 /* RxCodeCore in Frameworks */,
 				DF46526A2FCD34B3002D9562 /* JSONSchemaValidator in Frameworks */,
 				A30000000000000000000000 /* MLXLLM in Frameworks */,
@@ -641,6 +678,10 @@
 				7FD1AC0733224BD3BF9B2B71 /* ExtensionPermissionStoreTests.swift */,
 				EF8F745476D75239AA0231B7 /* CodingPlanTests+Tools.swift */,
 				01555D784FD554D4B2E0DD0C /* CodingPlanTests+Versions.swift */,
+				D35160000000000000000020 /* CodingPlanTests+Design.swift */,
+				D35160000000000000000026 /* sample.rxdesign.json */,
+				D35160000000000000000027 /* design-maestro-hierarchy.json */,
+				D35160000000000000000022 /* DesignSimulatorLookupTests.swift */,
 				CFDD306D39F028ED1355E6D3 /* CodingPlanTests+Mobile.swift */,
 				A7C31E5D2F0B4C1D9E6F0A12 /* CodingPlanQueuedCommentTests.swift */,
 				F52EDC20E98E424595C9A776 /* CodingPlanTests+ImplementationReview.swift */,
@@ -678,6 +719,7 @@
 				DFAAC0043071000100A1E94D /* PetVoicePresetsTests.swift */,
 				101010112FCB100000000001 /* BranchBriefingPromptContextTests.swift */,
 				101010122FCB100000000001 /* AgentPromptDispatchTests.swift */,
+				1A6E7400A0000000000000A1 /* AgentHookTests.swift */,
 				AD3DA07D5F884B7A9F233FD1 /* AgentConfirmationAttentionTests.swift */,
 				4381E755142272EB2DAA9C96 /* AppStateProjectSwitchTests.swift */,
 				7A5C0001000000000000A001 /* MockAgentBackend.swift */,
@@ -772,6 +814,7 @@
 				F9AD7EA2A6924C539CF2B761 /* AgentHubUITests.swift */,
 				C71A00000000000000000008 /* ThreadDiffBannerUITests.swift */,
 				C71A00000000000000000004 /* TaskCardModelMenuTests.swift */,
+				D35160000000000000000024 /* CodingPlanUITests+DesignStudio.swift */,
 				F190AE02DEB74040ABC41204 /* CodingPlanUITests.swift */,
 				EBC10A01453D5D22A2D570FE /* CodingPlanUITests+ACPClient.swift */,
 				C71A00000000000000000006 /* ProjectsEmptyStateVisualTests.swift */,
@@ -814,6 +857,7 @@
 				DF5B0DDE2FCB300100CE36F /* MobileUnitTestPlan.xctestplan */,
 				DF06DCC62FB8552B005991E1 /* UnitTestPlan.xctestplan */,
 				6E17B00D2FC8000100A10001 /* UITestplan.xctestplan */,
+				D35160000000000000000003 /* RxCodeDesignPlayer */,
 				E673353A2F7356F600FD26C7 /* RxCode */,
 				6E17B0042FC8000100A10001 /* RxCodeUITests */,
 				DF230B502FBC7367008929A6 /* RxCodeMobile */,
@@ -833,6 +877,7 @@
 		E67335392F7356F600FD26C7 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				D35160000000000000000002 /* RxCodeDesignPlayer.app */,
 				E67335382F7356F600FD26C7 /* RxCode.app */,
 				7321B5E8B81AAB1A2DC0593B /* RxCodeTests.xctest */,
 				6E17B0032FC8000100A10001 /* RxCodeUITests.xctest */,
@@ -910,6 +955,28 @@
 			productName = RxCodeDesktopWidget;
 			productReference = E220C5427FC34A8E7DDEADD9 /* RxCodeDesktopWidget.appex */;
 			productType = "com.apple.product-type.app-extension";
+		};
+		D35160000000000000000001 /* RxCodeDesignPlayer */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D3516000000000000000000D /* Build configuration list for PBXNativeTarget "RxCodeDesignPlayer" */;
+			buildPhases = (
+				D35160000000000000000004 /* Sources */,
+				D35160000000000000000005 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D35160000000000000000003 /* RxCodeDesignPlayer */,
+			);
+			name = RxCodeDesignPlayer;
+			packageProductDependencies = (
+				D35160000000000000000006 /* RxCodeDesignKit */,
+			);
+			productName = RxCodeDesignPlayer;
+			productReference = D35160000000000000000002 /* RxCodeDesignPlayer.app */;
+			productType = "com.apple.product-type.application";
 		};
 		DF22D8252FBE025C00E3ABFD /* RxCodeWidgetExtension */ = {
 			isa = PBXNativeTarget;
@@ -1048,6 +1115,7 @@
 				E67335342F7356F600FD26C7 /* Sources */,
 				E67335352F7356F600FD26C7 /* Frameworks */,
 				E67335362F7356F600FD26C7 /* Resources */,
+				D3516000000000000000000A /* Bundle Design Player */,
 				ABF17E000000000000000003 /* Remove Legacy Bundled Compiler */,
 				ABF17E000000000000000004 /* Bundle Verified Extensions */,
 				2D079341FFDF244B1EB7C14C /* Embed Desktop Widgets */,
@@ -1055,6 +1123,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				D3516000000000000000000B /* PBXTargetDependency */,
 				E8CCDD9B5ACC2E6AF3E47003 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
@@ -1066,6 +1135,7 @@
 				E6C001012F9B000100000001 /* Sparkle */,
 				AB1100022FA0000100000500 /* RxCodeExtensionBuild */,
 				AB1100022FA0000100000600 /* RxCodeExtensionSDK */,
+				D35160000000000000000007 /* RxCodeDesignKit */,
 				E6D001012FA0000100000001 /* RxCodeCore */,
 				E6D001022FA0000100000001 /* RxCodeChatKit */,
 				E6D001082FA0000100000001 /* RxCodeEditor */,
@@ -1166,6 +1236,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				D35160000000000000000001 /* RxCodeDesignPlayer */,
 				E67335372F7356F600FD26C7 /* RxCode */,
 				5D74FE7B782850D23F8D9BF7 /* RxCodeTests */,
 				6E17B0062FC8000100A10001 /* RxCodeUITests */,
@@ -1184,6 +1255,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D3516000000000000000002A /* sample.rxdesign.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1191,6 +1263,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D35160000000000000000028 /* sample.rxdesign.json in Resources */,
+				D35160000000000000000029 /* design-maestro-hierarchy.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1279,6 +1353,18 @@
 			shellPath = /bin/bash;
 			shellScript = "/bin/bash \"$SRCROOT/scripts/ci/embed-extension-archives.sh\"";
 		};
+		D3516000000000000000000A /* Bundle Design Player */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(BUILD_DIR)/$(CONFIGURATION)-iphonesimulator/RxCodeDesignPlayer.app",);
+			name = "Bundle Design Player";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/RxCodeDesignPlayer.app",);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n/usr/bin/rsync -a --delete \"$SCRIPT_INPUT_FILE_0/\" \"$SCRIPT_OUTPUT_FILE_0/\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -1300,6 +1386,7 @@
 				EF30DB8F159D4BFE8889F2C7 /* AgentHubUITests.swift in Sources */,
 				C71A00000000000000000007 /* ThreadDiffBannerUITests.swift in Sources */,
 				C71A00000000000000000003 /* TaskCardModelMenuTests.swift in Sources */,
+				D35160000000000000000025 /* CodingPlanUITests+DesignStudio.swift in Sources */,
 				F190AE02DEB74040ABC41203 /* CodingPlanUITests.swift in Sources */,
 				85846EB4D7F5500BA97AFC4B /* CodingPlanUITests+ACPClient.swift in Sources */,
 				C71A00000000000000000005 /* ProjectsEmptyStateVisualTests.swift in Sources */,
@@ -1324,6 +1411,8 @@
 				7FD1AC0733224BD3BF9B2B72 /* ExtensionPermissionStoreTests.swift in Sources */,
 				B308169FACFC557D83C59360 /* CodingPlanTests+Tools.swift in Sources */,
 				501B4F13B1BC545593AF7091 /* CodingPlanTests+Versions.swift in Sources */,
+				D35160000000000000000021 /* CodingPlanTests+Design.swift in Sources */,
+				D35160000000000000000023 /* DesignSimulatorLookupTests.swift in Sources */,
 				729BC86B8AF319CBA1D27404 /* CodingPlanTests+Mobile.swift in Sources */,
 				A7C31E5D2F0B4C1D9E6F0A11 /* CodingPlanQueuedCommentTests.swift in Sources */,
 				0B12D21F297E4FA89EACF738 /* CodingPlanTests+ImplementationReview.swift in Sources */,
@@ -1361,6 +1450,7 @@
 				DFAAC0033071000100A1E94D /* PetVoicePresetsTests.swift in Sources */,
 				101010112FCB100000000002 /* BranchBriefingPromptContextTests.swift in Sources */,
 				101010122FCB100000000002 /* AgentPromptDispatchTests.swift in Sources */,
+				1A6E7400A0000000000000A2 /* AgentHookTests.swift in Sources */,
 				C93BD2F51A0D4DCA8209E491 /* AgentConfirmationAttentionTests.swift in Sources */,
 				33993F0F87CF4DB09F2813A8 /* AppStateProjectSwitchTests.swift in Sources */,
 				7A5C0001000000000000A002 /* MockAgentBackend.swift in Sources */,
@@ -1413,6 +1503,13 @@
 				5C3333332FCB400000000008 /* ThreadStoreReaderTests.swift in Sources */,
 				5C4444442FCE100000000002 /* GeneratedTextSanitizerTests.swift in Sources */,
 				E62000012FCB000100000001 /* MemoryIntentTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D35160000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1483,6 +1580,11 @@
 			name = RxCode;
 			target = E67335372F7356F600FD26C7 /* RxCode */;
 			targetProxy = 35C1B17CDEF83F212F648418 /* PBXContainerItemProxy */;
+		};
+		D3516000000000000000000B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D35160000000000000000001 /* RxCodeDesignPlayer */;
+			targetProxy = D3516000000000000000000C /* PBXContainerItemProxy */;
 		};
 		DF22D8362FBE025D00E3ABFD /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -1622,6 +1724,48 @@
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RxCode.app/Contents/MacOS/RxCode";
+			};
+			name = Release;
+		};
+		D35160000000000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = RxCodeDesignPlayer/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Design Player";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.rxlab.flowcy.design-player";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphonesimulator;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D35160000000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = RxCodeDesignPlayer/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Design Player";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.rxlab.flowcy.design-player";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphonesimulator;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -2156,6 +2300,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		D3516000000000000000000D /* Build configuration list for PBXNativeTarget "RxCodeDesignPlayer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D35160000000000000000010 /* Debug */,
+				D35160000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		DF22D8382FBE025D00E3ABFD /* Build configuration list for PBXNativeTarget "RxCodeWidgetExtension" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -2397,6 +2550,16 @@
 		CCDF9594876099576D4FD46E /* RxCodeCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RxCodeCore;
+		};
+		D35160000000000000000006 /* RxCodeDesignKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E6D001002FA0000100000001 /* XCLocalSwiftPackageReference "Packages" */;
+			productName = RxCodeDesignKit;
+		};
+		D35160000000000000000007 /* RxCodeDesignKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E6D001002FA0000100000001 /* XCLocalSwiftPackageReference "Packages" */;
+			productName = RxCodeDesignKit;
 		};
 		DF06CCD02FB4CAB5005991E1 /* ViewInspector */ = {
 			isa = XCSwiftPackageProductDependency;

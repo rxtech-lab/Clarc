@@ -231,7 +231,7 @@ final class ThreadStore {
     func upsert(_ summary: ChatSession.Summary, cliSessionId: String? = nil, finalTranscriptSaved: Bool = false) {
         var updatesPlan = false
         if let existing = fetch(id: summary.id) {
-            updatesPlan = existing.implementationPlanID != nil || existing.codingPlanData != nil
+            updatesPlan = existing.implementationPlanID != nil || existing.readableCodingPlanData != nil
             existing.apply(summary)
             if finalTranscriptSaved {
                 existing.hasUnfinishedTurn = summary.hasUnfinishedTurn
@@ -433,14 +433,14 @@ final class ThreadStore {
         guard let row = fetch(id: sessionId), row.checkoutBranch != branch else { return }
         row.checkoutBranch = branch
         save()
-        if row.codingPlanData != nil { onCodingPlansChanged?() }
+        if row.readableCodingPlanData != nil { onCodingPlansChanged?() }
     }
 
     /// Rename a thread row's id (used when AppState swaps placeholder → CLI sid in `allSessionSummaries`).
     func renameId(from oldId: String, to newId: String) {
         guard oldId != newId else { return }
         guard let row = fetch(id: oldId) else { return }
-        let renamesPlan = row.implementationPlanID != nil || row.codingPlanData != nil
+        let renamesPlan = row.implementationPlanID != nil || row.readableCodingPlanData != nil
         if let existingAtNew = fetch(id: newId) {
             if existingAtNew.title == ChatSession.defaultTitle, row.title != ChatSession.defaultTitle {
                 existingAtNew.title = row.title
@@ -454,7 +454,7 @@ final class ThreadStore {
                 existingAtNew.hasUnfinishedTurn = unfinished
                 existingAtNew.unfinishedTranscript = row.unfinishedTranscript
             }
-            existingAtNew.codingPlanData = row.codingPlanData ?? existingAtNew.codingPlanData
+            if let data = row.readableCodingPlanData { existingAtNew.codingPlanData = data }
             existingAtNew.checkoutBranch = row.checkoutBranch ?? existingAtNew.checkoutBranch
             context.delete(row)
         } else {
@@ -511,7 +511,9 @@ final class ThreadStore {
 
     func delete(id: String) {
         guard let row = fetch(id: id) else { return }
-        let deletesPlan = row.implementationPlanID != nil || row.codingPlanData != nil || isCodingPlanVerification(parentID: row.parentThreadId)
+        let deletesPlan = row.implementationPlanID != nil || row.readableCodingPlanData != nil || isCodingPlanVerification(parentID: row.parentThreadId)
+        do { try deleteDesignRecords(for: [row]) }
+        catch { logger.error("Could not remove design records: \(error.localizedDescription)"); return }
         context.delete(row)
         deleteTodoSnapshotRow(sessionId: id)
         deleteFileEditRows(sessionId: id)
@@ -536,6 +538,7 @@ final class ThreadStore {
         do {
             let rows = try context.fetch(descriptor)
             let ids = rows.map(\.id)
+            try deleteDesignRecords(for: rows)
             for row in rows { context.delete(row) }
             for id in ids {
                 deleteTodoSnapshotRow(sessionId: id)

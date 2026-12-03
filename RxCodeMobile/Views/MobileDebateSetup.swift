@@ -155,12 +155,14 @@ struct MobileDebateSetup: View {
     }
 }
 
-private struct DebateReviewerSheet: View {
+struct DebateReviewerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State var reviewer: DebateReviewer
     let sections: [AgentModelSection]
     let existing: Bool
-    let save: (DebateReviewer?) -> Void
+    let save: (DebateReviewer?) async throws -> Void
+    @State private var saving = false
+    @State private var error: String?
 
     var body: some View {
         NavigationStack {
@@ -183,11 +185,27 @@ private struct DebateReviewerSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { finish(reviewer) } }
             }
         }
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
+        .overlay { if saving { ProgressView("Saving reviewer…").padding().background(.regularMaterial) } }
+        .alert("Couldn’t Save Reviewer", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(error ?? "") }
     }
 
     private func finish(_ value: DebateReviewer?) {
         MobileHaptics.buttonTap()
-        save(value)
-        dismiss()
+        guard !saving else { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await save(value)
+                dismiss()
+            } catch {
+                MobileHaptics.connectionError()
+                self.error = error.localizedDescription
+            }
+        }
     }
 }

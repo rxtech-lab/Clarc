@@ -331,11 +331,6 @@ struct ChatDetailModifiers: ViewModifier {
 
     func body(content: Content) -> some View {
         CodingPlanChatSurface(chat: content)
-            .toolbar {
-                if let target = DesktopThreadCall.shared.target ?? DesktopThreadCall.shared.target(in: windowState, app: appState) {
-                    ToolbarItem(placement: .primaryAction) { ThreadCallButton(target: target) }
-                }
-            }
             .onChange(of: controlActiveState == .key ? windowState.currentSessionId : nil, initial: true) { _, id in
                 appState.setViewedChat(id, for: chatViewID)
             }

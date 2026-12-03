@@ -53,6 +53,26 @@
         }
       }
     },
+    "%@ is waiting for %@ in the %@ thread." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ is waiting for %2$@ in the %3$@ thread."
+          }
+        }
+      }
+    },
+    "%@ is waiting for %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ is waiting for %2$@."
+          }
+        }
+      }
+    },
     "%@ of 5h per task" : {
       "localizations" : {
         "zh-Hans" : {
@@ -225,6 +245,9 @@
     "Bypass" : {
 
     },
+    "Call Me (Main Agent)" : {
+
+    },
     "Calling…" : {
 
     },
@@ -245,6 +268,9 @@
 
     },
     "Chat" : {
+
+    },
+    "Checking Later" : {
 
     },
     "Chore" : {
@@ -317,6 +343,9 @@
         }
       }
     },
+    "Delivery Unconfirmed" : {
+
+    },
     "Descending" : {
 
     },
@@ -344,6 +373,9 @@
       }
     },
     "Empty commit message" : {
+
+    },
+    "Ended" : {
 
     },
     "Enter a cron expression." : {
@@ -448,6 +480,9 @@
     "In Progress" : {
 
     },
+    "Information (Everyone)" : {
+
+    },
     "Inherit" : {
 
     },
@@ -524,6 +559,9 @@
     "Mentor" : {
 
     },
+    "Message Me (Main Agent)" : {
+
+    },
     "Midnight (Indigo)" : {
 
     },
@@ -532,6 +570,25 @@
     },
     "Model's Own Computer Use" : {
 
+    },
+    "Needs Your Answer" : {
+
+    },
+    "Needs Your Approval" : {
+
+    },
+    "Next check at %@" : {
+
+    },
+    "Next check at %@: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Next check at %1$@: %2$@"
+          }
+        }
+      }
     },
     "No Matching Members" : {
       "localizations" : {
@@ -736,6 +793,9 @@
 
     },
     "RxCode Agent" : {
+
+    },
+    "RxCode quit before the helper confirmed this message. It may already have run." : {
 
     },
     "Scheduled" : {
@@ -968,7 +1028,16 @@
         }
       }
     },
+    "Waiting" : {
+
+    },
     "Weekdays at 9:00" : {
+
+    },
+    "Work (Helpers)" : {
+
+    },
+    "Working" : {
 
     },
     "Working…" : {

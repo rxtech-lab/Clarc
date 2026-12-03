@@ -33,7 +33,7 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     var desktopPublicKeyHex: String { desktopIdentity.publicKeyHex }
 
     private let settings: MobileSettingsSnapshot?
-    private let baseFixtures: MockFixtures
+    private var baseFixtures: MockFixtures
     private let queue = DispatchQueue(label: "com.idealapp.RxCodeMobile.MockRelayServer")
 
     private var listener: NWListener?
@@ -59,6 +59,8 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     var receivedCallControls: [VoiceCallControl] { queue.sync { callControls } }
     /// Set before `start()` to end every dialed call with this reason.
     var callRejection: VoiceCallEndReason?
+    private var debateHost: AgentModel?
+    private var debateReviewers: [DebateReviewer] = []
     private var debateMessages: [DebateMessage] = []
     private var debateVersion: DebatePlanVersion?
     private var debateImplementations: [String] = []
@@ -66,9 +68,11 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     private var confirmationDecisions: [String: Bool] = [:]
     private var screenRequests: [ScreenShareRequestPayload] = []
     private var screenInputs: [RemoteInputPayload] = []
+    private var screenFrameAcks: [ScreenFrameAckPayload] = []
 
     var receivedScreenRequests: [ScreenShareRequestPayload] { queue.sync { screenRequests } }
     var receivedScreenInputs: [RemoteInputPayload] { queue.sync { screenInputs } }
+    var receivedScreenFrameAcks: [ScreenFrameAckPayload] { queue.sync { screenFrameAcks } }
 
     func sendScreenState(_ state: ScreenShareStatePayload, frame: ScreenFramePayload? = nil) {
         queue.sync {
@@ -240,6 +244,8 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
             }
         case .screenShareRequest(let request):
             screenRequests.append(request)
+        case .screenFrameAck(let ack):
+            screenFrameAcks.append(ack)
         case .remoteInput(let event):
             screenInputs.append(event)
         case .confirmationDecision(let decision):
@@ -250,6 +256,13 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
             send(.snapshot(currentSnapshot(activeSessionID: request.activeSessionID)),
                  on: connection)
         case .agentRequest(let request) where request.operation == .refresh:
+            sendAgentHub(on: connection)
+        case .agentRequest(let request) where request.operation == .setHookEnabled:
+            if let name = request.hookName, let index = baseFixtures.agentHub?.agents.firstIndex(where: { $0.id == request.agentID }) {
+                baseFixtures.agentHub?.agents[index].profile.hookSubscriptions.removeAll { $0 == name }
+                if request.enabled == true { baseFixtures.agentHub?.agents[index].profile.hookSubscriptions.append(name) }
+            }
+            send(.agentResult(.init(clientRequestID: request.clientRequestID, ok: true, agentID: request.agentID)), on: connection)
             sendAgentHub(on: connection)
         case .userMessage(let message):
             userMessages.append(message)
@@ -288,7 +301,9 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
         case .models:
             let model = AgentModel(provider: .codex, id: "planner", displayName: "Test planner")
             return try encoder.encode([AgentModelSection(id: "codex", title: "Codex", provider: .codex, models: [model])])
-        case let .create(id, projectID, goal, _, _, _):
+        case let .create(id, projectID, goal, _, host, reviewers):
+            debateHost = host
+            debateReviewers = reviewers
             let summary = SessionSummary(id: id.uuidString, projectId: projectID, title: goal, updatedAt: .now,
                                          isPinned: false, isArchived: false, threadLabel: ChatSession.codingPlanLabel)
             dynamicSessions.append(summary)
@@ -297,6 +312,14 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
             debateMessages = [.init(id: UUID(), speaker: "Planner", model: "Test planner", text: debateVersion?.markdown ?? "",
                                     display: "Draft from the Mac", versionID: debateVersion?.id)]
             return try encoder.encode(summary)
+        case let .updateHost(_, host):
+            debateHost = host
+            return try encoder.encode(true)
+        case let .updateReviewer(_, reviewer):
+            if let index = debateReviewers.firstIndex(where: { $0.id == reviewer.id }) {
+                debateReviewers[index] = reviewer
+            }
+            return try encoder.encode(true)
         case let .message(_, id, text):
             debateMessages.append(.init(id: id, speaker: "You", model: nil, text: text))
             return try encoder.encode(id)
@@ -307,7 +330,9 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
                                                      versions: debateVersion.map { [$0] } ?? [],
                                                      approvedVersionID: debateImplementations.isEmpty ? nil : debateVersion?.id,
                                                      canResume: false, canImplement: debateVersion != nil,
-                                                     implementationThreadIDs: debateImplementations))
+                                                     implementationThreadIDs: debateImplementations,
+                                                     reviewers: debateImplementations.isEmpty ? debateReviewers : nil,
+                                                     hostOverride: debateHost, canEditHost: debateImplementations.isEmpty))
         case .stop, .resume:
             return try encoder.encode(true)
         case let .implement(sessionID, _, _, _):

@@ -21,7 +21,17 @@ extension AppState {
         let caps = await backend(for: provider).capabilities(for: sessionKey)
         // Agents from the Agents tab also get their memory, job, schedule,
         // phone and computer-use tools.
-        return IDEToolRegistry.tools(for: caps, provider: provider) + agentHubTools(forSession: sessionKey) + voiceCallTools(forSession: sessionKey)
+        let role = agentToolRole(forSession: sessionKey)
+        let tools = IDEToolRegistry.tools(for: caps, provider: provider) + agentHubTools(forSession: sessionKey)
+            + voiceCallTools(forSession: sessionKey) + (role == .helper ? IDEToolRegistry.helperTools : [])
+        return tools.filter { AgentToolRoles.denial(of: $0.name, role: role) == nil || allowsScheduledEmail($0.name, sessionKey: sessionKey) }
+    }
+
+    /// A schedule that asks for an email keeps sending it. Everything else a
+    /// helper has to say goes to its main agent.
+    private func allowsScheduledEmail(_ name: String, sessionKey: String) -> Bool {
+        guard name == "ide__send_notification", let job = activeAssignment(forSession: sessionKey)?.job, job.kind == .scheduled else { return false }
+        return scheduledTasks.first { $0.id == job.scheduleId }?.notification == .agentDecides
     }
 
     private func callConversation(forSession sessionKey: String) -> VoiceCallConversation? {
@@ -60,6 +70,10 @@ extension AppState {
         arguments: JSONValue,
         sessionKey: String
     ) async throws -> JSONValue {
+        if !allowsScheduledEmail(name, sessionKey: sessionKey) { try checkToolRole(name, sessionKey: sessionKey) }
+        if AgentToolRoles.helperTools.contains(name) {
+            return try await handleHelperTool(name, arguments: arguments, sessionKey: sessionKey)
+        }
         if IDEToolRegistry.designTools.contains(where: { $0.name == name }) {
             return try await handleDesignTool(name, arguments: arguments, sessionKey: sessionKey)
         }
@@ -68,12 +82,26 @@ extension AppState {
         }
         switch name {
         case IDEToolRegistry.callUserTool.name:
-            guard arguments.objectValue?.isEmpty == true else {
-                throw IDEToolError.invalidArguments("The call uses this conversation and its enabled phones. It takes no arguments.")
+            let message = arguments["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !message.isEmpty, Set(arguments.objectValue?.keys.map(\.self) ?? []).isSubset(of: ["message", "approval_id"]) else {
+                throw IDEToolError.invalidArguments("Pass message: what to send if the user can't be called now. The call itself uses this conversation and its enabled phones.")
             }
-            guard let target = callConversation(forSession: sessionKey),
-                  let invite = MobileSyncService.shared.voiceCalls.inviteAgent(target) else {
+            let calls = MobileSyncService.shared.voiceCalls
+            guard let target = callConversation(forSession: sessionKey), !calls.allowedEndpoints(for: target).isEmpty else {
                 throw IDEToolError.notSupported("A call is unavailable for this conversation.")
+            }
+            switch await authorizeAgentCall(sessionKey: sessionKey, message: message, approvalID: arguments["approval_id"]?.stringValue) {
+            case .allowed: break
+            case .messaged(let note):
+                return jsonTextResult(.object(["status": .string("messaged"), "note": .string(note)]))
+            case .suppressed(let note):
+                return jsonTextResult(.object(["status": .string("not_sent"), "note": .string(note)]))
+            }
+            guard let invite = calls.inviteAgent(target) else {
+                sendInsteadOfCalling(message, sessionKey: sessionKey)
+                return jsonTextResult(.object([
+                    "status": .string("messaged"), "note": .string("The phone couldn't ring now. Your message was sent instead."),
+                ]))
             }
             return jsonTextResult(.object(["call_id": .string(invite.id.uuidString), "status": .string("ringing")]))
         case "ide__list_extensions", "ide__create_extension", "ide__reload_extension", "ide__test_extension":

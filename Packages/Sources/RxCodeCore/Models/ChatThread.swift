@@ -1,3 +1,4 @@
+import CExternalDataReader
 import Foundation
 import SwiftData
 
@@ -103,6 +104,14 @@ public final class ChatThread {
 }
 
 extension ChatThread {
+    /// A missing external file makes the persisted getter raise before JSON decoding.
+    public var readableCodingPlanData: Data? {
+        guard let data = RXReadExternalData({ self.codingPlanData }) else { return nil }
+        // Core Data can also return the unresolved binary reference itself.
+        // The persisted payload is JSON, which cannot start with this control byte.
+        return data.first == 0x02 ? nil : data
+    }
+
     /// Decoded view of `providerSessionIdsJSON`. Reads/writes the JSON blob so
     /// callers work with a plain `[providerRawValue: nativeSessionId]` map.
     public var providerSessionIds: [String: String] {

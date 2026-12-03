@@ -26,7 +26,8 @@ extension ClaudeCodeServer {
         mcpConfigPath: String? = nil,
         extraSystemPrompt: String? = nil,
         permissionMode: PermissionMode = .default,
-        isEphemeral: Bool = false
+        isEphemeral: Bool = false,
+        toolPolicy: BackendToolPolicy = .unrestricted
     ) -> AsyncStream<StreamEvent> {
         let stdin = Pipe()
         let stdout = Pipe()
@@ -59,6 +60,7 @@ extension ClaudeCodeServer {
                         extraSystemPrompt: extraSystemPrompt,
                         permissionMode: permissionMode,
                         isEphemeral: isEphemeral,
+                        toolPolicy: toolPolicy,
                         stdinPipe: stdin,
                         stdoutPipe: stdout,
                         stderrPipe: stderr,
@@ -368,6 +370,7 @@ extension ClaudeCodeServer {
         extraSystemPrompt: String? = nil,
         permissionMode: PermissionMode = .default,
         isEphemeral: Bool = false,
+        toolPolicy: BackendToolPolicy = .unrestricted,
         stdinPipe: Pipe,
         stdoutPipe: Pipe,
         stderrPipe: Pipe,
@@ -388,7 +391,8 @@ extension ClaudeCodeServer {
             mcpConfigPath: mcpConfigPath,
             extraSystemPrompt: extraSystemPrompt,
             permissionMode: permissionMode,
-            isEphemeral: isEphemeral
+            isEphemeral: isEphemeral,
+            toolPolicy: toolPolicy
         )
         let environment = await resolvedEnvironment()
 

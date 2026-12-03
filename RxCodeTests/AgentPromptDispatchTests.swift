@@ -1,9 +1,51 @@
 import RxCodeCore
+import RxCodeSync
 import XCTest
 @testable import RxCode
 
 @MainActor
 final class AgentPromptDispatchTests: XCTestCase {
+    func testClearMessagesScopesDeletionAndProtectsNewMessagesFromRetries() async throws {
+        let persistence = MockAppStatePersistence()
+        let state = AppState(persistence: persistence, startBackgroundServices: false)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        state.agentHubStoreInstance = AgentHubStore(rootURL: folder)
+        state.agentHubLoaded = true
+        var agent = AgentProfile(name: "Scout")
+        agent.primarySessionId = "current"
+        agent.phoneMessages = [.init(body: "Reminder", sessionID: "current")]
+        let teammate = AgentProfile(name: "Calendar")
+        state.agentProfiles = [agent, teammate]
+        state.allSessionSummaries = [
+            ChatSession(id: "current", projectId: agent.id).summary,
+            ChatSession(id: "archive", projectId: agent.id, isArchived: true).summary,
+            ChatSession(id: "collaboration", projectId: agent.id, threadLabel: AgentJob.collaborationThreadLabel).summary,
+            ChatSession(id: "helper", projectId: agent.subagentProjectId).summary,
+            ChatSession(id: "other", projectId: teammate.id).summary
+        ]
+        let request = AgentRequestPayload(operation: .clearMessages, agentID: agent.id)
+        state.updateState("current") { $0.isStreaming = true }
+        do {
+            _ = try await state.performPhoneAgentRequest(request)
+            XCTFail("An active reply must finish before clearing messages")
+        } catch {
+            XCTAssertEqual(state.allSessionSummaries.count, 5)
+        }
+        state.updateState("current") { $0.isStreaming = false }
+        _ = try await state.performPhoneAgentRequest(request)
+        XCTAssertEqual(state.allSessionSummaries.map(\.id), ["collaboration", "helper", "other"])
+        let records = await persistence.deletedSessionRecords()
+        XCTAssertEqual(Set(records.map { $0.sessionId }), ["current", "archive"])
+        let saved = await state.agentHubStore.load().agents.first
+        XCTAssertEqual(saved?.lastMessageClearID, request.clientRequestID)
+        XCTAssertNil(saved?.primarySessionId)
+        XCTAssertEqual(saved?.phoneMessages.count, 0)
+        state.allSessionSummaries.append(ChatSession(id: "fresh", projectId: agent.id).summary)
+        _ = try await state.performPhoneAgentRequest(request)
+        XCTAssertEqual(state.agentConversationSummary(agent)?.id, "fresh")
+    }
+
     func testAgentRenameUpdatesAndPersistsOnlyTheCallingAgent() async throws {
         let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -159,6 +201,9 @@ final class AgentPromptDispatchTests: XCTestCase {
 
     func testDesktopAndPhoneDeliverFollowupsToTheRunningAgent() async throws {
         let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let clock = ManualHookClock()
+        state.agentIntakeClock = clock
+        state.agentIntakeNow = { Date(timeIntervalSince1970: 1000) }
         let backend = MockAgentBackend(provider: .claudeCode)
         state.agentBackendOverrides[.claudeCode] = backend
         await backend.setAcceptsSteering(true)
@@ -182,20 +227,32 @@ final class AgentPromptDispatchTests: XCTestCase {
         window.generalRoute = .agents
         window.inputText = "Check Friday"
         await state.send(in: window)
-        await state.handleMobileUserMessage(.init(sessionID: session, text: "And Saturday"), fromHex: "test-peer")
+        let phone = UserMessagePayload(sessionID: session, text: "And Saturday")
+        await state.handleMobileUserMessage(phone, fromHex: "test-peer")
+        await state.handleMobileUserMessage(phone, fromHex: "test-peer")
         let linked = try await state.sendMessageToAgent(agent.id, text: "Also Sunday")
 
+        let beforeCutoff = await backend.steeredPrompts
+        XCTAssertTrue(beforeCutoff.isEmpty)
+        clock.advance(by: .seconds(2))
+        for _ in 0..<100 where await backend.steeredPrompts.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let delivered = await backend.steeredPrompts
-        XCTAssertEqual(delivered, ["Check Friday", "And Saturday", "Also Sunday"])
+        XCTAssertEqual(delivered.count, 1)
+        XCTAssertTrue(delivered.first?.contains("Message 1:\nCheck Friday\n\nMessage 2:\nAnd Saturday\n\nMessage 3:\nAlso Sunday") == true)
         XCTAssertEqual(linked, session)
         XCTAssertEqual(state.sessionStates[session]?.activeStreamId, stream)
-        XCTAssertEqual(state.sessionStates[session]?.messages.map(\.content), ["Checking"] + delivered)
+        XCTAssertEqual(state.sessionStates[session]?.messages.map(\.content), ["Checking", "Check Friday", "And Saturday", "Also Sunday"])
         XCTAssertEqual(state.sessionStates[session]?.messages.first?.isStreaming, false)
         XCTAssertTrue(state.threadStore.loadQueue(sessionKey: session).isEmpty)
     }
 
     func testAgentFollowupStartsOneTurnInTheSameChatWhenLiveInputIsDeclined() async throws {
         let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let clock = ManualHookClock()
+        state.agentIntakeClock = clock
+        state.agentIntakeNow = { Date(timeIntervalSince1970: 1000) }
         let backend = MockAgentBackend(provider: .claudeCode)
         state.agentBackendOverrides[.claudeCode] = backend
         var agent = AgentProfile(name: "Calendar")
@@ -212,6 +269,18 @@ final class AgentPromptDispatchTests: XCTestCase {
         }
 
         let linked = try await state.sendMessageToAgent(agent.id, text: "Check next week", displayText: "Next week")
+        clock.advance(by: .seconds(2))
+        for _ in 0..<100 where await backend.declinedSteerCount == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let current = try XCTUnwrap(state.sessionStates[linked]?.activeStreamId)
+        let early = await backend.receivedRequests
+        XCTAssertTrue(early.isEmpty)
+        state.updateState(linked) { $0.activeStreamId = nil; $0.isStreaming = false }
+        state.agentTurnEnded(current, sessionKey: linked)
+        for _ in 0..<200 where await backend.receivedRequests.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         await state.sessionStates[linked]?.streamTask?.value
 
         let requests = await backend.receivedRequests

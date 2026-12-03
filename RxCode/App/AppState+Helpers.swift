@@ -427,6 +427,7 @@ extension AppState {
         window.dequeueMessage(id: id)
         saveQueue(in: window)
         threadStore.removeQueued(id: id)
+        queuedAssignmentRemoved(id)
         broadcastMobileSessionStatus(sessionID: queueKey(for: window))
     }
 
@@ -447,7 +448,7 @@ extension AppState {
     /// that keeps the turn alive, so this runs only when the user asks for it
     /// by name — or when the agent can't be steered at all.
     func sendQueuedNow(id: UUID, in window: WindowState) async {
-        guard let target = window.messageQueue.first(where: { $0.id == id }) else { return }
+        guard let target = window.messageQueue.first(where: { $0.id == id }), target.assignmentJobID == nil else { return }
         let state = streamState(in: window)
         guard !state.queueDispatchInProgress else { return }
         if (state.agentProvider ?? effectiveModelSelection(in: window).provider) == .acp {
@@ -504,8 +505,10 @@ extension AppState {
     /// The interrupting counterpart to `steerAllQueuedAsOne(in:)`, chosen the
     /// same way: only when the user asks for it by name.
     func sendAllQueuedAsOne(in window: WindowState) async {
-        guard !window.messageQueue.isEmpty else { return }
-        let snapshot = window.messageQueue
+        // Assigned work stays queued as a turn of its own.
+        let snapshot = window.messageQueue.filter { $0.assignmentJobID == nil }
+        let assigned = window.messageQueue.filter { $0.assignmentJobID != nil }
+        guard !snapshot.isEmpty else { return }
         let state = streamState(in: window)
         guard !state.queueDispatchInProgress else { return }
         if (state.agentProvider ?? effectiveModelSelection(in: window).provider) == .acp {
@@ -528,6 +531,12 @@ extension AppState {
             // starts a new turn — not a session stop, so skip the stop hooks.
             await cancelStreaming(in: window, fireStopHooks: false)
         }
+
+        for message in assigned {
+            window.messageQueue.append(message)
+            threadStore.appendQueued(sessionKey: key, message: message)
+        }
+        if !assigned.isEmpty { window.draftQueues[key] = assigned }
 
         let combinedText = combinedQueuedText(snapshot)
         let combinedAttachments = snapshot.flatMap(\.attachments)
@@ -599,7 +608,11 @@ extension AppState {
     ) async {
         guard sessionStates[sessionKey]?.isStreaming != true,
               sessionStates[sessionKey]?.queueDispatchInProgress != true else { return }
-        guard var queue = window.draftQueues[sessionKey], !queue.isEmpty else { return }
+        guard var queue = window.draftQueues[sessionKey], let head = queue.first else { return }
+        // Assignments and agent reports are tied to the turn that handles them.
+        guard head.assignmentJobID == nil, head.reportedJobIDs == nil else {
+            return await flushNextQueuedMessageIfNeeded(sessionID: sessionKey)
+        }
         let next = queue.removeFirst()
         if queue.isEmpty { window.draftQueues.removeValue(forKey: sessionKey) }
         else { window.draftQueues[sessionKey] = queue }

@@ -173,7 +173,12 @@ final class AppState: IDEToolHandling {
     let taskFilterEvaluator = TaskFilterScriptEvaluator()
 
     /// Pending permissions for this workspace, including when no chat window is open.
-    var mobilePendingRequests: [String: PermissionRequest] = [:]
+    var mobilePendingRequests: [String: PermissionRequest] = [:] {
+        didSet {
+            let resolved = Set(oldValue.keys).subtracting(mobilePendingRequests.keys)
+            if !resolved.isEmpty { assignmentPromptsResolved(resolved) }
+        }
+    }
     @ObservationIgnored private var permissionRequestTask: Task<Void, Never>?
 
     // MARK: - Theme
@@ -308,6 +313,44 @@ final class AppState: IDEToolHandling {
     @ObservationIgnored var agentHubBroadcastTask: Task<Void, Never>?
     @ObservationIgnored var agentHubPersistenceTask: Task<Void, Never>?
     @ObservationIgnored var agentHubLoaded = false
+    @ObservationIgnored var agentHubSaveRevision = 0
+    @ObservationIgnored var agentHubSavedRevision = 0
+    /// Agents whose deletion is in progress; nothing is delivered to them.
+    @ObservationIgnored var agentsClearingMessages: Set<UUID> = []
+    @ObservationIgnored var agentsBeingDeleted: Set<UUID> = []
+    /// Hooks agents can follow, and the events waiting for them.
+    @ObservationIgnored var agentHookCenter = AgentHookCenter()
+    /// The registered hooks, as the Events screens list them.
+    var agentHookCatalog: [AgentHookInfo] = []
+    @ObservationIgnored var agentHookSubscriptionTokens: [AgentHookSubscriptionKey: UUID] = [:]
+    @ObservationIgnored var agentHooksWithdrawnBeforeLoad: Set<String> = []
+    /// Job reports being handed to their owner right now.
+    @ObservationIgnored var agentJobReportsInFlight: Set<UUID> = []
+    /// Deliveries being handed to a worker thread right now.
+    @ObservationIgnored var assignmentDispatchesInFlight: Set<UUID> = []
+    /// Assigned turns the user or the main agent stopped, until they are settled.
+    @ObservationIgnored var stoppedAssignmentTurns: Set<UUID> = []
+    /// Helper reports being handed to their main agent right now.
+    @ObservationIgnored var agentReportsInFlight: Set<UUID> = []
+    /// Running turns that read a message RxCode wrote, not one from the user.
+    @ObservationIgnored var agentReportTurns: Set<UUID> = []
+    /// Turns that used the one contact their report allows.
+    @ObservationIgnored var agentContactedTurns: Set<UUID> = []
+    /// Cancels the fallback alert of each pending approval.
+    @ObservationIgnored var agentApprovalTimers: [String: @MainActor () -> Void] = [:]
+    /// Messages to agents that haven't been read yet. Persisted.
+    @ObservationIgnored var agentMessageBatches: [AgentMessageBatch] = []
+    @ObservationIgnored var agentIntakeTail: [UUID: Task<String, Error>] = [:]
+    /// Messages received and still being prepared, by agent.
+    @ObservationIgnored var agentIntakeArrivals: [UUID: [UUID: Date]] = [:]
+    @ObservationIgnored var agentIntakeTimers: [UUID: @MainActor () -> Void] = [:]
+    @ObservationIgnored var agentBatchDeliveries: Set<UUID> = []
+    @ObservationIgnored var agentIntakeClock: any AgentHookClock = SystemAgentHookClock()
+    /// The desktop clock that orders messages. Replaced together with the clock above in tests.
+    @ObservationIgnored var agentIntakeNow: @MainActor () -> Date = { .now }
+    @ObservationIgnored var calendarAvailability: any CalendarAvailabilityChecking = MacCalendarAvailability.shared
+    /// New threads that opt out of hooks, until their saved flag takes over.
+    @ObservationIgnored var threadsCreatedWithoutHooks: Set<String> = []
 
     /// Selected default ACP client id (when `selectedAgentProvider == .acp`).
     var selectedACPClientId: String = "" {

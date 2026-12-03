@@ -182,10 +182,25 @@ private struct TranscriptMessageSlider: View {
             let inset: CGFloat = 10
             let travel = max(1, geometry.size.height - 2 * inset)
             let fraction = stops.count == 1 ? 0.5 : CGFloat(currentIndex) / CGFloat(stops.count - 1)
-            let thumbY = inset + travel * fraction
             let trackX = geometry.size.width - 10
 
             ZStack(alignment: .topTrailing) {
+                #if os(macOS)
+                // Group nearby messages into marks while keeping every message selectable.
+                let markCount = min(stops.count, Int(travel / 10) + 1)
+                let activeMark = Int((fraction * CGFloat(markCount - 1)).rounded())
+                ForEach(0..<markCount, id: \.self) { index in
+                    let markFraction = markCount == 1 ? 0.5 : CGFloat(index) / CGFloat(markCount - 1)
+                    let active = index == activeMark
+                    Capsule()
+                        .fill(active ? ClaudeTheme.accent : ClaudeTheme.textTertiary)
+                        .frame(width: active ? 16 : 9, height: active ? 3 : 2)
+                        .overlay(alignment: .leading) {
+                            if active { dragLabel }
+                        }
+                        .position(x: trackX, y: inset + travel * markFraction)
+                }
+                #else
                 Capsule()
                     .fill(ClaudeTheme.textTertiary.opacity(0.45))
                     .frame(width: 3, height: travel)
@@ -202,18 +217,10 @@ private struct TranscriptMessageSlider: View {
                     .fill(ClaudeTheme.accent)
                     .frame(width: dragging ? 8 : 6, height: 20)
                     .overlay(alignment: .leading) {
-                        if dragID != nil {
-                            Text("\(currentIndex + 1) of \(stops.count)")
-                                .font(.caption.monospacedDigit())
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(.regularMaterial, in: Capsule())
-                                .fixedSize()
-                                .alignmentGuide(.leading) { $0.width + 8 }
-                                .allowsHitTesting(false)
-                        }
+                        dragLabel
                     }
-                    .position(x: trackX, y: thumbY)
+                    .position(x: trackX, y: inset + travel * fraction)
+                #endif
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -250,6 +257,20 @@ private struct TranscriptMessageSlider: View {
             case .decrement: onSelect(stops[max(0, currentIndex - 1)].row)
             @unknown default: break
             }
+        }
+    }
+
+    @ViewBuilder
+    private var dragLabel: some View {
+        if dragID != nil {
+            Text("\(currentIndex + 1) of \(stops.count)")
+                .font(.caption.monospacedDigit())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.regularMaterial, in: Capsule())
+                .fixedSize()
+                .alignmentGuide(.leading) { $0.width + 8 }
+                .allowsHitTesting(false)
         }
     }
 

@@ -59,11 +59,27 @@ extension AppState {
                 liveDisplay: step.map { mobileLiveDisplay(for: $0, in: room) },
                 liveTools: step == nil || room.liveTurn.toolCalls.isEmpty ? nil : room.liveTurn.toolCalls,
                 liveWritesPlan: step?.writesPlan,
-                canResume: room.runID == nil && plan.nextStep != nil && plan.approvedVersionID == nil && !room.isHandingOff,
-                canImplement: room.runID == nil && plan.nextStep == nil && !room.isHandingOff && !plan.versions.isEmpty,
+                canResume: room.canRunDesign && plan.nextStep != nil && plan.approvedVersionID == nil && !room.isHandingOff,
+                canImplement: room.canRunDesign && plan.nextStep == nil && !room.isHandingOff && !plan.versions.isEmpty,
                 planner: plan.configuration.planner,
-                implementationThreadIDs: threadStore.implementationThreads(for: plan.id).map(\.id)
+                implementationThreadIDs: threadStore.implementationThreads(for: plan.id).map(\.id),
+                reviewers: room.canEditParticipants ? plan.configuration.reviewers : nil,
+                hostOverride: plan.configuration.hostOverride, canEditHost: room.canEditParticipants
             ))
+        case let .updateHost(sessionID, host):
+            let room = try mobileDebateRoom(sessionID)
+            if let host, !codingModelSections.flatMap(\.models).contains(where: { $0.key == host.key }) {
+                throw MobileRemoteConfigError.invalidRequest("The selected model is no longer available on the Mac.")
+            }
+            try updateCodingPlanHost(host, in: room, cwd: try mobileDebateDirectory(sessionID))
+            return try encoder.encode(true)
+        case let .updateReviewer(sessionID, reviewer):
+            let room = try mobileDebateRoom(sessionID)
+            guard codingModelSections.flatMap(\.models).contains(where: { $0.key == reviewer.model.key }) else {
+                throw MobileRemoteConfigError.invalidRequest("The selected model is no longer available on the Mac.")
+            }
+            try updateCodingPlanReviewer(reviewer, in: room, cwd: try mobileDebateDirectory(sessionID))
+            return try encoder.encode(true)
         case let .message(sessionID, id, text):
             let room = try mobileDebateRoom(sessionID)
             try sendCodingPlanMessage(text, id: id, to: room, cwd: try mobileDebateDirectory(sessionID))
@@ -74,7 +90,7 @@ extension AppState {
             return try encoder.encode(true)
         case let .resume(sessionID):
             let room = try mobileDebateRoom(sessionID)
-            guard room.runID == nil, room.plan.nextStep != nil, room.plan.approvedVersionID == nil, !room.isHandingOff else {
+            guard room.canRunDesign, room.plan.nextStep != nil, room.plan.approvedVersionID == nil, !room.isHandingOff else {
                 throw MobileRemoteConfigError.invalidRequest("This debate has nothing to resume.")
             }
             resumeCodingPlan(room, cwd: try mobileDebateDirectory(sessionID))
@@ -89,7 +105,7 @@ extension AppState {
     private func implementMobileDebate(_ sessionID: String, versionID: UUID, model: AgentModel,
                                        effort: String?) async throws -> RxCodeSync.SessionSummary {
         let room = try mobileDebateRoom(sessionID)
-        guard room.runID == nil, room.plan.nextStep == nil, !room.isHandingOff else {
+        guard room.canRunDesign, room.plan.nextStep == nil, !room.isHandingOff else {
             throw MobileRemoteConfigError.invalidRequest("Wait for the debate to finish before implementing the plan.")
         }
         guard room.plan.versions.contains(where: { $0.id == versionID }) else {

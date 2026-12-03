@@ -35,6 +35,8 @@
 	<string>RxCode plays songs from Apple Music only when you ask the desktop pet, and displays the current song and playback controls.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>RxCode captures windows for live previews and takes screenshots when you ask the desktop pet to look at your screen.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>RxCode checks whether you are busy before an agent calls you.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>RxCode uses your microphone during voice calls with your pet or an agent thread.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

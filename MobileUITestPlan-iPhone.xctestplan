@@ -17,6 +17,7 @@
       "selectedTests" : [
         "MobileAgentConversationUITests/testRemovingImagePreviewPreservesCaption()",
         "MobileAgentConversationUITests/testAttachButtonSharesComposerDraftBeforeAndAfterFirstMessage()",
+        "MobileAgentConversationUITests/testAgentEventsSwitchFromTheAgentMenuAndNotifications()",
         "MobileAgentConversationUITests/testLongPressShowsCompleteTapbackAndSeparateReactionPicker()",
         "MobileAgentConversationUITests/testWorkingAgentReceivesFollowupAndHistorySurvivesRelaunch()",
         "MobileAgentScreenUITests/testFullScreenViewerForwardsKeyboardAndPointerInput()",

@@ -164,6 +164,46 @@ struct AgentHubModelTests {
         #expect(IDEToolRegistry.agentHubToolNames.contains("ide__agent_contact"))
     }
 
+    @Test("hook choices persist, default to none, and are offered only in the conversation")
+    func hookSubscriptions() throws {
+        var agent = AgentProfile(name: "Atlas")
+        #expect(agent.hookSubscriptions.isEmpty)
+        agent.hookSubscriptions = ["thread.created"]
+        let data = try JSONEncoder().encode(agent)
+        #expect(try JSONDecoder().decode(AgentProfile.self, from: data).hookSubscriptions == ["thread.created"])
+        var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["hookSubscriptions"] = nil
+        let older = try JSONDecoder().decode(AgentProfile.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(older.hookSubscriptions.isEmpty)
+
+        let name = IDEToolRegistry.agentHooksTool.name
+        #expect(IDEToolRegistry.agentHubToolNames.contains(name))
+        for isConversation in [true, false] {
+            let tools = IDEToolRegistry.agentHubTools(isConversation: isConversation, notifiesPhone: false, computerUse: nil)
+            #expect(tools.contains { $0.name == name } == isConversation)
+        }
+    }
+
+    @Test("only existing tasks that move into a done column are completions")
+    func taskCompletions() {
+        let project = UUID()
+        let open = ProjectTask(projectId: project, title: "Open", status: .pending)
+        let done = ProjectTask(projectId: project, title: "Done", status: .done)
+        let before = TaskBoard(tasks: [open, done])
+        var finished = open
+        finished.status = .done
+        let imported = ProjectTask(projectId: project, title: "Imported", status: .done)
+        let completed = TaskBoard(tasks: [finished, done, imported]).completedTasks(since: before)
+        #expect(completed.map(\.task.id) == [open.id])
+        #expect(completed.map(\.previousStatus) == [.pending])
+
+        // Changing what a column means moves no task.
+        var recolumned = before
+        recolumned.columns = before.effectiveColumns
+        for index in recolumned.columns.indices { recolumned.columns[index].countsAsDone = true }
+        #expect(recolumned.completedTasks(since: before).isEmpty)
+    }
+
     @Test("the user's conversation is written like texting; other threads are not")
     func textingStyle() {
         let agent = AgentProfile(name: "Atlas")
@@ -298,7 +338,7 @@ struct AgentHubModelTests {
         #expect(prompt.contains("mcp__rxcode-ide__ide__agent_rename"))
         #expect(prompt.contains("mcp__rxcode-ide__ide__agent_spawn_subagent"))
         #expect(prompt.contains("mcp__rxcode-ide__ide__agent_notify_user"))
-        #expect(prompt.contains("mcp__rxcode-ide__ide__computer_screenshot"))
+        #expect(!prompt.contains("mcp__rxcode-ide__ide__computer_screenshot"))
         #expect(!prompt.contains("ide__computer_delegate"))
     }
 
@@ -365,5 +405,27 @@ struct AgentHubModelTests {
         #expect(GeneralRoute.chat.hostsChat)
         #expect(!GeneralRoute.scheduled.hostsChat)
         #expect(!GeneralRoute.tasks.hostsChat)
+    }
+}
+
+extension AgentHubModelTests {
+    @Test("a batch survives restart and closes at the earlier of two seconds idle and eight seconds total")
+    func intakeDeadline() throws {
+        let start = Date(timeIntervalSince1970: 1000)
+        func message(_ second: Int) -> AgentMessageBatch.Message {
+            .init(id: UUID(), prompt: "Message \(second)", text: "Message \(second)", receivedAt: start.addingTimeInterval(Double(second)))
+        }
+        var batch = AgentMessageBatch(agentId: UUID(), sessionId: "main", first: message(0))
+        let atQuietDeadline = batch.append(message(2))
+        #expect(!atQuietDeadline)
+        for second in 1...7 {
+            let appended = batch.append(message(second))
+            #expect(appended)
+        }
+        let restored = try JSONDecoder().decode(AgentMessageBatch.self, from: JSONEncoder().encode(batch))
+        #expect(restored.messages.map(\.id) == batch.messages.map(\.id))
+        #expect(restored.cutoff == start.addingTimeInterval(8))
+        let atMaximumDelay = batch.append(message(8))
+        #expect(!atMaximumDelay)
     }
 }

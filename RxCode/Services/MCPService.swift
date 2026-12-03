@@ -114,6 +114,7 @@ actor MCPService {
         if let index = config.servers.firstIndex(where: { $0.name == name }) {
             let existing = config.servers[index]
             record.projectOverrides = existing.projectOverrides.merging(record.projectOverrides) { _, new in new }
+            record.toolAccess = existing.toolAccess
             if scope == .user {
                 record.isGloballyEnabled = existing.isGloballyEnabled
             }
@@ -158,18 +159,48 @@ actor MCPService {
         try saveConfig(config)
     }
 
+    // MARK: - Agent Tool Access
+
+    func toolAccess(name: String) throws -> [String: MCPToolAccess] {
+        try loadConfig().servers.first { $0.name == name }?.toolAccess ?? [:]
+    }
+
+    /// Stores who may use each of a server's tools. Tools left at the default
+    /// (helper work) aren't stored, so a tool added later starts there too.
+    func setToolAccess(name: String, _ access: [String: MCPToolAccess]) throws {
+        var config = try loadConfig()
+        guard let index = config.servers.firstIndex(where: { $0.name == name }) else {
+            throw MCPError.parseFailure("MCP server '\(name)' not found")
+        }
+        let mapped = access.filter { $0.value != .helperWork }
+        config.servers[index].toolAccess = mapped.isEmpty ? nil : mapped
+        try saveConfig(config)
+    }
+
+    /// Enabled servers with at least one tool the main agent may use.
+    func serversSuppliedToMainAgent(projectPath: String?) -> [MCPServerRecord] {
+        ((try? loadConfig().servers) ?? []).filter { record in
+            isAvailableToAgents(record, projectPath: projectPath)
+                && record.toolAccess?.values.contains(where: \.isOfferedToMainAgent) == true
+        }
+    }
+
     // MARK: - Provider Config
 
     /// Write the `--mcp-config` JSON handed to the Claude CLI. If
     /// `bridgeCommand` is non-nil an extra `rxcode-ide` stdio server is added —
     /// the local MCP polyfill / introspection server that exposes IDE-only
     /// tools (cross-project chat, thread history, running jobs, usage).
+    ///
+    /// A main agent gets only that server. Tools the user allowed it from other
+    /// servers go through RxCode, which checks each call (see `suppliedTools`).
     func writeClaudeConfig(
         projectPath: String?,
-        bridgeCommand: (command: String, args: [String])? = nil
+        bridgeCommand: (command: String, args: [String])? = nil,
+        role: AgentToolRole = .direct
     ) async -> String? {
         do {
-            let records = try await enabledRecords(projectPath: projectPath)
+            let records = role == .mainAgent ? [] : try await enabledRecords(projectPath: projectPath)
             var servers = dictionaryForClaude(records)
             if let bridge = bridgeCommand {
                 servers["rxcode-ide"] = [
@@ -182,7 +213,10 @@ actor MCPService {
                 withJSONObject: ["mcpServers": servers],
                 options: [.prettyPrinted, .sortedKeys]
             )
-            return try writeGeneratedConfig(data: data, filename: "claude-mcp.json")
+            // One file per session port: a turn starting at the same time must not
+            // replace this one's servers or point it at another session's tools.
+            let suffix = bridgeCommand?.args.last.map { "-\($0)" } ?? (role == .mainAgent ? "-main" : "")
+            return try writeGeneratedConfig(data: data, filename: "claude-mcp\(suffix).json")
         } catch {
             logger.warning("Failed to write Claude MCP config: \(error.localizedDescription)")
             return nil
@@ -195,9 +229,13 @@ actor MCPService {
     /// polyfill server. HTTP/SSE entries are emitted using ACP's discriminated
     /// union shape and are later filtered against the agent's advertised MCP
     /// capabilities after `initialize`.
+    ///
+    /// ACP has no way to withhold one tool, so a helper's server list leaves out
+    /// any server with a tool helpers may not use.
     func acpMCPServers(
         projectPath: String?,
-        bridgeCommand: (command: String, args: [String])? = nil
+        bridgeCommand: (command: String, args: [String])? = nil,
+        role: AgentToolRole = .direct
     ) async -> [JSONValue] {
         var entries: [JSONValue] = []
         if let bridge = bridgeCommand {
@@ -211,6 +249,7 @@ actor MCPService {
         do {
             let records = try await enabledRecords(projectPath: projectPath)
             let userEntries: [JSONValue] = records
+                .filter { role == .direct || (role == .helper && $0.toolsWithheldFromHelpers.isEmpty) }
                 .sorted { $0.name < $1.name }
                 .compactMap { record -> JSONValue? in
                     acpMCPServerEntry(for: record)
@@ -280,7 +319,8 @@ actor MCPService {
     func codexConfigOverrides(
         projectPath: String?,
         bridgeCommand: (command: String, args: [String])? = nil,
-        disableAllServers: Bool = false
+        disableAllServers: Bool = false,
+        role: AgentToolRole = .direct
     ) async -> [String] {
         do {
             let config = try loadConfig()
@@ -293,7 +333,7 @@ actor MCPService {
                 pairs += ["-c", "mcp_servers.rxcode-ide=\(table)"]
             }
             for configuredRecord in config.servers.sorted(by: { $0.name < $1.name }) {
-                let shouldEnable = !disableAllServers && isAvailableToAgents(configuredRecord, projectPath: projectPath)
+                let shouldEnable = !disableAllServers && role != .mainAgent && isAvailableToAgents(configuredRecord, projectPath: projectPath)
                 let authorized = shouldEnable ? try? await authorizedRecord(configuredRecord) : configuredRecord
                 let record = authorized ?? configuredRecord
                 // Always emit the full inline table. A bare `enabled=false`
@@ -302,6 +342,9 @@ actor MCPService {
                 let key = "mcp_servers.\(tomlKey(record.name))"
                 let enabled = shouldEnable && authorized != nil
                 pairs += ["-c", "\(key)=\(tomlInlineTable(for: record, enabled: enabled))"]
+                if enabled, (role == .helper || role == .teammate), !configuredRecord.toolsWithheldFromHelpers.isEmpty {
+                    pairs += ["-c", "\(key).disabled_tools=\(tomlArray(configuredRecord.toolsWithheldFromHelpers))"]
+                }
             }
             return pairs
         } catch {
@@ -380,6 +423,7 @@ actor MCPService {
         }
         guard let current = try loadConfig().servers.first(where: { $0.name == record.name }),
               isAvailableToAgents(current, projectPath: projectPath),
+              current.toolAccess == record.toolAccess,
               current.cwd == record.cwd, current.bearerTokenEnvVar == record.bearerTokenEnvVar,
               makeDetail(record: current, projectPath: projectPath) == makeDetail(record: record, projectPath: projectPath) else {
             throw MCPError.probeFailed("The originating MCP server changed or is unavailable in this project.")

@@ -34,6 +34,8 @@ extension AppState {
         } else if ComputerUsePresentation.recognizes(request.toolName) {
             broadcastMobileConfirmationQueue()
         }
+        // An assigned turn's prompt goes to its main agent first.
+        if assignmentNeedsUser(promptID: request.id, sessionKey: sessionID, title: request.toolName, isQuestion: isQuestion) { return }
         let projectID = sessionID.flatMap(self.projectID(forPromptSession:))
         let projectName = projectID.flatMap { sessionProject(id: $0)?.name }
         Task {

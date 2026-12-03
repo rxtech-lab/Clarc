@@ -68,7 +68,8 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
         }
         .background(ClaudeTheme.background)
         .onKeyPress(.escape, phases: .down) { _ in
-            if let last = windowState.messageQueue.last {
+            // Escape takes back what the user queued, never work an agent assigned here.
+            if let last = windowState.messageQueue.last(where: { $0.assignmentJobID == nil }) {
                 chatBridge.removeQueuedMessage(id: last.id)
                 return .handled
             }

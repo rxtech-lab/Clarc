@@ -135,6 +135,7 @@ extension AppState {
         model: AgentModel, prompt: String, cwd: String,
         inactivityTimeout: Duration = .seconds(300),
         questions: CodingPlanQuestions? = nil,
+        validateText: (@Sendable (String) throws -> Void)? = nil,
         onUpdate: @escaping @MainActor @Sendable (PlanningTurn) -> Void = { _ in }
     ) async throws -> PlanningTurn {
         let parts = model.provider == .acp ? acpSelectionParts(for: model.id) : nil
@@ -174,12 +175,13 @@ extension AppState {
             acpSpec: spec, clientSessionKey: id.uuidString, ideBridgeCommand: bridge, askUser: askUser
         )
         return try await Self.readPlanningTurn(request, backend: backend(for: model.provider),
-                                               inactivityTimeout: inactivityTimeout, questions: questions, onUpdate: onUpdate)
+                                               inactivityTimeout: inactivityTimeout, questions: questions, validateText: validateText, onUpdate: onUpdate)
     }
 
     private nonisolated static func readPlanningTurn(
         _ request: BackendSendRequest, backend: any AgentBackend,
         inactivityTimeout: Duration, questions: CodingPlanQuestions?,
+        validateText: (@Sendable (String) throws -> Void)?,
         onUpdate: @escaping @MainActor @Sendable (PlanningTurn) -> Void
     ) async throws -> PlanningTurn {
         let id = request.streamId
@@ -202,10 +204,12 @@ extension AppState {
                                 throw PlanningTurnError(message: detail ?? (answer.isEmpty ? "The agent could not finish this turn." : answer))
                             }
                             let final = buffer.finalText
+                            try validateText?(final)
                             guard !final.isEmpty else { throw PlanningTurnError(message: "The agent returned an empty response.") }
                             return PlanningTurn(text: final, toolCalls: buffer.toolCalls)
                         }
                         let change = buffer.receive(event)
+                        if change != .none { try validateText?(buffer.text) }
                         if change == .tools || (change == .text && clock.now >= publishAt) {
                             await onUpdate(PlanningTurn(text: buffer.text, toolCalls: buffer.toolCalls))
                             publishAt = clock.now.advanced(by: .milliseconds(75))

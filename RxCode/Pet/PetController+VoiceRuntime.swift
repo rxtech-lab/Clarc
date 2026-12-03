@@ -155,7 +155,8 @@ extension PetController {
         project: Project?,
         transport: CodexRealtimeTransportPreference,
         historyBinding: PetVoiceHistoryBinding? = nil,
-        threadID: String? = nil
+        threadID: String? = nil,
+        toolRole: AgentToolRole = .direct
     ) async throws -> PetCodexRealtimeEngine.LaunchParameters {
         let sessionKey = "pet-codex-realtime-\(UUID().uuidString.lowercased())"
         historyBinding?.runtimeSessionKey = sessionKey
@@ -168,8 +169,9 @@ extension PetController {
         let rawPairs = await appState.mcp.codexConfigOverrides(
             projectPath: cwdPath,
             bridgeCommand: bridge,
-            disableAllServers: false
-        )
+            disableAllServers: false,
+            role: toolRole
+        ) + CodexAppServer.toolRoleOverrides(toolRole)
         let bareOverrides = CodexConfigOverrideParser.extractBareOverrides(from: rawPairs)
             + PetCodexRealtimeEngine.ideToolApprovalOverrides
         return PetCodexRealtimeEngine.LaunchParameters(
@@ -178,10 +180,13 @@ extension PetController {
             voice: configuration.resolvedCodexVoice.rawValue,
             model: configuration.codexRealtimeModel.isEmpty ? nil : configuration.codexRealtimeModel,
             configOverrides: bareOverrides,
+            isReadOnly: toolRole == .mainAgent,
             sessionKey: sessionKey,
             idePort: idePort,
             requestApproval: { [weak self, weak appState] params in
                 guard let self, let appState else { return false }
+                // Commands, edits and wider access belong to helpers.
+                if toolRole == .mainAgent { return false }
                 var details = ["reason", "command", "message"].compactMap { params[$0]?.stringValue }
                 if let permissions = params["permissions"],
                    let data = try? JSONEncoder().encode(permissions),

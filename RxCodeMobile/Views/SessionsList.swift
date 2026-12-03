@@ -427,6 +427,7 @@ struct SessionsList: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
+        .scrollIndicators(.never, axes: .vertical)
         .background(MobileCard.pageBackground)
         .scrollDismissesKeyboard(.interactively)
         .animation(.spring(duration: 0.3), value: filtered.map(\.id))

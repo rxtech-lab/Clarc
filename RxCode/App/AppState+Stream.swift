@@ -395,7 +395,8 @@ extension AppState {
         flushPendingUpdates(for: key, forceText: true)
         stopFlushTimer(for: key)
 
-        if streamToCancel != nil {
+        if let streamToCancel {
+            if assignment(forTurn: streamToCancel) != nil { stoppedAssignmentTurns.insert(streamToCancel) }
             settleTurn(sessionID: key, interrupted: false, preservePartialTranscript: true)
         }
         updateState(key) { state in
@@ -480,7 +481,8 @@ extension AppState {
             if let streamToCancel, !alreadyHandled {
                 stopHooksHandledStreamIds.insert(streamToCancel)
             }
-            if fireStopHooks, streamToCancel != nil, !alreadyHandled {
+            if fireStopHooks, let streamToCancel, !alreadyHandled {
+                publishThreadStopped(key, streamID: streamToCancel, project: project)
                 _ = await hookManager.dispatchBeforeSessionEnd(SessionEndPayload(
                     project: project,
                     sessionKey: key,

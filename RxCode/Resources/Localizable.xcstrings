@@ -160,11 +160,24 @@
         }
       }
     },
+    "“%@” has a question for you. Open it to answer." : {
+
+    },
     "“%@” is pushed but has no pull request yet. An agent can draft the title and description for you." : {
 
     },
     "“%@” is pushed but has no pull request. Create one with an agent-drafted title and description." : {
 
+    },
+    "“%@” needs your approval to use %@. Open it to decide." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” needs your approval to use %2$@. Open it to decide."
+          }
+        }
+      }
     },
     "“%@” no longer exists on the remote. Your local branch “%@” is still available." : {
       "localizations" : {
@@ -439,6 +452,22 @@
     "%@ · Closed" : {
 
     },
+    "%@ · iOS %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · iOS %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · iOS %@"
+          }
+        }
+      }
+    },
     "%@ · Merged" : {
 
     },
@@ -447,6 +476,22 @@
     },
     "%@ · Open" : {
 
+    },
+    "%@ · Orphaned" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 연결된 요소 없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 元素已移除"
+          }
+        }
+      }
     },
     "%@ · share of %@" : {
       "localizations" : {
@@ -597,6 +642,16 @@
         }
       }
     },
+    "%@ can’t be limited to talking and assigning work, so it can’t run an agent’s conversation. Edit the agent and choose a Claude, Codex or local model. %@ can still run its helpers." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ can’t be limited to talking and assigning work, so it can’t run an agent’s conversation. Edit the agent and choose a Claude, Codex or local model. %2$@ can still run its helpers."
+          }
+        }
+      }
+    },
     "%@ Companion" : {
 
     },
@@ -614,6 +669,9 @@
       }
     },
     "%@ couldn't generate a commit message. Try again or choose another model." : {
+
+    },
+    "%@ gets a message in its conversation when a selected event happens. You can also ask it to start or stop following one." : {
 
     },
     "%@ hidden" : {
@@ -1469,6 +1527,40 @@
         }
       }
     },
+    "%lld open comments" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld open comment"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld open comments"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "열린 의견 %lld개"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 条待处理评论"
+          }
+        }
+      }
+    },
     "%lld parts" : {
 
     },
@@ -1494,6 +1586,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 个仓库"
+          }
+        }
+      }
+    },
+    "%lld screens" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld screen"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld screens"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 %lld개"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个屏幕"
           }
         }
       }
@@ -1753,6 +1879,16 @@
         }
       }
     },
+    "↩︎ “%@”: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "↩︎ “%1$@”: %2$@"
+          }
+        }
+      }
+    },
     "↩︎ %@ “%@” %@" : {
       "localizations" : {
         "en" : {
@@ -1772,6 +1908,9 @@
           }
         }
       }
+    },
+    "↩︎ %lld events" : {
+
     },
     "+%lld" : {
       "localizations" : {
@@ -2179,7 +2318,19 @@
     "A memory note can't be empty." : {
 
     },
+    "A new chat thread starts in any project." : {
+
+    },
     "A planning model is unavailable on this Mac. Update the planner or reviewers." : {
+
+    },
+    "A project thread finishes its last queued reply or reports an error." : {
+
+    },
+    "A reply is interrupted before it finishes." : {
+
+    },
+    "A task on any project's board moves to Done." : {
 
     },
     "a teammate" : {
@@ -3448,6 +3599,9 @@
         }
       }
     },
+    "Agent Access: %@" : {
+
+    },
     "Agent actions" : {
 
     },
@@ -3484,6 +3638,9 @@
       }
     },
     "Agent deleted" : {
+
+    },
+    "Agent Events" : {
 
     },
     "Agent Media Tools" : {
@@ -3542,6 +3699,9 @@
         }
       }
     },
+    "Agent Tool Access…" : {
+
+    },
     "Agent Usage" : {
 
     },
@@ -3565,6 +3725,12 @@
 
     },
     "Agents ask teammates for help on their own when the work fits a teammate better. You can also ask in chat, for example “Ask Researcher to compare these options.”" : {
+
+    },
+    "Agents check your calendar before calling." : {
+
+    },
+    "Agents send a message when calendar availability is unknown." : {
 
     },
     "AI" : {
@@ -3888,6 +4054,9 @@
 
     },
     "Allow %@ to use %@?" : {
+
+    },
+    "Allow Calendar Access…" : {
 
     },
     "Allow computer use" : {
@@ -4270,6 +4439,22 @@
     "Applying stash…" : {
 
     },
+    "Approve" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "승인"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批准"
+          }
+        }
+      }
+    },
     "Approve risky actions with context" : {
       "localizations" : {
         "ko" : {
@@ -4282,6 +4467,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在了解上下文后审批高风险操作"
+          }
+        }
+      }
+    },
+    "Approve the selected design" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 디자인 승인"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批准所选设计"
           }
         }
       }
@@ -4303,8 +4504,72 @@
         }
       }
     },
+    "Approve v%lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v%lld 승인"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批准 v%lld"
+          }
+        }
+      }
+    },
+    "Approved" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "승인됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已批准"
+          }
+        }
+      }
+    },
+    "Approved design" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "승인된 디자인"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已批准的设计"
+          }
+        }
+      }
+    },
     "Approved Plan" : {
 
+    },
+    "Approved v%lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v%lld 승인됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已批准 v%lld"
+          }
+        }
+      }
     },
     "Architecture" : {
 
@@ -5369,6 +5634,38 @@
         }
       }
     },
+    "Boot %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 시동"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动 %@"
+          }
+        }
+      }
+    },
+    "Booting %@…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 시동 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在启动 %@…"
+          }
+        }
+      }
+    },
     "Branch" : {
       "localizations" : {
         "ko" : {
@@ -5747,6 +6044,9 @@
         }
       }
     },
+    "Calendar Availability" : {
+
+    },
     "Call" : {
 
     },
@@ -5831,6 +6131,12 @@
     "Cancel all downloads?" : {
 
     },
+    "Cancel Assignment" : {
+
+    },
+    "Cancel Assignment…" : {
+
+    },
     "Cancel Download" : {
 
     },
@@ -5838,6 +6144,9 @@
 
     },
     "Cancel Request" : {
+
+    },
+    "Cancel this assignment?" : {
 
     },
     "Cancel this download?" : {
@@ -5849,11 +6158,36 @@
     "Cancelled by %@." : {
 
     },
+    "Cancelled by you." : {
+
+    },
+    "Cancelled from your phone." : {
+
+    },
     "Cancelled." : {
 
     },
     "Cancelling job…" : {
 
+    },
+    "Cancelling…" : {
+
+    },
+    "Canvas interaction" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "캔버스 상호작용"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画布交互"
+          }
+        }
+      }
     },
     "Capabilities" : {
 
@@ -6219,6 +6553,22 @@
     "Choose an available window in the macOS sharing picker to start the preview." : {
 
     },
+    "Choose an element" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "요소 선택"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选取元素"
+          }
+        }
+      }
+    },
     "Choose an existing value" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6342,6 +6692,9 @@
         }
       }
     },
+    "Choose the events %@ follows" : {
+
+    },
     "Choose the project, prompt, agent, and timing." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6365,6 +6718,9 @@
           }
         }
       }
+    },
+    "Choose what each agent hears about, such as a task moving to Done." : {
+
     },
     "Choose which branches to show briefings for." : {
       "extractionState" : "stale",
@@ -6627,6 +6983,9 @@
           }
         }
       }
+    },
+    "Clear All Messages…" : {
+
     },
     "Clear Cached Data" : {
       "localizations" : {
@@ -8027,6 +8386,9 @@
         }
       }
     },
+    "Connecting to %@…" : {
+
+    },
     "Connecting…" : {
       "localizations" : {
         "ko" : {
@@ -8343,7 +8705,13 @@
     "Copy the selected text" : {
 
     },
+    "Could Not Change Event" : {
+
+    },
     "Could not check for updates. Retry from Manage." : {
+
+    },
+    "Could Not Connect" : {
 
     },
     "Could Not Create Task" : {
@@ -8404,6 +8772,9 @@
           }
         }
       }
+    },
+    "Could Not Save" : {
+
     },
     "Could not save card" : {
 
@@ -8620,6 +8991,9 @@
     "Create a token on Hugging Face…" : {
 
     },
+    "Create an agent in the Agents tab to choose the events it follows." : {
+
+    },
     "Create an agent in the Agents tab, then choose it here." : {
 
     },
@@ -8683,6 +9057,22 @@
     },
     "Create from Chat" : {
 
+    },
+    "Create Mock UI" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모의 UI 만들기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建模拟界面"
+          }
+        }
+      }
     },
     "Create new branch…" : {
       "localizations" : {
@@ -9420,6 +9810,22 @@
     "Daily Workspace Report…" : {
 
     },
+    "Dark appearance" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다크 모드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "深色外观"
+          }
+        }
+      }
+    },
     "Database name (optional)" : {
 
     },
@@ -9493,6 +9899,9 @@
 
     },
     "Debate host" : {
+
+    },
+    "Debate Participants" : {
 
     },
     "Debate Room" : {
@@ -10538,6 +10947,38 @@
     "Design" : {
 
     },
+    "Design needs attention" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디자인 확인 필요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设计需要处理"
+          }
+        }
+      }
+    },
+    "Design Studio" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디자인 스튜디오"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设计工作室"
+          }
+        }
+      }
+    },
     "Desktop action: %@" : {
 
     },
@@ -11321,6 +11762,38 @@
         }
       }
     },
+    "Draw screens from this plan" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 계획으로 화면 그리기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "根据此计划绘制屏幕"
+          }
+        }
+      }
+    },
+    "Drawing screen %lld of %lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 %lld/%lld 그리는 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在绘制第 %lld 个屏幕，共 %lld 个"
+          }
+        }
+      }
+    },
     "Drop" : {
 
     },
@@ -11508,7 +11981,6 @@
 
     },
     "Edit" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11602,6 +12074,9 @@
     "Edit File" : {
 
     },
+    "Edit Host" : {
+
+    },
     "Edit integration…" : {
 
     },
@@ -11677,6 +12152,9 @@
           }
         }
       }
+    },
+    "Edit Reviewer" : {
+
     },
     "Edit Schedule" : {
       "localizations" : {
@@ -11871,6 +12349,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "推理强度选择器"
+          }
+        }
+      }
+    },
+    "Element" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "요소"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元素"
           }
         }
       }
@@ -12345,6 +12839,12 @@
     "Estimates use recent daily activity and measured limit costs for each model. Cache reads are excluded. Session time is used when token measurements are unavailable. Work outside RxCode and provider accounting changes can affect the result." : {
 
     },
+    "Events" : {
+
+    },
+    "Events this agent can follow appear here." : {
+
+    },
     "Every" : {
       "localizations" : {
         "zh-Hans" : {
@@ -12815,6 +13315,9 @@
         }
       }
     },
+    "failed" : {
+
+    },
     "Failed" : {
       "localizations" : {
         "en" : {
@@ -13198,6 +13701,9 @@
     "Find the companion files again?" : {
 
     },
+    "finished" : {
+
+    },
     "Finished" : {
 
     },
@@ -13503,6 +14009,16 @@
     },
     "Following Codex" : {
 
+    },
+    "Follows %lld of %lld events" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Follows %1$lld of %2$lld events"
+          }
+        }
+      }
     },
     "Font Size" : {
       "localizations" : {
@@ -14227,6 +14743,9 @@
     "Hearing you" : {
 
     },
+    "Helpers do the work, so tools start there. Mark a tool that messages or calls you so that only an agent itself can use it. Before a call, RxCode checks your calendar and sends a message instead if you’re busy. This doesn’t change threads you run yourself." : {
+
+    },
     "hf_…" : {
 
     },
@@ -14655,6 +15174,9 @@
         }
       }
     },
+    "Host" : {
+
+    },
     "Hour" : {
       "localizations" : {
         "zh-Hans" : {
@@ -14814,6 +15336,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "图标"
+          }
+        }
+      }
+    },
+    "ID" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ID"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ID"
           }
         }
       }
@@ -15301,6 +15839,22 @@
     "Install an extension in Chrome, or choose the folder that contains your Chrome profiles." : {
 
     },
+    "Install an iOS Simulator in Xcode → Settings → Components." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xcode → 설정 → 구성 요소에서 iOS 시뮬레이터를 설치하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 Xcode → 设置 → 组件中安装 iOS 模拟器。"
+          }
+        }
+      }
+    },
     "Install Client" : {
 
     },
@@ -15552,6 +16106,22 @@
         }
       }
     },
+    "Installing player…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플레이어 설치 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在安装播放器…"
+          }
+        }
+      }
+    },
     "Installing..." : {
       "localizations" : {
         "en" : {
@@ -15595,6 +16165,22 @@
     },
     "Integrations" : {
 
+    },
+    "Interact" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "상호작용"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交互"
+          }
+        }
+      }
     },
     "Interactive Rebase" : {
 
@@ -15674,6 +16260,41 @@
           }
         }
       }
+    },
+    "Issues" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문제"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "问题"
+          }
+        }
+      }
+    },
+    "Issues (%lld)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문제 (%lld)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "问题（%lld）"
+          }
+        }
+      }
+    },
+    "It is removed from the thread’s queue. The thread’s current work continues." : {
+
     },
     "It was moved here by hand, or its thread was deleted." : {
       "localizations" : {
@@ -15849,6 +16470,9 @@
         }
       }
     },
+    "Keep Working" : {
+
+    },
     "Keep your repositories' GitHub Actions up to date automatically. Flowcy scans `.github/workflows` on a schedule and opens a PR when actions are outdated." : {
       "localizations" : {
         "ko" : {
@@ -15999,6 +16623,22 @@
         }
       }
     },
+    "Last confirmed v%lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마지막으로 확인한 버전 v%lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次确认的版本为 v%lld"
+          }
+        }
+      }
+    },
     "Last Native Request" : {
 
     },
@@ -16099,6 +16739,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "布局"
+          }
+        }
+      }
+    },
+    "Layout tree" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "레이아웃 트리"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "布局树"
           }
         }
       }
@@ -16677,6 +17333,22 @@
     },
     "Loading usage…" : {
 
+    },
+    "Loading v%lld in Simulator…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터에 v%lld 로드 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在模拟器中加载 v%lld…"
+          }
+        }
+      }
     },
     "Loading..." : {
       "localizations" : {
@@ -17732,6 +18404,9 @@
         }
       }
     },
+    "Messages are being cleared. Try again in a moment." : {
+
+    },
     "Method" : {
       "localizations" : {
         "ko" : {
@@ -17964,6 +18639,9 @@
 
     },
     "Modified while another thread also ran a mutating command in this workspace." : {
+
+    },
+    "Monitoring stopped. %@" : {
 
     },
     "Monthly" : {
@@ -18230,6 +18908,12 @@
         }
       }
     },
+    "needs your answer" : {
+
+    },
+    "needs your approval" : {
+
+    },
     "Neutral" : {
 
     },
@@ -18388,6 +19072,9 @@
           }
         }
       }
+    },
+    "New helper" : {
+
     },
     "New Hook" : {
       "extractionState" : "stale",
@@ -18884,6 +19571,9 @@
         }
       }
     },
+    "No Agents" : {
+
+    },
     "No agents match “%@”." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -19024,6 +19714,22 @@
     "No compatible releases available." : {
 
     },
+    "No compatible simulators" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호환되는 시뮬레이터 없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有兼容的模拟器"
+          }
+        }
+      }
+    },
     "No connection details" : {
 
     },
@@ -19121,6 +19827,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未找到目标"
+          }
+        }
+      }
+    },
+    "No devices" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기 없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有设备"
           }
         }
       }
@@ -19270,6 +19992,9 @@
         }
       }
     },
+    "No Events Available" : {
+
+    },
     "No Extension Panels" : {
 
     },
@@ -19315,9 +20040,6 @@
       }
     },
     "No ignored files" : {
-
-    },
-    "No instructions provided." : {
 
     },
     "No local branches" : {
@@ -19490,6 +20212,22 @@
         }
       }
     },
+    "No mock UI yet" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 모의 UI가 없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚无模拟界面"
+          }
+        }
+      }
+    },
     "No Model Card" : {
 
     },
@@ -19505,6 +20243,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "还没有通知。"
+          }
+        }
+      }
+    },
+    "No open issues" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "열린 문제 없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有待处理问题"
           }
         }
       }
@@ -19886,9 +20640,6 @@
         }
       }
     },
-    "No Reviewers" : {
-
-    },
     "No running targets" : {
 
     },
@@ -20073,6 +20824,9 @@
         }
       }
     },
+    "No Subagents Yet" : {
+
+    },
     "No summary yet" : {
       "localizations" : {
         "ko" : {
@@ -20206,6 +20960,9 @@
       }
     },
     "No Tool Tabs" : {
+
+    },
+    "No Tools" : {
 
     },
     "No tools advertised" : {
@@ -20786,6 +21543,9 @@
         }
       }
     },
+    "One of this agent's own jobs succeeds, fails or is cancelled. When off, the agent still hears about successes and failures, but not cancellations." : {
+
+    },
     "One provider's limit. Its height is the share of that limit used at that moment; it drops when the limit resets." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -20912,6 +21672,9 @@
         }
       }
     },
+    "Open Calendar Settings…" : {
+
+    },
     "Open Chat" : {
       "localizations" : {
         "zh-Hans" : {
@@ -20937,6 +21700,22 @@
     },
     "Open Companion" : {
 
+    },
+    "Open Design Studio" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디자인 스튜디오 열기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开设计工作室"
+          }
+        }
+      }
     },
     "Open Document…" : {
 
@@ -21019,6 +21798,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在新窗口中打开"
+          }
+        }
+      }
+    },
+    "Open in Simulator" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터에서 열기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在模拟器中打开"
           }
         }
       }
@@ -21790,6 +22585,9 @@
     "Partial" : {
 
     },
+    "Participants" : {
+
+    },
     "Passing" : {
       "localizations" : {
         "zh-Hans" : {
@@ -22245,6 +23043,22 @@
     "Planning request" : {
 
     },
+    "Planning thread unavailable" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계획 대화를 사용할 수 없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "计划会话不可用"
+          }
+        }
+      }
+    },
     "Planning workspace" : {
 
     },
@@ -22497,6 +23311,22 @@
     },
     "Preview Comment" : {
 
+    },
+    "Preview mode" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미리보기 모드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预览模式"
+          }
+        }
+      }
     },
     "Preview Poses…" : {
 
@@ -23087,6 +23917,22 @@
     "Queued Comments" : {
 
     },
+    "Quick" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "빠른 미리보기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快速"
+          }
+        }
+      }
+    },
     "Quick Add" : {
       "localizations" : {
         "zh-Hans" : {
@@ -23445,6 +24291,22 @@
     "Recommended for RxBuddy" : {
 
     },
+    "Reconnect" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 연결"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新连接"
+          }
+        }
+      }
+    },
     "Reconnecting in %llds" : {
       "localizations" : {
         "ko" : {
@@ -23466,6 +24328,22 @@
     },
     "Records prompts, model history, usage-limit snapshots, session timing, reported tokens and ratings. Nothing is uploaded automatically." : {
 
+    },
+    "Redraw the affected screens" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "영향을 받는 화면 다시 그리기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新绘制受影响的屏幕"
+          }
+        }
+      }
     },
     "Refactor onboarding into slides" : {
       "localizations" : {
@@ -24258,6 +25136,9 @@
     "Removed downloaded Chrome runtime" : {
 
     },
+    "Removed from the thread’s queue." : {
+
+    },
     "Removes the branch for everyone using this remote." : {
 
     },
@@ -24687,6 +25568,22 @@
     "Resolve the conflicts and stage the files in Local Changes." : {
 
     },
+    "Resolved" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해결됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已解决"
+          }
+        }
+      }
+    },
     "Resources" : {
 
     },
@@ -25071,6 +25968,22 @@
     },
     "Role and standing instructions" : {
 
+    },
+    "Rotate" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "회전"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旋转"
+          }
+        }
+      }
     },
     "Rotate token & reinstall" : {
       "localizations" : {
@@ -25517,6 +26430,9 @@
     "RxCode asks for read access to your profile, your repositories and the gated repositories you can open. It never gets write access." : {
 
     },
+    "RxCode couldn’t save the agent’s work. Check the workspace storage and try again." : {
+
+    },
     "RxCode needs Accessibility permission to control the mouse and keyboard. Allow it in System Settings → Privacy & Security → Accessibility." : {
 
     },
@@ -25540,6 +26456,9 @@
       }
     },
     "RxCode project" : {
+
+    },
+    "RxCode quit while the helper was working. What it had started may be incomplete." : {
 
     },
     "RxCode runs Claude Code or Codex locally. Install one of them to start your first project." : {
@@ -26089,8 +27008,40 @@
         }
       }
     },
+    "Screen" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕"
+          }
+        }
+      }
+    },
     "Screen Recording Access" : {
 
+    },
+    "Screens" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕"
+          }
+        }
+      }
     },
     "Script" : {
       "localizations" : {
@@ -26557,6 +27508,22 @@
     "See which network requests it blocked" : {
 
     },
+    "Select" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择"
+          }
+        }
+      }
+    },
     "Select a commit" : {
 
     },
@@ -26699,6 +27666,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择所有适用项"
+          }
+        }
+      }
+    },
+    "Select an element" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "요소 선택"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择元素"
           }
         }
       }
@@ -26892,6 +27875,12 @@
     "Send a prompt with coding analytics enabled to record and rate this session." : {
 
     },
+    "Send Again" : {
+
+    },
+    "Send Again…" : {
+
+    },
     "Send as notification" : {
       "localizations" : {
         "zh-Hans" : {
@@ -27006,6 +27995,9 @@
         }
       }
     },
+    "Send This Again?" : {
+
+    },
     "Send to" : {
       "localizations" : {
         "ko" : {
@@ -27018,6 +28010,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "发送至"
+          }
+        }
+      }
+    },
+    "Send to Agent" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트에 보내기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送给代理"
           }
         }
       }
@@ -27757,6 +28765,9 @@
 
     },
     "Show Desktop Pet across Spaces" : {
+
+    },
+    "Show Details…" : {
 
     },
     "Show Diff" : {
@@ -28570,8 +29581,120 @@
         }
       }
     },
+    "Simulator" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器"
+          }
+        }
+      }
+    },
+    "Simulator device" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터 기기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器设备"
+          }
+        }
+      }
+    },
+    "Simulator disconnected" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터 연결 끊김"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器已断开连接"
+          }
+        }
+      }
+    },
+    "Simulator has not confirmed a version. Approve v%lld anyway?" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터에서 버전을 확인하지 못했습니다. v%lld을 승인할까요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器尚未确认版本。仍要批准 v%lld 吗？"
+          }
+        }
+      }
+    },
+    "Simulator is showing v%lld. Approve v%lld anyway?" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터에 v%lld이 표시되어 있습니다. v%lld을 승인할까요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器正在显示 v%lld。仍要批准 v%lld 吗？"
+          }
+        }
+      }
+    },
     "Simulator or Mac Window…" : {
 
+    },
+    "Simulator setup failed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터 설정 실패"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器设置失败"
+          }
+        }
+      }
+    },
+    "Simulator: Viewing v%lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터에서 v%lld 보기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器：正在查看 v%lld"
+          }
+        }
+      }
     },
     "Sites" : {
 
@@ -29304,6 +30427,9 @@
     "Subagent thread working for %@" : {
 
     },
+    "Subagents" : {
+
+    },
     "Subject" : {
       "localizations" : {
         "zh-Hans" : {
@@ -29629,6 +30755,23 @@
     "System Google Chrome" : {
 
     },
+    "Tabs" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "탭"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标签页"
+          }
+        }
+      }
+    },
     "Tag" : {
       "localizations" : {
         "zh-Hans" : {
@@ -29660,6 +30803,22 @@
     },
     "Talk to %@" : {
 
+    },
+    "Tap in the Simulator window. Install Maestro or idb to tap here." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터 창에서 탭하세요. 여기서 탭하려면 Maestro 또는 idb를 설치하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在模拟器窗口中轻点。安装 Maestro 或 idb 后即可在此处轻点。"
+          }
+        }
+      }
     },
     "Tap to answer" : {
       "comment" : "Notification body when Claude invokes AskUserQuestion.",
@@ -30183,6 +31342,22 @@
     "The agent's subagent couldn't start." : {
 
     },
+    "The approved design is missing. Reopen Design Studio to approve a version." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "승인된 디자인이 없습니다. 디자인 스튜디오를 다시 열고 버전을 승인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已批准的设计丢失。请重新打开设计工作室并批准一个版本。"
+          }
+        }
+      }
+    },
     "The audio connection to the iPhone ended." : {
 
     },
@@ -30289,6 +31464,9 @@
     "The connection to Chrome was closed." : {
 
     },
+    "The conversation has changed. Reopen it and try again." : {
+
+    },
     "The current branch has no upstream" : {
 
     },
@@ -30318,6 +31496,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "任务离开“待处理”状态后，描述将被锁定，以确保它仍与交给智能体的任务一致。"
+          }
+        }
+      }
+    },
+    "The design player requires iOS 26 or later." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디자인 플레이어에는 iOS 26 이상이 필요합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设计播放器需要 iOS 26 或更高版本。"
           }
         }
       }
@@ -30365,6 +31559,24 @@
           }
         }
       }
+    },
+    "The helper may already have acted on this message. Sending it again could repeat a command or a pull request. Open the thread to check first." : {
+
+    },
+    "The helper stops, and its later checks are cleared." : {
+
+    },
+    "The helper was stopped." : {
+
+    },
+    "The helper’s project was removed from RxCode." : {
+
+    },
+    "The helper’s thread was archived." : {
+
+    },
+    "The helper’s thread was deleted." : {
+
     },
     "The iPhone did not answer in time." : {
 
@@ -30550,6 +31762,9 @@
     "The phone sent an invalid agent." : {
 
     },
+    "The phone sent an invalid request." : {
+
+    },
     "The planner drafts first. The host sets a review agenda, then resolves the reviewers’ feedback into a final plan." : {
 
     },
@@ -30558,6 +31773,22 @@
     },
     "The planning debate stopped before the plan was ready." : {
 
+    },
+    "The player changed. Reconnect to confirm the design." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플레이어가 변경되었습니다. 다시 연결하여 디자인을 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放器已更改。请重新连接以确认设计。"
+          }
+        }
+      }
     },
     "The preview uses the latest saved usage. Widget layouts adapt to the widget size." : {
 
@@ -30802,6 +32033,9 @@
     "The task's project no longer exists." : {
 
     },
+    "the thread to be free" : {
+
+    },
     "The type is cleared from every story and task that uses it." : {
       "localizations" : {
         "zh-Hans" : {
@@ -30824,6 +32058,9 @@
           }
         }
       }
+    },
+    "The worker’s folder is no longer accessible." : {
+
     },
     "Theme" : {
       "localizations" : {
@@ -31230,6 +32467,9 @@
     "This project isn't open on this Mac. Open it from Flowcy on the Mac, then try again." : {
 
     },
+    "This project no longer exists." : {
+
+    },
     "This removes the history stored on this Mac. RxCode also uses it to avoid sending a briefing twice." : {
       "localizations" : {
         "zh-Hans" : {
@@ -31291,6 +32531,9 @@
 
     },
     "This server has not advertised any tools." : {
+
+    },
+    "This server offers no tools." : {
 
     },
     "This session will be deleted. This action cannot be undone." : {
@@ -32166,6 +33409,9 @@
     "Up to date · Installed in Application Support" : {
 
     },
+    "update" : {
+
+    },
     "Update" : {
 
     },
@@ -32725,6 +33971,9 @@
         }
       }
     },
+    "Uses the planner model" : {
+
+    },
     "v%@" : {
       "localizations" : {
         "ko" : {
@@ -32743,6 +33992,22 @@
     },
     "v%lld" : {
 
+    },
+    "v%lld · %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v%lld · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v%lld · %@"
+          }
+        }
+      }
     },
     "v1.0.0" : {
 
@@ -33064,9 +34329,6 @@
     "View Plan" : {
 
     },
-    "View plan reviewers" : {
-
-    },
     "View PR" : {
       "localizations" : {
         "ko" : {
@@ -33084,6 +34346,9 @@
       }
     },
     "View restored" : {
+
+    },
+    "View the debate host and reviewers" : {
 
     },
     "View total occupied space and clear cached data across all workspaces, including briefings." : {
@@ -33154,6 +34419,9 @@
     "Voices…" : {
 
     },
+    "Wait for the agent to finish receiving or replying to messages, then try again." : {
+
+    },
     "Wait for the agent to finish responding" : {
 
     },
@@ -33163,6 +34431,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等待智能体完成…"
+          }
+        }
+      }
+    },
+    "Wait for the current turn to finish" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 작업이 끝날 때까지 기다리세요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请等待当前轮次完成"
           }
         }
       }
@@ -33520,6 +34804,9 @@
         }
       }
     },
+    "When you ask %@ to get something done, the helpers doing the work appear here." : {
+
+    },
     "Where a card in this column moves when its chat stops, or when a code review of that chat starts, passes or fails." : {
       "localizations" : {
         "zh-Hans" : {
@@ -33596,6 +34883,9 @@
           }
         }
       }
+    },
+    "Work can't be assigned to this thread. Choose a project thread or a new helper." : {
+
     },
     "Work with coding agents in one native app" : {
       "localizations" : {
@@ -33807,6 +35097,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用 AI 编写"
+          }
+        }
+      }
+    },
+    "Writing screen outline…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 개요 작성 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在编写屏幕大纲…"
           }
         }
       }

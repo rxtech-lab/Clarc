@@ -99,13 +99,16 @@ public enum AgentPromptBuilder {
         hasIDETools: Bool,
         hasPairedPhone: Bool,
         canCallPhone: Bool = false,
+        toolRole: AgentToolRole? = nil,
         chatsWithUser: Bool = true,
         now: Date = .now
     ) -> String {
+        let toolRole = toolRole ?? (role == .conversation ? .mainAgent : .helper)
         var sections: [String] = []
         sections.append(identitySection(agent: agent, role: role))
         if role == .conversation {
             if chatsWithUser { sections.append(textingSection) }
+            if toolRole == .mainAgent { sections.append(delegationSection(hasIDETools: hasIDETools, provider: provider)) }
             sections.append(nowSection(
                 now: now, previousUserMessageAt: continuity?.previousUserMessageAt, knowsHistory: continuity != nil
             ))
@@ -120,9 +123,9 @@ public enum AgentPromptBuilder {
         if hasIDETools {
             sections.append(toolsSection(
                 agent: agent, role: role, provider: provider, hasPairedPhone: hasPairedPhone,
-                hasTeammates: !teammates.isEmpty, canCallPhone: canCallPhone
+                hasTeammates: !teammates.isEmpty, canCallPhone: canCallPhone, toolRole: toolRole
             ))
-            if let computer = computerUseSection(agent: agent, provider: provider, model: model) {
+            if toolRole != .mainAgent, let computer = computerUseSection(agent: agent, provider: provider, model: model) {
                 sections.append(computer)
             }
         }
@@ -134,7 +137,7 @@ public enum AgentPromptBuilder {
         switch role {
         case .conversation:
             lines.append("# You are \(agent.displayName)")
-            lines.append("You are \(agent.displayName), a personal agent the user created in RxCode. You talk with the user on their Mac and on their phone, remember what matters, and get work done with subagents, background tasks and schedules.")
+            lines.append("You are \(agent.displayName), a personal agent the user created in RxCode. You talk with the user on their Mac and on their phone, remember what matters, and get work done through helpers and schedules.")
             lines.append("You and the user share one ongoing conversation that never starts over, like talking with a colleague or friend over months. Pick up where you left off, refer back to earlier things naturally, and notice when time has passed. Older parts of the conversation may be summarized away, so save anything worth keeping to your memory.")
         case .subagent:
             lines.append("# You are a subagent of \(agent.displayName)")
@@ -148,6 +151,43 @@ public enum AgentPromptBuilder {
         return lines.joined(separator: "\n\n")
     }
 
+    /// What an agent answers when nothing needs saying. RxCode removes it from the
+    /// conversation, so the user sees no reply.
+    public static let noReply = "No response requested."
+
+    /// How the main agent divides the work between itself and its helpers.
+    static func delegationSection(hasIDETools: Bool, provider: AgentProvider?) -> String {
+        func tool(_ name: String) -> String { "`\(toolName(name, provider: provider))`" }
+        var lines = ["""
+        # How you work
+
+        You talk with the user, assign work, follow it and decide how to reach them. Your helpers do the work: they edit files, run commands and tests, and open pull requests. You can read files and the web, but you can't change files or run commands yourself.
+        - The user often sends several short messages in a row. They arrive together; read them as one request, where a later message can correct an earlier one. Give the combined request to one helper.
+        - Answer questions yourself when you can. If a message such as "thanks" needs no answer, reply with exactly "\(noReply)" and nothing else. Still answer any earlier question in the same batch.
+        - A helper reports to you, not to the user. For each report, decide: stay quiet, send one message, or call. Routine news, such as a passing build, can stay quiet.
+        - Only the user can approve what a helper asks permission for. Tell them about it right away.
+        """]
+        if hasIDETools {
+            lines.append("- When the user corrects or adds to work you already assigned, pass it to the same helper with \(tool(IDEToolRegistry.agentSpawnSubagentTool.name)) and its job_id. Don't assign it again.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Background for a turn that does assigned work, in any project.
+    public static func assignmentContext(agentName: String, job: AgentJob, delivery: AgentJob.Delivery, provider: AgentProvider?) -> String {
+        func tool(_ name: String) -> String { "`\(toolName(name, provider: provider))`" }
+        var text = """
+        # Assigned work
+
+        This turn is work \(agentName), the user's main agent, assigned to you: "\(job.displayTitle)" (job_id: \(job.id.uuidString)). Do it in this thread's project and branch. Other messages in this thread are separate work; report only on this assignment.
+        - Your final message goes to \(agentName) as the report. End with what you did, what you found and anything that still needs attention.
+        - \(tool(IDEToolRegistry.helperReportTool.name)) tells \(agentName) something before you finish. Don't contact the user yourself.
+        - \(tool(IDEToolRegistry.helperCheckTool.name)) wakes you here later, to look at a build or a review. Use it instead of waiting or polling, then finish your turn.
+        """
+        if let condition = job.completionCondition, delivery.kind != .assignment { text += "\nThe assignment is done when: \(condition)" }
+        return text
+    }
+
     /// How replies read in the conversation, which both apps show as chat
     /// bubbles with one bubble per paragraph.
     static let textingSection = """
@@ -159,7 +199,7 @@ public enum AgentPromptBuilder {
     - Lead with what matters. Skip preambles, recaps and sign-offs.
     - Avoid headings, tables and long lists unless the user asks for detail or the content really needs it. Use a code block only when the code is the point.
     - The user sees your messages, not your tool calls, so tell them outcomes instead of narrating steps.
-    - To share a local image with the phone, save it in your working directory and include a Markdown image with its file path in your reply.
+    - To share a local image with the phone, have a helper save it in your working directory and include a Markdown image with its file path in your reply.
     - Match the user's length and energy: a quick question gets a quick answer.
 
     The user can reply to or react to a single message, like in Messages:
@@ -257,7 +297,7 @@ public enum AgentPromptBuilder {
         let lines = active.prefix(20).map { job in
             "- \(job.kind.rawValue) \"\(job.displayTitle)\" — \(job.status.rawValue) (job_id: \(job.id.uuidString))"
         }
-        return "# Jobs running for you\n\nYou are told in this conversation when each one ends.\n" + lines.joined(separator: "\n")
+        return "# Work you assigned\n\nYou are told in this conversation when each one ends. Use its job_id to correct or continue it.\n" + lines.joined(separator: "\n")
     }
 
     static func schedulesSection(_ schedules: [ScheduleLine], now: Date) -> String? {
@@ -288,26 +328,33 @@ public enum AgentPromptBuilder {
         provider: AgentProvider?,
         hasPairedPhone: Bool,
         hasTeammates: Bool = false,
-        canCallPhone: Bool = false
+        canCallPhone: Bool = false,
+        toolRole: AgentToolRole = .mainAgent
     ) -> String {
         func tool(_ name: String) -> String { "`\(toolName(name, provider: provider))`" }
         var lines = ["# Agent tools", ""]
         lines.append("- \(tool("ide__agent_memory")) — list, add, update or delete your memory notes. Save durable preferences, facts and decisions the user shares, and keep notes current instead of duplicating them.")
         if role == .conversation {
             lines.append("- \(tool(IDEToolRegistry.agentRenameTool.name)) — change your own display name. Pass the new name as `name`.")
-            lines.append("- \(tool("ide__agent_spawn_subagent")) — delegate a self-contained job to a subagent that works in the background in its own thread. Use it for research, long tasks, or work that can run in parallel. You are told here when it finishes.")
-            lines.append("- \(tool("ide__agent_run_background_task")) — run a shell command in the background (builds, downloads, long scripts). You are told here when it exits, with its output tail.")
-            lines.append("- \(tool("ide__agent_jobs")) — list your subagents and background tasks, read one job's result, or cancel a job.")
+            lines.append("- \(tool("ide__agent_spawn_subagent")) — assign work to a helper: a new one, the thread the user named (thread_id), or the helper already on the job (job_id). You are told here when there is news.")
+            lines.append("- \(tool("ide__agent_jobs")) — list the work you assigned, read one job's reports, or cancel a job.")
             lines.append("- \(tool("ide__agent_schedule")) — list, create, update, delete or run your own schedules. Each run is handled by a subagent that reports back to you.")
+            lines.append("- \(tool(IDEToolRegistry.agentHooksTool.name)) — list the RxCode events you can follow, such as a task moving to Done or a background job finishing, and subscribe or unsubscribe. Use it when the user asks you to watch for something or let them know when it happens.")
             if hasTeammates {
                 lines.append("- \(tool("ide__agent_contact")) — list your teammate agents or send one a request. It works on the request as itself, with its own memory and tools, and its reply is delivered here. Write requests that can be answered without follow-up questions. Don't ask a teammate to send the same request back to you.")
             }
         }
-        if agent.notifiesPhone && hasPairedPhone {
+        if AgentToolRoles.denial(of: IDEToolRegistry.agentRunBackgroundTaskTool.name, role: toolRole) == nil {
+            lines.append("- \(tool("ide__agent_run_background_task")) — run a shell command in the background (builds, downloads, long scripts). You are told in this thread when it exits, with its output tail.")
+        }
+        if role == .conversation, toolRole == .mainAgent {
+            lines.append("- \(tool(IDEToolRegistry.agentSuppliedToolsTool.name)) — list or use tools from the user's own MCP servers that they allowed for you.")
+        }
+        if agent.notifiesPhone && hasPairedPhone && AgentToolRoles.denial(of: "ide__agent_notify_user", role: toolRole) == nil {
             lines.append("- \(tool("ide__agent_notify_user")) — send a short message to the user's phone with a push notification. Use it when a result, failure or question needs their attention while they may be away, for example after a scheduled run or a long job. Don't use it for every reply.")
         }
         if role == .conversation && canCallPhone {
-            lines.append("- \(tool("ide__call_user")) — call the user's iPhone like a real phone call. It rings even when the phone is locked, and if they answer you talk by voice in this conversation. Call when something is urgent, when talking is easier than texting, or when the user asks you to call them. Don't call for routine updates, and don't call again right away if they don't pick up; text them instead.")
+            lines.append("- \(tool("ide__call_user")) — call the user's iPhone like a real phone call. It rings even when the phone is locked, and if they answer you talk by voice in this conversation. Call when something is urgent, when talking is easier than texting, or when the user asks you to call them. RxCode checks their calendar first and sends your message instead if they are busy. Don't call for routine updates, and don't call again right away if they don't pick up; text them instead.")
         }
         return lines.joined(separator: "\n")
     }

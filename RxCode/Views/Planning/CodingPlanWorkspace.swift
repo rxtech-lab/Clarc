@@ -67,7 +67,11 @@ struct CodingPlanWorkspace: View {
         .onChange(of: plan.lastError, initial: true) { _, error in debateError = error }
         .planningError($debateError)
         .sheet(isPresented: $showingReviewers) {
-            CodingPlanReviewersSheet(room: room, addReviewer: addReviewer)
+            CodingPlanReviewersSheet(room: room, updateHost: { host in
+                try appState.updateCodingPlanHost(host, in: room, cwd: cwd)
+            }, addReviewer: addReviewer) { reviewer in
+                try appState.updateCodingPlanReviewer(reviewer, in: room, cwd: cwd)
+            }
         }
         .sheet(isPresented: $showingQueuedComments) {
             CodingPlanQueuedCommentsSheet(room: room)
@@ -83,7 +87,8 @@ struct CodingPlanWorkspace: View {
         }
         .sheet(item: $implementing) { chosen in
             CodingPlanImplementationSheet(model: plan.configuration.planner,
-                versionNumber: (plan.versions.firstIndex { $0.id == chosen.id } ?? 0) + 1) { model, effort in
+                versionNumber: (plan.versions.firstIndex { $0.id == chosen.id } ?? 0) + 1,
+                designNumber: room.designVersions.first { $0.id == plan.approvedDesignVersionID }?.number) { model, effort in
                 implementing = nil
                 Task { await appState.implementCodingPlan(room, versionID: chosen.id, model: model, effort: effort, in: window) }
             }
@@ -185,7 +190,7 @@ struct CodingPlanWorkspace: View {
             debateHeaderButtons.labelStyle(.iconOnly)
         }
         .controlSize(.small)
-        .disabled(room.isHandingOff)
+        .disabled(room.isHandingOff || room.designRunID != nil)
     }
 
     private var debateHeaderButtons: some View {
@@ -212,10 +217,10 @@ struct CodingPlanWorkspace: View {
 
     private var reviewerButtons: some View {
         HStack(spacing: 6) {
-            Button("Reviewers", systemImage: "person.2") { showingReviewers = true }
+            Button("Participants", systemImage: "person.2") { showingReviewers = true }
                 .accessibilityIdentifier("coding-plan-reviewers")
-                .help("View plan reviewers")
-            if room.canAddReviewer {
+                .help("View the debate host and reviewers")
+            if room.canEditParticipants {
                 Button("Add Reviewer…", systemImage: "person.badge.plus") {
                     newReviewer = .init(model: plan.configuration.planner, prompt: "")
                 }
@@ -420,6 +425,7 @@ struct CodingPlanWorkspace: View {
     private var documentPane: some View {
         let page = documentPage
         return VStack(alignment: .leading, spacing: 0) {
+            if returnToChat == nil { DesignStudioCard(room: room, cwd: cwd) }
             HStack {
                 Label("Implementation Plan", systemImage: "doc.text").font(.headline).lineLimit(1)
                 Spacer(minLength: 4)
@@ -602,7 +608,7 @@ struct CodingPlanWorkspace: View {
                     .accessibilityIdentifier("coding-plan-implement")
             }
         }
-        .disabled(room.isHandingOff)
+        .disabled(room.isHandingOff || room.designRunID != nil)
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
 

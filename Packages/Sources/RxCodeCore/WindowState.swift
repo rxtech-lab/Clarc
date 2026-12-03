@@ -127,12 +127,23 @@ public struct QueuedMessage: Identifiable, Sendable {
     public var text: String
     public var attachments: [Attachment]
     public let voiceProvider: AgentProvider?
+    /// The agent jobs this message reports. Set (possibly empty) only on
+    /// messages RxCode queued for an agent; `nil` for anything a person wrote.
+    public let reportedJobIDs: [UUID]?
+    /// The job that assigned this message to the thread. Its `id` is then the
+    /// delivery's id, and it always runs as a turn of its own.
+    public let assignmentJobID: UUID?
 
-    public init(id: UUID = UUID(), text: String, attachments: [Attachment], voiceProvider: AgentProvider? = nil) {
+    public init(
+        id: UUID = UUID(), text: String, attachments: [Attachment], voiceProvider: AgentProvider? = nil,
+        reportedJobIDs: [UUID]? = nil, assignmentJobID: UUID? = nil
+    ) {
+        self.assignmentJobID = assignmentJobID
         self.id = id
         self.text = text
         self.attachments = attachments
         self.voiceProvider = voiceProvider
+        self.reportedJobIDs = reportedJobIDs
     }
 }
 

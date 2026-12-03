@@ -44,6 +44,41 @@ nonisolated struct MaestroDesignDriver {
         return (point, label)
     }
 
+    static func designNodeID(in tree: JSONValue, at fraction: CGPoint) -> String? {
+        guard (0...1).contains(fraction.x), (0...1).contains(fraction.y) else { return nil }
+        func rect(_ node: JSONValue) -> CGRect? { bounds(node["attributes"]?["bounds"]?.stringValue) }
+        let windows = (tree["children"]?.arrayValue ?? []).compactMap(rect)
+        guard let screen = rect(tree) ?? windows.max(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
+        let point = CGPoint(x: screen.minX + fraction.x * screen.width, y: screen.minY + fraction.y * screen.height)
+        var match: String?
+        var area = CGFloat.infinity
+        var occluded = false
+        func visit(_ node: JSONValue) {
+            let attributes = node["attributes"]
+            if let frame = rect(node) {
+                guard frame.contains(point) else { return }
+                let role = ["type", "class", "role", "traits", "accessibilityRole", "elementType"]
+                    .compactMap { (attributes?[$0] ?? node[$0])?.stringValue?.lowercased() }.joined(separator: " ")
+                let identifier = attributes?["resource-id"]?.stringValue ?? ""
+                let designIdentifier = identifier.hasPrefix("design-node-")
+                let systemRole = designIdentifier ? role : role + " " + identifier.lowercased()
+                if ["keyboard", "statusbar", "status bar", "xcuielementtypealert"].contains(where: systemRole.contains) {
+                    occluded = true
+                    return
+                }
+                let isText = role.contains("statictext") || role == "text" || role.contains("uilabel")
+                let size = frame.width * frame.height
+                if !isText, designIdentifier, identifier.count > "design-node-".count, size <= area {
+                    match = String(identifier.dropFirst("design-node-".count))
+                    area = size
+                }
+            }
+            for child in node["children"]?.arrayValue ?? [] { visit(child) }
+        }
+        visit(tree)
+        return occluded ? nil : match
+    }
+
     func tap(_ fraction: CGPoint) async throws {
         let hit = try Self.hit(await hierarchy(), fraction: fraction)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("rxcode-\(UUID()).yaml")

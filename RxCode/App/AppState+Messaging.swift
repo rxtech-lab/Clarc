@@ -83,6 +83,22 @@ extension AppState {
         window.draftTexts.removeValue(forKey: draftKey(for: window))
         window.attachments = []
 
+        // The ongoing conversation has one intake for this Mac and every phone.
+        if let agent = window.selectedProject.flatMap({ agentProfile(id: $0.id) }),
+           window.currentSessionId.map(resolveCurrentSessionId) == agentConversationSummary(agent)?.id {
+            do {
+                // Pasted images stay on disk until the agent has read them.
+                let files = currentAttachments
+                let session = try await receiveAgentMessage(agent.id, text: prompt) {
+                    AttachmentFactory.resolvingClipboardImages(files).resolved
+                }
+                if window.selectedProject?.id == agent.id, window.currentSessionId == nil { window.currentSessionId = session }
+            } catch {
+                handleError(error, in: window)
+            }
+            return
+        }
+
         let (resolvedAttachments, tempFilePaths) = AttachmentFactory.resolvingClipboardImages(currentAttachments)
         let fullPrompt = buildPromptWithAttachments(prompt, attachments: resolvedAttachments)
 
@@ -256,6 +272,7 @@ extension AppState {
         attachments: [Attachment] = [],
         messageID: UUID = UUID(),
         skipAppendingUserMessage: Bool = false,
+        readMessageIDs: [UUID]? = nil,
         initialMessages: [ChatMessage]? = nil,
         tempFilePaths: [String] = [],
         isStopHookReprompt: Bool = false,
@@ -265,6 +282,7 @@ extension AppState {
         implementationPlan: CodingPlan? = nil,
         streamId: UUID = UUID(),
         deliverToActiveTurn: Bool = false,
+        newThreadSkipsHooks: Bool = false,
         in sourceWindow: WindowState
     ) async -> UUID? {
         let resumeKey = sourceWindow.currentSessionId ?? sourceWindow.newSessionKey
@@ -374,6 +392,7 @@ extension AppState {
         }
 
         let sessionKey = window.currentSessionId!
+        if isStopHookReprompt { linkContinuation(streamId, of: sessionStates[sessionKey]?.lastTurnID) }
 
         // A real user turn clears the stop-hook auto-continue tally so a fresh
         // round of fix→fail→fix gets the full retry budget again. A reprompt
@@ -471,6 +490,8 @@ extension AppState {
                 threadStore.upsert(placeholder.summary)
             }
             allSessionSummaries.insert(placeholder.summary, at: 0)
+            if newThreadSkipsHooks { threadsCreatedWithoutHooks.insert(sessionKey) }
+            publishThreadCreated(placeholder.summary)
         } else if let index = allSessionSummaries.firstIndex(where: { $0.id == sessionKey }) {
             // Bring resumed task chats back into the visible sidebar immediately,
             // before streaming defers summary updates until completion.
@@ -497,6 +518,7 @@ extension AppState {
             state.isStreaming = true
             state.hasUncheckedCompletion = false
             state.activeStreamId = streamId
+            state.lastTurnID = streamId
             state.streamingStartDate = Date()
             state.currentTurnOutputTokensByMessage.removeAll(keepingCapacity: true)
             state.currentTurnOutputTokensUnkeyed = 0
@@ -538,7 +560,7 @@ extension AppState {
         }
 
         let acpSelection = effectiveProvider == .acp ? acpSelectionParts(for: effectiveModel) : nil
-        let userInitiated = !isStopHookReprompt && (!skipAppendingUserMessage || initialMessages != nil)
+        let userInitiated = !isStopHookReprompt && (!skipAppendingUserMessage || initialMessages != nil || readMessageIDs != nil)
         await CodingAnalyticsRecorder.shared.begin(
             threadID: sessionKey, projectID: project.id, turnID: streamId,
             prompt: userInitiated ? (displayText ?? prompt) : nil,
@@ -550,14 +572,14 @@ extension AppState {
                 clientID: acpSelection?.clientId ?? sessionStates[sessionKey]?.acpClientId, phase: .start)
         )
 
-        let receiptMessageID = !skipAppendingUserMessage && isAgentProject(project.id) ? messageID : nil
+        let receiptMessageIDs = readMessageIDs ?? (!skipAppendingUserMessage && isAgentProject(project.id) ? [messageID] : [])
         let includePriorContext = implementationPlan == nil
         guard sessionStates[sessionKey]?.activeStreamId == streamId else { return nil }
         let task = Task { [weak self, window] in
             guard let self else { return }
             await self.processStream(
                 streamId: streamId,
-                receiptMessageID: receiptMessageID,
+                receiptMessageIDs: receiptMessageIDs,
                 prompt: prompt,
                 cwd: effectiveCwd,
                 cliSessionId: cliSessionId,
@@ -577,6 +599,7 @@ extension AppState {
             for path in tempFilePaths {
                 try? FileManager.default.removeItem(atPath: path)
             }
+            self.agentTurnEnded(streamId, sessionKey: sessionKey)
         }
         sessionStates[sessionKey, default: SessionStreamState()].streamTask = task
         return streamId

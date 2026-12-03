@@ -7,6 +7,16 @@ import Testing
 import RxCodeCore
 
 struct PetCIFailureTests {
+    @MainActor
+    private func deliverFailure(_ payload: CIFailedPayload, to pet: PetController) {
+        let app = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let event = AgentHookEvent(occurrenceID: "run", registrationID: UUID(), hook: .ciCompleted,
+            occurredAt: .now, fields: ["outcome": "failure", "project_name": payload.projectName,
+                                       "workflow": payload.failingWorkflowNames.first,
+                                       "url": payload.runURL].compactMapValues { $0 }, projectID: payload.projectId)
+        PetCompanionHook(pet: pet).receive(event, completion: nil, controller: app.hookController, notificationsEnabled: true)
+    }
+
     @Test("CI failure uses the existing speech queue")
     @MainActor
     func ciFailureQueuesSpeech() async throws {
@@ -21,9 +31,8 @@ struct PetCIFailureTests {
         let pet = PetController(defaults: defaults)
         // Hold draining so this test observes delivery without starting audio.
         pet.announcementTask = Task {}
-        let app = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let payload = CIFailedPayload(projectId: nil, projectName: "RxCode", failingWorkflowNames: ["Tests"])
-        _ = await PetCompanionHook(pet: pet).onCIFailed(payload, controller: AppStateHookController(app: app))
+        deliverFailure(payload, to: pet)
         #expect(pet.queuedProactiveSpeech == [payload.spokenSummary])
         pet.announcementTask?.cancel()
         pet.announcementTask = nil
@@ -35,8 +44,6 @@ struct PetCIFailureTests {
     @Test("Muted CI notifications keep the run details in the caption")
     @MainActor
     func ciFailureNotificationSettings() async throws {
-        let app = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
-        let hookController = AppStateHookController(app: app)
         let url = "https://github.com/rxlab/RxCode/actions/runs/100"
         let payload = CIFailedPayload(projectId: UUID(), projectName: "RxCode", failingWorkflowNames: ["Build"], runURL: url)
         for mode in [PetProactiveMode.off, .bubbleOnly, .voiceAndBubble] {
@@ -50,7 +57,7 @@ struct PetCIFailureTests {
             config.save(to: defaults)
             let pet = PetController(defaults: defaults)
             pet.announcementTask = Task {}
-            _ = await PetCompanionHook(pet: pet).onCIFailed(payload, controller: hookController)
+            deliverFailure(payload, to: pet)
             if mode == .off {
                 #expect(pet.petState.bubble == nil)
             } else {

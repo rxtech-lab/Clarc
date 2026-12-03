@@ -47,9 +47,23 @@ public struct BackendSendRequest: Sendable {
     /// The same debate question tool the CLI clients reach over MCP, for in-process clients.
     public typealias AskUser = @Sendable (JSONValue) async throws -> String
     public let askUser: AskUser?
+    /// RxCode's own tools for a client that runs in this process and so can't
+    /// reach them over stdio. Set only for agent turns.
+    public struct InProcessTools: Sendable {
+        public let tools: [IDETool]
+        public let call: @Sendable (String, JSONValue) async throws -> JSONValue
+
+        public init(tools: [IDETool], call: @escaping @Sendable (String, JSONValue) async throws -> JSONValue) {
+            self.tools = tools
+            self.call = call
+        }
+    }
+    public let inProcessTools: InProcessTools?
     /// Prior messages in this thread for transports that resume by replaying text.
     /// The current user prompt is supplied separately.
     public let history: [ChatMessage]
+    /// Tools this turn may not use, which every backend must apply itself.
+    public let toolPolicy: BackendToolPolicy
 
     public init(
         streamId: UUID,
@@ -71,8 +85,12 @@ public struct BackendSendRequest: Sendable {
         mcpServers: [MCPServerRecord] = [],
         ideBridgeCommand: MCPBridgeCommand? = nil,
         askUser: AskUser? = nil,
-        history: [ChatMessage] = []
+        history: [ChatMessage] = [],
+        toolPolicy: BackendToolPolicy = .unrestricted,
+        inProcessTools: InProcessTools? = nil
     ) {
+        self.inProcessTools = inProcessTools
+        self.toolPolicy = toolPolicy
         self.streamId = streamId
         self.prompt = prompt
         self.cwd = cwd

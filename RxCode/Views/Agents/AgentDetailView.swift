@@ -12,6 +12,8 @@ struct AgentDetailView: View {
     let onDelete: () -> Void
     let onSelectAgent: (UUID) -> Void
     @State private var tab: AgentDetailTab = .chat
+    @State private var confirmsClear = false
+    @State private var showsEvents = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,12 +24,16 @@ struct AgentDetailView: View {
             Group {
                 switch tab {
                 case .chat: chat
+                case .subagents: AgentSubagentsView(agent: agent, openThread: openThread)
                 case .activity: AgentActivityView(agent: agent, openThread: openThread)
                 case .memory: AgentMemoryView(agent: agent)
                 case .schedules: ScheduledTasksView(agentID: agent.id)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .confirmClearingAgentMessages(isPresented: $confirmsClear, agentName: agent.displayName) {
+            try await state.clearAgentMessages(agent.id, previousClearID: agent.lastMessageClearID)
         }
         .task(id: agent.id) {
             do {
@@ -65,9 +71,15 @@ struct AgentDetailView: View {
             }
         } trailing: {
             HStack(spacing: 4) {
+                if let id = state.agentConversationSummary(agent)?.id,
+                   let target = DesktopThreadCall.shared.target(for: id, app: state) {
+                    AgentCallButton(target: target)
+                        .labelStyle(.iconOnly)
+                }
                 Menu {
                     Button("Edit Agent…", systemImage: "slider.horizontal.3", action: onEdit)
                     Divider()
+                    Button("Clear All Messages…", systemImage: "trash", role: .destructive) { confirmsClear = true }
                     Button("Delete Agent…", systemImage: "trash", role: .destructive, action: onDelete)
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -95,17 +107,8 @@ struct AgentDetailView: View {
         HStack(spacing: 4) {
             ForEach(AgentDetailTab.allCases) { item in
                 Button { tab = item } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: item.systemImage)
-                        Text(item.title)
-                        if let count = badge(for: item), count > 0 {
-                            Text("\(count)")
-                                .font(.system(size: ClaudeTheme.size(10), weight: .semibold).monospacedDigit())
-                                .padding(.horizontal, 5)
-                                .background(Capsule().fill(ClaudeTheme.accent.opacity(0.18)))
-                        }
-                    }
-                    .font(.system(size: ClaudeTheme.size(12), weight: tab == item ? .semibold : .regular))
+                    tabLabel(item.title, systemImage: item.systemImage, count: badge(for: item) ?? 0)
+                        .fontWeight(tab == item ? .semibold : .regular)
                     .foregroundStyle(tab == item ? ClaudeTheme.textPrimary : ClaudeTheme.textSecondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -116,15 +119,41 @@ struct AgentDetailView: View {
                 .accessibilityIdentifier("agent-\(item.rawValue)")
             }
             Spacer()
+            Button { showsEvents = true } label: {
+                tabLabel("Events", systemImage: "bell", count: state.followedEventCount(agent.id))
+                    .foregroundStyle(ClaudeTheme.textSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Choose the events \(agent.displayName) follows")
+            .accessibilityIdentifier("agent-events")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+        .sheet(isPresented: $showsEvents) { AgentEventsSheet(agentID: agent.id) }
+    }
+
+    private func tabLabel(_ title: LocalizedStringKey, systemImage: String, count: Int) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+            Text(title)
+            if count > 0 {
+                Text("\(count)")
+                    .font(.system(size: ClaudeTheme.size(10), weight: .semibold).monospacedDigit())
+                    .padding(.horizontal, 5)
+                    .background(Capsule().fill(ClaudeTheme.accent.opacity(0.18)))
+            }
+        }
+        .font(.system(size: ClaudeTheme.size(12)))
     }
 
     private func badge(for tab: AgentDetailTab) -> Int? {
         switch tab {
+        case .subagents: state.agentJobs(for: agent.id).filter { $0.isAssignment && $0.status.isActive }.count
         case .activity:
-            state.agentJobs.filter { ($0.agentId == agent.id || $0.targetAgentId == agent.id) && $0.status.isActive }.count
+            state.agentJobs.filter { ($0.agentId == agent.id || $0.targetAgentId == agent.id) && !$0.isAssignment && $0.status.isActive }.count
         case .memory: state.agentMemory(agent.id).count
         case .schedules: state.agentSchedules(agent.id).count
         case .chat: nil
@@ -191,13 +220,14 @@ struct AgentDetailView: View {
 }
 
 enum AgentDetailTab: String, CaseIterable, Identifiable {
-    case chat, activity, memory, schedules
+    case chat, subagents, activity, memory, schedules
 
     var id: String { rawValue }
 
     var title: LocalizedStringKey {
         switch self {
         case .chat: "Chat"
+        case .subagents: "Subagents"
         case .activity: "Activity"
         case .memory: "Memory"
         case .schedules: "Schedules"
@@ -207,6 +237,7 @@ enum AgentDetailTab: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .chat: "bubble.left.and.text.bubble.right"
+        case .subagents: "person.2"
         case .activity: "waveform.path.ecg"
         case .memory: "brain"
         case .schedules: "calendar.badge.clock"
@@ -279,7 +310,7 @@ private struct AgentActivityView: View {
 
     private var conversations: [ChatSession.Summary] { state.agentEarlierConversations(agent) }
     private var collaborations: [AgentJob] { state.agentCollaborations(involving: agent.id) }
-    private var jobs: [AgentJob] { state.agentJobs(for: agent.id).filter { $0.kind != .collaboration } }
+    private var jobs: [AgentJob] { state.agentJobs(for: agent.id).filter { $0.kind != .collaboration && !$0.isAssignment } }
 
     var body: some View {
         Group {
@@ -460,7 +491,7 @@ struct AgentCollaborationRow: View {
 
 // MARK: - Job detail
 
-private struct AgentJobDetailSheet: View {
+struct AgentJobDetailSheet: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
     let jobId: UUID

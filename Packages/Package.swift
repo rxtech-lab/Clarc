@@ -12,6 +12,7 @@ let package = Package(
         .executable(name: "rxcode-extension", targets: ["rxcode-extension"]),
         .library(name: "RxCodeCore", targets: ["RxCodeCore"]),
         .library(name: "RxCodeChatKit", targets: ["RxCodeChatKit"]),
+        .library(name: "RxCodeDesignKit", targets: ["RxCodeDesignKit"]),
         .library(name: "RxCodeEditor", targets: ["RxCodeEditor"]),
         .library(name: "RxCodeSync", targets: ["RxCodeSync"]),
         .library(name: "DiffView", targets: ["DiffView"]),
@@ -24,6 +25,9 @@ let package = Package(
     ],
     targets: [
         .target(name: "RxCodeExtensionSDK", resources: [.process("Resources")]),
+        .target(name: "CExternalDataReader"),
+        .target(name: "RxCodeDesignKit", dependencies: ["RxCodeCore"]),
+        .testTarget(name: "RxCodeDesignKitTests", dependencies: ["RxCodeDesignKit"]),
         .target(name: "CExtensionArchive", linkerSettings: [.linkedLibrary("archive")]),
         .target(name: "RxCodeExtensionBuild", dependencies: ["RxCodeCore", "RxCodeExtensionDistribution", "CExtensionArchive"], resources: [.copy("../RxCodeExtensionSDK")]),
         .target(name: "RxCodeExtensionDistribution", resources: [.process("Resources")]),
@@ -33,6 +37,7 @@ let package = Package(
         .target(
             name: "RxCodeCore",
             dependencies: [
+                "CExternalDataReader",
                 .product(name: "RxAttachmentField", package: "RxAttachmentField"),
                 .product(name: "libwebp", package: "libwebp-Xcode"),
             ],

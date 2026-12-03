@@ -35,6 +35,7 @@ struct MobileAssistantView: View {
                     onDelete: { deleting = agent }
                 )
                 .id(agent.id)
+                .id(state.pairedDesktopPubkey)
             } else {
                 FlowcyAgentView()
                     .toolbar { FlowcyRemoteToolbar() }
@@ -216,7 +217,7 @@ struct MobileAgentAvatar: View {
 // MARK: - Conversation
 
 private enum MobileAgentPage: Hashable, Identifiable {
-    case activity, memory, schedules, messages
+    case subagents, activity, memory, schedules, messages
     var id: Self { self }
 }
 
@@ -230,7 +231,8 @@ private struct MobileAgentConversationView: View {
     /// The thread the first message started, until the Mac's hub update links it.
     @State private var startedSessionID: String?
     @State private var page: MobileAgentPage?
-    @State private var showingScreen = false
+    @State private var confirmsClear = false
+    @State private var showingEvents = false
 
     private var sessionID: String? { agent.primarySessionId ?? startedSessionID }
 
@@ -263,17 +265,29 @@ private struct MobileAgentConversationView: View {
                     }
                     Button("View Mac Screen", systemImage: "display") {
                         MobileHaptics.buttonTap()
-                        showingScreen = true
+                        state.showingAgentScreen = true
                     }
                     .disabled(!state.agentHub.remoteAccess.allowsViewing)
                     Divider()
+                    pageButton(.subagents, title: "Subagents", systemImage: "person.2")
                     pageButton(.activity, title: "Activity", systemImage: "waveform.path.ecg")
                     pageButton(.memory, title: "Memory", systemImage: "brain")
                     pageButton(.schedules, title: "Schedules", systemImage: "calendar.badge.clock")
+                    if state.agentHub.hooks != nil {
+                        Button("Events…", systemImage: "bell") {
+                            MobileHaptics.buttonTap()
+                            showingEvents = true
+                        }
+                        .accessibilityIdentifier("agent-events")
+                    }
                     if !agent.profile.phoneMessages.isEmpty {
                         pageButton(.messages, title: "Messages from Agent", systemImage: "bell.badge")
                     }
                     Divider()
+                    Button("Clear All Messages…", systemImage: "trash", role: .destructive) {
+                        MobileHaptics.buttonTap()
+                        confirmsClear = true
+                    }
                     Button("Delete Agent…", systemImage: "trash", role: .destructive) {
                         MobileHaptics.buttonTap()
                         onDelete()
@@ -285,15 +299,27 @@ private struct MobileAgentConversationView: View {
                 .accessibilityIdentifier("agent-actions-menu")
             }
         }
+        .confirmClearingAgentMessages(isPresented: $confirmsClear, agentName: agent.profile.displayName) {
+            var request = AgentRequestPayload(operation: .clearMessages, agentID: agent.id)
+            request.previousMessageClearID = agent.profile.lastMessageClearID
+            _ = try await state.performAgentRequest(request)
+            startedSessionID = nil
+        }
+        .onChange(of: agent.profile.lastMessageClearID) { startedSessionID = nil }
         .navigationDestination(item: $page) { page in
             switch page {
+            case .subagents: MobileAgentJobsView(agentID: agent.id, assignments: true)
             case .activity: MobileAgentJobsView(agentID: agent.id)
             case .memory: MobileAgentMemoryView(agentID: agent.id)
             case .schedules: MobileAgentSchedulesView(agentID: agent.id)
             case .messages: MobileAgentMessagesView(agentID: agent.id)
             }
         }
-        .fullScreenCover(isPresented: $showingScreen) { MobileAgentScreenView().environmentObject(state) }
+        .sheet(isPresented: $showingEvents) {
+            MobileAgentEventsSheet(agentID: agent.id)
+                .environmentObject(state)
+                .mobileSheetPresentation([.large])
+        }
         .onChange(of: agent.primarySessionId) { _, id in
             if id != nil { startedSessionID = nil }
         }
@@ -316,7 +342,7 @@ private struct MobileAgentFirstMessageView: View {
     @State private var text = ""
     @State private var sending = false
     /// A text-only first message on its way to the Mac.
-    @State private var pendingText: (text: String, phase: MobilePendingOutgoingMessage.Phase)?
+    @State private var pendingText: (id: UUID, text: String, phase: MobilePendingOutgoingMessage.Phase)?
     @FocusState private var focused: Bool
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -333,7 +359,7 @@ private struct MobileAgentFirstMessageView: View {
             if let pendingText {
                 MobilePendingOutgoingMessage(
                     files: [], caption: pendingText.text, progress: 0, phase: pendingText.phase,
-                    onRetry: { sendText(pendingText.text) },
+                    onRetry: { sendText(pendingText.text, id: pendingText.id) },
                     onDelete: { withAnimation(.easeOut(duration: 0.2)) { self.pendingText = nil } }
                 )
                 .padding(.horizontal, 16)
@@ -415,16 +441,16 @@ private struct MobileAgentFirstMessageView: View {
         }
     }
 
-    private func sendText(_ message: String) {
+    private func sendText(_ message: String, id: UUID = UUID()) {
         guard !sending else { return }
         sending = true
-        withAnimation(.spring(duration: 0.3, bounce: 0.1)) { pendingText = (message, .sending) }
+        withAnimation(.spring(duration: 0.3, bounce: 0.1)) { pendingText = (id, message, .sending) }
         Task {
             do {
-                let session = try await state.performAgentRequest(.init(operation: .sendMessage, agentID: agent.id, text: message)).sessionID
+                let session = try await state.performAgentRequest(.init(clientRequestID: id, operation: .sendMessage, agentID: agent.id, text: message)).sessionID
                 if let session { onStarted(session) }
             } catch {
-                withAnimation(.easeOut(duration: 0.2)) { pendingText = (message, .failed(error.localizedDescription)) }
+                withAnimation(.easeOut(duration: 0.2)) { pendingText = (id, message, .failed(error.localizedDescription)) }
                 MobileHaptics.connectionError()
             }
             sending = false
@@ -437,9 +463,14 @@ private struct MobileAgentFirstMessageView: View {
 private struct MobileAgentJobsView: View {
     @EnvironmentObject private var state: MobileAppState
     let agentID: UUID
+    var assignments = false
+    @State private var retrying: AgentJob?
+    @State private var cancelling: AgentJob?
+    @State private var working = false
+    @State private var actionError: String?
 
     var body: some View {
-        let jobs = state.agentHub.jobs(for: agentID)
+        let jobs = state.agentHub.jobs(for: agentID).filter { $0.isAssignment == assignments }
         List(jobs) { job in
             NavigationLink {
                 if let key = job.sessionKey {
@@ -453,17 +484,65 @@ private struct MobileAgentJobsView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Label(job.title, systemImage: job.kind.systemImage)
-                    Text(job.status.displayName).font(.caption).foregroundStyle(.secondary)
+                    if let presentation = job.presentation {
+                        Text([presentation.ownerName, presentation.projectName].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(job.status.isActive ? presentation.phase.displayName : job.status.displayName)
+                            .font(.caption)
+                        if let detail = presentation.statusLine(title: job.title) {
+                            Text(detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text(job.status.displayName).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .contextMenu {
+                if assignments && job.status.isActive {
+                    if job.presentation?.phase == .deliveryUnconfirmed {
+                        Button("Send Again…") { retrying = job }
+                    }
+                    Button("Cancel Assignment…", role: .destructive) { cancelling = job }
                 }
             }
         }
         .overlay {
             if jobs.isEmpty {
-                ContentUnavailableView("No Activity Yet", systemImage: "tray")
+                ContentUnavailableView(assignments ? "No Subagents Yet" : "No Activity Yet", systemImage: assignments ? "person.2" : "tray")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("Activity")
+        .navigationTitle(assignments ? "Subagents" : "Activity")
+        .overlay { if working { ProgressView().padding().background(.regularMaterial, in: Capsule()) } }
+        .confirmationDialog("Send this assignment again?", isPresented: presented($retrying), presenting: retrying) { job in
+            Button("Send Again") { perform(.retryJobDelivery, job: job) }
+        } message: { _ in Text("The helper may already have acted. Check its thread before retrying.") }
+        .confirmationDialog("Cancel this assignment?", isPresented: presented($cancelling), presenting: cancelling) { job in
+            Button("Cancel Assignment", role: .destructive) { perform(.cancelJob, job: job) }
+        }
+        .alert("Could Not Update Assignment", isPresented: presented($actionError)) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(actionError ?? "") }
+    }
+
+    private func presented<T>(_ item: Binding<T?>) -> Binding<Bool> {
+        Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+    }
+
+    private func perform(_ operation: AgentRequestPayload.Operation, job: AgentJob) {
+        guard !working else { return }
+        working = true
+        MobileHaptics.buttonTap()
+        Task {
+            defer { working = false }
+            do {
+                _ = try await state.performAgentRequest(.init(operation: operation, agentID: agentID, jobID: job.id))
+                MobileHaptics.connected()
+            } catch {
+                actionError = error.localizedDescription
+                MobileHaptics.connectionError()
+            }
+        }
     }
 }
 

@@ -191,6 +191,7 @@ final class MobileAppState: ObservableObject {
     var agentHistorySaveTask: Task<Void, Never>?
     @Published var latestAgentResult: AgentResultPayload?
     let agentScreen = MobileAgentScreen()
+    @Published var showingAgentScreen = false
     @Published var desktopSettings: MobileSettingsSnapshot?
     /// Agent rate-limit usage mirrored from the paired desktop. `nil` until the
     /// first snapshot arrives, or when paired with a desktop that predates

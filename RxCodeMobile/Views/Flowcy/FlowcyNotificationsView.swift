@@ -1,5 +1,6 @@
 import RxCodeChatKit
 import RxCodeCore
+import RxCodeSync
 import SwiftUI
 import UserNotifications
 
@@ -18,6 +19,7 @@ struct FlowcyNotificationsView: View {
 
 struct FlowcyPushSettingsView: View {
     @Environment(MobileCloudState.self) private var cloud
+    @EnvironmentObject private var state: MobileAppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var confirmingDisconnect = false
@@ -43,6 +45,14 @@ struct FlowcyPushSettingsView: View {
                         Button("Disconnect Notifications", role: .destructive) { confirmingDisconnect = true; MobileHaptics.attentionNeeded() }
                     }
                     if let error = cloud.push.error { Text(error).font(.footnote).foregroundStyle(.red) }
+                }
+                if state.isPaired, state.agentHub.hooks != nil {
+                    Section {
+                        NavigationLink { MobileAgentEventsListView() } label: { Label("Agent Events", systemImage: "bell") }
+                            .accessibilityIdentifier("notifications-agent-events")
+                    } footer: {
+                        Text("Choose what each of your Mac's agents hears about, such as a task moving to Done.")
+                    }
                 }
             }
             .navigationTitle("Notifications")

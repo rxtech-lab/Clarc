@@ -31,11 +31,13 @@ struct CodingPlanImplementationSheet: View {
     @State var model: AgentModel
     @State private var effort: String?
     let versionNumber: Int
+    let designNumber: Int?
     let implement: (AgentModel, String?) -> Void
 
-    init(model: AgentModel, versionNumber: Int, implement: @escaping (AgentModel, String?) -> Void) {
+    init(model: AgentModel, versionNumber: Int, designNumber: Int? = nil, implement: @escaping (AgentModel, String?) -> Void) {
         _model = State(initialValue: model)
         self.versionNumber = versionNumber
+        self.designNumber = designNumber
         self.implement = implement
     }
 
@@ -43,6 +45,7 @@ struct CodingPlanImplementationSheet: View {
         let levels = appState.reasoningLevels(for: model.provider, model: model.id)
         NavigationStack {
             Form {
+                if let designNumber { LabeledContent("Approved design", value: "v\(designNumber)") }
                 PlanModelPicker(title: "Model", model: $model)
                     .accessibilityIdentifier("coding-plan-implementation-model")
                 if !levels.isEmpty {

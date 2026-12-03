@@ -12,6 +12,8 @@ final class ScreenShareService {
     private var granted = false
     private var inputSequence: UInt64 = 0
     private var acknowledged: UInt64 = 0
+    private var sizing = ScreenShareFrameSizing(request: .init(action: .start))
+    private var pendingSample: (seq: UInt64, sent: ContinuousClock.Instant)?
     private var lastContact = Date.distantPast
     private var captureTask: Task<Void, Never>?
     private var inputTask: Task<Void, Never>?
@@ -41,7 +43,7 @@ final class ScreenShareService {
 
     private func publishState() {
         guard let peer, let session else { return }
-        let state = ScreenShareStatePayload(sessionID: session, status: .active, controlGranted: granted, displays: displays, activeDisplayID: displayID)
+        let state = ScreenShareStatePayload(sessionID: session, status: .active, controlGranted: granted, displays: displays, activeDisplayID: displayID, captureMaxDimension: sizing.maxDimension)
         Task { await MobileSyncService.shared.send(.screenShareState(state), toHex: peer) }
     }
 
@@ -75,6 +77,8 @@ final class ScreenShareService {
             refreshDisplays(preferred: request.displayID)
             inputSequence = 0
             acknowledged = 0
+            pendingSample = nil
+            sizing = ScreenShareFrameSizing(request: request)
             lastContact = .now
             captureTask = Task { await capture(sessionID: id, peer: sender) }
             publishState()
@@ -84,6 +88,10 @@ final class ScreenShareService {
         lastContact = .now
         switch request.action {
         case .stop: stop()
+        case .setResolution:
+            sizing = ScreenShareFrameSizing(request: request)
+            pendingSample = nil
+            publishState()
         case .selectDisplay:
             refreshDisplays(preferred: request.displayID)
             publishState()
@@ -100,6 +108,16 @@ final class ScreenShareService {
     func acknowledge(_ ack: ScreenFrameAckPayload, from sender: String) {
         guard peer == sender, session == ack.sessionID else { return }
         acknowledged = max(acknowledged, ack.seq)
+        if let sample = pendingSample, sample.seq == ack.seq {
+            pendingSample = nil
+            recordDelivery(sample.sent.duration(to: .now))
+        }
+    }
+
+    private func recordDelivery(_ duration: Duration) {
+        let previous = sizing.maxDimension
+        sizing.recordDelivery(duration)
+        if previous != sizing.maxDimension { publishState() }
     }
 
     private func capture(sessionID: UUID, peer: String) async {
@@ -111,9 +129,14 @@ final class ScreenShareService {
                 guard MobileSyncService.shared.isPairedPeer(peer), Date.now.timeIntervalSince(lastContact) < 15 else { stop(); return }
                 if lastDisplayID != displayID || sequence <= acknowledged || Date.now.timeIntervalSince(lastFrame) >= 2 {
                     guard let target = displayID else { throw ComputerControl.ControlError.displayUnavailable }
+                    if let sample = pendingSample, sample.sent.duration(to: .now) >= .seconds(2) {
+                        recordDelivery(sample.sent.duration(to: .now))
+                        pendingSample = nil
+                    }
+                    let dimension = sizing.maxDimension
                     let frame: ComputerControl.Capture
                     do {
-                        frame = try await ComputerControl.capture(displayID: target, maxDimension: 1024, quality: 0.48, showsCursor: true)
+                        frame = try await ComputerControl.capture(displayID: target, maxDimension: dimension, quality: 0.48, showsCursor: true)
                     } catch {
                         guard session == sessionID, !Task.isCancelled else { return }
                         if refreshDisplays() { publishState() }
@@ -121,10 +144,11 @@ final class ScreenShareService {
                         throw error
                     }
                     guard session == sessionID, !Task.isCancelled, MobileSyncService.shared.isPairedPeer(peer) else { return }
-                    guard target == displayID else { continue }
+                    guard target == displayID, dimension == sizing.maxDimension else { continue }
                     lastDisplayID = target
                     sequence += 1
                     lastFrame = .now
+                    pendingSample = (sequence, .now)
                     await MobileSyncService.shared.send(.screenFrame(.init(sessionID: sessionID, seq: sequence, displayID: frame.display.id,
                         jpeg: frame.jpeg, width: frame.width, height: frame.height)), toHex: peer)
                 }

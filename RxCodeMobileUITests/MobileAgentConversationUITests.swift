@@ -94,6 +94,109 @@ final class MobileAgentConversationUITests: XCTestCase {
     }
 
     @MainActor
+    func testSubagentsOpensAssignedProjectThread() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Nova")
+        var fixtures = MockFixtures.standard()
+        let thread = try XCTUnwrap(fixtures.sessions.first)
+        var job = AgentJob(agentId: agent.id, kind: .subagent, title: "Fix sidebar", prompt: "Fix the sidebar")
+        job.sessionKey = thread.id
+        job.presentation = .init(phase: .waiting, ownerName: agent.name, projectName: "Project Alpha",
+                                 threadTitle: thread.title, waitingFor: "Update login")
+        fixtures.agentHub = .init(agents: [.init(profile: agent, modelLabel: "Codex")], jobs: [job])
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        app.buttons["agent-actions-menu"].tap()
+        app.buttons["Subagents"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", job.title, "Update login")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Hello from \(thread.title)."].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    /// The same switches open from the agent's menu and from Notifications.
+    @MainActor
+    func testAgentEventsSwitchFromTheAgentMenuAndNotifications() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Events Agent")
+        let hooks = [
+            AgentHookInfo(name: "task_board.item_completed", title: "Task-board item completed",
+                          summary: "A task on any project's board moves to Done.", systemImage: "checkmark.circle"),
+            AgentHookInfo(name: "thread.created", title: "New thread created",
+                          summary: "A new chat thread starts in any project.", systemImage: "plus.bubble"),
+        ]
+        var fixtures = MockFixtures.standard()
+        fixtures.agentHub = AgentHubSnapshot(agents: [.init(profile: agent, modelLabel: "Codex")], hooks: hooks)
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+        app.launch()
+        func keepScreenshot(_ name: String) {
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = name
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+        }
+
+        let tab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        let actions = app.buttons["agent-actions-menu"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 10))
+        actions.tap()
+        app.buttons["Events…"].tap()
+        let toggle = app.switches["agent-event-\(hooks[0].name)"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.switches.firstMatch.tap()
+        XCTAssertTrue(toggle.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1")
+        keepScreenshot("Agent events sheet")
+        app.buttons["Done"].firstMatch.tap()
+
+        app.buttons["Settings"].firstMatch.tap()
+        let integrations = app.buttons["Integrations"]
+        XCTAssertTrue(integrations.waitForExistence(timeout: 5))
+        integrations.tap()
+        app.buttons["Notifications"].firstMatch.tap()
+        let settings = app.buttons["Notification Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        let events = app.buttons["notifications-agent-events"].firstMatch
+        XCTAssertTrue(events.waitForExistence(timeout: 5))
+        keepScreenshot("Notification settings")
+        events.tap()
+        // On a fresh device the app's own permission prompt can take the tap.
+        let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons
+            .matching(NSPredicate(format: "label BEGINSWITH 'Don'")).firstMatch
+        if deny.waitForExistence(timeout: 3) {
+            deny.tap()
+            if !app.navigationBars["Agent Events"].waitForExistence(timeout: 2) { events.tap() }
+        }
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", agent.name)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("1 of 2"), row.label)
+        keepScreenshot("Agent events list")
+        row.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1")
+        toggle.switches.firstMatch.tap()
+        XCTAssertTrue(toggle.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
+
+    @MainActor
     func testLongPressShowsCompleteTapbackAndSeparateReactionPicker() throws {
         continueAfterFailure = false
         let agent = AgentProfile(name: "Tapback Agent")

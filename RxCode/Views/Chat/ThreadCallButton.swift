@@ -1,9 +1,10 @@
+import EventKit
 import RxAgentVoice
 import SwiftUI
 import RxCodeCore
 import RxCodeSync
 
-struct ThreadCallButton: View {
+struct AgentCallButton: View {
     let target: DesktopThreadCall.Target
     @Environment(AppState.self) private var app
     private let call = DesktopThreadCall.shared
@@ -13,7 +14,7 @@ struct ThreadCallButton: View {
     }
 
     var body: some View {
-        ConversationCallButton(target: .init(conversation: target.conversation, title: target.title), hasCall: hasCall) {
+        Button {
             if PetController.shared.hasVoiceSession {
                 // Pet calls have no call window; their controls live in the companion.
                 PetController.shared.openCompanionWindow()
@@ -29,9 +30,11 @@ struct ThreadCallButton: View {
                     }
                 }
             }
+        } label: {
+            Label(hasCall ? "Current Call" : "Call", systemImage: hasCall ? "phone.fill" : "phone")
         }
-        .help(hasCall ? "Show the current call" : "Call this thread")
-        .accessibilityIdentifier("thread-voice-call")
+        .help(hasCall ? "Show the current call" : "Call this agent")
+        .accessibilityIdentifier("agent-voice-call")
     }
 }
 
@@ -103,6 +106,7 @@ private struct IncomingCallSettings: View {
                 } header: { Text(target.title) } footer: {
                     Text("Allow this conversation to call the selected phones.")
                 }
+                CallCalendarAvailabilitySection()
             }
             .formStyle(.grouped)
             .navigationTitle("Incoming Calls")
@@ -122,5 +126,23 @@ private struct IncomingCallSettings: View {
             }
         }
         .frame(minWidth: 380, idealWidth: 440, minHeight: 300, idealHeight: 400, maxHeight: .infinity)
+    }
+}
+
+struct CallCalendarAvailabilitySection: View {
+    var body: some View {
+        Section("Calendar Availability") {
+            if MacCalendarAvailability.shared.hasAccess {
+                Text("Agents check your calendar before calling.")
+            } else {
+                Text("Agents send a message when calendar availability is unknown.")
+                if MacCalendarAvailability.shared.status == .notDetermined {
+                    Button("Allow Calendar Access…") { Task { await MacCalendarAvailability.shared.requestAccess() } }
+                } else {
+                    Link("Open Calendar Settings…", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!)
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in MacCalendarAvailability.shared.refreshStatus() }
     }
 }

@@ -13,6 +13,7 @@ struct NotificationSettingsSheet: View {
         case trustedEmails
         case projects
         case history
+        case agentEvents
     }
 
     @State private var trusted: TrustedEmailList?
@@ -36,6 +37,8 @@ struct NotificationSettingsSheet: View {
                         ProjectNotificationModesView()
                     case .history:
                         NotificationHistoryView()
+                    case .agentEvents:
+                        AgentEventsListView()
                     }
                 }
         }
@@ -68,6 +71,15 @@ struct NotificationSettingsSheet: View {
             } footer: {
                 Text("When an agent publishes a briefing, RxCode waits for its run to finish. If the run hasn't already sent a notification, the general AI task agent reads the briefing and the project's settings and decides whether to email it. Local images are uploaded as WebP attachments.")
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section {
+                NavigationLink(value: Route.agentEvents) {
+                    Label("Agent Events", systemImage: "bell")
+                }
+                .accessibilityIdentifier("notifications-agent-events")
+            } footer: {
+                Text("Choose what each agent hears about, such as a task moving to Done.")
             }
 
             if let errorMessage {

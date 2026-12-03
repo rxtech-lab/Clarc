@@ -21,26 +21,56 @@ extension AppState {
         agentMemoryNotes = contents.memory
         agentJobs = contents.jobs
         agentRemoteAccess = contents.remoteAccess
+        agentMessageBatches = contents.messages
         agentHubLoaded = true
+        if !agentHooksWithdrawnBeforeLoad.isEmpty {
+            for index in agentProfiles.indices {
+                agentProfiles[index].hookSubscriptions.removeAll(where: agentHooksWithdrawnBeforeLoad.contains)
+            }
+            agentHooksWithdrawnBeforeLoad = []
+            persistAgentHub(immediately: true)
+        }
         screenShareService.apply(agentRemoteAccess)
-        // Jobs cut off by the last quit are already marked; nothing else to resume.
         scheduleAgentHubBroadcast()
+        // Jobs cut off by the last quit are already marked. Outcomes it recorded
+        // but didn't hand over are reported now.
+        Task { await reconcileAgentJobReports() }
     }
 
     /// Saves everything after a short delay so bursts of edits write once,
-    /// and tells paired phones.
-    func persistAgentHub() {
+    /// and tells paired phones. `immediately` skips the delay for changes a
+    /// quit must not lose.
+    func persistAgentHub(immediately: Bool = false) {
         guard agentHubLoaded else { return }
-        agentHubPersistenceTask?.cancel()
+        let previous = agentHubPersistenceTask
+        previous?.cancel()
+        agentHubSaveRevision += 1
+        let revision = agentHubSaveRevision
         agentHubPersistenceTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard let self, !Task.isCancelled else { return }
+            // Saves run one after another, so an older one can't land last.
+            await previous?.value
+            if !immediately {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+            }
+            guard let self else { return }
             let contents = AgentHubStore.Contents(
-                agents: agentProfiles, memory: agentMemoryNotes, jobs: agentJobs, remoteAccess: agentRemoteAccess
+                agents: agentProfiles, memory: agentMemoryNotes, jobs: agentJobs, remoteAccess: agentRemoteAccess,
+                messages: agentMessageBatches
             )
-            await agentHubStore.save(contents)
+            do { try await agentHubStore.save(contents) } catch { return }
+            agentHubSavedRevision = max(agentHubSavedRevision, revision)
         }
         scheduleAgentHubBroadcast()
+    }
+
+    var agentHubHasUnsavedChanges: Bool { agentHubSavedRevision < agentHubSaveRevision }
+
+    /// Writes pending changes before the app quits.
+    func flushAgentHub() async {
+        guard agentHubHasUnsavedChanges else { return }
+        persistAgentHub(immediately: true)
+        await agentHubPersistenceTask?.value
     }
 
     // MARK: Lookup
@@ -180,8 +210,8 @@ extension AppState {
         if let mode = config.permissionMode { setSessionPermissionMode(mode, in: window) }
     }
 
-    /// Delivers a message to the agent's running turn when possible, or starts
-    /// a new turn in its ongoing conversation. Returns the thread ID.
+    /// Sends the agent a message from the user. Returns the conversation, which
+    /// shows it at once; the agent reads it after a short pause.
     @discardableResult
     func sendMessageToAgent(
         _ agentId: UUID,
@@ -190,41 +220,7 @@ extension AppState {
         attachments: [Attachment] = [],
         messageID: UUID = UUID()
     ) async throws -> String {
-        guard let agent = agentProfile(id: agentId) else { throw AgentHubError.unknownAgent }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prompt = buildPromptWithAttachments(trimmed, attachments: attachments)
-        guard !prompt.isEmpty else { throw AgentHubError.emptyMessage }
-        try await ensureAgentWorkingDirectory(agent)
-
-        if let summary = agentConversationSummary(agent) {
-            let delivered = await steerActiveStream(
-                text: displayText ?? trimmed, attachments: attachments, sessionID: resolveCurrentSessionId(summary.id),
-                projectID: agent.id, fallbackProvider: summary.agentProvider ?? selectedAgentProvider,
-                preparedPrompt: prompt, messageID: messageID
-            )
-            // The thread may acquire its native ID while the backend handles the follow-up.
-            let sessionId = resolveCurrentSessionId(summary.id)
-            if delivered { return sessionId }
-            let result = try await sendCrossProject(
-                projectId: agent.id, threadId: sessionId, prompt: prompt,
-                displayText: displayText ?? trimmed, attachments: attachments, messageID: messageID, waitForResponse: false
-            )
-            if let error = result.error { throw AgentHubError.sendFailed(error) }
-            return result.threadId
-        }
-
-        let config = resolvedAgentConfig(agent)
-        let result = try await sendCrossProject(
-            projectId: agent.id, threadId: nil, prompt: prompt, displayText: displayText ?? trimmed, attachments: attachments, messageID: messageID,
-            agentProvider: config.provider, model: config.model, effort: config.effort,
-            permissionMode: config.permissionMode, waitForResponse: false
-        )
-        if let error = result.error { throw AgentHubError.sendFailed(error) }
-        if let index = agentProfiles.firstIndex(where: { $0.id == agentId }) {
-            agentProfiles[index].primarySessionId = result.threadId
-            persistAgentHub()
-        }
-        return result.threadId
+        try await receiveAgentMessage(agentId, text: text, displayText: displayText, messageID: messageID) { attachments }
     }
 
     func ensureAgentWorkingDirectory(_ agent: AgentProfile) async throws {
@@ -245,13 +241,17 @@ extension AppState {
         if let index = agentProfiles.firstIndex(where: { $0.id == agent.id }) {
             let modelChanged = agentProfiles[index].agent != agent.agent
             // The conversation link is owned by the Mac, not by edits from a form.
+            agent.lastMessageClearID = agentProfiles[index].lastMessageClearID
             agent.phoneMessages = agentProfiles[index].phoneMessages
+            // Likewise, only the agent chooses which hooks it follows.
+            agent.hookSubscriptions = agentProfiles[index].hookSubscriptions
             agent.primarySessionId = agentProfiles[index].primarySessionId
             agent.subagentProjectId = agentProfiles[index].subagentProjectId
             agent.createdAt = agentProfiles[index].createdAt
             agentProfiles[index] = agent
             if modelChanged { applyAgentModelToConversation(agent) }
         } else {
+            agent.hookSubscriptions = []
             agentProfiles.append(agent)
         }
         persistAgentHub()
@@ -283,26 +283,78 @@ extension AppState {
         }
     }
 
+    func clearAgentMessages(_ id: UUID, requestID: UUID = UUID(), previousClearID: UUID?) async throws {
+        guard let agent = agentProfile(id: id) else { throw AgentHubError.unknownAgent }
+        if agent.lastMessageClearID == requestID {
+            try await commitAgentHub()
+            return
+        }
+        guard agent.lastMessageClearID == previousClearID else {
+            throw AgentHubError.sendFailed(String(localized: "The conversation has changed. Reopen it and try again."))
+        }
+        guard agentsClearingMessages.insert(id).inserted else { throw AgentHubError.clearingMessages }
+        defer { agentsClearingMessages.remove(id) }
+
+        let conversations = allSessionSummaries.filter { $0.projectId == id && $0.threadLabel != AgentJob.collaborationThreadLabel }
+        guard agentIntakeTail[id] == nil, !agentBatchDeliveries.contains(id),
+              !agentMessageBatches.contains(where: { $0.agentId == id }),
+              !conversations.contains(where: { sessionStates[$0.id]?.isStreaming == true || sessionStates[$0.id]?.queueDispatchInProgress == true }) else {
+            throw AgentHubError.sendFailed(String(localized: "Wait for the agent to finish receiving or replying to messages, then try again."))
+        }
+
+        defer {
+            scheduleMobileSnapshotBroadcast()
+            scheduleAgentHubBroadcast()
+        }
+        for summary in conversations {
+            try await persistence.deleteSession(projectId: id, sessionId: summary.id, origin: summary.origin,
+                                                cwd: summary.worktreePath ?? agentWorkingDirectory(agent))
+            for window in registeredWindows() where window.currentSessionId == summary.id {
+                window.cancelSessionSwitchTask()
+                resetToNewChat(in: window)
+                applyAgentModel(agent, to: window)
+                window.agentReplyQuote = nil
+            }
+            discardCodingPlanRun(threadID: summary.id)
+            threadStore.delete(id: summary.id)
+            allSessionSummaries.removeAll { $0.id == summary.id }
+            sessionStates[summary.id] = nil
+            agentSessionOwners[summary.id] = nil
+            removeThreadFileEditsFromIndex([summary.id])
+            await searchService.removeThread(id: summary.id)
+        }
+        guard let index = agentProfiles.firstIndex(where: { $0.id == id }) else { throw AgentHubError.unknownAgent }
+        agentProfiles[index].primarySessionId = nil
+        agentProfiles[index].phoneMessages.removeAll()
+        agentProfiles[index].lastMessageClearID = requestID
+        try await commitAgentHub()
+    }
+
     /// Deletes the agent with its memory, schedules and job history. Its
     /// threads stay in history and search, like those of a removed project.
     func deleteAgent(id: UUID) async {
-        guard agentProfile(id: id) != nil else { return }
+        guard agentProfile(id: id) != nil, agentsBeingDeleted.insert(id).inserted else { return }
+        defer { agentsBeingDeleted.remove(id) }
+        agentHookCenter.discardBatch(for: id)
         for job in agentJobs where (job.agentId == id || job.targetAgentId == id) && job.status.isActive {
             await cancelAgentJob(job.id, reason: "The agent was deleted.")
         }
         for task in scheduledTasks where task.agentId == id {
             deleteScheduledTask(id: task.id)
         }
+        agentIntakeTimers.removeValue(forKey: id)?()
+        agentMessageBatches.removeAll { $0.agentId == id }
         agentProfiles.removeAll { $0.id == id }
         agentMemoryNotes.removeAll { $0.agentId == id }
         agentJobs.removeAll { $0.agentId == id }
         agentComputerUseActivity.removeValue(forKey: id)
+        agentHookSubscriptionTokens = agentHookSubscriptionTokens.filter { $0.key.agentID != id }
         persistAgentHub()
         await agentHubStore.removeFolder(for: id)
     }
 
     func agentSchedules(_ agentId: UUID) -> [ScheduledTask] {
-        scheduledTasks.filter { $0.agentId == agentId }
+        scheduledTasks.filter { $0.agentId == agentId && $0.assignmentId == nil }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -366,6 +418,10 @@ extension AppState {
     /// The agent and role of the thread behind `sessionKey`.
     func agentContext(forSession sessionKey: String) -> (agent: AgentProfile, role: AgentPromptBuilder.Role)? {
         let resolved = resolveCurrentSessionId(sessionKey)
+        if let assignment = activeAssignment(forSession: resolved), assignment.job.isAssignment,
+           let agent = agentProfile(id: assignment.job.agentId) {
+            return (agent, .subagent)
+        }
         if let projectId = agentSessionOwners[sessionKey] ?? agentSessionOwners[resolved],
            let owner = agentOwning(projectId: projectId) {
             return owner
@@ -420,6 +476,7 @@ extension AppState {
             hasIDETools: hasIDETools,
             hasPairedPhone: !MobileSyncService.shared.pairedDevices.isEmpty,
             canCallPhone: !forVoiceCall && hasIDETools && !voiceCallTools(forSession: sessionKey).isEmpty,
+            toolRole: agentToolRole(forSession: sessionKey),
             // Teammate requests have no continuity; their reply goes to another
             // agent. A voice call is spoken, not texted.
             chatsWithUser: continuity != nil && !forVoiceCall
@@ -459,7 +516,8 @@ extension AppState {
             isConversation: owner.role == .conversation,
             notifiesPhone: owner.agent.notifiesPhone,
             computerUse: owner.agent.computerUse.resolvedDriver(provider: session.provider, model: session.model),
-            hasTeammates: agentProfiles.count > 1
+            hasTeammates: agentProfiles.count > 1,
+            role: agentToolRole(forSession: sessionKey)
         )
     }
 
@@ -492,6 +550,13 @@ enum AgentHubError: LocalizedError {
     case unknownMemory
     case unknownJob
     case unknownSchedule
+    case unknownProject
+    case threadNotAssignable
+    case clearingMessages
+    case workerThreadDeleted
+    case workerThreadArchived
+    case workerProjectRemoved
+    case mainAgentProvider(AgentProvider)
     case emptyMessage
     case emptyMemory
     case contactSelf
@@ -504,6 +569,14 @@ enum AgentHubError: LocalizedError {
         case .unknownMemory: String(localized: "This memory note no longer exists.")
         case .unknownJob: String(localized: "This job no longer exists.")
         case .unknownSchedule: String(localized: "This schedule no longer exists.")
+        case .unknownProject: String(localized: "This project no longer exists.")
+        case .threadNotAssignable: String(localized: "Work can't be assigned to this thread. Choose a project thread or a new helper.")
+        case .clearingMessages: String(localized: "Messages are being cleared. Try again in a moment.")
+        case .workerThreadDeleted: String(localized: "The helper’s thread was deleted.")
+        case .workerThreadArchived: String(localized: "The helper’s thread was archived.")
+        case .workerProjectRemoved: String(localized: "The helper’s project was removed from RxCode.")
+        case .mainAgentProvider(let provider):
+            String(localized: "\(provider.displayNameText) can’t be limited to talking and assigning work, so it can’t run an agent’s conversation. Edit the agent and choose a Claude, Codex or local model. \(provider.displayNameText) can still run its helpers.")
         case .emptyMessage: String(localized: "Write a message first.")
         case .emptyMemory: String(localized: "A memory note can't be empty.")
         case .contactSelf: String(localized: "An agent can't send a request to itself.")

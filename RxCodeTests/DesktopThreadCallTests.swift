@@ -195,7 +195,12 @@ final class DesktopThreadCallTests: XCTestCase {
         XCTAssertEqual(LocalCallAudioMetrics.snapshot, baseline)
     }
 
-    func testAgentCallToolIsScopedToItsThreadAndOptedInPairings() async throws {
+    private final class CalendarStub: CalendarAvailabilityChecking {
+        var availability: CallAvailability = .unknown
+        func current(at date: Date) async -> CallAvailability { availability }
+    }
+
+    func testAgentCallToolUsesItsProfileAndPairedPhoneCapabilities() async throws {
         let workspaces = WorkspaceManager()
         let app = workspaces.frontmostAppState
         let sync = MobileSyncService()
@@ -211,19 +216,21 @@ final class DesktopThreadCallTests: XCTestCase {
             sync.pairedDevices = previousDevices
             sync.savePairedDevices()
         }
-        let own = ChatSession(id: UUID().uuidString, projectId: app.globalChatProject.id, title: "Enabled agent", agentProvider: .codex)
-        let other = ChatSession(id: UUID().uuidString, projectId: own.projectId, title: "Other agent", agentProvider: .codex)
+        let agent = AgentProfile(name: "Caller", callsPhone: false)
+        app.agentProfiles = [agent]
+        let own = ChatSession(id: UUID().uuidString, projectId: agent.id, title: "Enabled agent", agentProvider: .codex)
+        let other = ChatSession(id: UUID().uuidString, projectId: app.globalChatProject.id, title: "Other agent", agentProvider: .codex)
         app.allSessionSummaries.append(contentsOf: [own.summary, other.summary])
         let target = VoiceCallConversation.thread(projectID: own.projectId, sessionID: own.id, provider: .codex,
                                                    workspaceID: app.activeWorkspace.id)
         let permitted = PairedDevice(pubkeyHex: String(repeating: "a1", count: 32), displayName: "Enabled iPhone",
                                      platform: "ios", voiceCalls: .init(outgoing: true, incoming: true), pairedAt: .now)
-        var noConsent = permitted
-        noConsent.pubkeyHex = String(repeating: "b2", count: 32)
+        let unpairedID = String(repeating: "b2", count: 32)
         var oldPhone = permitted
         oldPhone.pubkeyHex = String(repeating: "c3", count: 32)
         oldPhone.voiceCalls = nil
-        sync.pairedDevices = [permitted, noConsent, oldPhone]
+        sync.pairedDevices = [permitted, oldPhone]
+        sync.pairedDevices[0].allowedCallConversations = [target, .thread(projectID: other.projectId, sessionID: other.id, provider: .codex, workspaceID: app.activeWorkspace.id)]
         XCTAssertTrue(app.voiceCallTools(forSession: own.id).isEmpty)
         let delivery = expectation(description: "Host invitation committed before delivery")
         host.deliverInvitation = { invite, recipients in
@@ -232,12 +239,8 @@ final class DesktopThreadCallTests: XCTestCase {
             delivery.fulfill()
         }
         XCTAssertNil(host.inviteAgent(target))
-        host.setPermission(true, for: target, on: oldPhone)
-        host.setPermission(true, for: target, on: permitted)
+        app.agentProfiles[0].callsPhone = true
         XCTAssertEqual(host.allowedEndpoints(for: target), [permitted.id])
-        let decoder = JSONDecoder()
-        XCTAssertNil(try decoder.decode(PairedDevice.self, from: JSONEncoder().encode(permitted)).allowedCallConversations)
-        XCTAssertEqual(try decoder.decode(PairedDevice.self, from: JSONEncoder().encode(sync.pairedDevices[0])).allowedCallConversations, [target])
         XCTAssertEqual(app.voiceCallTools(forSession: own.id).map(\.name), [IDEToolRegistry.callUserTool.name])
         XCTAssertTrue(app.voiceCallTools(forSession: other.id).isEmpty)
         for (session, arguments) in [(other.id, RxCodeCore.JSONValue.object([:])), (own.id, .object(["thread": .string(other.id)]))] {
@@ -247,12 +250,21 @@ final class DesktopThreadCallTests: XCTestCase {
             } catch is IDEToolError {}
         }
         XCTAssertNil(host.active)
-        _ = try await app.ideHandleToolCall(name: IDEToolRegistry.callUserTool.name, arguments: .object([:]), sessionKey: own.id)
+        let calendar = CalendarStub()
+        app.calendarAvailability = calendar
+        let arguments = RxCodeCore.JSONValue.object(["message": .string("Your helper needs you.")])
+        for availability in [CallAvailability.unknown, .busy(until: .now.addingTimeInterval(60))] {
+            calendar.availability = availability
+            _ = try await app.ideHandleToolCall(name: IDEToolRegistry.callUserTool.name, arguments: arguments, sessionKey: own.id)
+            XCTAssertNil(host.active)
+        }
+        calendar.availability = .free
+        _ = try await app.ideHandleToolCall(name: IDEToolRegistry.callUserTool.name, arguments: arguments, sessionKey: own.id)
         await fulfillment(of: [delivery], timeout: 2)
         let invite = try XCTUnwrap(host.active?.invitation)
         XCTAssertEqual(invite.conversation, target)
         XCTAssertEqual(invite.endpoints, [permitted.id])
-        host.receive(.action(id: invite.id, action: .answer), from: noConsent.id)
+        host.receive(.action(id: invite.id, action: .answer), from: unpairedID)
         XCTAssertEqual(host.active?.phase, .ringing)
         #if DEBUG
         host.holdAnswersForTesting(invite.id)
@@ -262,12 +274,10 @@ final class DesktopThreadCallTests: XCTestCase {
         host.releaseAnswersForTesting(invite.id)
         XCTAssertEqual(host.lastEnded?.phase, .ended(.cancelled))
         #endif
-        host.setPermission(false, for: target, on: permitted)
+        app.agentProfiles[0].callsPhone = false
         host.receive(.action(id: invite.id, action: .answer), from: permitted.id)
         XCTAssertNil(host.active)
         XCTAssertEqual(host.lastEnded?.invitation.id, invite.id)
-        sync.pairedDevices[0].pairedAt = permitted.pairedAt.addingTimeInterval(10)
-        host.setPermission(true, for: target, on: permitted)
         XCTAssertTrue(app.voiceCallTools(forSession: own.id).isEmpty)
     }
 
@@ -282,7 +292,11 @@ final class DesktopThreadCallTests: XCTestCase {
         }
         let second = workspaces.appState(for: secondID)
         let sessionID = UUID().uuidString
-        let projectID = first.globalChatProject.id
+        let agent = AgentProfile(name: "Caller")
+        let projectID = agent.id
+        first.agentProfiles = [agent]
+        second.agentProfiles = [agent]
+        second.agentProfiles[0].callsPhone = false
         let original = ChatSession(id: sessionID, projectId: projectID, title: "Original thread", agentProvider: .codex)
         first.allSessionSummaries.append(original.summary)
         let legacy = VoiceCallConversation.thread(projectID: projectID, sessionID: sessionID, provider: .codex)
@@ -296,7 +310,7 @@ final class DesktopThreadCallTests: XCTestCase {
         var phone = PairedDevice(pubkeyHex: String(repeating: "a1", count: 32), displayName: "iPhone", platform: "ios",
                                  voiceCalls: .init(outgoing: true, incoming: true), pairedAt: .now)
         phone.allowedCallConversations = [legacy]
-        XCTAssertTrue(host.hasPermission(for: target, on: phone))
+        XCTAssertFalse(host.hasPermission(for: target, on: phone))
         phone.allowedCallConversations = [target]
         sync.pairedDevices = [phone]
         let invite = try XCTUnwrap(host.inviteAgent(target))

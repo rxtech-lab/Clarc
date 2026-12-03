@@ -1,0 +1,322 @@
+import Foundation
+import os
+import RxCodeChatKit
+import RxCodeCore
+
+// MARK: - Agents: one intake for everything the user sends
+
+extension AppState {
+    /// Takes a message for the agent's ongoing conversation, from this Mac or a
+    /// phone. It appears at once; the agent reads it together with whatever
+    /// follows within the pause. Returns the conversation.
+    ///
+    /// Messages are taken in the order they arrive. `attachments` runs in that
+    /// order too, so a text sent after a photo waits for the photo to download.
+    /// A message id seen before is a retry and changes nothing.
+    @discardableResult
+    func receiveAgentMessage(
+        _ agentID: UUID, text: String, displayText: String? = nil, messageID: UUID = UUID(),
+        attachments: @escaping @MainActor () async throws -> [Attachment] = { [] }
+    ) async throws -> String {
+        guard !agentsClearingMessages.contains(agentID) else { throw AgentHubError.clearingMessages }
+        let receivedAt = agentIntakeNow()
+        let previous = agentIntakeTail[agentID]
+        let token = UUID()
+        agentIntakeArrivals[agentID, default: [:]][token] = receivedAt
+        scheduleAgentBatchCutoff(agentID)
+        let task = Task { [weak self] () throws -> String in
+            _ = await previous?.result
+            guard let self else { throw CancellationError() }
+            defer {
+                agentIntakeArrivals[agentID]?[token] = nil
+                if agentIntakeArrivals[agentID]?.isEmpty == true {
+                    agentIntakeArrivals[agentID] = nil
+                    agentIntakeTail[agentID] = nil
+                }
+                scheduleAgentBatchCutoff(agentID)
+            }
+            return try await takeAgentMessage(
+                agentID, text: text, displayText: displayText, messageID: messageID, receivedAt: receivedAt, attachments: attachments
+            )
+        }
+        agentIntakeTail[agentID] = task
+        return try await task.value
+    }
+
+    private func takeAgentMessage(
+        _ agentID: UUID, text: String, displayText: String?, messageID: UUID, receivedAt: Date,
+        attachments: @MainActor () async throws -> [Attachment]
+    ) async throws -> String {
+        guard let agent = agentProfile(id: agentID), !agentsBeingDeleted.contains(agentID) else { throw AgentHubError.unknownAgent }
+        if let known = agentMessageBatches.first(where: { $0.agentId == agentID && $0.contains(messageID) }),
+           let message = known.messages.first(where: { $0.id == messageID }) {
+            try await commitAgentHub()
+            let sessionID = resolveCurrentSessionId(known.sessionId)
+            await showAgentMessage(message, sessionID: sessionID, projectID: agentID)
+            return sessionID
+        }
+        // Before downloading: a retry of a message already read needs no file.
+        if let summary = agentConversationSummary(agent) {
+            await hydrateSessionIfNeeded(summary: summary, project: agentConversationProject(agent))
+            let id = resolveCurrentSessionId(summary.id)
+            if stateForSession(id).messages.contains(where: { $0.id == messageID }) { return id }
+        }
+        let files = try await attachments()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = buildPromptWithAttachments(trimmed, attachments: files)
+        guard !prompt.isEmpty else { throw AgentHubError.emptyMessage }
+        try await ensureAgentWorkingDirectory(agent)
+
+        guard let agent = agentProfile(id: agentID), !agentsBeingDeleted.contains(agentID) else { throw AgentHubError.unknownAgent }
+        let sessionID = agentConversationSummary(agent).map { resolveCurrentSessionId($0.id) } ?? openAgentConversationThread(agent, messageID: messageID)
+        let message = AgentMessageBatch.Message(
+            id: messageID, prompt: prompt, text: displayText ?? trimmed, attachments: files, receivedAt: receivedAt
+        )
+        if let index = agentMessageBatches.lastIndex(where: { $0.agentId == agentID && !$0.isClosed }) {
+            // At or after the cutoff the message starts the next batch.
+            if !agentMessageBatches[index].append(message) {
+                closeAgentBatch(agentMessageBatches[index].id)
+                agentMessageBatches.append(AgentMessageBatch(agentId: agentID, sessionId: sessionID, first: message))
+            }
+        } else {
+            agentMessageBatches.append(AgentMessageBatch(agentId: agentID, sessionId: sessionID, first: message))
+        }
+        // On disk before it is shown, so what the user sees is never lost.
+        try await commitAgentHub()
+        await showAgentMessage(message, sessionID: resolveCurrentSessionId(sessionID), projectID: agentID)
+        return resolveCurrentSessionId(sessionID)
+    }
+
+    /// The agent's first conversation, created before any provider has named it
+    /// so that the first messages have somewhere to appear.
+    private func openAgentConversationThread(_ agent: AgentProfile, messageID: UUID) -> String {
+        let config = resolvedAgentConfig(agent)
+        let provider = config.provider ?? selectedAgentProvider
+        let model = config.model ?? fallbackModel(for: provider, project: agentConversationProject(agent))
+        let id = "pending-agent-\(messageID.uuidString)"
+        let session = ChatSession(
+            id: id, projectId: agent.id, title: ChatSession.defaultTitle, agentProvider: provider, model: model,
+            effort: config.effort, permissionMode: config.permissionMode, origin: .legacyRxCode
+        )
+        allSessionSummaries.insert(session.summary, at: 0)
+        threadStore.upsert(session.summary)
+        publishThreadCreated(session.summary)
+        updateState(id) { state in
+            state.agentProvider = provider
+            state.model = model
+            state.setEffort(config.effort)
+            state.permissionMode = config.permissionMode
+            if provider == .acp { state.acpClientId = acpSelectionParts(for: model)?.clientId }
+        }
+        registerAgentSession(id, projectId: agent.id)
+        if let index = agentProfiles.firstIndex(where: { $0.id == agent.id }) { agentProfiles[index].primarySessionId = id }
+        // Windows showing the empty conversation follow it.
+        for window in registeredWindows() where window.selectedProject?.id == agent.id && window.currentSessionId == nil {
+            window.currentSessionId = id
+        }
+        return id
+    }
+
+    /// Adds the message below everything already there, unread. A reply in
+    /// progress continues in a new bubble after it.
+    private func showAgentMessage(_ message: AgentMessageBatch.Message, sessionID: String, projectID: UUID) async {
+        guard !stateForSession(sessionID).messages.contains(where: { $0.id == message.id }) else { return }
+        let isFirst = !stateForSession(sessionID).messages.contains { $0.role == .user }
+        keepOwnTranscript(sessionID)
+        flushPendingUpdates(for: sessionID, forceText: true)
+        updateState(sessionID) { state in
+            if state.isStreaming {
+                if state.messages.last?.role == .assistant, state.messages.last?.isStreaming == true {
+                    state.messages[state.messages.count - 1].isStreaming = false
+                }
+                state.needsNewMessage = true
+            }
+            var shown = ChatMessage(id: message.id, role: .user, content: message.text, attachments: message.attachments.map(Attachment.init(dto:)))
+            shown.agentHasRead = false
+            state.messages.append(shown)
+        }
+        if isFirst {
+            updateMobilePlaceholderTitleIfNeeded(sessionID: sessionID, firstUserMessage: message.text)
+            if !stateForSession(sessionID).titleGenerationTriggered {
+                updateState(sessionID) { $0.titleGenerationTriggered = true }
+                Task { [weak self] in await self?.maybeGenerateLLMTitle(for: sessionID) }
+            }
+        }
+        await saveSession(sessionId: sessionID, projectId: projectID, messages: stateForSession(sessionID).messages)
+    }
+
+    /// Claude's own log would show a batch as one message and drop unread ones,
+    /// so RxCode's transcript is the record of an agent conversation.
+    private func keepOwnTranscript(_ sessionID: String) {
+        guard let index = allSessionSummaries.firstIndex(where: { $0.id == sessionID }),
+              allSessionSummaries[index].origin == .cliBacked else { return }
+        allSessionSummaries[index].origin = .legacyRxCode
+        threadStore.upsert(allSessionSummaries[index])
+    }
+
+    // MARK: Cutoff
+
+    private func scheduleAgentBatchCutoff(_ agentID: UUID) {
+        agentIntakeTimers.removeValue(forKey: agentID)?()
+        guard let batch = agentMessageBatches.first(where: { $0.agentId == agentID && !$0.isClosed }) else { return }
+        // A message that arrived in time but is still downloading belongs to the batch.
+        if agentIntakeArrivals[agentID]?.values.contains(where: { $0 < batch.cutoff }) == true { return }
+        let wait = max(0, batch.cutoff.timeIntervalSince(agentIntakeNow()))
+        agentIntakeTimers[agentID] = agentIntakeClock.schedule(at: agentIntakeClock.now + .seconds(wait)) { [weak self] in
+            self?.agentIntakeTimers[agentID] = nil
+            self?.closeAgentBatch(batch.id)
+        }
+    }
+
+    private func closeAgentBatch(_ id: UUID) {
+        guard let index = agentMessageBatches.firstIndex(where: { $0.id == id }), !agentMessageBatches[index].isClosed else { return }
+        agentMessageBatches[index].isClosed = true
+        persistAgentHub(immediately: true)
+        let agentID = agentMessageBatches[index].agentId
+        Task { await deliverAgentBatches(agentID) }
+    }
+
+    // MARK: Delivery
+
+    /// Gives every closed batch to the agent as one request: into its running turn
+    /// when that takes live input, else as its next turn. A running turn is never
+    /// interrupted for it.
+    func deliverAgentBatches(_ agentID: UUID) async {
+        guard agentBatchDeliveries.insert(agentID).inserted else { return }
+        defer { agentBatchDeliveries.remove(agentID) }
+        while let batch = mergeWaitingBatches(agentID) {
+            let sessionID = resolveCurrentSessionId(batch.sessionId)
+            guard let agent = agentProfile(id: agentID),
+                  let summary = allSessionSummaries.first(where: { $0.id == sessionID }) else {
+                return removeAgentBatch(batch.id)
+            }
+            let state = stateForSession(sessionID)
+            if state.queueDispatchInProgress { return retryAgentBatches(agentID) }
+            setAgentBatch(batch.id, dispatched: true)
+            let revision = agentHubSaveRevision
+            await agentHubPersistenceTask?.value
+            guard agentHubSavedRevision >= revision else {
+                setAgentBatch(batch.id, dispatched: false)
+                return
+            }
+            if state.isStreaming {
+                guard await steerAgentBatch(batch, sessionID: sessionID, agent: agent, summary: summary) else {
+                    // Held: the end of the running turn delivers it.
+                    setAgentBatch(batch.id, dispatched: false)
+                    if stateForSession(resolveCurrentSessionId(sessionID)).isStreaming { return }
+                    continue
+                }
+                removeAgentBatch(batch.id)
+                continue
+            }
+            // Saving let another turn begin, such as a helper's report.
+            if stateForSession(sessionID).isStreaming || stateForSession(sessionID).queueDispatchInProgress {
+                setAgentBatch(batch.id, dispatched: false)
+                return retryAgentBatches(agentID)
+            }
+            do {
+                let result = try await sendCrossProject(
+                    projectId: agentID, threadId: sessionID, prompt: batch.prompt,
+                    streamID: batch.id, readMessageIDs: batch.messages.map(\.id), waitForResponse: false
+                )
+                if let error = result.error { throw AgentHubError.sendFailed(error) }
+            } catch {
+                logger.error("[Agents] could not deliver messages to agent=\(agentID.uuidString, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                updateState(sessionID) { $0.messages.append(ChatMessage(role: .assistant, content: error.localizedDescription, isError: true)) }
+                removeAgentBatch(batch.id)
+            }
+            return
+        }
+    }
+
+    /// Everything closed and not sent yet, as one batch.
+    private func mergeWaitingBatches(_ agentID: UUID) -> AgentMessageBatch? {
+        let waiting = agentMessageBatches.filter { $0.agentId == agentID && $0.isClosed && !$0.isDispatched }
+        guard var merged = waiting.first else { return nil }
+        guard waiting.count > 1 else { return merged }
+        for later in waiting.dropFirst() { merged.absorb(later) }
+        let ids = Set(waiting.map(\.id))
+        agentMessageBatches.removeAll { ids.contains($0.id) }
+        agentMessageBatches.insert(merged, at: 0)
+        return merged
+    }
+
+    private func retryAgentBatches(_ agentID: UUID) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            await self?.deliverAgentBatches(agentID)
+        }
+    }
+
+    private func steerAgentBatch(_ batch: AgentMessageBatch, sessionID: String, agent: AgentProfile, summary: ChatSession.Summary) async -> Bool {
+        guard let turnID = stateForSession(sessionID).activeStreamId else { return false }
+        let provider = stateForSession(sessionID).agentProvider ?? summary.agentProvider
+        let pending = SessionStreamState.PendingSteer(id: batch.id, prompt: batch.prompt, messageIDs: batch.messages.map(\.id))
+        if provider == .claudeCode || provider == .codex {
+            updateState(sessionID) { $0.pendingSteers.append(pending) }
+        }
+        guard await backend(for: provider).steer(streamId: turnID, prompt: batch.prompt) else {
+            updateState(resolveCurrentSessionId(sessionID)) { $0.pendingSteers.removeAll { $0 === pending } }
+            return false
+        }
+        // The user is part of this turn now, so its reply is theirs.
+        agentReportTurns.remove(turnID)
+        return true
+    }
+
+    private func setAgentBatch(_ id: UUID, dispatched: Bool) {
+        guard let index = agentMessageBatches.firstIndex(where: { $0.id == id }) else { return }
+        agentMessageBatches[index].isDispatched = dispatched
+        persistAgentHub(immediately: true)
+    }
+
+    func removeAgentBatch(_ id: UUID) {
+        guard agentMessageBatches.contains(where: { $0.id == id }) else { return }
+        agentMessageBatches.removeAll { $0.id == id }
+        persistAgentHub(immediately: true)
+    }
+
+    // MARK: Turn events
+
+    /// The provider took a turn's prompt. Messages and assignments behind it are
+    /// not sent again after this.
+    func agentTurnAccepted(_ turnID: UUID) {
+        removeAgentBatch(turnID)
+        assignmentTurnAccepted(turnID)
+    }
+
+    /// A turn is over, with everything RxCode does after one.
+    func agentTurnEnded(_ turnID: UUID, sessionKey: String) {
+        // A turn that failed before reading shows its error; the user sends again.
+        removeAgentBatch(turnID)
+        agentReportTurns.remove(turnID)
+        agentContactedTurns.remove(turnID)
+        assignmentTurnEnded(turnID)
+        if let owner = agentContext(forSession: sessionKey), owner.role == .conversation {
+            Task { await deliverAgentBatches(owner.agent.id) }
+        }
+    }
+
+    /// After launch: shows messages the conversation wasn't saved with, and sends
+    /// what the agent hadn't read. A batch handed over right before the quit counts
+    /// as read only if the conversation says so.
+    func recoverAgentMessages() async {
+        for batch in agentMessageBatches {
+            let sessionID = resolveCurrentSessionId(batch.sessionId)
+            guard let agent = agentProfile(id: batch.agentId),
+                  let summary = allSessionSummaries.first(where: { $0.id == sessionID }) else {
+                removeAgentBatch(batch.id)
+                continue
+            }
+            await hydrateSessionIfNeeded(summary: summary, project: agentConversationProject(agent))
+            for message in batch.messages { await showAgentMessage(message, sessionID: sessionID, projectID: agent.id) }
+            let ids = Set(batch.messages.map(\.id))
+            if batch.isDispatched, stateForSession(sessionID).messages.contains(where: { ids.contains($0.id) && $0.agentHasRead == true }) {
+                removeAgentBatch(batch.id)
+                continue
+            }
+            setAgentBatch(batch.id, dispatched: false)
+            if batch.isClosed { Task { await deliverAgentBatches(agent.id) } } else { scheduleAgentBatchCutoff(agent.id) }
+        }
+    }
+}

@@ -96,13 +96,15 @@ extension AppState {
         guard hops < AgentJob.maxCollaborationHops else { throw AgentHubError.collaborationTooDeep }
 
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let job = AgentJob(
+        var job = AgentJob(
             agentId: senderId, kind: .collaboration,
             title: cleanTitle.isEmpty ? String(text.prefix(60)) : cleanTitle,
             prompt: text,
             parentSessionId: parentSessionId.map(resolveCurrentSessionId),
             targetAgentId: targetId, targetAgentName: target.displayName, hopCount: hops
         )
+        // Ties the reply's turn to the request, so it runs with a teammate's tools.
+        job.record(AgentJob.Delivery(kind: .assignment, text: text))
         agentJobs.insert(job, at: 0)
         agentJobs = AgentJob.pruned(agentJobs)
         persistAgentHub()
@@ -139,6 +141,7 @@ extension AppState {
             let result = try await sendCrossProject(
                 projectId: target.id, threadId: nil, prompt: prompt,
                 displayText: String(localized: "From \(senderName): \(job.prompt)"),
+                streamID: job.deliveries.first?.id ?? UUID(),
                 agentProvider: config.provider, model: config.model, effort: config.effort,
                 permissionMode: config.permissionMode, waitForResponse: false, timeoutSeconds: 60,
                 parentThreadId: job.parentSessionId, threadLabel: AgentJob.collaborationThreadLabel

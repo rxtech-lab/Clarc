@@ -37,7 +37,7 @@ struct ScheduledTasksView: View {
     /// Tasks without a project, then projects in sidebar order, each with its
     /// scheduled tasks by name.
     private var groups: [ProjectGroup] {
-        let byProject = Dictionary(grouping: appState.scheduledTasks.filter { $0.agentId == agentID }, by: \.projectId)
+        let byProject = Dictionary(grouping: appState.scheduledTasks.filter { $0.agentId == agentID && $0.assignmentId == nil }, by: \.projectId)
         let sections: [Project?] = [nil] + appState.projects.map(Optional.some)
         return sections.compactMap { project in
             guard let tasks = byProject[project?.id], !tasks.isEmpty else { return nil }

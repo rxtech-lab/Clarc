@@ -103,6 +103,8 @@ final class AppStateHookController: HookController {
     var notificationsEnabled: Bool { app?.notificationsEnabled ?? false }
     var isAppActive: Bool { NSApp.isActive }
 
+    func postsCompletionAlert(turnID: UUID?) -> Bool { app?.postsCompletionAlert(turnID: turnID) ?? true }
+
     func project(for id: UUID) -> Project? {
         app?.projects.first(where: { $0.id == id })
     }

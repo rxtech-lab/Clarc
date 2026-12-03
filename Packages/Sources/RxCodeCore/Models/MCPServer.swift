@@ -199,6 +199,38 @@ public struct MCPServerSpec: Sendable, Equatable {
     }
 }
 
+/// Who may use one tool of an MCP server the user added, and what for.
+public enum MCPToolAccess: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
+    /// Does work: files, commands, pull requests. Helpers only.
+    case helperWork
+    /// Reads without changing anything. The main agent and helpers.
+    case information
+    /// Sends the user a message. The main agent only.
+    case message
+    /// Calls the user. The main agent only, after the calendar check.
+    case call
+
+    public var id: String { rawValue }
+
+    /// Unknown values stay with helpers, the same as a tool nobody has mapped.
+    public init(from decoder: Decoder) throws {
+        self = MCPToolAccess(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .helperWork
+    }
+
+    public var isOfferedToMainAgent: Bool { self != .helperWork }
+    public var isOfferedToHelpers: Bool { self == .helperWork || self == .information }
+    public var contactsUser: Bool { self == .message || self == .call }
+
+    public var displayName: LocalizedStringResource {
+        switch self {
+        case .helperWork: "Work (Helpers)"
+        case .information: "Information (Everyone)"
+        case .message: "Message Me (Main Agent)"
+        case .call: "Call Me (Main Agent)"
+        }
+    }
+}
+
 public struct MCPServerRecord: Codable, Sendable, Equatable, Identifiable {
     public var id: String { name }
     public var name: String
@@ -212,6 +244,9 @@ public struct MCPServerRecord: Codable, Sendable, Equatable, Identifiable {
     public var bearerTokenEnvVar: String?
     public var isGloballyEnabled: Bool
     public var projectOverrides: [String: MCPProjectOverride]
+    /// Tools the user mapped for agents, by tool name. Optional so that
+    /// configurations written before it still decode.
+    public var toolAccess: [String: MCPToolAccess]?
 
     public init(
         name: String,
@@ -237,6 +272,13 @@ public struct MCPServerRecord: Codable, Sendable, Equatable, Identifiable {
         self.bearerTokenEnvVar = bearerTokenEnvVar
         self.isGloballyEnabled = isGloballyEnabled
         self.projectOverrides = projectOverrides
+    }
+
+    public func access(toTool name: String) -> MCPToolAccess { toolAccess?[name] ?? .helperWork }
+
+    /// Mapped tools a helper must not see, sorted for stable arguments.
+    public var toolsWithheldFromHelpers: [String] {
+        (toolAccess ?? [:]).filter { !$0.value.isOfferedToHelpers }.keys.sorted()
     }
 
     public func projectOverride(for projectPath: String?) -> MCPProjectOverride {

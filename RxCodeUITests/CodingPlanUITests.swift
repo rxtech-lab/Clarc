@@ -397,6 +397,42 @@ final class CodingPlanUITests: XCTestCase {
         XCTAssertFalse(text("Interrupted", in: app).exists)
     }
 
+    func testChangeHostInParticipantsSheet() throws {
+        try launchFixture()
+        control("composer-add-menu").click()
+        control("composer-plan-mode").click()
+        let goal = app.textViews["coding-plan-goal"].firstMatch
+        XCTAssertTrue(goal.waitForExistence(timeout: 8))
+        goal.click()
+        enterText("Plan settings storage.", in: goal)
+        app.buttons["coding-plan-start"].click()
+        let participants = app.buttons["coding-plan-reviewers"]
+        XCTAssertTrue(participants.waitForExistence(timeout: 15))
+        participants.click()
+        app.buttons["coding-plan-edit-host"].click()
+        let alternate = app.buttons["debate-host-model-acp:plan-fixture::alternate-model"]
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.click()
+        search.typeText("alternate")
+        XCTAssertTrue(alternate.waitForExistence(timeout: 5))
+        alternate.click()
+        let picker = XCTAttachment(screenshot: app.screenshot())
+        picker.name = "Host model search"
+        picker.lifetime = .keepAlways
+        add(picker)
+        app.buttons["Save"].click()
+        XCTAssertTrue(text("alternate-model", in: app.sheets.firstMatch).waitForExistence(timeout: 5))
+        let roster = XCTAttachment(screenshot: app.screenshot())
+        roster.name = "Debate participants"
+        roster.lifetime = .keepAlways
+        add(roster)
+        app.buttons["coding-plan-edit-host"].click()
+        app.buttons["debate-host-use-planner"].click()
+        app.buttons["Save"].click()
+        XCTAssertTrue(text("Uses the planner model", in: app.sheets.firstMatch).waitForExistence(timeout: 5))
+    }
+
     func testAddAndInspectReviewerWhilePlannerIsResponding() throws {
         try launchFixture()
         control("composer-add-menu").click()

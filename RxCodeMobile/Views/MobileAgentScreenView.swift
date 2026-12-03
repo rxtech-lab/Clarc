@@ -9,8 +9,10 @@ final class MobileAgentScreen {
     var image: UIImage?
     private(set) var frameDisplayID: UInt32?
     var watching = false
+    var error: String?
     private var frameSequence: UInt64 = 0
     private var inputSequence: UInt64 = 0
+    @ObservationIgnored private var keepAliveTask: Task<Void, Never>?
     @ObservationIgnored private var inputQueue: AsyncStream<RemoteInputPayload>.Continuation?
     @ObservationIgnored private var inputSender: Task<Void, Never>?
 
@@ -19,6 +21,8 @@ final class MobileAgentScreen {
     }
 
     func reset() {
+        keepAliveTask?.cancel()
+        keepAliveTask = nil
         stopSendingInput()
         frameDisplayID = nil
         watching = false
@@ -26,6 +30,34 @@ final class MobileAgentScreen {
         image = nil
         frameSequence = 0
         inputSequence = 0
+        error = nil
+    }
+
+    func start(state: MobileAppState, dimension: Int) {
+        guard !watching else { return }
+        reset()
+        watching = true
+        let tier = ScreenShareResolution(rawValue: dimension)
+        keepAliveTask = Task {
+            do {
+                try await state.sendAgentPayload(.screenShareRequest(.init(
+                    action: .start, sessionID: nil, maxDimension: tier?.rawValue, adaptiveResolution: tier == nil
+                )))
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .seconds(5))
+                    guard let status else { error = "The Mac did not respond."; continue }
+                    guard status.status == .active else { break }
+                    try await state.sendAgentPayload(.screenShareRequest(.init(action: .keepAlive, sessionID: status.sessionID)))
+                }
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+
+    func stop(state: MobileAppState) {
+        let id = status?.sessionID
+        let peer = state.pairedDesktopPubkey
+        reset()
+        if let id { Task { try? await state.client.send(.screenShareRequest(.init(action: .stop, sessionID: id)), toHex: peer) } }
     }
 
     func receive(_ next: ScreenShareStatePayload, state: MobileAppState) {
@@ -100,10 +132,12 @@ struct MobileAgentScreenView: View {
     @EnvironmentObject private var state: MobileAppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("remoteScreenResolution") private var preferredDimension = 0
+    @State private var showingResolution = false
+    @State private var resolutionError: String?
     @State private var showingDisplays = false
     @State private var selectionError: String?
     @State private var showingKeyboard = false
-    @State private var error: String?
     private var screen: MobileAgentScreen { state.agentScreen }
 
     var body: some View {
@@ -117,6 +151,12 @@ struct MobileAgentScreenView: View {
         .overlay(alignment: .bottom) {
             if screen.hasControl { controlActions }
         }
+        .sheet(isPresented: $showingResolution) { resolutionSheet }
+        .alert("Couldn’t Change Resolution", isPresented: Binding(
+            get: { resolutionError != nil }, set: { if !$0 { resolutionError = nil } }
+        )) {
+            Button("OK") { resolutionError = nil }
+        } message: { Text(resolutionError ?? "") }
         .sheet(isPresented: $showingDisplays) {
             NavigationStack {
                 List(screen.status?.displays ?? []) { display in
@@ -176,26 +216,8 @@ struct MobileAgentScreenView: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .onChange(of: screen.hasControl) { _, granted in showingKeyboard = granted }
-        .task {
-            screen.reset()
-            screen.watching = true
-            do {
-                try await state.sendAgentPayload(.screenShareRequest(.init(action: .start)))
-                while !Task.isCancelled {
-                    try await Task.sleep(for: .seconds(5))
-                    guard let status = screen.status else { error = "The Mac did not respond."; continue }
-                    guard status.status == .active else { break }
-                    try await state.sendAgentPayload(.screenShareRequest(.init(action: .keepAlive, sessionID: status.sessionID)))
-                }
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-        }
+        .onAppear { screen.start(state: state, dimension: preferredDimension) }
         .onChange(of: scenePhase) { _, phase in if phase == .background { dismiss() } }
-        .onDisappear {
-            let id = screen.status?.sessionID
-            let peer = state.pairedDesktopPubkey
-            screen.reset()
-            if let id { Task { try? await state.client.send(.screenShareRequest(.init(action: .stop, sessionID: id)), toHex: peer) } }
-        }
     }
 
     @ViewBuilder
@@ -203,7 +225,7 @@ struct MobileAgentScreenView: View {
         if let image = screen.image {
             MobileZoomableImage(image: image, label: String(localized: "Mac Screen"), onTap: sendClick)
                 .id(screen.frameDisplayID)
-        } else if let message = screen.status?.message ?? error {
+        } else if let message = screen.status?.message ?? screen.error {
             ContentUnavailableView("Screen Unavailable", systemImage: "display", description: Text(message))
         } else {
             switch screen.status?.status {
@@ -229,6 +251,14 @@ struct MobileAgentScreenView: View {
             .labelStyle(.iconOnly)
             .buttonBorderShape(.circle)
             Spacer()
+            if screen.status?.status == .active, screen.status?.captureMaxDimension != nil {
+                Button("Stream Resolution", systemImage: "aspectratio") {
+                    MobileHaptics.buttonTap()
+                    showingResolution = true
+                }
+                .labelStyle(.iconOnly)
+                .buttonBorderShape(.circle)
+            }
             if let status = screen.status, status.status == .active, status.displays.count > 1 {
                 Button("Choose Display", systemImage: "display.2") {
                     MobileHaptics.buttonTap()
@@ -247,6 +277,59 @@ struct MobileAgentScreenView: View {
         .controlSize(.large)
         .padding(.horizontal, 12)
         .padding(.top, 8)
+    }
+
+    private var resolutionSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    resolutionRow("Auto", dimension: 0)
+                    ForEach(ScreenShareResolution.allCases, id: \.rawValue) { tier in
+                        resolutionRow(tier.label, dimension: tier.rawValue)
+                    }
+                    if let image = screen.image?.cgImage {
+                        LabeledContent("Current Frame", value: "\(image.width) × \(image.height)")
+                    }
+                } footer: {
+                    Text("Auto adjusts the stream resolution as your connection speed changes.")
+                }
+            }
+            .navigationTitle("Stream Resolution")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { showingResolution = false }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func resolutionRow(_ title: LocalizedStringKey, dimension: Int) -> some View {
+        Button {
+            guard let session = screen.status?.sessionID else { return }
+            MobileHaptics.buttonTap()
+            showingResolution = false
+            Task {
+                do {
+                    try await sendResolution(dimension, action: .setResolution, sessionID: session)
+                    preferredDimension = dimension
+                } catch { resolutionError = error.localizedDescription }
+            }
+        } label: {
+            HStack {
+                Text(title)
+                Spacer()
+                if preferredDimension == dimension { Image(systemName: "checkmark") }
+            }
+        }
+        .accessibilityAddTraits(preferredDimension == dimension ? .isSelected : [])
+    }
+
+    private func sendResolution(_ dimension: Int, action: ScreenShareRequestPayload.Action, sessionID: UUID?) async throws {
+        let tier = ScreenShareResolution(rawValue: dimension)
+        try await state.sendAgentPayload(.screenShareRequest(.init(
+            action: action, sessionID: sessionID, maxDimension: tier?.rawValue, adaptiveResolution: tier == nil
+        )))
     }
 
     private var controlActions: some View {
@@ -277,5 +360,16 @@ struct MobileAgentScreenView: View {
         MobileHaptics.buttonTap()
         let request = ScreenShareRequestPayload(action: action, sessionID: screen.status?.sessionID)
         Task { try? await state.sendAgentPayload(.screenShareRequest(request)) }
+    }
+}
+
+private extension ScreenShareResolution {
+    var label: LocalizedStringKey {
+        switch self {
+        case .hd: "720p"
+        case .fullHD: "1080p"
+        case .quadHD: "1440p"
+        case .ultraHD: "4K"
+        }
     }
 }

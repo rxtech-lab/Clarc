@@ -529,10 +529,14 @@ struct PetVoiceUpdateTests {
         try await session.start()
         session.pause()
         pet.voiceSession = session
-        let hook = PetCompanionHook(pet: pet)
+        let listener = PetCompanionHook(pet: pet)
         let app = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let hookController = AppStateHookController(app: app)
         let project = Project(name: "RxCode", path: "/tmp/rxcode", gitHubRepo: nil)
+        let hook = ThreadLifecycleEventHook(app: app)
+        app.agentHookCenter.onOccurrence = { event, completion in
+            listener.receive(event, completion: completion, controller: hookController, notificationsEnabled: true)
+        }
         let raw = "Finished migration. Exact details retained for the active voice assistant."
         let completion = SessionEndPayload(project: project, sessionKey: "worker", sessionId: "worker", reason: .completed,
             turnDidError: false, lastAssistantText: raw, hasQueuedFollowups: false, deliveryID: "same-completed-turn")

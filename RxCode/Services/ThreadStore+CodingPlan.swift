@@ -14,7 +14,7 @@ extension ThreadStore {
     }
 
     func codingPlan(for threadID: String) -> CodingPlan? {
-        guard let data = fetch(id: threadID)?.codingPlanData,
+        guard let data = fetch(id: threadID)?.readableCodingPlanData,
               var plan = try? JSONDecoder().decode(CodingPlan.self, from: data) else { return nil }
         plan.restoreVersionLinks()
         return plan
@@ -27,7 +27,7 @@ extension ThreadStore {
         var snapshot = plan
         snapshot.updatedAt = .now
         let data = try JSONEncoder().encode(snapshot)
-        let oldData = source.codingPlanData
+        let oldData = source.readableCodingPlanData
         var child: ChatThread?
         if let implementation {
             let row = ChatThread.from(implementation)
@@ -54,7 +54,7 @@ extension ThreadStore {
         guard let child = fetch(id: threadID), child.implementationPlanID == plan.id else {
             throw PlanningTurnError(message: "The implementation thread has been deleted.")
         }
-        let previous = child.codingPlanData
+        let previous = child.readableCodingPlanData
         var snapshot = plan
         snapshot.updatedAt = .now
         child.codingPlanData = try JSONEncoder().encode(snapshot)

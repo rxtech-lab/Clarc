@@ -67,7 +67,7 @@ struct CodingPlanChatSurface<Chat: View>: View {
             }
             room = next
         }
-        .onChange(of: implementationThread?.codingPlanData) {
+        .onChange(of: implementationThread?.readableCodingPlanData) {
             if let id = implementationThread?.id { room = appState.codingPlanRoom(for: id) }
         }
         .sheet(isPresented: $showingReview) {

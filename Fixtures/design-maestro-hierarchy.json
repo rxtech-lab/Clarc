@@ -1,0 +1,15 @@
+{
+  "attributes": {"bounds":"[0,0][400,800]"},
+  "children":[
+    {"attributes":{"bounds":"[0,0][400,800]","resource-id":"design-node-library"},"children":[
+      {"attributes":{"bounds":"[12,50][388,450]","resource-id":"design-node-section"},"children":[
+        {"attributes":{"bounds":"[32,80][220,144]","resource-id":"design-node-favorites","class":"XCUIElementTypeButton"},"children":[
+          {"attributes":{"bounds":"[51,95][199,123]","resource-id":"design-node-label","class":"XCUIElementTypeStaticText","text":"Favorites"}}
+        ]}
+      ]}
+    ]},
+    {"attributes":{"bounds":"[0,0][400,40]","class":"XCUIElementTypeStatusBar"}},
+    {"attributes":{"bounds":"[0,550][400,800]","class":"XCUIElementTypeKeyboard"}}
+  ]
+}
+

@@ -30,17 +30,22 @@ extension AppState {
             try requireConversation(owner.role, tool: name)
             return try handleSpawnSubagentTool(agent: agent, arguments: arguments, sessionKey: sessionKey)
         case IDEToolRegistry.agentRunBackgroundTaskTool.name:
-            try requireConversation(owner.role, tool: name)
             return try await handleBackgroundTaskTool(agent: agent, arguments: arguments, sessionKey: sessionKey)
         case IDEToolRegistry.agentJobsTool.name:
             try requireConversation(owner.role, tool: name)
             return try await handleAgentJobsTool(agent: agent, arguments: arguments)
+        case IDEToolRegistry.agentHooksTool.name:
+            try requireConversation(owner.role, tool: name)
+            return try handleAgentHooksTool(agent: agent, arguments: arguments)
         case IDEToolRegistry.agentScheduleTool.name:
             try requireConversation(owner.role, tool: name)
             return try await handleAgentScheduleTool(agent: agent, arguments: arguments)
         case IDEToolRegistry.agentContactTool.name:
             try requireConversation(owner.role, tool: name)
             return try handleAgentContactTool(agent: agent, arguments: arguments, sessionKey: sessionKey)
+        case IDEToolRegistry.agentSuppliedToolsTool.name:
+            try requireConversation(owner.role, tool: name)
+            return try await handleSuppliedTool(agent: agent, arguments: arguments, sessionKey: sessionKey)
         case IDEToolRegistry.agentNotifyUserTool.name:
             return try handleNotifyUserTool(agent: agent, arguments: arguments, sessionKey: sessionKey, role: owner.role)
         case IDEToolRegistry.computerScreenshotTool.name, IDEToolRegistry.computerActionTool.name, IDEToolRegistry.computerDelegateTool.name:
@@ -165,26 +170,47 @@ extension AppState {
     // MARK: Jobs
 
     private func handleSpawnSubagentTool(agent: AgentProfile, arguments: JSONValue, sessionKey: String) throws -> JSONValue {
-        let title = arguments["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let prompt = arguments["prompt"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !prompt.isEmpty else { throw IDEToolError.invalidArguments("prompt is required.") }
+        func text(_ key: String) -> String? {
+            let value = arguments[key]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return value?.isEmpty == false ? value : nil
+        }
+        guard let prompt = text("prompt") else { throw IDEToolError.invalidArguments("prompt is required.") }
+        if arguments["job_id"]?.stringValue?.isEmpty == false {
+            let id = try uuidArgument(arguments["job_id"], name: "job_id")
+            guard let job = agentJob(id: id), job.agentId == agent.id, job.isAssignment else { throw AgentHubError.unknownJob }
+            let updated = try continueAssignment(id, text: prompt)
+            return jsonTextResult(.object([
+                "job_id": .string(id.uuidString),
+                "status": .string(updated.status.rawValue),
+                "note": .string("Passed on to the same helper. Its report arrives in this conversation."),
+            ]))
+        }
         var config = TaskAgentConfig()
-        if let raw = arguments["provider"]?.stringValue, !raw.isEmpty {
+        if let raw = text("provider") {
             guard let provider = AgentProvider(rawValue: raw), provider != .flowcy else {
                 throw IDEToolError.invalidArguments("provider must be claudeCode, codex, acp or localAgent.")
             }
             config.provider = provider
-            config.model = arguments["model"]?.stringValue
+            config.model = text("model")
             config.permissionMode = resolvedAgentConfig(agent).permissionMode
         }
-        let job = try spawnSubagent(
-            agentId: agent.id, title: title.isEmpty ? String(prompt.prefix(60)) : title,
-            prompt: prompt, config: config.isAssigned ? config : nil, parentSessionId: sessionKey
-        )
+        var projectID: UUID?
+        if let raw = text("project_id") {
+            guard let id = UUID(uuidString: raw) else { throw IDEToolError.invalidArguments("project_id must be a project id from ide__get_projects.") }
+            projectID = id
+        }
+        let threadID = text("thread_id")
+        guard threadID == nil || (projectID == nil && !config.isAssigned) else {
+            throw IDEToolError.invalidArguments("An existing thread keeps its own project and model. Pass thread_id alone.")
+        }
+        let job = try assignWork(agentId: agent.id, request: AgentWorkRequest(
+            title: text("title") ?? String(prompt.prefix(60)), prompt: prompt, doneWhen: text("done_when"),
+            config: config.isAssigned ? config : nil, threadID: threadID, projectID: projectID
+        ), parentSessionId: sessionKey)
         return jsonTextResult(.object([
             "job_id": .string(job.id.uuidString),
             "status": .string(job.status.rawValue),
-            "note": .string("The subagent works in the background. You will receive its report in this conversation when it finishes; you don't need to poll."),
+            "note": .string("The helper works in the background and reports to this conversation; you don't need to poll. Send corrections with this job_id."),
         ]))
     }
 
@@ -201,13 +227,14 @@ extension AppState {
         let job = try await startBackgroundShellTask(
             agentId: agent.id, title: title.isEmpty ? String(command.prefix(60)) : title, command: command,
             workingDirectory: folder?.isEmpty == false ? folder : nil,
-            timeout: .seconds(min(seconds, 86_400)), parentSessionId: sessionKey
+            timeout: .seconds(min(seconds, 86_400)), parentSessionId: sessionKey,
+            parentJobId: activeAssignment(forSession: sessionKey)?.job.id
         )
         return jsonTextResult(.object([
             "job_id": .string(job.id.uuidString),
             "status": .string(job.status.rawValue),
             "working_directory": .string(job.workingDirectory ?? ""),
-            "note": .string("The command runs in the background. You will receive its exit status and output in this conversation when it ends."),
+            "note": .string("The command runs in the background. You will receive its exit status and output here when it ends. Finish your turn if there is nothing else to do."),
         ]))
     }
 
@@ -246,6 +273,12 @@ extension AppState {
             "status": .string(job.status.rawValue),
             "created_at": .string(formatter.string(from: job.createdAt)),
         ]
+        if job.isAssignment, job.status.isActive {
+            let presentation = assignmentPresentation(job)
+            object["phase"] = .string(presentation.phase.rawValue)
+            if let line = presentation.statusLine(title: job.displayTitle) { object["detail"] = .string(line) }
+            if let project = presentation.projectName { object["project"] = .string(project) }
+        }
         if let finishedAt = job.finishedAt { object["finished_at"] = .string(formatter.string(from: finishedAt)) }
         if let sessionKey = job.sessionKey { object["thread_id"] = .string(resolveCurrentSessionId(sessionKey)) }
         if let exitCode = job.exitCode { object["exit_code"] = .number(Double(exitCode)) }
@@ -253,8 +286,46 @@ extension AppState {
         if let summary = job.resultSummary {
             object["result"] = .string(full ? summary : String(summary.prefix(300)))
         }
-        if full { object["prompt"] = .string(job.prompt) }
+        if full {
+            object["prompt"] = .string(job.prompt)
+            object["reports"] = .array(job.reports.suffix(10).map { report in
+                .object(["kind": .string(report.kind.rawValue), "text": .string(report.text), "at": .string(formatter.string(from: report.createdAt))])
+            })
+        }
         return .object(object)
+    }
+
+    // MARK: Hooks
+
+    private func handleAgentHooksTool(agent: AgentProfile, arguments: JSONValue) throws -> JSONValue {
+        let action = arguments["action"]?.stringValue ?? "list"
+        if action == "list" {
+            return jsonTextResult(.array(agentHookCenter.definitions.map { hook in
+                .object([
+                    "hook": .string(hook.name),
+                    "title": .string(hook.title),
+                    "description": .string(hook.description),
+                    "fields": .object(Dictionary(uniqueKeysWithValues: hook.fields.map { ($0.name, .string($0.description)) })),
+                    "subscribed": .bool(agent.hookSubscriptions.contains(hook.name)),
+                ])
+            }))
+        }
+        guard action == "subscribe" || action == "unsubscribe" else {
+            throw IDEToolError.invalidArguments("action must be list, subscribe or unsubscribe.")
+        }
+        let name = arguments["hook"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !name.isEmpty else { throw IDEToolError.invalidArguments("hook is required: a name from action=list.") }
+        if action == "subscribe" {
+            do { try subscribeAgent(agent.id, to: name) } catch let error as AgentHookError {
+                throw IDEToolError.invalidArguments(error.localizedDescription)
+            }
+        } else {
+            unsubscribeAgent(agent.id, from: name)
+        }
+        return jsonTextResult(.object([
+            "hook": .string(name),
+            "subscribed": .bool(isAgent(agent.id, subscribedTo: name)),
+        ]))
     }
 
     // MARK: Schedules
@@ -321,7 +392,7 @@ extension AppState {
         }
     }
 
-    private static func parseISODate(_ value: String) -> Date? {
+    static func parseISODate(_ value: String) -> Date? {
         let formatter = ISO8601DateFormatter()
         if let date = formatter.date(from: value) { return date }
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -366,6 +437,7 @@ extension AppState {
         guard !MobileSyncService.shared.pairedDevices.isEmpty else {
             return textResult("No phone is paired with this Mac, so nothing was sent. Tell the user in your reply instead.")
         }
+        if let reason = claimAgentContact(sessionKey: sessionKey, approvalID: arguments["approval_id"]?.stringValue) { return textResult(reason) }
         // Subagents point the phone at the agent's conversation, where their report lands.
         let target = role == .conversation ? sessionKey : agentConversationSummary(agent)?.id
         notifyPhone(fromAgent: agent, title: arguments["title"]?.stringValue, message: message, sessionId: target)

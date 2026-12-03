@@ -125,7 +125,9 @@ extension AppState {
         }
         let childrenToDispatch = fromCloud ? [] : board.advanceChildren(of: readyParentIDs(for: board, in: projectId))
         let previousReady = fromCloud ? [] : (taskBoards[projectId]?.readyParentIDs() ?? [])
+        let previousBoard = taskBoards[projectId]
         taskBoards[projectId] = board
+        publishTaskCompletions(from: previousBoard, to: board, projectID: projectId)
         scheduleMobileTaskBoardBroadcast(for: projectId)
         if !fromCloud {
             scheduleCloudBoardSync(for: projectId)

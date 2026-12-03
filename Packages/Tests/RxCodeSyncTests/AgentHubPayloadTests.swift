@@ -108,6 +108,25 @@ struct AgentHubPayloadTests {
         #expect(try JSONDecoder().decode(AgentRequestPayload.self, from: future).operation == .unsupported)
     }
 
+    @Test("available events and the switch for one survive sync")
+    func agentHooks() throws {
+        let hook = AgentHookInfo(name: "thread.created", title: "New thread", summary: "A thread starts.", systemImage: "plus.bubble")
+        let (_, hub) = try roundTrip(.agentHubUpdate(.init(snapshot: AgentHubSnapshot(hooks: [hook]))))
+        guard case .agentHubUpdate(let update) = hub else {
+            Issue.record("Expected agent_hub_update")
+            return
+        }
+        #expect(update.snapshot.hooks == [hook])
+        let sent = AgentRequestPayload(operation: .setHookEnabled, agentID: UUID(), enabled: false, hookName: hook.name)
+        guard case .agentRequest(let request) = try roundTrip(.agentRequest(sent)).decoded else {
+            Issue.record("Expected agent_request")
+            return
+        }
+        #expect(request.operation == .setHookEnabled)
+        #expect(request.hookName == hook.name)
+        #expect(request.enabled == false)
+    }
+
     @Test("one caption and ordered attachment references survive sync")
     func orderedAttachments() throws {
         let refs = ["first", "second"].map {

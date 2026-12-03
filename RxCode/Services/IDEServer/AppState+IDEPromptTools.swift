@@ -126,6 +126,7 @@ extension AppState {
                 agentPrompts.continuations.byId[id] = continuation
                 agentPrompts.confirmations.append(confirmation)
                 broadcastMobileConfirmationQueue()
+                if assignmentNeedsUser(promptID: id.uuidString, sessionKey: sessionKey, title: request.title, isQuestion: false) { return }
                 Task { @MainActor [weak self] in
                     guard let self,
                           self.agentPrompts.continuations.byId[id] != nil else { return }
@@ -184,6 +185,7 @@ extension AppState {
     func settleAgentConfirmation(id: UUID, confirmed: Bool) -> Bool {
         guard let continuation = agentPrompts.continuations.byId.removeValue(forKey: id) else { return false }
         agentPrompts.confirmations.removeAll { $0.id == id }
+        assignmentPromptsResolved([id.uuidString])
         continuation.resume(returning: confirmed)
         broadcastMobileConfirmationQueue()
         return true

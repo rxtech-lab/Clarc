@@ -34,6 +34,8 @@ struct SessionStreamState {
     var queueFlushDeferred = false
     /// Retained after streaming stops so a late save cannot settle a newer turn.
     var latestTurnID: UUID?
+    /// The last turn started in this session, kept after it ends.
+    var lastTurnID: UUID?
     /// Invalidated by a stop or newer turn while the completed transcript is saving.
     var todoContinuationSource: UUID?
     var todoContinuation = TodoContinuation()
@@ -62,11 +64,14 @@ struct SessionStreamState {
     final class PendingSteer {
         let id: UUID
         let prompt: String
+        /// The messages the agent reads with it, usually just `id`.
+        let messageIDs: [UUID]
         var acknowledgedAt: Date?
 
-        init(id: UUID, prompt: String) {
+        init(id: UUID, prompt: String, messageIDs: [UUID]? = nil) {
             self.id = id
             self.prompt = prompt
+            self.messageIDs = messageIDs ?? [id]
         }
     }
 

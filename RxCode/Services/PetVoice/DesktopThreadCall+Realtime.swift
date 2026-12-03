@@ -60,7 +60,7 @@ extension AppState {
         try Task.checkCancellation()
         if let path = summary.worktreePath { project.path = path }
         var launch = try await PetController.shared.prepareCodexRealtimeLaunch(
-            appState: self, project: project, transport: transport, threadID: id
+            appState: self, project: project, transport: transport, threadID: id, toolRole: agentToolRole(forSession: id)
         )
         let state = stateForSession(id)
         let persona = agentPromptContext(projectId: projectID, sessionKey: id, provider: .codex,
