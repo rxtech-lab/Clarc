@@ -90,8 +90,9 @@ final class MobileVoiceInputUITests: XCTestCase {
         let agent = AgentProfile(name: "Voice Agent")
         let thread = SessionSummary(id: "voice-thread", projectId: agent.id, title: "Conversation",
                                     updatedAt: .now, isPinned: false, isArchived: false, voiceProvider: .codex)
+        let reply = ChatMessage(role: .assistant, content: "Ready for dictation.")
         let fixtures = MockFixtures(projects: [], sessions: [thread], branchBriefings: [], briefingPlans: [],
-                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [thread.id: []],
+                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [thread.id: [reply]],
                                     voiceCalls: .init(outgoing: true, incoming: false),
                                     agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: thread.id)]))
         let server = MockRelayServer(fixtures: fixtures)
@@ -113,6 +114,7 @@ final class MobileVoiceInputUITests: XCTestCase {
         app.buttons[agent.name].tap()
         XCTAssertTrue(call.waitForExistence(timeout: 10))
         XCTAssertEqual(call.label, "Call \(agent.name)")
+        XCTAssertTrue(app.staticTexts[reply.content].firstMatch.waitForExistence(timeout: 10))
         app.buttons["voice-input-button"].tap()
         app.buttons["voice-input-stop"].tap()
         let title = String(call.label.dropFirst("Call ".count))

@@ -179,6 +179,17 @@ final class MobileWebRTCAudio: NSObject, MobileCallAudio, RTCAudioSessionDelegat
 }
 
 #if DEBUG && targetEnvironment(simulator)
+/// Signaling UI tests exchange call controls with the mock relay without opening a microphone.
+@MainActor
+final class SimulatedCallAudio: MobileCallAudio {
+    var sessionConfigured: (() -> Void)?
+    var isOnSpeaker = false
+    func permission() async -> Bool { true }
+    func prepare() throws { sessionConfigured?() }
+    func enable(_ active: Bool) {}
+    func apply(_ route: MobileCallAudioRoute) async throws { isOnSpeaker = route == .speaker }
+}
+
 /// XCTest exercises the app sheet even on simulators without the system in-call UI.
 @MainActor
 final class SimulatedCallProvider: MobileCallReporting {

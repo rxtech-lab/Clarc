@@ -82,7 +82,7 @@ final class MobileCallCoordinator {
     static let shared: MobileCallCoordinator = {
         #if DEBUG && targetEnvironment(simulator)
         if UITestSupport.isActive && ProcessInfo.processInfo.arguments.contains("-uitest-call-provider") {
-            return MobileCallCoordinator(system: SimulatedCallProvider(), audio: MobileWebRTCAudio())
+            return MobileCallCoordinator(system: SimulatedCallProvider(), audio: SimulatedCallAudio())
         }
         #endif
         return MobileCallCoordinator(system: MobileCallSystem(), audio: MobileWebRTCAudio())
