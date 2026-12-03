@@ -128,29 +128,11 @@ struct PermissionModal: View {
 
     // MARK: - Buttons
 
-    /// Plan mode is a deliberate read-only stance; a one-click broad allow would silently undo it.
-    private var hideBroadScopeButton: Bool {
-        request.streamPermissionMode == .plan
-    }
-
-    private var bashCommand: String? {
-        guard request.toolName.lowercased() == "bash",
-              case .string(let cmd) = request.toolInput["command"] else { return nil }
-        return cmd
-    }
-
     private var broadScopeButtonLabel: LocalizedStringKey {
-        if bashCommand != nil {
+        if request.bashCommand != nil {
             return "Always allow this command"
         }
         return "Allow this tool for the session"
-    }
-
-    private var broadScopeDecision: PermissionDecision {
-        if let cmd = bashCommand {
-            return .allowAlwaysCommand(command: cmd)
-        }
-        return .allowSessionTool
     }
 
     private var buttonSection: some View {
@@ -163,7 +145,7 @@ struct PermissionModal: View {
 
             Spacer()
 
-            if !hideBroadScopeButton {
+            if let broadScopeDecision = request.broadScopeDecision {
                 Button(broadScopeButtonLabel) {
                     Task { await appState.respondToPermission(request, decision: broadScopeDecision, in: windowState) }
                 }

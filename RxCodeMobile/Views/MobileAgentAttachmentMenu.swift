@@ -61,6 +61,7 @@ final class MobileAgentAttachmentDraft {
         let agent: AgentHubAgent
         var progress: Double = 0
         var phase: Phase = .uploading
+        var sentAt = Date()
 
         init(files: [File], caption: String, agent: AgentHubAgent) {
             self.files = files
@@ -116,6 +117,7 @@ final class MobileAgentAttachmentDraft {
     func retryPending(in state: MobileAppState) async throws -> String? {
         guard case .failed = pending?.phase else { throw AgentAttachmentTransfer.TransferError.invalid }
         pending?.id = UUID()
+        pending?.sentAt = .now
         pending?.progress = 0
         pending?.phase = .uploading
         return try await deliver(in: state)

@@ -27,6 +27,7 @@ struct MobileAssistantView: View {
     }
 
     var body: some View {
+        let selectedAgent = selectedAgent
         Group {
             if let agent = selectedAgent {
                 MobileAgentConversationView(
@@ -43,7 +44,16 @@ struct MobileAssistantView: View {
         }
         .toolbar {
             ToolbarItem(placement: selectedAgent == nil ? .principal : .topBarLeading) {
-                MobileAssistantPicker(selection: $selection, selectedAgent: selectedAgent, onNewAgent: newAgent, onPair: onPair)
+                MobileAssistantPicker(
+                    selectedID: selectedAgent?.id,
+                    agents: state.isPaired ? state.agentHub.agents : [],
+                    isPaired: state.isPaired,
+                    desktopName: state.pairedDesktopName,
+                    desktopKey: state.pairedDesktopPubkey,
+                    onSelect: { selection = $0 },
+                    onNewAgent: newAgent,
+                    onPair: onPair
+                )
             }
             .sharedBackgroundVisibility(selectedAgent == nil ? .automatic : .hidden)
         }
@@ -105,51 +115,26 @@ struct MobileAssistantView: View {
 
 /// The navigation-bar dropdown that switches between Flowcy and the Mac's agents.
 private struct MobileAssistantPicker: View {
-    @EnvironmentObject private var state: MobileAppState
-    @Binding var selection: String
-    let selectedAgent: AgentHubAgent?
+    let selectedID: UUID?
+    let agents: [AgentHubAgent]
+    let isPaired: Bool
+    let desktopName: String
+    let desktopKey: String
+    let onSelect: (String) -> Void
     let onNewAgent: () -> Void
     let onPair: () -> Void
+    @State private var showingOptions = false
 
     var body: some View {
+        let selectedAgent = agents.first { $0.id == selectedID }
         let name = selectedAgent?.profile.displayName ?? String(localized: "Flowcy")
-        Menu {
-            Picker("Assistant", selection: Binding(get: { selectedAgent?.id.uuidString ?? "" }, set: { selection = $0 })) {
-                Label("Flowcy", systemImage: "sparkles").tag("")
-                if state.isPaired, !state.agentHub.agents.isEmpty {
-                    Section(state.pairedDesktopName.isEmpty ? String(localized: "Agents") : state.pairedDesktopName) {
-                        ForEach(state.agentHub.agents) { agent in
-                            Label {
-                                Text(agent.profile.displayName)
-                            } icon: {
-                                if let picture = MobileAgentPictures.image(agent, host: state.pairedDesktopPubkey) {
-                                    Image(uiImage: picture).renderingMode(.original)
-                                } else {
-                                    Image(systemName: agent.profile.symbol).foregroundStyle(Color(hex: agent.profile.colorHex))
-                                }
-                            }
-                                .tag(agent.id.uuidString)
-                        }
-                    }
-                }
-            }
-            .pickerStyle(.inline)
-            Divider()
-            if state.isPaired {
-                Button("New Agent…", systemImage: "plus") {
-                    MobileHaptics.buttonTap()
-                    onNewAgent()
-                }
-            } else {
-                Button("Connect a Mac to Use Agents", systemImage: "laptopcomputer") {
-                    MobileHaptics.buttonTap()
-                    onPair()
-                }
-            }
+        Button {
+            MobileHaptics.buttonTap()
+            showingOptions = true
         } label: {
             HStack(spacing: 6) {
                 if let agent = selectedAgent {
-                    MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: state.pairedDesktopPubkey), size: 40)
+                    MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: desktopKey), size: 40)
                         .clipShape(Circle())
                 } else {
                     Image(systemName: "sparkles").foregroundStyle(.tint)
@@ -167,6 +152,74 @@ private struct MobileAssistantPicker: View {
         .accessibilityLabel("Choose assistant")
         .accessibilityValue(name)
         .accessibilityIdentifier("assistant-picker")
+        .popover(isPresented: $showingOptions, arrowEdge: .top) {
+            // The popover owns its scroll view while the conversation updates.
+            ViewThatFits(in: .vertical) {
+                options
+                ScrollView { options }
+            }
+            .frame(idealWidth: 280, maxHeight: 480)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            assistantRow(id: nil, name: String(localized: "Flowcy")) {
+                Image(systemName: "sparkles").foregroundStyle(.tint)
+            }
+            if !agents.isEmpty {
+                Divider()
+                Text(desktopName.isEmpty ? String(localized: "Agents") : desktopName)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(agents) { agent in
+                    assistantRow(id: agent.id, name: agent.profile.displayName) {
+                        MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: desktopKey))
+                    }
+                }
+            }
+            Divider()
+            Button {
+                showingOptions = false
+                MobileHaptics.buttonTap()
+                if isPaired { onNewAgent() } else { onPair() }
+            } label: {
+                Label(isPaired ? "New Agent…" : "Connect a Mac to Use Agents",
+                      systemImage: isPaired ? "plus" : "laptopcomputer")
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(8)
+    }
+
+    private func assistantRow<Icon: View>(id: UUID?, name: String, @ViewBuilder icon: () -> Icon) -> some View {
+        Button {
+            showingOptions = false
+            onSelect(id?.uuidString ?? "")
+        } label: {
+            HStack(spacing: 8) {
+                icon().frame(width: 28)
+                Text(name)
+                Spacer(minLength: 8)
+                if selectedID == id {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selectedID == id ? .isSelected : [])
     }
 }
 
@@ -303,9 +356,13 @@ private struct MobileAgentConversationView: View {
             var request = AgentRequestPayload(operation: .clearMessages, agentID: agent.id)
             request.previousMessageClearID = agent.profile.lastMessageClearID
             _ = try await state.performAgentRequest(request)
+            state.agentOutbox.removeAll(for: agent.id)
             startedSessionID = nil
         }
         .onChange(of: agent.profile.lastMessageClearID) { startedSessionID = nil }
+        .onChange(of: state.agentOutbox.conversations[agent.id]) { _, session in
+            if let session { startedSessionID = session }
+        }
         .navigationDestination(item: $page) { page in
             switch page {
             case .subagents: MobileAgentJobsView(agentID: agent.id, assignments: true)
@@ -341,30 +398,33 @@ private struct MobileAgentFirstMessageView: View {
     @State private var attachment = MobileAgentAttachmentDraft()
     @State private var text = ""
     @State private var sending = false
-    /// A text-only first message on its way to the Mac.
-    @State private var pendingText: (id: UUID, text: String, phase: MobilePendingOutgoingMessage.Phase)?
     @FocusState private var focused: Bool
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         VStack(spacing: 0) {
-            introduction
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            let pendingTexts = state.agentOutbox.messages(for: agent.id)
+            if pendingTexts.isEmpty {
+                introduction
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        introduction
+                            .padding(.vertical, 32)
+                        ForEach(pendingTexts) { MobileAgentOutboxRow(outbox: state.agentOutbox, messageID: $0.id) }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                }
+                .defaultScrollAnchor(.bottom)
+            }
             if attachment.pending != nil {
                 MobileAgentPendingSendRow(state: state, draft: attachment, onDelivered: onStarted)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
-            }
-            if let pendingText {
-                MobilePendingOutgoingMessage(
-                    files: [], caption: pendingText.text, progress: 0, phase: pendingText.phase,
-                    onRetry: { sendText(pendingText.text, id: pendingText.id) },
-                    onDelete: { withAnimation(.easeOut(duration: 0.2)) { self.pendingText = nil } }
-                )
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -431,28 +491,14 @@ private struct MobileAgentFirstMessageView: View {
         MobileHaptics.buttonTap()
         focused = false
         text = ""
-        guard !attachment.files.isEmpty else { return sendText(message) }
+        guard !attachment.files.isEmpty else {
+            withAnimation(.spring(duration: 0.3, bounce: 0.1)) { state.agentOutbox.send(message, to: agent.id) }
+            return
+        }
         sending = true
-        withAnimation(.snappy(duration: 0.2)) { pendingText = nil }
         Task {
             // A failure stays on the pending bubble, which offers a retry.
             if let session = try? await attachment.send(caption: message, to: agent, in: state) { onStarted(session) }
-            sending = false
-        }
-    }
-
-    private func sendText(_ message: String, id: UUID = UUID()) {
-        guard !sending else { return }
-        sending = true
-        withAnimation(.spring(duration: 0.3, bounce: 0.1)) { pendingText = (id, message, .sending) }
-        Task {
-            do {
-                let session = try await state.performAgentRequest(.init(clientRequestID: id, operation: .sendMessage, agentID: agent.id, text: message)).sessionID
-                if let session { onStarted(session) }
-            } catch {
-                withAnimation(.easeOut(duration: 0.2)) { pendingText = (id, message, .failed(error.localizedDescription)) }
-                MobileHaptics.connectionError()
-            }
             sending = false
         }
     }

@@ -303,7 +303,7 @@ extension AppState {
             }
         }
         lines.append("")
-        lines.append("Decide what to do next. If the user should know, tell them in your reply, and message their phone when it matters.")
+        lines.append(AgentPromptBuilder.eventReplyGuidance)
         return lines.joined(separator: "\n")
     }
 }
@@ -386,7 +386,7 @@ extension AppState {
             let config = target == nil ? resolvedAgentConfig(agent) : TaskAgentConfig()
             agentReportTurns.insert(notice.id)
             let result = try await sendCrossProject(
-                projectId: agentID, threadId: target, prompt: notice.text, displayText: notice.displayText,
+                projectId: agentID, threadId: target, prompt: notice.text, displayText: notice.displayText, hidePrompt: true,
                 messageID: notice.id, streamID: notice.id,
                 agentProvider: config.provider, model: config.model, effort: config.effort,
                 permissionMode: config.permissionMode, waitForResponse: false,

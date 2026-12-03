@@ -445,6 +445,9 @@
         }
       }
     },
+    "%lld permission requests pending" : {
+
+    },
     "%lld questions pending" : {
 
     },
@@ -1691,6 +1694,9 @@
 
     },
     "Auto adjusts the stream resolution as your connection speed changes." : {
+
+    },
+    "Auto review" : {
 
     },
     "Auto-archive" : {
@@ -3405,6 +3411,9 @@
       }
     },
     "Couldn’t Save Reviewer" : {
+
+    },
+    "Couldn’t send your decision to your Mac. Reconnect and try again." : {
 
     },
     "Couldn’t send your decision to your Mac. Tap Review to retry." : {
@@ -9939,6 +9948,9 @@
         }
       }
     },
+    "Permission needed: %@. Tap to review." : {
+
+    },
     "Personal Access Token" : {
 
     },
@@ -12081,6 +12093,9 @@
     "Send Voice Message" : {
 
     },
+    "Sending to your Mac…" : {
+
+    },
     "Sending…" : {
       "localizations" : {
         "ko" : {
@@ -12305,6 +12320,9 @@
 
     },
     "Shows how this device reaches your Mac" : {
+
+    },
+    "Shows the full request" : {
 
     },
     "Sign In" : {
@@ -13888,6 +13906,9 @@
           }
         }
       }
+    },
+    "This request is too long to show in full. Review the rest on your Mac." : {
+
     },
     "This settings form couldn't be rendered. Edit the raw JSON instead." : {
       "localizations" : {

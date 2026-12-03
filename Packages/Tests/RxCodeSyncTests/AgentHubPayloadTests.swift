@@ -111,12 +111,13 @@ struct AgentHubPayloadTests {
     @Test("available events and the switch for one survive sync")
     func agentHooks() throws {
         let hook = AgentHookInfo(name: "thread.created", title: "New thread", summary: "A thread starts.", systemImage: "plus.bubble")
-        let (_, hub) = try roundTrip(.agentHubUpdate(.init(snapshot: AgentHubSnapshot(hooks: [hook]))))
+        let (_, hub) = try roundTrip(.agentHubUpdate(.init(snapshot: AgentHubSnapshot(hooks: [hook], recognizesRepeatedMessages: true))))
         guard case .agentHubUpdate(let update) = hub else {
             Issue.record("Expected agent_hub_update")
             return
         }
         #expect(update.snapshot.hooks == [hook])
+        #expect(update.snapshot.recognizesRepeatedMessages == true)
         let sent = AgentRequestPayload(operation: .setHookEnabled, agentID: UUID(), enabled: false, hookName: hook.name)
         guard case .agentRequest(let request) = try roundTrip(.agentRequest(sent)).decoded else {
             Issue.record("Expected agent_request")

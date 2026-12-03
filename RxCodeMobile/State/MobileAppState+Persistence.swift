@@ -66,6 +66,7 @@ extension MobileAppState {
             defaults.set(identity.publicKeyHex, forKey: Self.mobilePubkeyKey)
         }
         pruneTaskCache()
+        agentOutbox.prune(keeping: Set(pairedDesktops.map(\.pubkeyHex)))
     }
 
     func setActiveDesktop(pubkeyHex: String?, resetMirror: Bool = false) {
@@ -87,6 +88,8 @@ extension MobileAppState {
         if previousKey != newKey {
             lastAppliedSnapshotSeq = nil
             restoreDesktopTaskCache()
+            restoreAgentHub(for: newKey)
+            Task { await agentOutbox.resume() }
         }
     }
 

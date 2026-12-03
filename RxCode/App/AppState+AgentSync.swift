@@ -17,7 +17,7 @@ extension AppState {
             jobs: agentJobs.map { $0.syncCopy(presentation: $0.isAssignment ? assignmentPresentation($0) : nil) },
             schedules: scheduledTasks.filter { $0.agentId != nil && $0.assignmentId == nil }, remoteAccess: agentRemoteAccess,
             canCaptureScreen: ComputerControl.hasScreenRecordingAccess, canControlInput: ComputerControl.hasAccessibilityAccess(),
-            hooks: agentHookCatalog)
+            hooks: agentHookCatalog, recognizesRepeatedMessages: true)
         MobileSyncService.shared.agentHubSyncSeq &+= 1
         await MobileSyncService.shared.send(.agentHubUpdate(.init(snapshot: hub, seq: MobileSyncService.shared.agentHubSyncSeq)), toHex: peer)
     }

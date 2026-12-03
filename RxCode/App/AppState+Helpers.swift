@@ -448,7 +448,7 @@ extension AppState {
     /// that keeps the turn alive, so this runs only when the user asks for it
     /// by name — or when the agent can't be steered at all.
     func sendQueuedNow(id: UUID, in window: WindowState) async {
-        guard let target = window.messageQueue.first(where: { $0.id == id }), target.assignmentJobID == nil else { return }
+        guard let target = window.messageQueue.first(where: { $0.id == id }), !target.requiresSeparateTurn else { return }
         let state = streamState(in: window)
         guard !state.queueDispatchInProgress else { return }
         if (state.agentProvider ?? effectiveModelSelection(in: window).provider) == .acp {
@@ -506,8 +506,8 @@ extension AppState {
     /// same way: only when the user asks for it by name.
     func sendAllQueuedAsOne(in window: WindowState) async {
         // Assigned work stays queued as a turn of its own.
-        let snapshot = window.messageQueue.filter { $0.assignmentJobID == nil }
-        let assigned = window.messageQueue.filter { $0.assignmentJobID != nil }
+        let snapshot = window.messageQueue.filter { !$0.requiresSeparateTurn }
+        let reserved = window.messageQueue.filter(\.requiresSeparateTurn)
         guard !snapshot.isEmpty else { return }
         let state = streamState(in: window)
         guard !state.queueDispatchInProgress else { return }
@@ -532,11 +532,11 @@ extension AppState {
             await cancelStreaming(in: window, fireStopHooks: false)
         }
 
-        for message in assigned {
+        for message in reserved {
             window.messageQueue.append(message)
             threadStore.appendQueued(sessionKey: key, message: message)
         }
-        if !assigned.isEmpty { window.draftQueues[key] = assigned }
+        if !reserved.isEmpty { window.draftQueues[key] = reserved }
 
         let combinedText = combinedQueuedText(snapshot)
         let combinedAttachments = snapshot.flatMap(\.attachments)
@@ -610,7 +610,7 @@ extension AppState {
               sessionStates[sessionKey]?.queueDispatchInProgress != true else { return }
         guard var queue = window.draftQueues[sessionKey], let head = queue.first else { return }
         // Assignments and agent reports are tied to the turn that handles them.
-        guard head.assignmentJobID == nil, head.reportedJobIDs == nil else {
+        guard !head.requiresSeparateTurn else {
             return await flushNextQueuedMessageIfNeeded(sessionID: sessionKey)
         }
         let next = queue.removeFirst()

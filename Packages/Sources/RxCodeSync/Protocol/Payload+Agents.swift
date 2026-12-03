@@ -96,6 +96,9 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
     public var canControlInput: Bool
     /// Events agents can follow. `nil` from a Mac that predates them.
     public var hooks: [AgentHookInfo]?
+    /// Whether sending a message again with the same ID is safe. `nil` from a
+    /// Mac that would pass it to the agent twice.
+    public var recognizesRepeatedMessages: Bool?
 
     public init(
         workspaceID: String? = nil,
@@ -106,7 +109,8 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         remoteAccess: AgentRemoteAccessPolicy = AgentRemoteAccessPolicy(),
         canCaptureScreen: Bool = false,
         canControlInput: Bool = false,
-        hooks: [AgentHookInfo]? = nil
+        hooks: [AgentHookInfo]? = nil,
+        recognizesRepeatedMessages: Bool? = nil
     ) {
         self.workspaceID = workspaceID
         self.agents = agents
@@ -117,10 +121,12 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         self.canCaptureScreen = canCaptureScreen
         self.canControlInput = canControlInput
         self.hooks = hooks
+        self.recognizesRepeatedMessages = recognizesRepeatedMessages
     }
 
     private enum CodingKeys: String, CodingKey {
         case workspaceID, agents, memory, jobs, schedules, remoteAccess, canCaptureScreen, canControlInput, hooks
+        case recognizesRepeatedMessages
     }
 
     public init(from decoder: Decoder) throws {
@@ -134,6 +140,7 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         canCaptureScreen = (try? c.decodeIfPresent(Bool.self, forKey: .canCaptureScreen)) ?? false
         canControlInput = (try? c.decodeIfPresent(Bool.self, forKey: .canControlInput)) ?? false
         hooks = try? c.decodeIfPresent([AgentHookInfo].self, forKey: .hooks)
+        recognizesRepeatedMessages = try? c.decodeIfPresent(Bool.self, forKey: .recognizesRepeatedMessages)
     }
 
     public func agent(id: UUID) -> AgentHubAgent? { agents.first { $0.id == id } }

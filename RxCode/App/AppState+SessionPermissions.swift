@@ -31,7 +31,7 @@ extension AppState {
         if let sessionID { broadcastMobileSessionStatus(sessionID: sessionID) }
         if isQuestion {
             broadcastMobileQuestionQueue()
-        } else if ComputerUsePresentation.recognizes(request.toolName) {
+        } else {
             broadcastMobileConfirmationQueue()
         }
         // An assigned turn's prompt goes to its main agent first.

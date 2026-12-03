@@ -34,6 +34,18 @@ public struct PermissionRequest: Identifiable, Sendable {
         self.sessionId = sessionId
         self.reviewNote = reviewNote
     }
+
+    /// The exact command of a Bash call, which can be allowed for the project.
+    public var bashCommand: String? {
+        toolName.lowercased() == "bash" ? toolInput["command"]?.stringValue : nil
+    }
+
+    /// The decision that also covers later matching calls. `nil` in plan mode,
+    /// a deliberate read-only stance that a one-tap broad allow would undo.
+    public var broadScopeDecision: PermissionDecision? {
+        guard streamPermissionMode != .plan else { return nil }
+        return bashCommand.map { .allowAlwaysCommand(command: $0) } ?? .allowSessionTool
+    }
 }
 
 // MARK: - Tool Category

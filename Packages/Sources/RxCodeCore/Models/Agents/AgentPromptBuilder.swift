@@ -155,6 +155,8 @@ public enum AgentPromptBuilder {
     /// conversation, so the user sees no reply.
     public static let noReply = "No response requested."
 
+    public static let eventReplyGuidance = "Decide whether the user needs an update. If so, tell them in your reply, and message their phone when it matters. Otherwise reply with exactly \"\(noReply)\"."
+
     /// How the main agent divides the work between itself and its helpers.
     static func delegationSection(hasIDETools: Bool, provider: AgentProvider?) -> String {
         func tool(_ name: String) -> String { "`\(toolName(name, provider: provider))`" }

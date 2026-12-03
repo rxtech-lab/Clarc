@@ -489,7 +489,7 @@ extension AppState {
         guard !stateForSession(sessionID).queueDispatchInProgress,
               let target = threadStore.loadQueue(sessionKey: sessionID).first(where: { $0.id == payload.queuedMessageID }),
               // Assigned work runs as its own turn, in the agent's words.
-              target.assignmentJobID == nil else { return }
+              !target.requiresSeparateTurn else { return }
         if let text = payload.text {
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             threadStore.editQueued(id: target.id, text: text)
@@ -578,7 +578,8 @@ extension AppState {
         _ = await sendPrompt(
             buildPromptWithAttachments(next.text, attachments: attachments),
             displayText: next.text,
-            attachments: attachments, messageID: next.id, tempFilePaths: temporaryPaths,
+            attachments: attachments, messageID: next.id,
+            skipAppendingUserMessage: next.reportedJobIDs != nil, tempFilePaths: temporaryPaths,
             streamId: next.id,
             in: window
         )

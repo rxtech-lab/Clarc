@@ -114,6 +114,12 @@
 		D305A2000000000000000001 /* DesktopWidgetNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D305A2000000000000000002 /* DesktopWidgetNavigationTests.swift */; };
 		D35160000000000000000008 /* RxCodeDesignKit in Frameworks */ = {isa = PBXBuildFile; productRef = D35160000000000000000006 /* RxCodeDesignKit */; };
 		D35160000000000000000009 /* RxCodeDesignKit in Frameworks */ = {isa = PBXBuildFile; productRef = D35160000000000000000007 /* RxCodeDesignKit */; };
+		D35160000000000000000021 /* CodingPlanTests+Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000020 /* CodingPlanTests+Design.swift */; };
+		D35160000000000000000023 /* DesignSimulatorLookupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000022 /* DesignSimulatorLookupTests.swift */; };
+		D35160000000000000000025 /* CodingPlanUITests+DesignStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000024 /* CodingPlanUITests+DesignStudio.swift */; };
+		D35160000000000000000028 /* sample.rxdesign.json in Resources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000026 /* sample.rxdesign.json */; };
+		D35160000000000000000029 /* design-maestro-hierarchy.json in Resources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000027 /* design-maestro-hierarchy.json */; };
+		D3516000000000000000002A /* sample.rxdesign.json in Resources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000026 /* sample.rxdesign.json */; };
 		D38CA9781B15486DBE72D4F6 /* InspectorSplitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9985803656D548759AA787D6 /* InspectorSplitTests.swift */; };
 		DBCBD9F865514C5A891AD25F /* PetLookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58B5C06D33004DD98C6725D9 /* PetLookTests.swift */; };
 		DCA8CF4A05C959C4A6EB391F /* RxCodeCore in Frameworks */ = {isa = PBXBuildFile; productRef = CCDF9594876099576D4FD46E /* RxCodeCore */; };
@@ -194,12 +200,6 @@
 		FE0A11BB22CC33DD44EE5601 /* TaskBoardHookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0A11BB22CC33DD44EE5602 /* TaskBoardHookTests.swift */; };
 		FE0A11BB22CC33DD44EE5701 /* MarkdownDescriptionEditorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0A11BB22CC33DD44EE5702 /* MarkdownDescriptionEditorTests.swift */; };
 		FE0A11BB22CC33DD44EE5901 /* TaskCreationModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0A11BB22CC33DD44EE5902 /* TaskCreationModeTests.swift */; };
-		D35160000000000000000021 /* CodingPlanTests+Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000020 /* CodingPlanTests+Design.swift */; };
-		D35160000000000000000023 /* DesignSimulatorLookupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000022 /* DesignSimulatorLookupTests.swift */; };
-		D35160000000000000000025 /* CodingPlanUITests+DesignStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000024 /* CodingPlanUITests+DesignStudio.swift */; };
-		D35160000000000000000028 /* sample.rxdesign.json in Resources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000026 /* sample.rxdesign.json */; };
-		D35160000000000000000029 /* design-maestro-hierarchy.json in Resources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000027 /* design-maestro-hierarchy.json */; };
-		D3516000000000000000002A /* sample.rxdesign.json in Resources */ = {isa = PBXBuildFile; fileRef = D35160000000000000000026 /* sample.rxdesign.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -384,6 +384,11 @@
 		D305A1000000000000000002 /* RxCode/App/DesktopWidgetIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RxCode/App/DesktopWidgetIntents.swift; sourceTree = SOURCE_ROOT; };
 		D305A2000000000000000002 /* DesktopWidgetNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWidgetNavigationTests.swift; sourceTree = "<group>"; };
 		D35160000000000000000002 /* RxCodeDesignPlayer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RxCodeDesignPlayer.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D35160000000000000000020 /* CodingPlanTests+Design.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodingPlanTests+Design.swift"; sourceTree = "<group>"; };
+		D35160000000000000000022 /* DesignSimulatorLookupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSimulatorLookupTests.swift; sourceTree = "<group>"; };
+		D35160000000000000000024 /* CodingPlanUITests+DesignStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodingPlanUITests+DesignStudio.swift"; sourceTree = "<group>"; };
+		D35160000000000000000026 /* sample.rxdesign.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = sample.rxdesign.json; path = Fixtures/sample.rxdesign.json; sourceTree = SOURCE_ROOT; };
+		D35160000000000000000027 /* design-maestro-hierarchy.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "design-maestro-hierarchy.json"; path = "Fixtures/design-maestro-hierarchy.json"; sourceTree = SOURCE_ROOT; };
 		DABD049CD0A5D38569FD5B47 /* RxCodeDesktopWidget.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = RxCodeDesktopWidget.entitlements; sourceTree = "<group>"; };
 		DD91B5F821965BD23C5EA360 /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
 		DE1D1CF0EDE34AD69E39EE41 /* PetVoiceUpdateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetVoiceUpdateTests.swift; sourceTree = "<group>"; };
@@ -435,11 +440,6 @@
 		FE0A11BB22CC33DD44EE5602 /* TaskBoardHookTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TaskBoardHookTests.swift; sourceTree = "<group>"; };
 		FE0A11BB22CC33DD44EE5702 /* MarkdownDescriptionEditorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MarkdownDescriptionEditorTests.swift; sourceTree = "<group>"; };
 		FE0A11BB22CC33DD44EE5902 /* TaskCreationModeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TaskCreationModeTests.swift; sourceTree = "<group>"; };
-		D35160000000000000000020 /* CodingPlanTests+Design.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodingPlanTests+Design.swift"; sourceTree = "<group>"; };
-		D35160000000000000000022 /* DesignSimulatorLookupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DesignSimulatorLookupTests.swift"; sourceTree = "<group>"; };
-		D35160000000000000000024 /* CodingPlanUITests+DesignStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodingPlanUITests+DesignStudio.swift"; sourceTree = "<group>"; };
-		D35160000000000000000026 /* sample.rxdesign.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "sample.rxdesign.json"; path = "Fixtures/sample.rxdesign.json"; sourceTree = SOURCE_ROOT; };
-		D35160000000000000000027 /* design-maestro-hierarchy.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "design-maestro-hierarchy.json"; path = "Fixtures/design-maestro-hierarchy.json"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -1357,10 +1357,15 @@
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
-			files = ();
-			inputPaths = ("$(BUILD_DIR)/$(CONFIGURATION)-iphonesimulator/RxCodeDesignPlayer.app",);
+			files = (
+			);
+			inputPaths = (
+				"$(BUILD_DIR)/$(CONFIGURATION)-iphonesimulator/RxCodeDesignPlayer.app",
+			);
 			name = "Bundle Design Player";
-			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/RxCodeDesignPlayer.app",);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/RxCodeDesignPlayer.app",
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -eu\n/usr/bin/rsync -a --delete \"$SCRIPT_INPUT_FILE_0/\" \"$SCRIPT_OUTPUT_FILE_0/\"\n";

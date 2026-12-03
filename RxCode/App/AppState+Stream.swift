@@ -567,7 +567,7 @@ extension AppState {
         for sessionId in sessionIds {
             broadcastMobileSessionStatus(sessionID: sessionId)
         }
-        if removed.contains(where: { ComputerUsePresentation.recognizes($0.toolName) }) {
+        if removed.contains(where: \.needsMobileConfirmation) {
             broadcastMobileConfirmationQueue()
         }
         if removed.contains(where: { $0.toolName == "AskUserQuestion" }) {

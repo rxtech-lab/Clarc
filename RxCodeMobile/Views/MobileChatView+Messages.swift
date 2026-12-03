@@ -92,7 +92,7 @@ extension MobileChatView {
             packageScrollRequestTask = nil
         }
         guard packageScrollRequestTask == nil else { return }
-        packageScrollAnimated = reason == "button" || reason == "send"
+        packageScrollAnimated = ["button", "send", "permission"].contains(reason)
         packageShouldScrollToBottom = false
         Self.logger.debug(
             "PERFORMANCE: [MessageList] scrollToBottom requested reason=\(reason, privacy: .public) session=\(sessionID, privacy: .public)"
@@ -108,6 +108,11 @@ extension MobileChatView {
     // MARK: - Send / Stop
 
     func handleSend(_ trimmed: String) async -> Bool {
+        if let attachmentAgent {
+            // Listed at once, and kept there until the Mac confirms it.
+            state.agentOutbox.send(trimmed, to: attachmentAgent.id)
+            return true
+        }
         // The sent message round-trips through the desktop; when it comes back
         // it is pinned to the top. Suppress bottom-follow so the streaming
         // reply fills the space below the question instead of yanking past it.

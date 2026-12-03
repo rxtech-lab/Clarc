@@ -15,6 +15,8 @@ public nonisolated struct ChatTranscriptAccessory: Identifiable, Hashable, Senda
         case loadingNext
         case streamingIndicator
         case endActions
+        /// A text message that has not reached the Mac yet.
+        case outgoingText
         case custom
     }
 
@@ -56,9 +58,9 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
         }
     }
 
-    fileprivate var isPendingUserMessage: Bool {
+    fileprivate var isPendingAttachment: Bool {
         guard case .accessory(let accessory) = kind else { return false }
-        return accessory.pendingUserMessageID != nil
+        return accessory.pendingUserMessageID != nil && accessory.kind != .outgoingText
     }
 
     public var isMessageListAccessory: Bool {
@@ -92,13 +94,14 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
         if agentConversation {
             let folded = foldingTapbacks(messages)
             let rows = applyingAgentLayout(folded.messages.compactMap { message in
-                guard !message.isCompactBoundary else { return nil }
+                guard !message.isLegacyAgentNotice, !message.isCompactBoundary else { return nil }
                 var visible = message
                 // show_ui is a message to the user. Its rendered content, like
                 // text and attachments, remains part of the conversation.
                 visible.blocks.removeAll { block in
                     if let tool = block.toolCall { return !JSONUITool.matches(tool) }
-                    return block.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+                    let text = block.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return text.isEmpty || (message.role == .assistant && CLIMetaEnvelope.isNoResponseRequested(text))
                 }
                 // The checklist reads the original reply. Its pause signal is
                 // redundant after the agent's question in the conversation.
@@ -214,7 +217,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         let latestContentID = latestContent?.id
         // Sending a photo collapses the composer in the same layout pass.
         // Keep the measured photo anchored across that viewport change.
-        let placingAttachment = isAgentConversation && isAtBottom && latestContent?.isPendingUserMessage == true
+        let placingAttachment = isAgentConversation && isAtBottom && latestContent?.isPendingAttachment == true
         let placingInitialRows = isAgentConversation && !initialHistoryPlaced && isAtBottom
         #endif
         let readingPosition = navigation.readingPosition(for: latestUserID)
@@ -405,5 +408,25 @@ struct ChatTranscriptMessageRow: View, Equatable {
         } else {
             ChatMessageBubble(message: message)
         }
+    }
+}
+
+private extension ChatMessage {
+    /// Older versions saved queued notices as user messages without an origin field.
+    var isLegacyAgentNotice: Bool {
+        guard role == .user, attachmentPaths.isEmpty, let body = blocks.first?.text, body.hasPrefix("["),
+              let newline = body.firstIndex(of: "\n") else { return false }
+        let header = body[..<newline]
+        if header == "[RxCode event] Something you follow happened:"
+            || (header.hasPrefix("[RxCode events] ") && header.hasSuffix(" things you follow happened, in this order:")) {
+            return true
+        }
+        let reportTypes = ["[Helper update]", "[Helper question]", "[Helper needs an answer from the user]",
+                           "[Helper needs the user's approval]", "[Helper finished]", "[Helper failed]",
+                           "[Teammate reply]", "[Background job finished]"]
+        guard reportTypes.contains(where: { header.hasPrefix($0 + " ") }),
+              header.hasSuffix(")"), let start = header.range(of: " (job_id: ", options: .backwards)?.upperBound
+        else { return false }
+        return UUID(uuidString: String(header[start...].dropLast())) != nil
     }
 }

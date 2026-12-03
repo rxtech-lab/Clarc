@@ -380,7 +380,9 @@ extension AppState {
                   let id = UUID(uuidString: payload.id)
             else { return }
             Task { @MainActor [weak self] in
-                await self?.handleMobileConfirmationDecision(id: id, confirmed: payload.confirmed)
+                await self?.handleMobileConfirmationDecision(
+                    id: id, confirmed: payload.confirmed, always: payload.always == true
+                )
             }
         }
         mobileSyncObservers.append(confirmationDecisionObserver)
@@ -514,10 +516,17 @@ extension AppState {
         observeMobileSnapshotInputs()
     }
 
-    func handleMobileConfirmationDecision(id: UUID, confirmed: Bool) async {
+    func handleMobileConfirmationDecision(id: UUID, confirmed: Bool, always: Bool = false) async {
         if let request = mobilePendingRequests.values.first(where: { $0.promptID == id }),
-           request.sessionId != nil, ComputerUsePresentation.recognizes(request.toolName) {
-            await respondToPermission(request, decision: confirmed ? .allowSessionTool : .deny)
+           request.sessionId != nil, request.needsMobileConfirmation {
+            let decision: PermissionDecision = if !confirmed {
+                .deny
+            } else if ComputerUsePresentation.recognizes(request.toolName) {
+                .allowSessionTool
+            } else {
+                always ? request.broadScopeDecision ?? .allow : .allow
+            }
+            await respondToPermission(request, decision: decision)
         } else if agentPrompts.confirmations.contains(where: { $0.id == id }) {
             resolveAgentConfirmation(id: id, confirmed: confirmed)
         } else {

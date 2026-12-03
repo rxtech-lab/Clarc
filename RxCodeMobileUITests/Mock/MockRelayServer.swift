@@ -55,6 +55,8 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     var latestNewSessionRequest: NewSessionRequestPayload? { queue.sync { newSessionRequest } }
     private var userMessages: [UserMessagePayload] = []
     var receivedUserMessages: [UserMessagePayload] { queue.sync { userMessages } }
+    /// Off to leave messages to agents unconfirmed, like a Mac that is asleep.
+    private var confirmsAgentMessages = true
     private var callControls: [VoiceCallControl] = []
     var receivedCallControls: [VoiceCallControl] { queue.sync { callControls } }
     /// Set before `start()` to end every dialed call with this reason.
@@ -65,7 +67,7 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     private var debateVersion: DebatePlanVersion?
     private var debateImplementations: [String] = []
     private var newSessionCounter = 0
-    private var confirmationDecisions: [String: Bool] = [:]
+    private var confirmationDecisions: [String: ConfirmationDecisionPayload] = [:]
     private var screenRequests: [ScreenShareRequestPayload] = []
     private var screenInputs: [RemoteInputPayload] = []
     private var screenFrameAcks: [ScreenFrameAckPayload] = []
@@ -89,8 +91,23 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
         }
     }
 
+    func updateAgentHub(_ snapshot: AgentHubSnapshot) {
+        queue.sync {
+            baseFixtures.agentHub = snapshot
+            if let connection { sendAgentHub(on: connection) }
+        }
+    }
+
+    func setConfirmsAgentMessages(_ confirms: Bool) {
+        queue.sync { confirmsAgentMessages = confirms }
+    }
+
     func confirmationDecision(for id: String) -> Bool? {
-        queue.sync { confirmationDecisions[id] }
+        queue.sync { confirmationDecisions[id]?.confirmed }
+    }
+
+    func alwaysAllowed(for id: String) -> Bool {
+        queue.sync { confirmationDecisions[id]?.always == true }
     }
 
     func sendMessageUpdate(_ message: ChatMessage, in sessionID: String, kind: SessionUpdatePayload.Kind = .messageUpdated) {
@@ -249,7 +266,7 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
         case .remoteInput(let event):
             screenInputs.append(event)
         case .confirmationDecision(let decision):
-            confirmationDecisions[decision.id] = decision.confirmed
+            confirmationDecisions[decision.id] = decision
             send(.confirmationQueue(.init(confirmations: [])), on: connection)
         case .requestSnapshot(let request):
             sendAgentHub(on: connection)
@@ -264,6 +281,17 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
             }
             send(.agentResult(.init(clientRequestID: request.clientRequestID, ok: true, agentID: request.agentID)), on: connection)
             sendAgentHub(on: connection)
+        case .agentRequest(let request) where request.operation == .sendMessage:
+            let session = baseFixtures.agentHub?.agents.first { $0.id == request.agentID }?.primarySessionId ?? ""
+            // Like a Mac, take a message once however often it is sent.
+            if !userMessages.contains(where: { $0.clientMessageID == request.clientRequestID }) {
+                userMessages.append(.init(clientMessageID: request.clientRequestID, sessionID: session, text: request.text ?? ""))
+            }
+            guard confirmsAgentMessages else { break }
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true,
+                                            agentID: request.agentID, sessionID: session)
+            result.messageID = request.clientRequestID
+            send(.agentResult(result), on: connection)
         case .userMessage(let message):
             userMessages.append(message)
         case .subscribeSession(let request):

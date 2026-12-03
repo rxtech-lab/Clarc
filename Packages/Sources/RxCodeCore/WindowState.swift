@@ -134,6 +134,8 @@ public struct QueuedMessage: Identifiable, Sendable {
     /// delivery's id, and it always runs as a turn of its own.
     public let assignmentJobID: UUID?
 
+    public var requiresSeparateTurn: Bool { assignmentJobID != nil || reportedJobIDs != nil }
+
     public init(
         id: UUID = UUID(), text: String, attachments: [Attachment], voiceProvider: AgentProvider? = nil,
         reportedJobIDs: [UUID]? = nil, assignmentJobID: UUID? = nil

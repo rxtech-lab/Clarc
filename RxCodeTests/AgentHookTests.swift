@@ -533,6 +533,7 @@ final class AgentHookTests: XCTestCase {
             try await settle()
             let prompts = await backend.receivedRequests.dropFirst(before).map(\.prompt)
             XCTAssertEqual(prompts.filter { $0.contains("job_id: \(job.uuidString)") }.count, 1)
+            XCTAssertFalse(state.stateForSession(agent.session).messages.contains { $0.role == .user && $0.content.contains(job.uuidString) })
             XCTAssertEqual(queued(agent.session), [])
         }
     }
@@ -585,6 +586,8 @@ final class AgentHookTests: XCTestCase {
         try await waitUntil("sent") { await self.backend.receivedRequests.count == 1 }
         let prompt = await backend.receivedRequests[0].prompt
         XCTAssertTrue(prompt.contains(job.uuidString))
+        XCTAssertTrue(prompt.contains(AgentPromptBuilder.noReply))
+        XCTAssertEqual(state.stateForSession(agent.session).messages.filter { $0.role == .user }.map(\.content), ["Hi"])
         XCTAssertEqual(state.agentJob(id: job)?.parentNotified, true)
     }
 

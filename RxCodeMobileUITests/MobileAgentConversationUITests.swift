@@ -4,6 +4,68 @@ import XCTest
 
 final class MobileAgentConversationUITests: XCTestCase {
     @MainActor
+    func testAssistantMenuKeepsScrollPositionDuringAgentUpdates() throws {
+        continueAfterFailure = false
+        let agents = (1...32).map { index in
+            AgentHubAgent(profile: AgentProfile(name: "Picker Agent \(index)"), modelLabel: "Codex")
+        }
+        var fixtures = MockFixtures.standard()
+        fixtures.agentHub = AgentHubSnapshot(agents: agents)
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex]
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+
+        let picker = app.buttons["assistant-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        picker.tap()
+        let first = app.buttons[agents[0].profile.displayName]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap()
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", agents[0].profile.displayName), object: picker
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        picker.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let finalAgent = try XCTUnwrap(agents.last)
+        let last = app.buttons[finalAgent.profile.displayName]
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: first.frame.midX - app.frame.minX,
+                                               dy: first.frame.midY - app.frame.minY + 260))
+        let end = start.withOffset(CGVector(dx: 0, dy: -240))
+        for _ in 0..<10 {
+            if last.exists, last.isHittable { break }
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+        XCTAssertTrue(last.isHittable)
+        let scrolledFrame = last.frame
+
+        var updated = AgentHubSnapshot(agents: agents)
+        updated.agents[0].isStreaming = true
+        updated.agents[0].lastMessagePreview = "Working on the latest request"
+        server.updateAgentHub(updated)
+
+        let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !last.exists || !last.isHittable || abs(last.frame.midY - scrolledFrame.midY) > 2
+        }, object: nil)
+        moved.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 3), .completed, "The menu moved after an agent activity update.")
+        last.tap()
+        let selected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", finalAgent.profile.displayName), object: picker
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
+    }
+
+    @MainActor
     func testAttachButtonSharesComposerDraftBeforeAndAfterFirstMessage() throws {
         try checkBothAttachmentComposers { app, hasThread in
             let attach = app.buttons["agent-composer-attachment"]
@@ -300,6 +362,58 @@ final class MobileAgentConversationUITests: XCTestCase {
     }
 
     @MainActor
+    func testMessageStaysInTheConversationUntilTheMacConfirmsIt() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Outbox Agent")
+        let thread = UUID().uuidString
+        let reply = ChatMessage(role: .assistant, content: "What should I check?")
+        let session = SessionSummary(id: thread, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                     isPinned: false, isArchived: false, isStreaming: false)
+        let hub = AgentHubSnapshot(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: thread)],
+                                   recognizesRepeatedMessages: true)
+        let server = MockRelayServer(fixtures: .init(projects: [], sessions: [session], branchBriefings: [],
+                                                     briefingPlans: [], briefingDocuments: [], threadSummaries: [],
+                                                     messagesBySession: [thread: [reply]], agentHub: hub))
+        server.setConfirmsAgentMessages(false)
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(app.staticTexts[reply.content].firstMatch.waitForExistence(timeout: 10))
+
+        let input = app.textFields["chat-input"]
+        input.tap()
+        input.typeText("Check Friday")
+        app.buttons["send-button"].tap()
+        let bubble = app.staticTexts["Check Friday"].firstMatch
+        let progress = app.descendants(matching: .any)["agent-pending-message-progress"].firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 5))
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Sending…"].exists)
+        XCTAssertFalse(app.staticTexts["Delivered"].exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Message being sent"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        // Longer than one attempt: it is still sending, not failed or gone.
+        XCTAssertFalse(app.staticTexts["Delivered"].waitForExistence(timeout: 12))
+        XCTAssertTrue(bubble.exists)
+        XCTAssertTrue(progress.exists)
+
+        server.setConfirmsAgentMessages(true)
+        XCTAssertTrue(app.staticTexts["Delivered"].waitForExistence(timeout: 20))
+        XCTAssertTrue(progress.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(bubble.exists)
+        XCTAssertEqual(server.receivedUserMessages.map(\.text), ["Check Friday"])
+    }
+
+    @MainActor
     func testWorkingAgentReceivesFollowupAndHistorySurvivesRelaunch() throws {
         continueAfterFailure = false
         let agent = AgentProfile(name: "History Agent")
@@ -359,7 +473,8 @@ final class MobileAgentConversationUITests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: 5), .completed)
 
-        var followup = ChatMessage(role: .user, content: "And check Friday")
+        let sent = try XCTUnwrap(server.receivedUserMessages.last)
+        var followup = ChatMessage(id: sent.clientMessageID, role: .user, content: sent.text)
         followup.agentHasRead = false
         server.sendMessageUpdate(followup, in: thread, kind: .messageAppended)
         XCTAssertTrue(app.staticTexts["Delivered"].waitForExistence(timeout: 5))

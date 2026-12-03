@@ -12,6 +12,7 @@ struct MobilePendingOutgoingMessage: View {
     let caption: String
     let progress: Double
     let phase: Phase
+    var sentAt = Date()
     var onRetry: (() -> Void)?
     var onDelete: (() -> Void)?
 
@@ -28,7 +29,7 @@ struct MobilePendingOutgoingMessage: View {
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("agent-pending-attachment")
+        .accessibilityIdentifier(files.isEmpty ? "agent-pending-message" : "agent-pending-attachment")
     }
 
     /// A failed message resends when tapped, like Messages. Long press offers
@@ -80,6 +81,10 @@ struct MobilePendingOutgoingMessage: View {
                     .accessibilityLabel("Upload progress")
                     .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
                     .accessibilityIdentifier("agent-pending-attachment-progress")
+            } else if isInFlight {
+                MobileSendingProgressBar(sentAt: sentAt)
+                    .tint(Self.outgoing)
+                    .padding(.trailing, 5)
             }
         }
     }
@@ -171,6 +176,47 @@ struct MobileAgentPendingSendRow: View {
     }
 }
 
+/// A text has no byte count to report, so like Messages the bar advances
+/// quickly, then holds near the end until the Mac confirms the message.
+private struct MobileSendingProgressBar: View {
+    let sentAt: Date
+    private static let step: TimeInterval = 0.25
+    private static let duration: TimeInterval = 20
+
+    var body: some View {
+        // The schedule ends, so a message waiting for a connection costs nothing.
+        TimelineView(.explicit(stride(from: 0, through: Self.duration, by: Self.step).map(sentAt.addingTimeInterval))) { context in
+            let elapsed = max(0, context.date.timeIntervalSince(sentAt))
+            let progress = 0.08 + 0.82 * (1 - exp(-elapsed / 4))
+            ProgressView(value: progress)
+                .progressViewStyle(.linear)
+                .animation(.linear(duration: Self.step), value: progress)
+        }
+        .frame(width: 120)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Sending…")
+        .accessibilityIdentifier("agent-pending-message-progress")
+    }
+}
+
+/// Reads one unconfirmed message, so a status change refreshes only its row.
+struct MobileAgentOutboxRow: View {
+    let outbox: MobileAgentOutbox
+    let messageID: UUID
+
+    var body: some View {
+        if let message = outbox.messages.first(where: { $0.id == messageID }) {
+            MobilePendingOutgoingMessage(
+                messageID: message.id, files: [], caption: message.text, progress: 0,
+                phase: message.failure.map { .failed($0) } ?? .sending,
+                sentAt: message.sentAt,
+                onRetry: { outbox.retry(messageID) },
+                onDelete: { withAnimation(.easeOut(duration: 0.2)) { outbox.remove(messageID) } }
+            )
+        }
+    }
+}
+
 #Preview("Pending outgoing") {
     let data = UIGraphicsImageRenderer(size: CGSize(width: 480, height: 320)).pngData { context in
         UIColor.systemTeal.setFill()
@@ -181,6 +227,7 @@ struct MobileAgentPendingSendRow: View {
         VStack(spacing: 24) {
             MobilePendingOutgoingMessage(files: photo.map { [$0] } ?? [], caption: "Here is the screenshot", progress: 0.45, phase: .uploading)
             MobilePendingOutgoingMessage(files: photo.map { [$0] } ?? [], caption: "", progress: 1, phase: .sending)
+            MobilePendingOutgoingMessage(files: [], caption: "On my way", progress: 0, phase: .sending)
             MobilePendingOutgoingMessage(files: photo.map { [$0] } ?? [], caption: "Here is the screenshot", progress: 1,
                                          phase: .failed("The network connection was lost."), onRetry: {}, onDelete: {})
         }

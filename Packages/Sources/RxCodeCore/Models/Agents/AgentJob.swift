@@ -278,7 +278,7 @@ public struct AgentJob: Identifiable, Codable, Sendable, Hashable {
 
     /// The message the owning agent receives when the job ends.
     public var completionReport: String {
-        completionDetails + "\nDecide what to do next. If the user should know, tell them in your reply, and message their phone when it matters."
+        completionDetails + "\n" + AgentPromptBuilder.eventReplyGuidance
     }
 
     /// How the job ended, without the closing instruction, so it can be one

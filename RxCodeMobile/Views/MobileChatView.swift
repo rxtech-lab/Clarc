@@ -368,7 +368,8 @@ struct MobileChatView: View {
                     messages: messages,
                     isLoadingPrevious: isLoadingMore,
                     showsEndLoading: shouldShowEndLoadingIndicator,
-                    pendingAttachmentID: attachmentAgent == nil || syncedPendingAttachmentID != nil ? nil : attachmentDraft.pending?.id,
+                    pendingMessages: pendingMessages,
+                    permissions: sessionPermissions,
                     isStreaming: isStreaming,
                     isThinking: isThinking,
                     shouldScrollToBottom: packageShouldScrollToBottom,
@@ -381,7 +382,8 @@ struct MobileChatView: View {
                 isAtBottom: $isNearBottom,
                 loadMorePrevious: loadMorePreviousMessages,
                 pendingAttachment: attachmentAgent == nil ? nil : attachmentDraft,
-                agentActions: isAgentConversation ? agentConversationActions : nil
+                agentActions: isAgentConversation ? agentConversationActions : nil,
+                respondToPermission: respondToPermission
             )
             .equatable()
             .background {
@@ -458,9 +460,16 @@ struct MobileChatView: View {
                 // MessageList owns content following and preserves the user's
                 // anchor; a second request here restarts its scroll animation.
             }
-            .onChange(of: attachmentDraft.pending?.id) { _, id in
+            .onChange(of: pendingMessages) { old, pending in
                 // The list already follows an appended outgoing row at the bottom.
-                if id != nil, !isNearBottom { requestPackageScrollToBottom(reason: "send") }
+                guard let sent = pending.last, !old.contains(sent), !isNearBottom else { return }
+                requestPackageScrollToBottom(reason: "send")
+            }
+            .onChange(of: sessionPermissions.map(\.id)) { old, ids in
+                // Someone reading earlier messages keeps their place and gets
+                // the banner above the composer instead.
+                guard !Set(ids).isSubset(of: old), isNearBottom else { return }
+                requestPackageScrollToBottom(reason: "permission")
             }
             .onChange(of: syncedPendingAttachmentID) { _, id in
                 if let id { attachmentDraft.clearPending(id: id) }
@@ -509,6 +518,12 @@ struct MobileChatView: View {
                         .padding(.bottom, 4)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                if !sessionPermissions.isEmpty, !isNearBottom {
+                    permissionBanner
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if !sessionQuestions.isEmpty {
                     questionQueueBanner
                         .padding(.horizontal, 12)
@@ -542,6 +557,7 @@ struct MobileChatView: View {
             .animation(.easeInOut(duration: 0.2), value: queuedMessages.count)
             .animation(.easeInOut(duration: 0.2), value: sessionQuestions.count)
             .animation(.easeInOut(duration: 0.2), value: sessionConfirmations.count)
+            .animation(.easeInOut(duration: 0.2), value: !sessionPermissions.isEmpty && !isNearBottom)
             .animation(.easeInOut(duration: 0.2), value: pendingPlans.count)
             .animation(.easeInOut(duration: 0.2), value: shouldShowDiffBanner)
             .background(Color.clear)
@@ -556,7 +572,10 @@ struct MobileChatView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if shouldShowThreadLoading {
+            if !pendingMessages.isEmpty {
+                // Neither placeholder may cover a message that is still sending.
+                EmptyView()
+            } else if shouldShowThreadLoading {
                 MobileThreadLoadingOverlay()
                     .transition(
                         .asymmetric(
@@ -592,6 +611,19 @@ struct MobileChatView: View {
         })
     }
 
+    /// What the user sent that the transcript doesn't have from the Mac yet.
+    private var pendingMessages: [MobileChatTranscriptSnapshot.PendingMessage] {
+        guard let attachmentAgent else { return [] }
+        var pending = state.agentOutbox.messages(for: attachmentAgent.id).map { ($0.sentAt, $0.id, false) }
+        if let attachment = attachmentDraft.pending { pending.append((attachment.sentAt, attachment.id, true)) }
+        guard !pending.isEmpty else { return [] }
+        let messages = messages
+        return pending
+            .filter { entry in !messages.contains { $0.id == entry.1 } }
+            .sorted { $0.0 < $1.0 }
+            .map { .init(id: $0.1, isAttachment: $0.2) }
+    }
+
     private var syncedPendingAttachmentID: UUID? {
         guard let pending = attachmentDraft.pending,
               messages.contains(where: { $0.id == pending.id }) else { return nil }
@@ -599,7 +631,9 @@ struct MobileChatView: View {
     }
 
     private var shouldShowEndLoadingIndicator: Bool {
-        !isAgentConversation && (isStreaming || (isThreadLoadingMessages && messages.isEmpty))
+        // A turn waiting for approval isn't working.
+        !isAgentConversation && sessionPermissions.isEmpty
+            && (isStreaming || (isThreadLoadingMessages && messages.isEmpty))
     }
 
     func respondToConfirmation(_ confirmation: PendingConfirmationPayload, confirmed: Bool) {
@@ -616,6 +650,19 @@ struct MobileChatView: View {
                 MobileHaptics.connectionError()
                 confirmationError = String(localized: "Couldn’t send your decision to your Mac. Tap Review to retry.")
             }
+        }
+    }
+
+    func respondToPermission(_ confirmation: PendingConfirmationPayload, _ decision: MobilePermissionDecision) async -> Bool {
+        do {
+            try await state.respondToConfirmation(
+                id: confirmation.id, confirmed: decision != .deny, always: decision == .allowAlways
+            )
+            return true
+        } catch {
+            MobileHaptics.connectionError()
+            confirmationError = String(localized: "Couldn’t send your decision to your Mac. Reconnect and try again.")
+            return false
         }
     }
 

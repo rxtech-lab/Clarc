@@ -185,6 +185,7 @@ final class MobileAppState: ObservableObject {
     var agentHubSequence: UInt64?
     var receivedLiveAgentHub = false
     let agentHistoryCache = MobileAgentHistoryCache()
+    private(set) lazy var agentOutbox = makeAgentOutbox()
     var restoredAgentSessions: Set<String> = []
     var agentHistoryAnchors: [String: UUID] = [:]
     var dirtyAgentSessions: Set<String> = []

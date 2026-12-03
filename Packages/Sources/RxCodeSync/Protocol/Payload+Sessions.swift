@@ -532,7 +532,39 @@ public struct QuestionAnswerPayload: Codable, Sendable {
     }
 }
 
-/// An IDE or computer-use confirmation awaiting the user's decision.
+/// What a tool permission request wants to run. Set on confirmations that come
+/// from the agent's permission flow, which mobile shows as a card in the thread.
+public struct PermissionDetailPayload: Codable, Sendable, Equatable {
+    public let toolName: String
+    /// The shell command or file path, when the tool input has one.
+    public let summary: String?
+    /// The tool input as readable JSON, possibly shortened for the relay.
+    public let inputJSON: String
+    /// True when `summary` or `inputJSON` was shortened.
+    public let isTruncated: Bool
+    /// Why Auto review left the decision to the user.
+    public let reviewNote: String?
+    /// Title of the button that also allows later matching calls. `nil` when
+    /// the request can only be allowed once.
+    public let alwaysAllowLabel: String?
+    public init(
+        toolName: String,
+        summary: String?,
+        inputJSON: String,
+        isTruncated: Bool = false,
+        reviewNote: String? = nil,
+        alwaysAllowLabel: String? = nil
+    ) {
+        self.toolName = toolName
+        self.summary = summary
+        self.inputJSON = inputJSON
+        self.isTruncated = isTruncated
+        self.reviewNote = reviewNote
+        self.alwaysAllowLabel = alwaysAllowLabel
+    }
+}
+
+/// An IDE, tool permission or computer-use confirmation awaiting the user's decision.
 public struct PendingConfirmationPayload: Codable, Sendable, Identifiable, Equatable {
     /// The desktop's prompt id; echoed back in `ConfirmationDecisionPayload`.
     public let id: String
@@ -543,6 +575,9 @@ public struct PendingConfirmationPayload: Codable, Sendable, Identifiable, Equat
     public let confirmLabel: String
     public let cancelLabel: String
     public let isDestructive: Bool
+    /// Set for tool permission requests. Older phones ignore it and show the
+    /// title and message in an alert.
+    public let permission: PermissionDetailPayload?
     public init(
         id: String,
         sessionID: String,
@@ -551,7 +586,8 @@ public struct PendingConfirmationPayload: Codable, Sendable, Identifiable, Equat
         message: String?,
         confirmLabel: String,
         cancelLabel: String,
-        isDestructive: Bool
+        isDestructive: Bool,
+        permission: PermissionDetailPayload? = nil
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -561,6 +597,7 @@ public struct PendingConfirmationPayload: Codable, Sendable, Identifiable, Equat
         self.confirmLabel = confirmLabel
         self.cancelLabel = cancelLabel
         self.isDestructive = isDestructive
+        self.permission = permission
     }
 }
 
@@ -578,9 +615,12 @@ public struct ConfirmationQueuePayload: Codable, Sendable {
 public struct ConfirmationDecisionPayload: Codable, Sendable {
     public let id: String
     public let confirmed: Bool
-    public init(id: String, confirmed: Bool) {
+    /// The user also allowed later matching calls (`alwaysAllowLabel`).
+    public let always: Bool?
+    public init(id: String, confirmed: Bool, always: Bool? = nil) {
         self.id = id
         self.confirmed = confirmed
+        self.always = always
     }
 }
 

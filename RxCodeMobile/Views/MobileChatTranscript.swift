@@ -1,5 +1,6 @@
 import RxCodeChatKit
 import RxCodeCore
+import RxCodeSync
 import SwiftUI
 #if DEBUG
 import QuartzCore
@@ -14,7 +15,10 @@ struct MobileChatTranscriptSnapshot: Equatable {
     var messages: [ChatMessage]
     var isLoadingPrevious: Bool
     var showsEndLoading: Bool
-    var pendingAttachmentID: UUID?
+    /// Messages that have not reached the Mac, in the order they were sent.
+    var pendingMessages: [PendingMessage] = []
+    /// Tool calls waiting for the user's approval, shown as cards after the messages.
+    var permissions: [PendingConfirmationPayload] = []
     var isStreaming: Bool
     var isThinking: Bool
     var shouldScrollToBottom: Bool
@@ -22,8 +26,13 @@ struct MobileChatTranscriptSnapshot: Equatable {
     var hasMorePrevious: Bool
     var tailSpacer: CGFloat
 
+    struct PendingMessage: Equatable {
+        let id: UUID
+        let isAttachment: Bool
+    }
+
     @MainActor var showsTyping: Bool {
-        agentConversation && pendingAttachmentID == nil
+        agentConversation && pendingMessages.isEmpty && permissions.isEmpty
             && messages.last(where: { $0.role == .user })?.agentHasRead == true
             && ChatTranscriptListItem.agentShowsTyping(messages: messages, isStreaming: isStreaming)
     }
@@ -37,9 +46,12 @@ struct MobileChatTranscriptSnapshot: Equatable {
             rows.append(.accessory(.init(id: "mobile-loading-previous", kind: .loadingPrevious)))
         }
         rows += ChatTranscriptListItem.items(for: messages, agentConversation: agentConversation)
-        if let pendingAttachmentID {
-            rows.append(.accessory(.init(id: MobileChatTranscript.pendingAttachmentAccessoryID,
-                                         kind: .custom, pendingUserMessageID: pendingAttachmentID)))
+        rows += pendingMessages.map { pending in
+            .accessory(.init(id: pending.isAttachment ? MobileChatTranscript.pendingAttachmentAccessoryID : "mobile-outgoing-text",
+                             kind: pending.isAttachment ? .custom : .outgoingText, pendingUserMessageID: pending.id))
+        }
+        rows += permissions.map {
+            .accessory(.init(id: MobileChatTranscript.permissionAccessoryPrefix + $0.id, kind: .custom))
         }
         // Keep the footer identity stable as typing and loading indicators appear.
         rows.append(.accessory(.init(id: "mobile-bottom-spacer", kind: .custom)))
@@ -58,9 +70,12 @@ struct MobileChatTranscript: View, Equatable {
     /// Read by the pending row itself so upload progress doesn't rebuild the list.
     var pendingAttachment: MobileAgentAttachmentDraft?
     var agentActions: AgentConversationActions?
+    /// Sends a decision on a permission card; returns whether it was sent.
+    var respondToPermission: (PendingConfirmationPayload, MobilePermissionDecision) async -> Bool = { _, _ in false }
     @State private var photoWarmer = MobileChatPhotoWarmer()
 
     static let pendingAttachmentAccessoryID = "mobile-pending-attachment"
+    static let permissionAccessoryPrefix = "mobile-permission-"
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         // The binding and paging action retain their destinations for this
@@ -126,6 +141,10 @@ struct MobileChatTranscript: View, Equatable {
                 .transition(.opacity)
         case .endActions:
             EmptyView()
+        case .outgoingText:
+            if let id = accessory.pendingUserMessageID {
+                MobileAgentOutboxRow(outbox: state.agentOutbox, messageID: id)
+            }
         case .custom:
             if accessory.id == "mobile-bottom-spacer" {
                 VStack(spacing: 0) {
@@ -140,6 +159,14 @@ struct MobileChatTranscript: View, Equatable {
                 }
             } else if accessory.id == Self.pendingAttachmentAccessoryID, let pendingAttachment {
                 MobileAgentPendingSendRow(state: state, draft: pendingAttachment)
+            } else if let confirmation = snapshot.permissions.first(where: { Self.permissionAccessoryPrefix + $0.id == accessory.id }),
+                      let permission = confirmation.permission {
+                MobilePermissionCard(confirmation: confirmation, permission: permission) { decision in
+                    await respondToPermission(confirmation, decision)
+                }
+                // UIKit can assign the same hosting cell to another request.
+                .id(confirmation.id)
+                .transition(.opacity)
             }
         }
     }

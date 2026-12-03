@@ -413,7 +413,7 @@ struct MessageListView: View {
             // Assistant bubbles reserve 40pt on the trailing edge; line the
             // actions up with their hover copy button.
             .padding(.trailing, 40)
-        case .loadingPrevious, .custom:
+        case .loadingPrevious, .outgoingText, .custom:
             EmptyView()
         }
     }
