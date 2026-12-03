@@ -463,6 +463,17 @@ extension AppState {
             return
         }
 
+        // The ongoing conversation has one intake for the Mac and every phone.
+        if let agent = agentProfile(id: project.id), agentConversationSummary(agent)?.id == sessionID {
+            do {
+                try await receiveAgentMessage(agent.id, text: text, messageID: message.clientMessageID)
+            } catch {
+                logger.error("[MobileSync] agent message failed: \(error.localizedDescription, privacy: .public)")
+            }
+            await sendMobileSnapshot(toHex: fromHex, activeSessionID: sessionID)
+            return
+        }
+
         let window = WindowState()
         window.selectedProject = project
         window.currentSessionId = sessionID
@@ -476,7 +487,9 @@ extension AppState {
     func handleMobileQueueAction(_ payload: QueueMessageActionPayload) async {
         let sessionID = resolveCurrentSessionId(payload.sessionID)
         guard !stateForSession(sessionID).queueDispatchInProgress,
-              let target = threadStore.loadQueue(sessionKey: sessionID).first(where: { $0.id == payload.queuedMessageID }) else { return }
+              let target = threadStore.loadQueue(sessionKey: sessionID).first(where: { $0.id == payload.queuedMessageID }),
+              // Assigned work runs as its own turn, in the agent's words.
+              !target.requiresSeparateTurn else { return }
         if let text = payload.text {
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             threadStore.editQueued(id: target.id, text: text)
@@ -511,6 +524,7 @@ extension AppState {
         guard !stateForSession(resolveCurrentSessionId(payload.sessionID)).queueDispatchInProgress else { return }
         threadStore.removeQueued(id: payload.queuedMessageID)
         evictFromWindowQueueMirrors(sessionID: payload.sessionID, queuedID: payload.queuedMessageID)
+        queuedAssignmentRemoved(payload.queuedMessageID)
         broadcastMobileSessionStatus(sessionID: payload.sessionID)
     }
 
@@ -542,6 +556,13 @@ extension AppState {
         evictFromWindowQueueMirrors(sessionID: sessionID, queuedID: next.id)
         broadcastMobileSessionStatus(sessionID: sessionID)
 
+        if next.assignmentJobID != nil, await !prepareQueuedAssignment(next) {
+            // Cancelled while it waited; the thread moves on.
+            updateState(sessionID) { $0.queueFlushDeferred = true }
+            return
+        }
+        if next.reportedJobIDs != nil { agentReportTurns.insert(next.id) }
+
         // Older versions queued voice turns alongside text messages.
         if next.voiceProvider != nil {
             recordStreamCompletion(streamId: next.id, sessionId: sessionID, assistantText: "",
@@ -557,7 +578,8 @@ extension AppState {
         _ = await sendPrompt(
             buildPromptWithAttachments(next.text, attachments: attachments),
             displayText: next.text,
-            attachments: attachments, tempFilePaths: temporaryPaths,
+            attachments: attachments, messageID: next.id,
+            skipAppendingUserMessage: next.reportedJobIDs != nil, tempFilePaths: temporaryPaths,
             streamId: next.id,
             in: window
         )
@@ -587,6 +609,8 @@ extension AppState {
     /// (auto-flush or remote remove), drop it from every registered window so
     /// the UI doesn't show a phantom queued row.
     func evictFromWindowQueueMirrors(sessionID: String, queuedID: UUID) {
+        // Windows opened later start from this launch-time copy.
+        persistedQueues[sessionID]?.removeAll { $0.id == queuedID }
         for window in registeredWindows() {
             if window.currentSessionId == sessionID {
                 window.messageQueue.removeAll { $0.id == queuedID }
@@ -620,6 +644,7 @@ extension AppState {
         )
         allSessionSummaries.insert(session.summary, at: 0)
         threadStore.upsert(session.summary)
+        publishThreadCreated(session.summary)
         updateState(sessionID) { state in
             state.agentProvider = selection.provider
             state.model = selection.model

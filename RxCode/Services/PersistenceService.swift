@@ -206,11 +206,19 @@ actor PersistenceService: AppStatePersistenceService {
         }
         switch summary.origin {
         case .cliBacked:
-            return await cliStore.loadFullSession(
-                sid: summary.id,
-                cwd: cwd,
-                projectId: summary.projectId
-            )
+            var session = await cliStore.loadFullSession(sid: summary.id, cwd: cwd, projectId: summary.projectId)
+            // Claude's transcript stores the full agent prompt. Restore the public handoff for chat and mobile history.
+            if let index = session?.messages.firstIndex(where: { $0.role == .user }),
+               let prompt = session?.messages[index].content,
+               prompt.hasPrefix("Implement this approved plan and verify the result.\n\n"),
+               prompt.contains("\n\n## Approved design v"), prompt.contains(DesignReply.fence) {
+                if let display = await threadReader?.designHandoff(threadID: summary.id) {
+                    session?.messages[index].content = display
+                } else if summary.implementationParentID != nil {
+                    session?.messages[index].content = "Implement plan with approved design."
+                }
+            }
+            return session
         case .legacyRxCode, .codexAppServer, .acpAgent:
             return loadSessionSync(sessionId: summary.id)
         }

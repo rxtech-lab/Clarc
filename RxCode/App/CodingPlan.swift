@@ -13,6 +13,13 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         case revise(String)
         case reply
 
+        var isHostTurn: Bool {
+            switch self {
+            case .moderate, .reconcile, .revise, .reply: true
+            case .draft, .review: false
+            }
+        }
+
         var writesPlan: Bool {
             switch self {
             case .draft, .reconcile, .revise: true
@@ -61,11 +68,12 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
     /// Persist the next turn at each boundary. Reopening an interrupted debate
     /// can resume the remaining work without rerunning finished reviewers.
     var nextStep: Step? = .draft
-    /// Reviewers are append-only after setup. A host turn already underway finishes
+    /// Reviewer positions stay fixed after setup. A host turn already underway finishes
     /// before the first reviewer added during that turn gets the latest plan.
     private(set) var deferredReviewerIndex: Int?
     var implementationReview: CodingPlanImplementationReview?
     var approvedVersionID: UUID?
+    var approvedDesignVersionID: UUID?
     var lastError: String?
     var updatedAt: Date?
 
@@ -93,6 +101,17 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         // A full round includes any reviewers added during the previous host turn.
         deferredReviewerIndex = nil
         nextStep = configuration.reviewers.isEmpty ? .reply : .moderate
+    }
+
+    mutating func updateHost(_ model: AgentModel?) {
+        configuration.hostOverride = model
+    }
+
+    mutating func updateReviewer(_ reviewer: Reviewer) throws {
+        guard let index = configuration.reviewers.firstIndex(where: { $0.id == reviewer.id }) else {
+            throw PlanningTurnError(message: "This reviewer is no longer in the debate.")
+        }
+        configuration.reviewers[index] = reviewer
     }
 
     @discardableResult
@@ -351,8 +370,12 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         }
     }
 
-    static func implementationPrompt(for version: Version) -> String {
-        "Implement this approved plan and verify the result.\n\n\(version.markdown)"
+    static func implementationPrompt(for version: Version, design: DesignVersion? = nil) -> String {
+        let plan = "Implement this approved plan and verify the result.\n\n\(version.markdown)"
+        guard let design else { return plan }
+        let screens = design.mock.screens.map { "- \($0.name) (\($0.id))" }.joined(separator: "\n")
+        return plan + "\n\n## Approved design v\(design.number)\n\nStart at \(design.mock.startScreenID).\n\n" +
+            screens + "\n\n" + DesignReply.fence + "\n" + design.json + "\n" + DesignReply.endFence
     }
 }
 

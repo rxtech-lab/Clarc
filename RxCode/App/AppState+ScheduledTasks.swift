@@ -53,6 +53,13 @@ extension AppState {
         }
     }
 
+    /// Retire a coalesced group together so a restart cannot see half its timers.
+    func removeAssignmentChecks(_ ids: Set<UUID>) {
+        let previousCount = scheduledTasks.count
+        scheduledTasks.removeAll { $0.assignmentId != nil && ids.contains($0.id) }
+        if scheduledTasks.count != previousCount { saveScheduledTasks() }
+    }
+
     /// Drops every scheduled task of a project being removed.
     func deleteScheduledTasks(projectId: UUID) {
         guard scheduledTasks.contains(where: { $0.projectId == projectId }) else { return }
@@ -98,7 +105,12 @@ extension AppState {
 
     /// Runs every enabled task whose schedule fired after `since` and by `now`.
     func runDueScheduledTasks(since: Date, now: Date, includeRecurring: Bool = true) {
-        for task in dueScheduledTasks(since: since, now: now, includeRecurring: includeRecurring) {
+        let due = dueScheduledTasks(since: since, now: now, includeRecurring: includeRecurring)
+        // Checks go to their assignment's thread, all that are due as one.
+        for (jobID, checks) in Dictionary(grouping: due.filter { $0.assignmentId != nil }, by: { $0.assignmentId ?? $0.id }) {
+            deliverDueChecks(checks, jobID: jobID)
+        }
+        for task in due where task.assignmentId == nil {
             if task.isPetSchedule {
                 guard let index = scheduledTasks.firstIndex(where: { $0.id == task.id }) else { continue }
                 scheduledTasks[index].claimedAt = now
@@ -146,6 +158,10 @@ extension AppState {
             scheduledPetChecksInFlight.insert(task.id)
             await executePetScheduledReport(scheduledTasks[index])
             return nil
+        }
+        if let jobID = task.assignmentId {
+            deliverDueChecks([task], jobID: jobID)
+            return agentJob(id: jobID)?.sessionKey
         }
         // An agent's schedule runs as one of its subagents, which reports back.
         if let agentId = task.agentId {

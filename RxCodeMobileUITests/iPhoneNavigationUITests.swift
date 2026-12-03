@@ -34,6 +34,47 @@ final class iPhoneNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func testToolPermissionCardInTheThreadSendsEachDecisionToTheMac() throws {
+        let session = try UITestRunner.launch(.phone, on: self)
+        let r = session.robot
+        r.tap(r.projectsTab, "Projects tab")
+        r.tap(r.app.buttons["project-row-A0000000-0000-0000-0000-000000000001"], "Project Alpha")
+        r.tap(r.app.buttons["thread-row-sess-alpha-1"].firstMatch, "Alpha Thread One")
+        r.assertExists(r.chatScreen, "chat screen")
+
+        let list = r.app.descendants(matching: .any)["chat-message-list"].firstMatch
+        for (button, confirmed, always) in [
+            ("permission-allow", true, false), ("permission-always-allow", true, true), ("permission-deny", false, false),
+        ] {
+            let prompt = PendingConfirmationPayload(
+                id: UUID().uuidString, sessionID: "sess-alpha-1", projectID: nil,
+                title: "Allow Bash?", message: "git push origin main", confirmLabel: "Allow", cancelLabel: "Deny",
+                isDestructive: false,
+                permission: PermissionDetailPayload(
+                    toolName: "Bash", summary: "git push origin main",
+                    inputJSON: "{\n  \"command\" : \"git push origin main\"\n}",
+                    reviewNote: "Publishes commits to a remote.", alwaysAllowLabel: "Always allow this command"
+                )
+            )
+            session.server.sendConfirmations([prompt])
+            let action = list.buttons[button]
+            r.assertExists(action, "permission card in the message list")
+            XCTAssertFalse(r.app.alerts.firstMatch.exists)
+            if button == "permission-allow" {
+                attachScreenshot(r.app, name: "Permission card")
+                r.tap(list.buttons["permission-details"], "request details")
+                r.assertExists(r.app.navigationBars["Allow Bash?"], "full request")
+                attachScreenshot(r.app, name: "Permission details")
+                r.tap(r.app.buttons["Done"], "Done")
+            }
+            r.tap(action, button)
+            r.assertDisappears(action, "resolved permission card")
+            XCTAssertEqual(session.server.confirmationDecision(for: prompt.id), confirmed)
+            XCTAssertEqual(session.server.alwaysAllowed(for: prompt.id), always)
+        }
+    }
+
+    @MainActor
     func testPublishedDocumentAppearsBesideProjectBriefings() throws {
         let r = try UITestRunner.launch(.phone, on: self).robot
 

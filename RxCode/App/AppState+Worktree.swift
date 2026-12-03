@@ -424,6 +424,9 @@ extension AppState {
         // Cascade the task board too, so re-adding the same folder later
         // doesn't resurrect the old board.
         deleteTaskBoard(for: project.id)
+        for job in agentJobs where job.isAssignment && job.status.isActive && job.workerProjectId == project.id {
+            await finishAgentJob(job.id, status: .failed, summary: job.resultSummary, error: AgentHubError.workerProjectRemoved.localizedDescription)
+        }
         deleteScheduledTasks(projectId: project.id)
 
         // Remove from projects list and persist

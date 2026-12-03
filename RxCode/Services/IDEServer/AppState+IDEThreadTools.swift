@@ -66,7 +66,7 @@ extension AppState {
         guard let id = arguments["thread_id"]?.stringValue else {
             throw IDEToolError.invalidArguments("missing 'thread_id'")
         }
-        guard let thread = threadStore.fetch(id: id) else {
+        guard let thread = threadStore.fetch(id: resolveCurrentSessionId(id)) else {
             throw IDEToolError.handlerFailed("No thread with id \(id)")
         }
         let summary = thread.toSummary()

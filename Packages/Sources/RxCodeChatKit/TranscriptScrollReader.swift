@@ -108,8 +108,12 @@ final class TranscriptScrollSurface: NSObject {
               liveScrolling || hasWheelInput(in: clip) else { return }
         liveFollow.cancel()
         let visible = clip.documentVisibleRect
+        reportScroll(in: table, visible: visible, atBottom: visible.maxY >= table.bounds.maxY - 1)
+    }
+
+    private func reportScroll(in table: NSTableView, visible: CGRect, atBottom: Bool) {
         let row = table.row(at: CGPoint(x: visible.midX, y: max(0, visible.minY)))
-        onUserScroll(max(0, row), visible.maxY >= table.bounds.maxY - 1)
+        onUserScroll(max(0, row), atBottom)
     }
 
     // Legacy wheels have no live-scroll phase. AppKit can retain the last
@@ -134,7 +138,20 @@ final class TranscriptScrollSurface: NSObject {
     }
 
     func scrollWheel(with event: NSEvent) {
-        table?.enclosingScrollView?.scrollWheel(with: event)
+        guard let table, let scroll = table.enclosingScrollView else { return }
+        let clip = scroll.contentView
+        let before = clip.documentVisibleRect
+        // A wheel notch over the overlay can arrive without a live-scroll phase.
+        // Release the pin before the table can snap a near-bottom offset back.
+        if event.scrollingDeltaY > 0, before.minY > 0 {
+            liveFollow.cancel()
+            reportScroll(in: table, visible: before, atBottom: false)
+        }
+        scroll.scrollWheel(with: event)
+        let after = clip.documentVisibleRect
+        if after.minY != before.minY {
+            reportScroll(in: table, visible: after, atBottom: after.maxY >= table.bounds.maxY - 1)
+        }
     }
 }
 

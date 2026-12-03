@@ -80,7 +80,7 @@ final class ThreadVoiceResponder: VoiceResponder {
             extraSystemPrompt: preflight.extraSystemPrompt, mcpCodexOverrides: preflight.mcpCodexOverrides,
             acpMCPServers: preflight.acpMCPServers, acpSpec: preflight.acpSpec, clientSessionKey: callKey,
             mcpServers: preflight.mcpRecords, ideBridgeCommand: preflight.ideBridgeCommand,
-            history: state.messages + history
+            history: state.messages + history, toolPolicy: preflight.toolPolicy, inProcessTools: preflight.inProcessTools
         )
         let events: AsyncStream<StreamEvent>
         if let early = preflight.earlyStream { events = early } else { events = await backend.send(request) }

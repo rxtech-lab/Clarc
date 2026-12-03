@@ -260,6 +260,42 @@ extension MobileChatView {
         .accessibilityLabel("Confirmation needed: \(first?.title ?? ""). Tap to review.")
     }
 
+    /// Scrolls to the permission cards while the user reads earlier messages.
+    var permissionBanner: some View {
+        let count = sessionPermissions.count
+        let title = count == 1
+            ? sessionPermissions.first?.title ?? ""
+            : String(localized: "\(count) permission requests pending")
+        return Button {
+            MobileHaptics.buttonTap()
+            autoScrollEnabled = true
+            requestPackageScrollToBottom(reason: "button")
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.shield.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(ClaudeTheme.accent)
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(ClaudeTheme.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text("Review")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(ClaudeTheme.accent, in: Capsule())
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .glassEffect(.regular.tint(ClaudeTheme.accent).interactive(), in: .rect(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Permission needed: \(title). Tap to review.")
+        .accessibilityIdentifier("permission-banner")
+    }
+
     // MARK: - Question queue banner
 
     /// Compact pill shown directly above the input bar whenever the agent has

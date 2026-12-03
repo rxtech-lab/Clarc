@@ -197,7 +197,8 @@ extension ClaudeCodeServer: AgentBackend {
             mcpConfigPath: request.mcpClaudeConfigPath,
             extraSystemPrompt: request.extraSystemPrompt,
             permissionMode: request.permissionMode,
-            isEphemeral: request.isEphemeral
+            isEphemeral: request.isEphemeral,
+            toolPolicy: request.toolPolicy
         )
     }
 }

@@ -44,36 +44,7 @@ extension IDEMCPServer {
         if tool.name == IDEToolRegistry.askUser.name {
             return ["readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false]
         }
-        let readOnlyTools: Set<String> = [
-            "ide__flowcy_catalog",
-            "ide__get_ci_status",
-            "ide__search_docs",
-            "ide__get_running_jobs",
-            "ide__get_job_output",
-            "ide__get_projects",
-            "ide__get_stories",
-            "ide__get_tasks",
-            "ide__list_agent_models",
-            JSONUITool.ideName,
-            "ide__get_task_status",
-            "ide__list_coding_plans",
-            "ide__list_coding_plan_versions",
-            "ide__get_coding_plan_version",
-            "ide__get_threads",
-            "ide__get_thread_messages",
-            "ide__get_thread_detail",
-            "ide__memory_search",
-            "memory_search",
-            "ide__get_usage",
-            "ide__get_integration_usage",
-            "ide__briefing_list",
-            "ide__briefing_get",
-            "ide__project_briefings",
-            "ide__project_briefing_get",
-            "ide__skill_get",
-        ]
-
-        guard readOnlyTools.contains(tool.name) else { return nil }
+        guard IDEToolRegistry.readOnlyToolNames.contains(tool.name) else { return nil }
         return [
             "readOnlyHint": true,
             "destructiveHint": false,

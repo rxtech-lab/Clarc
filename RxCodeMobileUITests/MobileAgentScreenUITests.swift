@@ -36,7 +36,7 @@ final class MobileAgentScreenUITests: XCTestCase {
         ]
         let frame = makeFrame(sessionID: sessionID, seq: 1, displayID: 1)
         waitUntil { server.receivedScreenRequests.contains { $0.action == .start } }
-        server.sendScreenState(.init(sessionID: sessionID, status: .active, displays: displays, activeDisplayID: 1), frame: frame)
+        server.sendScreenState(.init(sessionID: sessionID, status: .active, displays: displays, activeDisplayID: 1, captureMaxDimension: 1280), frame: frame)
         let viewer = app.descendants(matching: .any)["remote-mac-viewer"].firstMatch
         let display = viewer.images["Mac Screen"]
         XCTAssertTrue(display.waitForExistence(timeout: 5))
@@ -54,6 +54,20 @@ final class MobileAgentScreenUITests: XCTestCase {
         display.pinch(withScale: 4, velocity: 3)
         waitUntil { display.frame.height > fittedHeight * 1.25 }
 
+        app.buttons["Stream Resolution"].tap()
+        app.buttons["4K"].tap()
+        waitUntil {
+            server.receivedScreenRequests.contains {
+                $0.action == .setResolution && $0.sessionID == sessionID && $0.maxDimension == 3840 && $0.adaptiveResolution == false
+            }
+        }
+        app.buttons["Stream Resolution"].tap()
+        app.buttons["Auto"].tap()
+        waitUntil {
+            server.receivedScreenRequests.contains {
+                $0.action == .setResolution && $0.sessionID == sessionID && $0.adaptiveResolution == true
+            }
+        }
         app.buttons["Choose Display"].tap()
         app.staticTexts["Studio Display"].tap()
         waitUntil {
@@ -108,6 +122,7 @@ final class MobileAgentScreenUITests: XCTestCase {
         display.pinch(withScale: 0.15, velocity: -2)
         waitUntil { abs(display.frame.height - fittedHeight) <= 2 }
 
+        let keepAlivesBeforeRotation = server.receivedScreenRequests.filter { $0.action == .keepAlive && $0.sessionID == sessionID }.count
         XCUIDevice.shared.orientation = .landscapeLeft
         let fittedWidth = min(app.frame.width, app.frame.height * 1.6)
         let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -115,6 +130,15 @@ final class MobileAgentScreenUITests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed)
         XCTAssertEqual(display.frame.height, fittedWidth / 1.6, accuracy: 2)
+        server.sendScreenState(.init(sessionID: sessionID, status: .active, controlGranted: true,
+                                     displays: displays, activeDisplayID: 2),
+                               frame: makeFrame(sessionID: sessionID, seq: 4, displayID: 2))
+        waitUntil { server.receivedScreenFrameAcks.contains { $0.sessionID == sessionID && $0.seq == 4 } }
+        waitUntil(timeout: 8) {
+            server.receivedScreenRequests.filter { $0.action == .keepAlive && $0.sessionID == sessionID }.count > keepAlivesBeforeRotation
+        }
+        XCTAssertEqual(server.receivedScreenRequests.filter { $0.action == .start }.count, 1)
+        XCTAssertFalse(server.receivedScreenRequests.contains { $0.action == .stop })
         display.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.6)).tap()
         waitUntil { server.receivedScreenInputs.count == 7 }
         let inputs = server.receivedScreenInputs
@@ -138,6 +162,7 @@ final class MobileAgentScreenUITests: XCTestCase {
         app.buttons["Close Mac Screen"].tap()
         XCTAssertTrue(actions.waitForExistence(timeout: 5))
         waitUntil { server.receivedScreenRequests.contains { $0.action == .stop && $0.sessionID == sessionID } }
+        XCTAssertEqual(server.receivedScreenRequests.filter { $0.action == .stop }.count, 1)
     }
 
     @MainActor
@@ -152,8 +177,8 @@ final class MobileAgentScreenUITests: XCTestCase {
         return ScreenFramePayload(sessionID: sessionID, seq: seq, displayID: displayID, jpeg: jpeg, width: 320, height: 200)
     }
 
-    private func waitUntil(file: StaticString = #filePath, line: UInt = #line, _ condition: @escaping @Sendable () -> Bool) {
+    private func waitUntil(timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line, _ condition: @escaping @Sendable () -> Bool) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed, file: file, line: line)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: timeout), .completed, file: file, line: line)
     }
 }

@@ -28,6 +28,9 @@ struct MobileDebateView: View {
     @State private var status: String?
     @State private var question: PendingQuestionPayload?
     @State private var scrollToBottom = false
+    @State private var editingHost = false
+    @State private var editingReviewer: DebateReviewer?
+    @State private var participantModels: [AgentModelSection] = []
     @State private var showingImplement = false
     @State private var startedImplementation: SessionSummary?
 
@@ -69,6 +72,31 @@ struct MobileDebateView: View {
         .navigationTitle("Debate")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
+        .sheet(isPresented: $editingHost) {
+            DebateHostSheet(host: snapshot?.hostOverride, planner: snapshot?.planner, sections: participantModels) { host in
+                MobileHaptics.buttonTap()
+                do {
+                    let request = DebateRequest.updateHost(sessionID: sessionID, host: host)
+                    _ = try await state.autopilotSend(.debates, .debate, body: request, as: Bool.self)
+                    refreshID = UUID()
+                    status = String(localized: "Host updated")
+                } catch {
+                    MobileHaptics.connectionError()
+                    throw error
+                }
+            }
+            .mobileSheetPresentation([.medium, .large])
+        }
+        .sheet(item: $editingReviewer) { reviewer in
+            DebateReviewerSheet(reviewer: reviewer, sections: participantModels, existing: false) { updated in
+                guard let updated else { return }
+                let request = DebateRequest.updateReviewer(sessionID: sessionID, reviewer: updated)
+                _ = try await state.autopilotSend(.debates, .debate, body: request, as: Bool.self)
+                refreshID = UUID()
+                status = String(localized: "Reviewer updated")
+            }
+            .mobileSheetPresentation([.large])
+        }
         .sheet(item: $question) { request in
             MobileQuestionSheet(request: request, remainingCount: max(0, questions.count - 1), onSubmit: { answers in
                 Task { await state.answerQuestion(toolUseID: request.toolUseID, answers: answers) }
@@ -237,6 +265,31 @@ struct MobileDebateView: View {
                 .accessibilityIdentifier("debate-tab-picker")
             }
         }
+        if let reviewers = snapshot?.reviewers, snapshot?.canEditHost == true || !reviewers.isEmpty {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("Debate Participants", systemImage: "person.2") {
+                    if snapshot?.canEditHost == true {
+                        Button("Edit Host…", systemImage: "person.wave.2") {
+                            Task { await loadParticipantModels { editingHost = true } }
+                        }
+                    }
+                    ForEach(Array(reviewers.enumerated()), id: \.element.id) { index, reviewer in
+                        Button("Reviewer \(index + 1) · \(reviewer.model.displayName)") {
+                            Task {
+                                await loadParticipantModels {
+                                    var selection = reviewer
+                                    if let match = participantModels.flatMap(\.models).first(where: { $0.key == reviewer.model.key }) {
+                                        selection.model = match
+                                    }
+                                    editingReviewer = selection
+                                }
+                            }
+                        }
+                    }
+                }
+                .disabled(!canSync || working != nil)
+            }
+        }
         if tab == .plan, !versions.isEmpty {
             ToolbarItem(placement: .topBarTrailing) { versionsMenu }
         }
@@ -371,6 +424,20 @@ struct MobileDebateView: View {
                 draft = draft.isEmpty ? text : text + "\n" + draft
                 sendError = error.localizedDescription
             }
+        }
+    }
+
+    private func loadParticipantModels(then present: () -> Void) async {
+        guard canSync, working == nil else { return }
+        MobileHaptics.buttonTap()
+        working = String(localized: "Loading models…")
+        defer { working = nil }
+        do {
+            participantModels = try await state.autopilotSend(.debates, .debate, body: DebateRequest.models, as: [AgentModelSection].self)
+            present()
+        } catch {
+            MobileHaptics.connectionError()
+            sendError = error.localizedDescription
         }
     }
 

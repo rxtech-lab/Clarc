@@ -28,6 +28,22 @@ struct AgentConversationBubbleTests {
         #expect(renderedText(agentChat: false) == messages.map(\.content))
     }
 
+    @Test("Saved internal reports and silent replies stay out of agent chat")
+    func internalReports() {
+        let question = "[Helper update] what does that mean?"
+        let messages = [
+            ChatMessage(role: .user, content: "[Helper update] \"Build\" (job_id: \(UUID().uuidString))\nCompiling."),
+            ChatMessage(role: .user, content: question),
+            ChatMessage(role: .assistant, content: AgentPromptBuilder.noReply),
+            ChatMessage(role: .assistant, content: "The build passed.")
+        ]
+        let visible = ChatTranscriptListItem.items(for: messages, agentConversation: true)
+        #expect(visible.compactMap { row in
+            if case .message(let message) = row.kind { return message.content }
+            return nil
+        } == [question, "The build passed."])
+    }
+
     @Test("a reply splits into one bubble per paragraph, keeping code fences whole")
     func paragraphs() {
         let text = "Done!\n\nThe build passed.\nAll 12 tests green.\n\n```swift\nlet a = 1\n\nlet b = 2\n```\n\n\nAnything else?"

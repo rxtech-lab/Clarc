@@ -2,16 +2,16 @@ import XCTest
 
 final class ChatHistoryTests: XCTestCase {
     @MainActor
-    func testToolbarCallOpensSeparateWindowForSelectedThread() throws {
+    func testSelectedThreadToolbarHasNoCallButton() throws {
         continueAfterFailure = false
-        let title = "Call window verification"
+        let title = "Thread toolbar verification"
         let app = XCUIApplication()
         defer { app.terminate() }
         app.launchArguments = ["-onboardingCompleted", "YES", "-showMenuBarExtra", "NO", "-SUEnableAutomaticChecks", "NO",
                                "-ApplePersistenceIgnoreState", "YES", "-AppleLanguages", "(en)", "-globalChatSidebarVisible", "YES"]
         app.launchEnvironment = [
             "RXCODE_UI_TESTING": "1", "RXCODE_UNIT_TESTING": "1",
-            "RXCODE_UI_TEST_CONNECTING_CALL_THREAD": title
+            "RXCODE_UI_TEST_SAVED_THREAD": title
         ]
         app.launch()
         let whatsNew = app.sheets.containing(.staticText, identifier: "New in RxCode").firstMatch
@@ -22,26 +22,9 @@ final class ChatHistoryTests: XCTestCase {
         let saved = app.staticTexts[title].firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 10))
         saved.click()
-        let button = app.toolbars.buttons["thread-voice-call"].firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 10))
-        let windows = app.windows.count
-        button.click()
-        let call = app.windows.containing(.button, identifier: "voice-call-hang-up").firstMatch
-        XCTAssertTrue(call.waitForExistence(timeout: 10))
-        XCTAssertGreaterThan(app.windows.count, windows)
-        let target = call.staticTexts["voice-call-target"]
-        XCTAssertTrue(target.exists && (target.label == title || target.value as? String == title))
-        XCTAssertTrue(call.staticTexts["Connecting…"].exists)
-        XCTAssertFalse(call.staticTexts["Voice Call"].exists)
-        let original = call.frame
-        let distance = min(original.width * 0.8, original.minX - 12)
-        if distance > 60 {
-            let handle = call.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.04))
-            handle.click(forDuration: 0.2, thenDragTo: handle.withOffset(CGVector(dx: -distance, dy: 0)))
-            XCTAssertLessThan(call.frame.minX, original.minX - 30)
-        }
-        call.buttons["voice-call-hang-up"].click()
-        XCTAssertTrue(call.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Saved conversation"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.toolbars.buttons["thread-voice-call"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["agent-voice-call"].firstMatch.exists)
     }
 
     @MainActor

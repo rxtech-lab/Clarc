@@ -4,7 +4,26 @@ import RxCodeCore
 @Observable
 final class CodingPlanRoom {
     private(set) var revision = UUID()
-    var plan: CodingPlan { didSet { revision = UUID() } }
+    private var publishingDesign = false
+    var plan: CodingPlan { didSet { if !publishingDesign { revision = UUID() } } }
+    var designRunID: UUID?
+    var designProgress: String?
+    var designError: String?
+    var designVersions: [DesignVersion] = []
+    var designComments: [DesignComment] = []
+    var designSimulatorStatus: DesignSimulatorStatus = .idle
+    @ObservationIgnored var designTask: Task<Void, Never>?
+    @ObservationIgnored var loadedDesigns = false
+    var canRunDesign: Bool { runID == nil && designRunID == nil && !isHandingOff }
+
+    func didPublishDesign(_ version: DesignVersion) {
+        designVersions.append(version)
+        if plan.approvedDesignVersionID != nil {
+            publishingDesign = true
+            plan.approvedDesignVersionID = nil
+            publishingDesign = false
+        }
+    }
     var liveTurn = PlanningTurn() {
         didSet {
             liveBroadcast = CodingPlanBroadcast(liveTurn.text, hostRevision: plan.nextStep?.isHostRevision == true, streaming: true)
@@ -21,7 +40,7 @@ final class CodingPlanRoom {
     /// Comments on selected plan text, sent with the next debate message.
     var queuedComments: [CodingPlanQueuedComment] = []
     var isHandingOff = false
-    var canAddReviewer: Bool { !isHandingOff && plan.approvedVersionID == nil }
+    var canEditParticipants: Bool { !isHandingOff && designRunID == nil && plan.approvedVersionID == nil }
     var runID: UUID?
     @ObservationIgnored var task: Task<Void, Never>?
     @ObservationIgnored var questions: CodingPlanQuestions?
@@ -84,6 +103,7 @@ extension AppState {
         let room = CodingPlanRoom(plan)
         codingPlanRooms[plan.id] = room
         allSessionSummaries.insert(summary, at: 0)
+        publishThreadCreated(summary)
         guard let window else {
             resumeCodingPlan(room, cwd: worktreePath ?? project.path)
             scheduleMobileSnapshotBroadcast()
@@ -100,7 +120,7 @@ extension AppState {
     }
 
     func resumeCodingPlan(_ room: CodingPlanRoom, cwd: String) {
-        guard room.runID == nil, room.plan.nextStep != nil, room.plan.approvedVersionID == nil else { return }
+        guard room.canRunDesign, room.plan.nextStep != nil, room.plan.approvedVersionID == nil else { return }
         let run = UUID()
         room.turnStartIndex = room.plan.contributions.endIndex
         room.runID = run
@@ -173,8 +193,43 @@ extension AppState {
         }
     }
 
+    func updateCodingPlanHost(_ host: AgentModel?, in room: CodingPlanRoom, cwd: String) throws {
+        guard room.canEditParticipants else {
+            throw PlanningTurnError(message: "This plan is closed to host changes.")
+        }
+        var updated = room.plan
+        guard updated.configuration.hostOverride != host else { return }
+        updated.updateHost(host)
+        let restart = updated.nextStep?.isHostTurn == true && updated.configuration.host.key != room.plan.configuration.host.key
+        try saveDebateParticipants(updated, in: room, restartingTurn: restart, cwd: cwd)
+    }
+
+    func updateCodingPlanReviewer(_ reviewer: CodingPlan.Reviewer, in room: CodingPlanRoom, cwd: String) throws {
+        guard room.canEditParticipants else {
+            throw PlanningTurnError(message: "This plan is closed to reviewer changes.")
+        }
+        var updated = room.plan
+        try updated.updateReviewer(reviewer)
+        guard updated.configuration.reviewers != room.plan.configuration.reviewers else { return }
+        let restart: Bool
+        if case let .review(index) = updated.nextStep {
+            restart = updated.configuration.reviewers[index].id == reviewer.id
+        } else {
+            restart = false
+        }
+        try saveDebateParticipants(updated, in: room, restartingTurn: restart, cwd: cwd)
+    }
+
+    private func saveDebateParticipants(_ updated: CodingPlan, in room: CodingPlanRoom, restartingTurn: Bool, cwd: String) throws {
+        try threadStore.saveCodingPlan(updated)
+        let restart = restartingTurn && room.runID != nil
+        if restart { room.stop() }
+        room.plan = updated
+        if restart { resumeCodingPlan(room, cwd: cwd) }
+    }
+
     func addCodingPlanReviewer(_ reviewer: CodingPlan.Reviewer, to room: CodingPlanRoom, cwd: String) throws {
-        guard room.canAddReviewer else {
+        guard room.canEditParticipants else {
             throw PlanningTurnError(message: "This plan is closed to additional reviews.")
         }
         let wasReady = room.plan.nextStep == nil
@@ -188,6 +243,7 @@ extension AppState {
     func sendCodingPlanMessage(_ text: String, id: UUID = UUID(), to room: CodingPlanRoom, cwd: String) throws {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
+        guard room.designRunID == nil else { throw DesignFormatError("Wait for the design turn to finish.") }
         guard !room.plan.contributions.contains(where: { $0.id == id }) else { return }
         guard !room.isHandingOff, room.plan.approvedVersionID == nil else {
             throw PlanningTurnError(message: "Continue this conversation in the implementation chat.")
@@ -210,7 +266,7 @@ extension AppState {
         _ room: CodingPlanRoom, base: UUID, text: String, askHost: Bool, comment: String? = nil, cwd: String
     ) throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, room.runID == nil, room.plan.nextStep == nil,
+        guard !trimmed.isEmpty, room.canRunDesign, room.plan.nextStep == nil,
               !room.isHandingOff, room.plan.approvedVersionID == nil, room.plan.versions.last?.id == base else {
             throw PlanningTurnError(message: "The plan has changed. Reopen the latest version to revise it.")
         }
@@ -247,14 +303,25 @@ extension AppState {
         let sourceID = room.plan.id.uuidString
         guard let originID = window.currentSessionId,
               originID == sourceID || threadStore.fetch(id: originID)?.implementationPlanID == room.plan.id,
-              room.runID == nil, room.plan.nextStep == nil, !room.isHandingOff,
+              room.canRunDesign, room.plan.nextStep == nil,
               let version = room.plan.versions.first(where: { $0.id == versionID }),
               let source = threadStore.fetch(id: sourceID) else { return nil }
+        let sourceRoom = codingPlanRoom(for: sourceID) ?? room
+        guard sourceRoom.canRunDesign else { return nil }
         room.isHandingOff = true
-        defer { room.isHandingOff = false }
+        sourceRoom.isHandingOff = true
+        defer { room.isHandingOff = false; sourceRoom.isHandingOff = false }
         let chosenEffort = await sanitizedEffort(effort, for: model.provider, model: model.id)
         guard window.currentSessionId == originID else { return nil }
-        var approved = codingPlanRoom(for: sourceID)?.plan ?? room.plan
+        var approved = sourceRoom.plan
+        var design: DesignVersion?
+        if let id = approved.approvedDesignVersionID {
+            guard let saved = try? threadStore.designVersion(id: id), saved.planID == approved.id else {
+                room.plan.lastError = String(localized: "The approved design is missing. Reopen Design Studio to approve a version.")
+                return nil
+            }
+            design = saved
+        }
         approved.approvedVersionID = versionID
         approved.implementationReview = nil
         let inChatTab = window.generalRoute == .chat
@@ -270,7 +337,9 @@ extension AppState {
         window.sessionEffort = chosenEffort
         if permissionMode == .plan { window.sessionPermissionMode = .default }
         if inChatTab { window.generalRoute = .chat }
-        let stream = await sendPrompt(CodingPlan.implementationPrompt(for: version),
+        let number = (room.plan.versions.firstIndex { $0.id == version.id } ?? 0) + 1
+        let display = design.map { CodingPlan.designHandoff(planNumber: number, designNumber: $0.number) }
+        let stream = await sendPrompt(CodingPlan.implementationPrompt(for: version, design: design), displayText: display,
                                       implementationPlan: approved, in: window)
         if stream == nil, window.currentSessionId == nil {
             selectSession(id: originID, inChatTab: inChatTab, in: window)
@@ -280,7 +349,10 @@ extension AppState {
 
     func discardCodingPlanRun(threadID: String) {
         guard let id = UUID(uuidString: threadID) else { return }
-        codingPlanRooms.removeValue(forKey: id)?.stop()
+        if let room = codingPlanRooms.removeValue(forKey: id) {
+            room.stop()
+            room.designTask?.cancel()
+        }
         debatingCodingPlanIDs.remove(id.uuidString)
     }
 }

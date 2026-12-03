@@ -980,6 +980,9 @@
         }
       }
     },
+    "An agent assigned this work. It runs as its own turn. Removing it cancels the assignment." : {
+
+    },
     "Analyze security vulnerabilities" : {
       "localizations" : {
         "en" : {
@@ -1025,6 +1028,9 @@
 
     },
     "Aspect Ratio" : {
+
+    },
+    "Assigned" : {
 
     },
     "Assistant: %@" : {
@@ -1260,6 +1266,18 @@
 
     },
     "Clear" : {
+
+    },
+    "Clear All Messages" : {
+
+    },
+    "Clear all messages with %@?" : {
+
+    },
+    "Clear all messages with %@." : {
+
+    },
+    "Clearing messages…" : {
 
     },
     "Click to preview" : {
@@ -1941,6 +1959,9 @@
         }
       }
     },
+    "Couldn’t Clear Messages" : {
+
+    },
     "Couldn't Continue from Video" : {
 
     },
@@ -1978,6 +1999,9 @@
           }
         }
       }
+    },
+    "Couldn’t Save Host" : {
+
     },
     "Couldn't show image" : {
 
@@ -2028,6 +2052,9 @@
       }
     },
     "Create Value" : {
+
+    },
+    "Current host" : {
 
     },
     "Currently at %@" : {
@@ -2563,6 +2590,9 @@
         }
       }
     },
+    "Edit Host" : {
+
+    },
     "Edit message..." : {
       "localizations" : {
         "en" : {
@@ -3022,6 +3052,9 @@
           }
         }
       }
+    },
+    "Find a model or provider" : {
+
     },
     "Find files" : {
       "extractionState" : "stale",
@@ -5574,6 +5607,9 @@
         }
       }
     },
+    "Saving host…" : {
+
+    },
     "Saving view…" : {
 
     },
@@ -6561,6 +6597,9 @@
     "This model speaks your message, or transcribes an attached audio file" : {
 
     },
+    "This permanently deletes your conversations with this agent and its messages to your phone." : {
+
+    },
     "This removes the prompt and its response from this thread. Generated files will remain on disk. This cannot be undone." : {
 
     },
@@ -6987,6 +7026,9 @@
       }
     },
     "Use Add to create a project value." : {
+
+    },
+    "Use planner as host" : {
 
     },
     "Use the Add menu or Shift-Tab to ask the agent for a read-only plan before edits begin." : {

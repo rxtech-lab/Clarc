@@ -105,6 +105,25 @@ public enum TaskDeadlineState: Sendable, Hashable {
     }
 }
 
+// MARK: - Completion
+
+public extension TaskBoard {
+    /// Tasks that were already on `previous` outside a done column and sit in
+    /// one now. A task created as done, one that stays done, and one whose
+    /// column only changed its "counts as done" setting are not completions.
+    func completedTasks(since previous: TaskBoard) -> [(task: ProjectTask, previousStatus: TaskStatus)] {
+        let done = tasks.filter { column(for: $0.status).countsAsDone }
+        guard !done.isEmpty else { return [] }
+        let earlier = Dictionary(previous.tasks.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
+        return done.compactMap { task in
+            guard let status = earlier[task.id] else { return nil }
+            let column = previous.column(for: status)
+            guard !column.countsAsDone, column.id != resolvedStatus(of: task) else { return nil }
+            return (task, column.id)
+        }
+    }
+}
+
 // MARK: - Reviewer
 
 public extension TaskBoard {

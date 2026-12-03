@@ -153,6 +153,19 @@ actor SDKAgentBackend: AgentBackend {
             return
         }
 
+        // The SDK's Codex and ACP clients have no way to withhold their own shell
+        // and edit tools, so they can't hold a main agent's conversation.
+        if request.toolPolicy.role == .mainAgent, provider != .localAgent, provider != .claudeCode {
+            turns[request.streamId] = Turn(bridge: AgentEventBridge(), client: NoOpAgentClient())
+            appendStderr(AgentHubError.mainAgentProvider(provider).localizedDescription, for: request.streamId)
+            continuation.yield(.result(ResultEvent(
+                durationMs: nil, totalCostUsd: nil, sessionId: request.sessionId ?? "",
+                isError: true, totalTurns: nil, usage: nil, contextWindow: nil
+            )))
+            continuation.finish()
+            return
+        }
+
         let bridge = AgentEventBridge(acpClientID: resolved.acpClientID)
         turns[request.streamId] = Turn(bridge: bridge, client: resolved.client)
 
@@ -190,9 +203,25 @@ actor SDKAgentBackend: AgentBackend {
                 .text(try await askUser(AppJSON(arguments)))
             })
         }
+        if provider == .localAgent, let inProcess = request.inProcessTools {
+            localTools += inProcess.tools.map { tool in
+                AnyAgentTool(name: tool.name, description: tool.description, inputSchema: SDKJSON(tool.inputSchema)) { arguments, _ in
+                    let result = try await inProcess.call(tool.name, AppJSON(arguments))
+                    let blocks = result["content"]?.arrayValue ?? []
+                    return .text(blocks.compactMap { $0["text"]?.stringValue }.joined(separator: "\n"))
+                }
+            }
+        }
+        let isMainAgent = request.toolPolicy.role == .mainAgent
+        let readOnlyTools = provider == .claudeCode
+            ? BackendToolPolicy.mainAgentClaudeTools + (request.ideBridgeCommand == nil ? [] : IDEToolRegistry.everyToolName)
+            : BackendToolPolicy.mainAgentLocalTools + localTools.map(\.name)
         let permissions: any PermissionResolving = request.isEphemeral
             ? PlanningToolPermissions(canAskUser: request.askUser != nil)
-            : SDKPermissionResolver(server: permissionServer, sessionKey: request.clientSessionKey)
+            : SDKPermissionResolver(server: permissionServer, sessionKey: request.clientSessionKey,
+                                    hasIDEBridge: request.ideBridgeCommand != nil,
+                                    provider: provider,
+                                    inProcessToolNames: Set(localTools.map(\.name)))
         return AgentSendRequest(
             turnID: request.streamId,
             threadID: Self.threadID(forSessionKey: request.clientSessionKey),
@@ -207,7 +236,10 @@ actor SDKAgentBackend: AgentBackend {
             mcpServers: request.sdkMCPServers,
             permissions: permissions,
             localTools: localTools,
-            allowedTools: request.isEphemeral ? ["Read", "Glob", "Grep"] + (request.askUser == nil ? [] : [question.name]) : nil
+            allowedTools: request.isEphemeral
+                ? ["Read", "Glob", "Grep"] + (request.askUser == nil ? [] : [question.name])
+                : (isMainAgent ? readOnlyTools : nil),
+            disallowedTools: request.toolPolicy.disallowedTools
         )
     }
 

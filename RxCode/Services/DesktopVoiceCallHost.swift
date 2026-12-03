@@ -117,40 +117,25 @@ final class DesktopVoiceCallHost {
 
     func allowedEndpoints(for conversation: VoiceCallConversation) -> Set<String> {
         guard capabilities.supports(.agent), let sync else { return [] }
-        let agentMayCall = agentAllowsCalls(conversation)
-        return Set(sync.pairedDevices.filter {
-            $0.voiceCalls?.supports(.agent) == true && (agentMayCall || hasPermission(for: conversation, on: $0))
-        }.map(\.pubkeyHex))
-    }
-
-    /// An agent's own conversation may ring every paired iPhone while the
-    /// agent's "Call paired phones" setting is on. Other threads, including
-    /// the agent's subagents, need the per-conversation grant.
-    private func agentAllowsCalls(_ conversation: VoiceCallConversation) -> Bool {
-        guard case let .thread(projectID, sessionID, _, _) = conversation,
-              let app = media?.resolve(conversation)?.0,
-              let owner = app.agentOwning(projectId: projectID), owner.role == .conversation else { return false }
-        // A teammate's request is answered in the agent's project too, but it
-        // isn't the user's chat.
-        let label = app.allSessionSummaries.first { $0.id == app.resolveCurrentSessionId(sessionID) }?.threadLabel
-        return owner.agent.callsPhone && label != AgentJob.collaborationThreadLabel
+        let phones = sync.pairedDevices.filter { $0.voiceCalls?.supports(.agent) == true }
+        switch conversation {
+        case .pet:
+            return Set(phones.filter { hasPermission(for: conversation, on: $0) }.map(\.pubkeyHex))
+        case let .thread(projectID, sessionID, _, _):
+            guard let app = media?.resolve(conversation)?.0,
+                  let agent = app.agentProfile(id: projectID), agent.callsPhone,
+                  app.agentConversationSummary(agent)?.id == app.resolveCurrentSessionId(sessionID) else { return [] }
+            return Set(phones.map(\.pubkeyHex))
+        }
     }
 
     func hasPermission(for conversation: VoiceCallConversation, on device: PairedDevice) -> Bool {
-        guard let grants = device.allowedCallConversations else { return false }
-        if grants.contains(conversation) { return true }
-        guard let legacy = unscopedThread(conversation), grants.contains(legacy),
-              let (app, _) = media?.resolve(legacy) else { return false }
-        return legacy.inWorkspace(app.activeWorkspace.id) == conversation
-    }
-
-    private func unscopedThread(_ conversation: VoiceCallConversation) -> VoiceCallConversation? {
-        guard case let .thread(project, thread, provider, .some) = conversation else { return nil }
-        return .thread(projectID: project, sessionID: thread, provider: provider)
+        guard case .pet = conversation else { return false }
+        return device.allowedCallConversations?.contains(conversation) == true
     }
 
     func setPermission(_ allowed: Bool, for conversation: VoiceCallConversation, on device: PairedDevice) {
-        guard let sync, let index = sync.pairedDevices.firstIndex(where: {
+        guard case .pet = conversation, let sync, let index = sync.pairedDevices.firstIndex(where: {
             $0.pubkeyHex == device.pubkeyHex && $0.pairedAt == device.pairedAt
         }) else { return }
         let previous = sync.pairedDevices[index].allowedCallConversations ?? []
@@ -159,8 +144,8 @@ final class DesktopVoiceCallHost {
             guard capabilities.supports(.agent), supports(.agent, peer: device.pubkeyHex) else { return }
             grants.insert(conversation)
         } else { grants.remove(conversation) }
-        if let legacy = unscopedThread(conversation) { grants.remove(legacy) }
         guard grants != previous else { return }
+        if allowed { Task { await MacCalendarAvailability.shared.requestAccess() } }
         sync.pairedDevices[index].allowedCallConversations = grants.isEmpty ? nil : grants
         sync.savePairedDevices()
         if !allowed, let invite = active?.invitation, invite.origin == .agent, invite.conversation == conversation {
@@ -170,16 +155,19 @@ final class DesktopVoiceCallHost {
 
     func inviteAgent(_ conversation: VoiceCallConversation) -> VoiceCallInvitation? {
         guard active == nil, media?.available == true, capabilities.supports(.agent),
-              let sync, let title = resolveTitle?(conversation) else { return nil }
+              let sync, let (app, title) = media?.resolve(conversation) else { return nil }
         let eligible = allowedEndpoints(for: conversation)
         guard !eligible.isEmpty else { return nil }
-        var agentProfileID: UUID?
+        var agent: AgentProfile?
         if case let .thread(projectID, _, _, _) = conversation {
-            agentProfileID = media?.resolve(conversation)?.0.agentOwning(projectId: projectID)?.agent.id
+            agent = app.agentProfile(id: projectID)
         }
         let invite = VoiceCallInvitation(origin: .agent, host: sync.localPublicKeyHex, endpoints: eligible,
-                                         conversation: conversation, title: title, expiresAt: Date.now.addingTimeInterval(45),
-                                         agentProfileID: agentProfileID)
+                                         conversation: conversation, title: agent?.name ?? title, expiresAt: Date.now.addingTimeInterval(45),
+                                         agentProfileID: agent?.id, avatar: agent.map {
+                                             VoiceCallAvatar(symbol: $0.symbol, colorHex: $0.colorHex,
+                                                             png: PetController.shared.looks.thumbnail(for: $0.petLookId))
+                                         })
         guard let state = ledger.invite(invite) else { return nil }
         publish(state)
         Task { [weak self] in

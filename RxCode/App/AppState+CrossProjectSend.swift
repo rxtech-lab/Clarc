@@ -30,13 +30,20 @@ extension AppState {
     /// usual side-effects (title generation, briefing updates, persistence)
     /// still fire and any UI windows currently bound to the same session see
     /// the assistant tokens live via the shared `sessionStates` dictionary.
+    ///
+    /// `onAccepted` runs once the prompt is queued or its turn has started,
+    /// which can be well before this returns for a new thread.
     func sendCrossProject(
         projectId: UUID?,
         threadId: String?,
         prompt: String,
         displayText: String? = nil,
+        hidePrompt: Bool = false,
         attachments: [Attachment] = [],
         messageID: UUID = UUID(),
+        streamID: UUID = UUID(),
+        /// Messages already in the thread that this turn reads, instead of a new one.
+        readMessageIDs: [UUID]? = nil,
         newThreadWorktree: (path: String, branch: String?)? = nil,
         agentProvider: AgentProvider? = nil,
         model: String? = nil,
@@ -48,12 +55,15 @@ extension AppState {
         threadLabel: String? = nil,
         skipHooks: Bool = false,
         setupKind: String? = nil,
-        includeIDEMCP: Bool = true
+        includeIDEMCP: Bool = true,
+        onAccepted: (() -> Void)? = nil
     ) async throws -> CrossProjectSendResult {
         // An agent has one endless conversation: a "new thread" sent to it
         // (from another agent, a hook or a tool) continues that conversation.
         // Teammate replies and requests for a specific worktree need their own threads.
-        var threadId = threadId
+        // A thread's placeholder id stays usable after the agent names its session.
+        if let projectId, agentsClearingMessages.contains(projectId) { throw AgentHubError.clearingMessages }
+        var threadId = threadId.map(resolveCurrentSessionId)
         if threadId == nil, newThreadWorktree == nil, let projectId, threadLabel != AgentJob.collaborationThreadLabel,
            let owner = agentOwning(projectId: projectId), owner.role == .conversation,
            let summary = agentConversationSummary(owner.agent) {
@@ -64,6 +74,7 @@ extension AppState {
                 threadStore.appendQueued(sessionKey: sessionId, message: queued)
                 appendToWindowQueueMirrors(sessionID: sessionId, message: queued)
                 broadcastMobileSessionStatus(sessionID: sessionId)
+                onAccepted?()
                 return CrossProjectSendResult(threadId: sessionId, projectId: owner.agent.id, done: false, assistantText: "", error: nil)
             }
             threadId = sessionId
@@ -160,8 +171,12 @@ extension AppState {
             displayText: displayText ?? prompt,
             attachments: attachments,
             messageID: messageID,
+            skipAppendingUserMessage: hidePrompt || readMessageIDs != nil,
+            readMessageIDs: readMessageIDs,
             debugLogPrefix: "[IDE_SEND_THREAD]",
             includeIDEMCP: includeIDEMCP,
+            streamId: streamID,
+            newThreadSkipsHooks: skipHooks,
             in: window
         ) else {
             logger.error("[IDE_SEND_THREAD] sendPrompt failed project=\(resolvedProject.id.uuidString, privacy: .public) requestedThread=\(resolvedThreadId ?? "<new>", privacy: .public)")
@@ -173,6 +188,7 @@ extension AppState {
                 error: "Send failed: no session could be allocated."
             )
         }
+        onAccepted?()
         logger.info("[IDE_SEND_THREAD] stream allocated stream=\(streamId) project=\(resolvedProject.id.uuidString, privacy: .public) initialKey=\(window.currentSessionId ?? "<nil>", privacy: .public) requestedThread=\(resolvedThreadId ?? "<new>", privacy: .public)")
 
         // After sendPrompt returns, window.currentSessionId is the (possibly

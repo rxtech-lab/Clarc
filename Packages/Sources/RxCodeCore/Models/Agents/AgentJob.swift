@@ -40,6 +40,23 @@ public struct AgentJob: Identifiable, Codable, Sendable, Hashable {
     public var exitCode: Int32?
     /// Whether the agent has been told how the job ended.
     public var parentNotified: Bool
+    /// Project of the worker thread. `nil` in records older than assignments.
+    public var workerProjectId: UUID?
+    /// When the work counts as done, in the main agent's words.
+    public var completionCondition: String?
+    /// The user's message the work came from.
+    public var originMessageId: UUID?
+    /// The job whose worker started this background command, and which is woken
+    /// with its outcome.
+    public var parentJobId: UUID?
+    /// Messages owed or handed to the worker thread, oldest first.
+    public var deliveries: [Delivery] = []
+    /// What the worker told the main agent, oldest first.
+    public var reports: [Report] = []
+    /// Decisions in the worker thread waiting for the user.
+    public var approvals: [Approval] = []
+    /// Set only on copies sent to phones.
+    public var presentation: Presentation?
 
     public enum Kind: String, Codable, Sendable, CaseIterable, Hashable {
         /// Another agent thread working on a delegated task.
@@ -178,6 +195,7 @@ public struct AgentJob: Identifiable, Codable, Sendable, Hashable {
         case id, agentId, kind, title, prompt, status, sessionKey, parentSessionId, scheduleId, workingDirectory, agent
         case targetAgentId, targetAgentName, hopCount
         case createdAt, startedAt, finishedAt, resultSummary, errorMessage, exitCode, parentNotified
+        case workerProjectId, completionCondition, originMessageId, parentJobId, deliveries, reports, approvals, presentation
     }
 
     public init(from decoder: Decoder) throws {
@@ -203,6 +221,14 @@ public struct AgentJob: Identifiable, Codable, Sendable, Hashable {
         errorMessage = try? c.decodeIfPresent(String.self, forKey: .errorMessage)
         exitCode = try? c.decodeIfPresent(Int32.self, forKey: .exitCode)
         parentNotified = (try? c.decodeIfPresent(Bool.self, forKey: .parentNotified)) ?? true
+        workerProjectId = try? c.decodeIfPresent(UUID.self, forKey: .workerProjectId)
+        completionCondition = try? c.decodeIfPresent(String.self, forKey: .completionCondition)
+        originMessageId = try? c.decodeIfPresent(UUID.self, forKey: .originMessageId)
+        parentJobId = try? c.decodeIfPresent(UUID.self, forKey: .parentJobId)
+        deliveries = (try? c.decodeIfPresent([Delivery].self, forKey: .deliveries)) ?? []
+        reports = (try? c.decodeIfPresent([Report].self, forKey: .reports)) ?? []
+        approvals = (try? c.decodeIfPresent([Approval].self, forKey: .approvals)) ?? []
+        presentation = try? c.decodeIfPresent(Presentation.self, forKey: .presentation)
     }
 
     public var displayTitle: String {
@@ -228,9 +254,11 @@ public struct AgentJob: Identifiable, Codable, Sendable, Hashable {
     }
 
     /// Jobs restored at launch: anything still active was cut off by the quit.
+    /// Assignments with saved deliveries stay as they are, since RxCode works out
+    /// from the worker thread how far each one got.
     public static func restored(_ jobs: [AgentJob], at date: Date = .now) -> [AgentJob] {
         jobs.map { job in
-            guard job.status.isActive else { return job }
+            guard job.status.isActive, !job.isAssignment || job.deliveries.isEmpty else { return job }
             var copy = job
             copy.finish(.interrupted, summary: job.resultSummary, error: "RxCode quit while this job was running.", at: date)
             copy.parentNotified = true
@@ -250,6 +278,12 @@ public struct AgentJob: Identifiable, Codable, Sendable, Hashable {
 
     /// The message the owning agent receives when the job ends.
     public var completionReport: String {
+        completionDetails + "\n" + AgentPromptBuilder.eventReplyGuidance
+    }
+
+    /// How the job ended, without the closing instruction, so it can be one
+    /// entry of a message covering several events.
+    public var completionDetails: String {
         var lines: [String]
         if kind == .collaboration {
             let teammate = targetAgentName ?? "Your teammate"
@@ -269,7 +303,6 @@ public struct AgentJob: Identifiable, Codable, Sendable, Hashable {
         let result = resultSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let label = kind == .collaboration ? "Reply" : "Result"
         lines.append(result.isEmpty ? "\(label): (no output)" : "\(label):\n\(result)")
-        lines.append("Decide what to do next. If the user should know, tell them in your reply, and message their phone when it matters.")
         return lines.joined(separator: "\n")
     }
 }

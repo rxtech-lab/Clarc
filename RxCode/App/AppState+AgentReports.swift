@@ -1,0 +1,212 @@
+import Foundation
+import os
+import RxCodeCore
+import RxCodeSync
+
+// MARK: - Agents: what helpers tell their main agent, and who tells the user
+
+extension AppState {
+    /// How long the main agent has to pass on a pending approval.
+    static let approvalRelayLimit: Duration = .seconds(60)
+
+    // MARK: Reports
+
+    /// Saves a helper's report against its assignment, then delivers it to the
+    /// conversation that assigned the work. Nothing reaches the user from here.
+    func report(_ report: AgentJob.Report, jobID: UUID) async {
+        var isNew = false
+        updateAgentJob(jobID, immediately: true) { isNew = $0.record(report) }
+        guard isNew else { return }
+        await deliverReport(report.id, jobID: jobID)
+    }
+
+    private func deliverReport(_ reportID: UUID, jobID: UUID) async {
+        guard let job = agentJob(id: jobID) else { return }
+        await deliverAgentNotice(to: job.agentId, preferredSession: job.parentSessionId) { [weak self] target in
+            guard let self, let job = agentJob(id: jobID), let report = job.reports.first(where: { $0.id == reportID }),
+                  !report.isDelivered, agentReportsInFlight.insert(reportID).inserted else { return nil }
+            // Queued or sent before a quit could record it.
+            if let target, threadStore.loadQueue(sessionKey: target).contains(where: { $0.id == reportID })
+                || stateForSession(target).messages.contains(where: { $0.id == reportID }) {
+                markReportDelivered(reportID, jobID: jobID)
+                return nil
+            }
+            // Decided while it was waiting to go out.
+            if let approvalID = report.approvalID, !job.approvals.contains(where: { $0.id == approvalID }) {
+                markReportDelivered(reportID, jobID: jobID)
+                return nil
+            }
+            return AgentNotice(
+                text: job.reportText(report) + "\n" + Self.reportGuidance(report),
+                displayText: String(localized: "↩︎ “\(job.displayTitle)”: \(Self.reportLabel(report.kind))"),
+                id: reportID,
+                onFinished: { [weak self] accepted in
+                    self?.agentReportsInFlight.remove(reportID)
+                    if accepted { self?.markReportDelivered(reportID, jobID: jobID) }
+                }
+            )
+        }
+    }
+
+    private static func reportLabel(_ kind: AgentJob.Report.Kind) -> String {
+        switch kind {
+        case .update: String(localized: "update")
+        case .question: String(localized: "needs your answer")
+        case .approval: String(localized: "needs your approval")
+        case .result: String(localized: "finished")
+        case .failure: String(localized: "failed")
+        }
+    }
+
+    private static func reportGuidance(_ report: AgentJob.Report) -> String {
+        switch report.kind {
+        case .question where report.approvalID == nil:
+            "Answer it yourself with job_id when you can. Ask the user only for what you don't know."
+        case .approval, .question:
+            "Only the user can decide this, in the helper's thread. Tell them now with a message or a call, passing the approval_id. You can't approve it yourself."
+        case .update, .result, .failure:
+            "Decide whether the user needs to know. Routine news needs no contact: reply with exactly \"\(AgentPromptBuilder.noReply)\". Otherwise send one message, or call if it is urgent."
+        }
+    }
+
+    private func markReportDelivered(_ reportID: UUID, jobID: UUID) {
+        agentReportsInFlight.remove(reportID)
+        updateAgentJob(jobID, immediately: true) { job in
+            guard let index = job.reports.firstIndex(where: { $0.id == reportID }) else { return }
+            job.reports[index].isDelivered = true
+        }
+    }
+
+    /// Reports the last session saved but never handed over.
+    func deliverPendingReports() async {
+        for job in agentJobs {
+            for report in job.undeliveredReports { await deliverReport(report.id, jobID: job.id) }
+        }
+    }
+
+    // MARK: Approvals
+
+    /// Takes over a prompt raised by an assigned turn: it shows in Subagents at
+    /// once, and the main agent is told first. `false` for every other turn,
+    /// whose prompts notify the user as usual.
+    func assignmentNeedsUser(promptID: String, sessionKey: String?, title: String, isQuestion: Bool) -> Bool {
+        guard let sessionKey, let (job, delivery) = activeAssignment(forSession: sessionKey), job.isAssignment else { return false }
+        guard !job.approvals.contains(where: { $0.id == promptID }) else { return true }
+        updateAgentJob(job.id, immediately: true) { job in
+            job.approvals.append(AgentJob.Approval(id: promptID, title: title, isQuestion: isQuestion))
+        }
+        let pending = AgentJob.Report(
+            kind: isQuestion ? .question : .approval,
+            text: isQuestion ? "The helper asked the user a question." : "The helper wants to use \(title).",
+            deliveryID: delivery.id, approvalID: promptID
+        )
+        Task { await report(pending, jobID: job.id) }
+        agentApprovalTimers[promptID] = agentIntakeClock.schedule(at: agentIntakeClock.now + Self.approvalRelayLimit) { [weak self] in
+            self?.sendUnrelayedApproval(promptID, jobID: job.id)
+        }
+        return true
+    }
+
+    /// The main agent hasn't passed the approval on, so RxCode does, once.
+    private func sendUnrelayedApproval(_ approvalID: String, jobID: UUID) {
+        agentApprovalTimers[approvalID] = nil
+        guard let job = agentJob(id: jobID), let approval = job.approvals.first(where: { $0.id == approvalID }),
+              approval.alertedAt == nil, let agent = agentProfile(id: job.agentId) else { return }
+        markApprovalsAlerted([approvalID])
+        notifyPhone(
+            fromAgent: agent, title: job.displayTitle,
+            message: approval.isQuestion
+                ? String(localized: "“\(job.displayTitle)” has a question for you. Open it to answer.")
+                : String(localized: "“\(job.displayTitle)” needs your approval to use \(approval.title). Open it to decide."),
+            sessionId: job.sessionKey
+        )
+    }
+
+    private func markApprovalsAlerted(_ ids: Set<String>) {
+        for index in agentJobs.indices {
+            for item in agentJobs[index].approvals.indices where ids.contains(agentJobs[index].approvals[item].id) {
+                agentJobs[index].approvals[item].alertedAt = .now
+            }
+        }
+        persistAgentHub(immediately: true)
+    }
+
+    /// The user decided, or the turn that asked is gone.
+    func assignmentPromptsResolved(_ ids: Set<String>) {
+        for id in ids { agentApprovalTimers.removeValue(forKey: id)?() }
+        guard agentJobs.contains(where: { $0.approvals.contains { ids.contains($0.id) } }) else { return }
+        for index in agentJobs.indices { agentJobs[index].approvals.removeAll { ids.contains($0.id) } }
+        persistAgentHub(immediately: true)
+    }
+
+    // MARK: Contacting the user
+
+    /// Claims the one contact a report allows, so a message, a call and RxCode's
+    /// own fallback never tell the user the same thing twice. Returns why not.
+    func claimAgentContact(sessionKey: String, approvalID: String?) -> String? {
+        let turnID = (sessionStates[resolveCurrentSessionId(sessionKey)] ?? sessionStates[sessionKey])?.activeStreamId
+        // The report's id is the id of the turn that reads it.
+        let reported = agentJobs.flatMap(\.reports).filter { $0.id == turnID }.compactMap(\.approvalID)
+        let related = Set(reported + [approvalID].compactMap(\.self))
+        if !related.isEmpty {
+            let pending = agentJobs.flatMap(\.approvals).filter { related.contains($0.id) }
+            if pending.isEmpty { return "The user has already decided this. Nothing was sent." }
+            if pending.allSatisfy({ $0.alertedAt != nil }) { return "The user has already been told about this approval. Nothing was sent." }
+        }
+        if let turnID, agentReportTurns.contains(turnID) || agentContactedTurns.contains(turnID) {
+            guard agentContactedTurns.insert(turnID).inserted else { return "You already contacted the user about this. Nothing was sent." }
+        }
+        if !related.isEmpty { markApprovalsAlerted(related) }
+        return nil
+    }
+
+    enum AgentCallPermission: Equatable {
+        case allowed
+        /// The message went out instead.
+        case messaged(String)
+        /// The user already knows.
+        case suppressed(String)
+    }
+
+    /// The one gate every agent-placed call passes, with RxCode's own tool or a
+    /// supplied one. Reads the calendar now, and sends `message` when the phone
+    /// must not ring.
+    func authorizeAgentCall(sessionKey: String, message: String, approvalID: String?) async -> AgentCallPermission {
+        let availability = await calendarAvailability.current(at: .now)
+        if let reason = claimAgentContact(sessionKey: sessionKey, approvalID: approvalID) { return .suppressed(reason) }
+        let explanation: String
+        switch availability {
+        case .free: return .allowed
+        case .busy(let until):
+            let time = until.map { " until \($0.formatted(date: .omitted, time: .shortened))" } ?? ""
+            explanation = "The user is busy\(time). Your message was sent instead of calling."
+        case .unknown:
+            explanation = "The user's availability couldn't be checked. Your message was sent instead of calling."
+        }
+        // Counts as this turn's contact, so it isn't followed by the same message.
+        if let turnID = sessionStates[resolveCurrentSessionId(sessionKey)]?.activeStreamId { agentContactedTurns.insert(turnID) }
+        sendInsteadOfCalling(message, sessionKey: sessionKey)
+        return .messaged(explanation)
+    }
+
+    func sendInsteadOfCalling(_ message: String, sessionKey: String) {
+        let sessionID = resolveCurrentSessionId(sessionKey)
+        if let agent = agentContext(forSession: sessionKey)?.agent {
+            notifyPhone(fromAgent: agent, title: nil, message: message, sessionId: sessionID)
+            return
+        }
+        let summary = allSessionSummaries.first { $0.id == sessionID }
+        MobileSyncService.shared.broadcastNotification(NotificationPayload(
+            kind: .generic, title: String((summary?.title ?? String(localized: "Message")).prefix(120)), body: String(message.prefix(600)),
+            sessionID: summary?.id, projectID: summary?.projectId
+        ))
+    }
+
+    /// Whether a finished turn may post its usual completion alert. Assigned turns
+    /// report to their main agent, and a turn reading such a report contacts the
+    /// user only through its tools.
+    func postsCompletionAlert(turnID: UUID?) -> Bool {
+        guard let turnID else { return true }
+        return assignment(forTurn: turnID) == nil && !agentReportTurns.contains(turnID)
+    }
+}

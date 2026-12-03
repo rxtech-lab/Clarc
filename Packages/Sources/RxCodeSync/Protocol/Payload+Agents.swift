@@ -63,6 +63,24 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// An event agents can follow, as the app's Events screens list it.
+public struct AgentHookInfo: Codable, Sendable, Equatable, Identifiable {
+    /// Stable name, as listed in `AgentProfile.hookSubscriptions`.
+    public let name: String
+    public let title: String
+    public let summary: String
+    public let systemImage: String
+
+    public var id: String { name }
+
+    public init(name: String, title: String, summary: String, systemImage: String) {
+        self.name = name
+        self.title = title
+        self.summary = summary
+        self.systemImage = systemImage
+    }
+}
+
 /// Everything the phone shows about the Mac's agents.
 public struct AgentHubSnapshot: Codable, Sendable, Equatable {
     public var workspaceID: String?
@@ -76,6 +94,11 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
     /// screen sharing and remote control need.
     public var canCaptureScreen: Bool
     public var canControlInput: Bool
+    /// Events agents can follow. `nil` from a Mac that predates them.
+    public var hooks: [AgentHookInfo]?
+    /// Whether sending a message again with the same ID is safe. `nil` from a
+    /// Mac that would pass it to the agent twice.
+    public var recognizesRepeatedMessages: Bool?
 
     public init(
         workspaceID: String? = nil,
@@ -85,7 +108,9 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         schedules: [ScheduledTask] = [],
         remoteAccess: AgentRemoteAccessPolicy = AgentRemoteAccessPolicy(),
         canCaptureScreen: Bool = false,
-        canControlInput: Bool = false
+        canControlInput: Bool = false,
+        hooks: [AgentHookInfo]? = nil,
+        recognizesRepeatedMessages: Bool? = nil
     ) {
         self.workspaceID = workspaceID
         self.agents = agents
@@ -95,10 +120,13 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         self.remoteAccess = remoteAccess
         self.canCaptureScreen = canCaptureScreen
         self.canControlInput = canControlInput
+        self.hooks = hooks
+        self.recognizesRepeatedMessages = recognizesRepeatedMessages
     }
 
     private enum CodingKeys: String, CodingKey {
-        case workspaceID, agents, memory, jobs, schedules, remoteAccess, canCaptureScreen, canControlInput
+        case workspaceID, agents, memory, jobs, schedules, remoteAccess, canCaptureScreen, canControlInput, hooks
+        case recognizesRepeatedMessages
     }
 
     public init(from decoder: Decoder) throws {
@@ -111,6 +139,8 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         remoteAccess = (try? c.decodeIfPresent(AgentRemoteAccessPolicy.self, forKey: .remoteAccess)) ?? AgentRemoteAccessPolicy()
         canCaptureScreen = (try? c.decodeIfPresent(Bool.self, forKey: .canCaptureScreen)) ?? false
         canControlInput = (try? c.decodeIfPresent(Bool.self, forKey: .canControlInput)) ?? false
+        hooks = try? c.decodeIfPresent([AgentHookInfo].self, forKey: .hooks)
+        recognizesRepeatedMessages = try? c.decodeIfPresent(Bool.self, forKey: .recognizesRepeatedMessages)
     }
 
     public func agent(id: UUID) -> AgentHubAgent? { agents.first { $0.id == id } }
@@ -153,6 +183,7 @@ public struct AgentRequestPayload: Codable, Sendable {
         case refresh
         case createAgent
         case updateAgent
+        case clearMessages
         case deleteAgent
         /// Returns the agent's conversation thread, creating none.
         case openConversation
@@ -171,6 +202,10 @@ public struct AgentRequestPayload: Codable, Sendable {
         case setScheduleEnabled
         case runSchedule
         case cancelJob
+        /// Sends an assignment's unconfirmed message again.
+        case retryJobDelivery
+        /// Starts or stops the agent following `hookName`, per `enabled`.
+        case setHookEnabled
         /// An operation from a newer phone build.
         case unsupported
 
@@ -184,6 +219,7 @@ public struct AgentRequestPayload: Codable, Sendable {
     public let operation: Operation
     public var agent: AgentProfile?
     public var agentID: UUID?
+    public var previousMessageClearID: UUID?
     public var text: String?
     public struct ChatImage: Codable, Sendable {
         public let sessionID: String
@@ -211,6 +247,7 @@ public struct AgentRequestPayload: Codable, Sendable {
     public var scheduleID: UUID?
     public var enabled: Bool?
     public var jobID: UUID?
+    public var hookName: String?
 
     public init(
         clientRequestID: UUID = UUID(),
@@ -227,7 +264,8 @@ public struct AgentRequestPayload: Codable, Sendable {
         schedule: ScheduledTask? = nil,
         scheduleID: UUID? = nil,
         enabled: Bool? = nil,
-        jobID: UUID? = nil
+        jobID: UUID? = nil,
+        hookName: String? = nil
     ) {
         self.clientRequestID = clientRequestID
         self.operation = operation
@@ -244,6 +282,7 @@ public struct AgentRequestPayload: Codable, Sendable {
         self.scheduleID = scheduleID
         self.enabled = enabled
         self.jobID = jobID
+        self.hookName = hookName
     }
 }
 
@@ -298,6 +337,7 @@ public struct ScreenShareRequestPayload: Codable, Sendable {
         /// Sent while the viewer is open so the Mac ends abandoned sessions.
         case keepAlive
         case selectDisplay
+        case setResolution
         case requestControl
         case releaseControl
         case unsupported
@@ -314,6 +354,7 @@ public struct ScreenShareRequestPayload: Codable, Sendable {
     public let displayID: UInt32?
     /// Longest edge of a frame, in pixels.
     public let maxDimension: Int?
+    public let adaptiveResolution: Bool?
     public let framesPerSecond: Double?
     /// The agent whose work the user is watching, for the Mac's indicator.
     public let agentID: UUID?
@@ -323,6 +364,7 @@ public struct ScreenShareRequestPayload: Codable, Sendable {
         sessionID: UUID? = nil,
         displayID: UInt32? = nil,
         maxDimension: Int? = nil,
+        adaptiveResolution: Bool? = nil,
         framesPerSecond: Double? = nil,
         agentID: UUID? = nil
     ) {
@@ -330,6 +372,7 @@ public struct ScreenShareRequestPayload: Codable, Sendable {
         self.sessionID = sessionID
         self.displayID = displayID
         self.maxDimension = maxDimension
+        self.adaptiveResolution = adaptiveResolution
         self.framesPerSecond = framesPerSecond
         self.agentID = agentID
     }
@@ -356,6 +399,8 @@ public struct ScreenShareStatePayload: Codable, Sendable, Equatable {
     public let controlGranted: Bool
     public let displays: [ScreenShareDisplay]
     public let activeDisplayID: UInt32?
+    /// Current longest-edge limit. Older hosts omit this field.
+    public let captureMaxDimension: Int?
     public let message: String?
 
     public init(
@@ -364,6 +409,7 @@ public struct ScreenShareStatePayload: Codable, Sendable, Equatable {
         controlGranted: Bool = false,
         displays: [ScreenShareDisplay] = [],
         activeDisplayID: UInt32? = nil,
+        captureMaxDimension: Int? = nil,
         message: String? = nil
     ) {
         self.sessionID = sessionID
@@ -371,6 +417,7 @@ public struct ScreenShareStatePayload: Codable, Sendable, Equatable {
         self.controlGranted = controlGranted
         self.displays = displays
         self.activeDisplayID = activeDisplayID
+        self.captureMaxDimension = captureMaxDimension
         self.message = message
     }
 }

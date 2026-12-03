@@ -267,17 +267,17 @@ extension MobileAppState {
 
     // MARK: - Confirmations
 
-    /// IDE and computer-use confirmations for the selected thread.
+    /// IDE, tool permission and computer-use confirmations for the selected thread.
     func pendingConfirmations(sessionID: String) -> [PendingConfirmationPayload] {
         let sessionID = resolveSessionID(sessionID)
         return pendingConfirmations.filter { resolveSessionID($0.sessionID) == sessionID }
     }
 
     /// Keep the prompt available for retry until the Mac publishes its resolution.
-    func respondToConfirmation(id: String, confirmed: Bool) async throws {
+    func respondToConfirmation(id: String, confirmed: Bool, always: Bool = false) async throws {
         guard pendingConfirmations.contains(where: { $0.id == id }) else { return }
         guard isPaired else { throw RelayError.notConnected }
-        let payload = ConfirmationDecisionPayload(id: id, confirmed: confirmed)
+        let payload = ConfirmationDecisionPayload(id: id, confirmed: confirmed, always: always ? true : nil)
         try await client.send(.confirmationDecision(payload), toHex: pairedDesktopPubkey)
     }
 

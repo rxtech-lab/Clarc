@@ -277,10 +277,15 @@ struct TranscriptMessageSliderTests {
         }
         let appeared = try await waitForLayout(in: host, until: sliderTakesPointer)
         try #require(appeared, "The slider must receive the pointer over the trailing edge after scrolling.")
+        moveViewport(to: table.bounds.maxY)
+        try #require(model.isAtBottom)
         let beforeWheel = clip.bounds.minY
-        try scrollWheel(4, at: middle, in: host)
-        try #require(await waitForLayout(in: host) { clip.bounds.minY < beforeWheel },
-                     "Scrolling over the slider should move the transcript.")
+        try scrollWheel(1, at: middle, in: host)
+        try #require(await waitForLayout(in: host) { !model.isAtBottom && clip.bounds.minY < beforeWheel },
+                     "The first wheel notch over the marks must release bottom-follow.")
+        model.items.append(.message(ChatMessage(role: .assistant, content: "Streaming update")))
+        try #require(await waitForLayout(in: host) { table.numberOfRows == model.items.count + 1 })
+        #expect(!model.isAtBottom && clip.bounds.minY < beforeWheel)
         let stops = TranscriptMessageStop.stops(in: model.items)
         let target = stops[stops.count / 2].row
         func selectedRowIsAligned() -> Bool {

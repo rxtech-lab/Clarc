@@ -16,90 +16,11 @@ extension AppState {
         agentJobs.filter { $0.agentId == agentId }.sorted { $0.createdAt > $1.createdAt }
     }
 
-    private func updateAgentJob(_ id: UUID, _ change: (inout AgentJob) -> Void) {
-        guard let index = agentJobs.firstIndex(where: { $0.id == id }) else { return }
-        change(&agentJobs[index])
-        persistAgentHub()
-    }
+    // MARK: Teammate requests
 
-    private func recordAgentJob(_ job: AgentJob) {
-        agentJobs.insert(job, at: 0)
-        agentJobs = AgentJob.pruned(agentJobs)
-        persistAgentHub()
-    }
-
-    // MARK: Subagents
-
-    /// Queues a subagent job and starts it in the background. Returns at once.
-    @discardableResult
-    func spawnSubagent(
-        agentId: UUID,
-        title: String,
-        prompt: String,
-        config: TaskAgentConfig? = nil,
-        parentSessionId: String?
-    ) throws -> AgentJob {
-        guard agentProfile(id: agentId) != nil else { throw AgentHubError.unknownAgent }
-        let job = AgentJob(
-            agentId: agentId, kind: .subagent, title: title, prompt: prompt,
-            parentSessionId: parentSessionId.map(resolveCurrentSessionId),
-            agent: config ?? TaskAgentConfig()
-        )
-        recordAgentJob(job)
-        agentJobTasks[job.id] = Task { [weak self] in
-            guard let self else { return }
-            _ = await self.launchSubagentJob(job.id)
-            await self.monitorSubagentJob(job.id)
-        }
-        return job
-    }
-
-    /// Opens the subagent's thread and sends its prompt. Returns the job as
-    /// launched, or `nil` when it could not start (the job is then failed).
-    func launchSubagentJob(_ jobId: UUID) async -> AgentJob? {
-        guard let job = agentJob(id: jobId), job.status == .queued,
-              let agent = agentProfile(id: job.agentId) else { return nil }
-        updateAgentJob(jobId) {
-            $0.status = .running
-            $0.startedAt = .now
-        }
-        let config = job.agent.isAssigned ? job.agent : resolvedAgentConfig(agent)
-        do {
-            try await ensureAgentWorkingDirectory(agent)
-            let result = try await sendCrossProject(
-                projectId: agent.subagentProjectId,
-                threadId: nil,
-                prompt: job.prompt,
-                displayText: job.prompt,
-                agentProvider: config.provider,
-                model: config.model,
-                effort: config.effort,
-                permissionMode: config.permissionMode,
-                waitForResponse: false,
-                timeoutSeconds: 60,
-                parentThreadId: job.parentSessionId,
-                threadLabel: AgentJob.subagentThreadLabel
-            )
-            if let error = result.error {
-                await finishAgentJob(jobId, status: .failed, summary: nil, error: error)
-                return nil
-            }
-            updateAgentJob(jobId) { $0.sessionKey = result.threadId }
-            logger.info("[Agents] subagent job=\(jobId.uuidString, privacy: .public) thread=\(result.threadId, privacy: .public)")
-            // Cancelled while the thread was being opened: stop what just started.
-            if agentJob(id: jobId)?.status == .cancelled {
-                await stopAgentThread(result.threadId)
-                return nil
-            }
-            return agentJob(id: jobId)
-        } catch {
-            await finishAgentJob(jobId, status: .failed, summary: nil, error: error.localizedDescription)
-            return nil
-        }
-    }
-
-    /// Waits for the subagent's thread to stop streaming, then records how it
-    /// ended and reports to the agent.
+    /// Waits for a teammate's reply thread to stop streaming, then records how it
+    /// ended and reports to the agent that asked. Assignments are followed turn by
+    /// turn instead; see `assignmentTurnEnded`.
     func monitorSubagentJob(_ jobId: UUID) async {
         guard let job = agentJob(id: jobId), job.status == .running, let sessionKey = job.sessionKey else { return }
         let deadline = ContinuousClock.now + Self.agentSubagentTimeout
@@ -162,19 +83,24 @@ extension AppState {
         command: String,
         workingDirectory: String?,
         timeout: Duration,
-        parentSessionId: String?
+        parentSessionId: String?,
+        parentJobId: UUID? = nil
     ) async throws -> AgentJob {
         guard let agent = agentProfile(id: agentId) else { throw AgentHubError.unknownAgent }
         try await ensureAgentWorkingDirectory(agent)
-        let folder = workingDirectory.map { ($0 as NSString).expandingTildeInPath } ?? agentWorkingDirectory(agent)
+        let worker = parentJobId.flatMap(agentJob(id:))?.sessionKey.map(resolveCurrentSessionId)
+        let summary = worker.flatMap { id in allSessionSummaries.first { $0.id == id } }
+        let threadFolder = summary?.worktreePath ?? summary.flatMap { sessionProject(id: $0.projectId)?.path }
+        let folder = workingDirectory.map { ($0 as NSString).expandingTildeInPath } ?? threadFolder ?? agentWorkingDirectory(agent)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw IDEToolError.invalidArguments("working_directory does not exist: \(folder)")
         }
-        let job = AgentJob(
+        var job = AgentJob(
             agentId: agentId, kind: .shell, title: title, prompt: command, status: .running,
             parentSessionId: parentSessionId.map(resolveCurrentSessionId), workingDirectory: folder, startedAt: .now
         )
+        job.parentJobId = parentJobId
         recordAgentJob(job)
         let run = BackgroundShellRun(command: command, workingDirectory: folder, timeout: timeout)
         agentShellRuns[job.id] = run
@@ -200,8 +126,7 @@ extension AppState {
                 status = .failed
                 error = String(localized: "The command exited with status \(outcome.exitCode).")
             }
-            updateAgentJob(job.id) { $0.exitCode = outcome.exitCode }
-            await finishAgentJob(job.id, status: status, summary: outcome.output, error: error)
+            await finishAgentJob(job.id, status: status, summary: outcome.output, error: error, exitCode: outcome.exitCode)
         }
         return job
     }
@@ -213,84 +138,108 @@ extension AppState {
 
     // MARK: Ending jobs
 
-    /// Records how a job ended and reports it to its agent unless it was
-    /// cancelled on purpose.
-    func finishAgentJob(_ jobId: UUID, status: AgentJob.Status, summary: String?, error: String?) async {
-        guard let current = agentJob(id: jobId), current.status.isActive else { return }
-        updateAgentJob(jobId) { $0.finish(status, summary: summary, error: error) }
-        agentJobTasks.removeValue(forKey: jobId)
+    /// Moves an active job to its final status. The check and the write happen
+    /// without suspending, so when several outcomes compete exactly one caller
+    /// gets the job back; only that caller may publish or report it.
+    private func settleAgentJob(
+        _ jobId: UUID, status: AgentJob.Status, summary: String?, error: String?, exitCode: Int32? = nil
+    ) -> AgentJob? {
+        guard let index = agentJobs.firstIndex(where: { $0.id == jobId }), agentJobs[index].status.isActive else { return nil }
+        agentJobs[index].finish(status, summary: summary, error: error)
+        if let exitCode { agentJobs[index].exitCode = exitCode }
+        let job = agentJobs[index]
+        // Saved at once: a quit before the report goes out must not lose the outcome.
+        persistAgentHub(immediately: true)
         logger.info("[Agents] job=\(jobId.uuidString, privacy: .public) finished status=\(status.rawValue, privacy: .public)")
-        guard status != .cancelled, let finished = agentJob(id: jobId) else {
-            updateAgentJob(jobId) { $0.parentNotified = true }
-            return
-        }
-        await reportAgentJob(finished)
+        return job
     }
 
-    /// Stops a queued or running job. The agent is not told about it.
+    /// Records how a job ended and tells its agent, through the event batch when
+    /// it follows job outcomes. Without that, a cancellation is silent.
+    func finishAgentJob(
+        _ jobId: UUID, status: AgentJob.Status, summary: String?, error: String?, exitCode: Int32? = nil
+    ) async {
+        guard let job = settleAgentJob(jobId, status: status, summary: summary, error: error, exitCode: exitCode) else { return }
+        agentJobTasks.removeValue(forKey: jobId)
+        await closeAssignment(job)
+        // A helper's own command is news for that helper, not the main agent.
+        if let parent = job.parentJobId {
+            markAgentJobsReported([jobId])
+            if status != .cancelled, agentJob(id: parent)?.status.isActive == true {
+                _ = try? continueAssignment(parent, text: job.completionDetails, kind: .check, deliveryID: job.id)
+            }
+            return
+        }
+        guard !publishJobOutcome(job) else { return }
+        if status == .cancelled {
+            markAgentJobsReported([jobId])
+        } else {
+            await reportAgentJob(job)
+        }
+    }
+
+    /// Stops a queued or running job. Only an agent that follows job outcomes
+    /// is told about it.
     func cancelAgentJob(_ jobId: UUID, reason: String? = nil) async {
-        guard let job = agentJob(id: jobId), job.status.isActive else { return }
-        agentShellRuns[jobId]?.cancel()
-        agentJobTasks.removeValue(forKey: jobId)?.cancel()
-        if let sessionKey = job.sessionKey { await stopAgentThread(sessionKey) }
-        updateAgentJob(jobId) {
-            $0.finish(.cancelled, summary: job.resultSummary, error: reason ?? String(localized: "Cancelled."))
-            $0.parentNotified = true
+        guard let current = agentJob(id: jobId),
+              let job = settleAgentJob(
+                  jobId, status: .cancelled, summary: current.resultSummary,
+                  error: reason ?? String(localized: "Cancelled.")
+              ) else { return }
+        // The outcome is recorded, so what the child reports while stopping is ignored.
+        let shellRun = agentShellRuns[jobId]
+        let task = agentJobTasks.removeValue(forKey: jobId)
+        if job.parentJobId != nil || !publishJobOutcome(job) { markAgentJobsReported([jobId]) }
+        shellRun?.cancel()
+        if job.isAssignment {
+            await closeAssignment(job)
+        } else {
+            task?.cancel()
+            if let sessionKey = job.sessionKey { await stopAgentThread(sessionKey) }
+        }
+        scheduleAgentHubBroadcast()
+    }
+
+    /// Nothing more is owed to a job that ended: no later checks, queued messages
+    /// or background commands.
+    private func closeAssignment(_ job: AgentJob) async {
+        guard job.isAssignment else { return }
+        clearChecks(forAssignment: job.id)
+        await withdrawAssignment(job)
+        for child in agentJobs where child.parentJobId == job.id && child.status.isActive {
+            await cancelAgentJob(child.id)
         }
     }
 
     /// Tells the agent how a job ended, in the conversation that started it
     /// (or its latest one), so it can follow up and message the user.
     func reportAgentJob(_ job: AgentJob) async {
-        guard !job.parentNotified, let agent = agentProfile(id: job.agentId) else { return }
-        let report = job.completionReport
-        let display = job.kind == .collaboration
-            ? String(localized: "↩︎ \(job.targetAgentName ?? "Teammate") replied to “\(job.displayTitle)” (\(job.status.rawValue))")
-            : String(localized: "↩︎ \(job.kind == .shell ? "Background task" : "Subagent") “\(job.displayTitle)” \(job.status.rawValue)")
-        let parent = job.parentSessionId.map(resolveCurrentSessionId)
-        let target = parent.flatMap { id in allSessionSummaries.first { $0.id == id && $0.projectId == agent.id } }?.id
-            ?? agentConversationSummary(agent)?.id
-        do {
-            if let target {
-                let sessionId = resolveCurrentSessionId(target)
-                if sessionStates[sessionId]?.isStreaming == true {
-                    // Delivered right after the running turn.
-                    let queued = QueuedMessage(text: report, attachments: [])
-                    threadStore.appendQueued(sessionKey: sessionId, message: queued)
-                    appendToWindowQueueMirrors(sessionID: sessionId, message: queued)
-                    broadcastMobileSessionStatus(sessionID: sessionId)
-                    updateAgentJob(job.id) { $0.parentNotified = true }
-                    return
-                }
-                let result = try await sendCrossProject(
-                    projectId: agent.id, threadId: sessionId, prompt: report, displayText: display,
-                    waitForResponse: false
-                )
-                if let error = result.error { throw AgentHubError.sendFailed(error) }
-            } else {
-                try await sendMessageToAgent(agent.id, text: report, displayText: display)
-            }
-            updateAgentJob(job.id) { $0.parentNotified = true }
-        } catch {
-            logger.error("[Agents] could not report job=\(job.id.uuidString, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        await deliverAgentNotice(to: job.agentId, preferredSession: job.parentSessionId) { [weak self] target in
+            guard let self, claimAgentJobReport(job, destination: target) else { return nil }
+            let display = job.kind == .collaboration
+                ? String(localized: "↩︎ \(job.targetAgentName ?? "Teammate") replied to “\(job.displayTitle)” (\(job.status.rawValue))")
+                : String(localized: "↩︎ \(job.kind == .shell ? "Background task" : "Subagent") “\(job.displayTitle)” \(job.status.rawValue)")
+            return AgentNotice(text: job.completionReport, displayText: display, jobIDs: [job.id])
         }
     }
 
     // MARK: Schedules
 
-    /// Starts one run of an agent's schedule as a subagent. Returns the
-    /// subagent's thread, or `nil` when it could not start.
+    /// Starts one run of an agent's schedule as a helper in a new thread. Returns
+    /// that thread, or `nil` when it could not start.
     func launchAgentScheduledRun(_ task: ScheduledTask, agentId: UUID) async -> String? {
-        guard agentProfile(id: agentId) != nil else { return nil }
-        let job = AgentJob(
+        guard let agent = agentProfile(id: agentId) else { return nil }
+        var job = AgentJob(
             agentId: agentId, kind: .scheduled, title: task.name, prompt: task.runPrompt,
             scheduleId: task.id, agent: task.agent
         )
+        job.workerProjectId = agent.subagentProjectId
+        let delivery = AgentJob.Delivery(kind: .assignment, text: task.runPrompt)
+        job.record(delivery)
         recordAgentJob(job)
-        guard let launched = await launchSubagentJob(job.id), let sessionKey = launched.sessionKey else { return nil }
-        agentJobTasks[job.id] = Task { [weak self] in
-            await self?.monitorSubagentJob(job.id)
-        }
-        return sessionKey
+        startDispatch(delivery.id, jobID: job.id)
+        await agentJobTasks[job.id]?.value
+        guard let launched = agentJob(id: job.id), launched.deliveries.first?.state != .failed else { return nil }
+        return launched.sessionKey
     }
 }

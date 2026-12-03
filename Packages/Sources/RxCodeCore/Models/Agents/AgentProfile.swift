@@ -26,9 +26,12 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
     public var personality: String
     /// Standing instructions: what the agent is for and how it should work.
     public var instructions: String
-    /// Provider, model, effort and permission mode of every turn the agent runs.
-    /// Subagents inherit it unless a spawn names another model.
+    /// Provider, model, effort and permission mode of the agent's conversation.
+    /// Helpers inherit it unless `helperAgent` or a spawn names another model.
     public var agent: TaskAgentConfig
+    /// What new helpers run with. `nil` uses `agent`. Any provider works here,
+    /// including ones that can't hold the conversation itself.
+    public var helperAgent: TaskAgentConfig?
     public var computerUse: AgentComputerUseSettings
     /// Whether the agent may push messages to paired phones.
     public var notifiesPhone: Bool
@@ -52,7 +55,12 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
         }
     }
 
+    /// Changes after a confirmed clear so paired phones can discard cached history.
+    public var lastMessageClearID: UUID?
     public var phoneMessages: [PhoneMessage] = []
+    /// Stable names of the IDE hooks the agent chose to hear, in the order it
+    /// subscribed. Only the agent's own tools and hook withdrawal change it.
+    public var hookSubscriptions: [String] = []
     /// The conversation thread opened from the Agents tab and the phone. Set on
     /// the first message and followed across CLI session renames.
     public var primarySessionId: String?
@@ -133,6 +141,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case id, subagentProjectId, name, symbol, colorHex, petLookId, voiceMode, tone, personality, instructions, agent
         case computerUse, notifiesPhone, callsPhone, workingDirectory, primarySessionId, phoneMessages, createdAt, updatedAt
+        case hookSubscriptions, helperAgent, lastMessageClearID
     }
 
     /// Tolerates missing keys so records written by older or newer builds load.
@@ -153,7 +162,10 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
         notifiesPhone = (try? c.decodeIfPresent(Bool.self, forKey: .notifiesPhone)) ?? true
         callsPhone = (try? c.decodeIfPresent(Bool.self, forKey: .callsPhone)) ?? true
         workingDirectory = try? c.decodeIfPresent(String.self, forKey: .workingDirectory)
+        lastMessageClearID = try c.decodeIfPresent(UUID.self, forKey: .lastMessageClearID)
         phoneMessages = try c.decodeIfPresent([PhoneMessage].self, forKey: .phoneMessages) ?? []
+        hookSubscriptions = (try? c.decodeIfPresent([String].self, forKey: .hookSubscriptions)) ?? []
+        helperAgent = try? c.decodeIfPresent(TaskAgentConfig.self, forKey: .helperAgent)
         primarySessionId = try? c.decodeIfPresent(String.self, forKey: .primarySessionId)
         createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? .now
         updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? createdAt

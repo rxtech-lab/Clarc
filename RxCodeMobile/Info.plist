@@ -13,6 +13,8 @@
     <true/>
     <key>NSSupportsLiveActivitiesFrequentUpdates</key>
     <true/>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Use Face ID to confirm clearing an agent’s messages.</string>
     <key>NSCameraUsageDescription</key>
     <string>Scan a QR code shown by RxCode on your Mac to pair this device.</string>
     <key>NSMicrophoneUsageDescription</key>

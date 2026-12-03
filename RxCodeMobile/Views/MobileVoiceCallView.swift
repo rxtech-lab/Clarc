@@ -100,14 +100,7 @@ struct MobileVoiceCallView: View {
             .padding(.horizontal)
 
             VStack(spacing: 10) {
-                Group {
-                    if let call = calls.current, call.host == state.pairedDesktopPubkey,
-                       let invite = call.invitation, let agent = state.agentHub.agent(for: invite) {
-                        MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: call.host), size: 104)
-                    } else {
-                        Image(systemName: "sparkles")
-                    }
-                }
+                avatar
                     .font(.system(size: 44, weight: .medium))
                     .frame(width: 104, height: 104)
                     .background(.white.opacity(0.18), in: .circle)
@@ -183,6 +176,23 @@ struct MobileVoiceCallView: View {
         .alert("Voice Call", isPresented: Binding(get: { calls.showing && calls.failure != nil }, set: {
             if !$0 { calls.failure = nil }
         })) { Button("OK") {} } message: { Text(calls.failure ?? "") }
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if let call = calls.current, let invite = call.invitation {
+            let agent = call.host == state.pairedDesktopPubkey ? state.agentHub.agent(for: invite) : nil
+            if let avatar = invite.avatar, let id = invite.agentProfileID {
+                let picture = MobileAgentPictures.image(avatar.png ?? agent?.avatarPNG, agentID: id, host: call.host)
+                MobileAgentAvatar(symbol: avatar.symbol, colorHex: avatar.colorHex, picture: picture, size: 104)
+            } else if let agent {
+                MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: call.host), size: 104)
+            } else {
+                Image(systemName: "sparkles")
+            }
+        } else {
+            Image(systemName: "sparkles")
+        }
     }
 
     /// Before the call connects this is the connection state. Once connected

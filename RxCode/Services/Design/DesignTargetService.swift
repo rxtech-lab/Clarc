@@ -48,7 +48,7 @@ nonisolated enum DesignCommand {
         guard let exitCode else { throw IDEToolError.handlerFailed("The device command timed out after \(seconds) seconds.") }
         guard exitCode == 0 else {
             let log = (try? String(contentsOf: errors, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw IDEToolError.handlerFailed(log.flatMap { $0.isEmpty ? nil : String($0.prefix(1800)) } ?? "The device command failed or timed out.")
+            throw IDEToolError.handlerFailed(log.flatMap { $0.isEmpty ? nil : String($0.suffix(1800)) } ?? "The device command failed or timed out.")
         }
         return try Data(contentsOf: output)
     }
@@ -63,6 +63,35 @@ nonisolated enum DesignCommand {
 
 actor DesignTargetService {
     let desktop = PetDesktopDriver()
+    private var hierarchy: (device: String, tree: JSONValue)?
+    private var hierarchyGeneration = 0
+
+    func invalidateDesignHierarchy() {
+        hierarchy = nil
+        hierarchyGeneration += 1
+    }
+
+    func supportsMirrorInput(_ target: DesignTarget) -> Bool {
+        maestro(target) != nil || DesignCommand.binary("idb", additional: [NSHomeDirectory() + "/.local/bin"]) != nil
+    }
+
+    func designNodeID(_ target: DesignTarget, at fraction: CGPoint, pixels: CGSize) async throws -> String? {
+        guard target.platform == .iOS else { return nil }
+        if let driver = maestro(target) {
+            if let hierarchy, hierarchy.device == target.identifier { return MaestroDesignDriver.designNodeID(in: hierarchy.tree, at: fraction) }
+            let generation = hierarchyGeneration
+            let tree = try await driver.hierarchy()
+            guard generation == hierarchyGeneration else { return nil }
+            hierarchy = (target.identifier, tree)
+            return MaestroDesignDriver.designNodeID(in: tree, at: fraction)
+        }
+        guard supportsMirrorInput(target) else { return nil }
+        let size = try await iosSize(target, pixels: pixels)
+        let data = try await ios(target, ["ui", "describe-point", String(Int(fraction.x * size.width)), String(Int(fraction.y * size.height)), "--json"])
+        let json = try JSONDecoder().decode(JSONValue.self, from: data)
+        let identifier = (json["AXUniqueId"] ?? json[0]?["AXUniqueId"])?.stringValue ?? ""
+        return identifier.hasPrefix("design-node-") ? String(identifier.dropFirst("design-node-".count)) : nil
+    }
 
     func targets(_ platform: DesignTarget.Platform) async throws -> [DesignTarget] {
         switch platform {
@@ -180,6 +209,7 @@ actor DesignTargetService {
     }
 
     func tap(_ target: DesignTarget, at fraction: CGPoint, pixels: CGSize) async throws {
+        invalidateDesignHierarchy()
         switch target.platform {
         case .Android:
             _ = try await android(target, ["shell", "input", "tap", String(Int(fraction.x * pixels.width)), String(Int(fraction.y * pixels.height))])

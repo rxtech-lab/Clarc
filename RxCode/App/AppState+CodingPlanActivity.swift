@@ -53,7 +53,7 @@ private extension ThreadStoreReader {
                     let requested = children.first { $0.id == threadID } ?? source
                     let decoder = JSONDecoder()
                     func snapshot(_ row: ChatThread) -> CodingPlan? {
-                        row.codingPlanData.flatMap { try? decoder.decode(CodingPlan.self, from: $0) }
+                        row.readableCodingPlanData.flatMap { try? decoder.decode(CodingPlan.self, from: $0) }
                     }
                     guard let plan = snapshot(requested) ?? group.lazy.compactMap(snapshot).first else {
                         if threadID != nil { throw IDEToolError.handlerFailed("Could not decode saved coding plan \(id).") }

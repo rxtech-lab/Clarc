@@ -10,6 +10,10 @@ import SwiftUI
 /// notification center, the thread database — already runs on the main actor.
 @MainActor
 public protocol HookController: AnyObject {
+    /// Whether a finished turn may alert the user. `false` for work an agent
+    /// assigned and for reports about it, which the agent passes on itself.
+    func postsCompletionAlert(turnID: UUID?) -> Bool
+
     // MARK: Chat cards
 
     /// Insert a synthetic "running" tool-call card (spinner) into a session's
@@ -423,4 +427,8 @@ public extension HookController {
     ) {
         showBanner(AnyView(content()), id: id, projectId: projectId, in: surface, position: position)
     }
+}
+
+public extension HookController {
+    func postsCompletionAlert(turnID: UUID?) -> Bool { true }
 }

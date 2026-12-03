@@ -149,6 +149,9 @@
         }
       }
     },
+    "%@ gets a message in its conversation when a selected event happens. You can also ask it to start or stop following one." : {
+
+    },
     "%@ is no longer a release workflow." : {
 
     },
@@ -442,6 +445,9 @@
         }
       }
     },
+    "%lld permission requests pending" : {
+
+    },
     "%lld questions pending" : {
 
     },
@@ -634,6 +640,9 @@
         }
       }
     },
+    "4K" : {
+
+    },
     "5 hours" : {
 
     },
@@ -685,6 +694,15 @@
       }
     },
     "30 days" : {
+
+    },
+    "720p" : {
+
+    },
+    "1080p" : {
+
+    },
+    "1440p" : {
 
     },
     "A pull request with the GitHub Actions updates is ready for review." : {
@@ -1132,6 +1150,9 @@
       }
     },
     "Agent default" : {
+
+    },
+    "Agent Events" : {
 
     },
     "Agent is working on this task" : {
@@ -1666,7 +1687,16 @@
     "Audio route" : {
 
     },
+    "Auto" : {
+
+    },
     "Auto · %@" : {
+
+    },
+    "Auto adjusts the stream resolution as your connection speed changes." : {
+
+    },
+    "Auto review" : {
 
     },
     "Auto-archive" : {
@@ -2137,6 +2167,15 @@
         }
       }
     },
+    "Cancel Assignment" : {
+
+    },
+    "Cancel Assignment…" : {
+
+    },
+    "Cancel this assignment?" : {
+
+    },
     "Cancelled" : {
 
     },
@@ -2317,6 +2356,9 @@
         }
       }
     },
+    "Choose what each of your Mac's agents hears about, such as a task moving to Done." : {
+
+    },
     "Choose Workflow" : {
 
     },
@@ -2430,6 +2472,9 @@
           }
         }
       }
+    },
+    "Clear All Messages…" : {
+
     },
     "Close" : {
       "localizations" : {
@@ -3143,6 +3188,9 @@
     "Copy File" : {
 
     },
+    "Could Not Change Event" : {
+
+    },
     "Could Not Close Pull Request" : {
 
     },
@@ -3186,6 +3234,12 @@
 
     },
     "Could Not Sign Out" : {
+
+    },
+    "Could Not Update Assignment" : {
+
+    },
+    "Couldn’t Change Resolution" : {
 
     },
     "Couldn’t Complete" : {
@@ -3356,6 +3410,12 @@
         }
       }
     },
+    "Couldn’t Save Reviewer" : {
+
+    },
+    "Couldn’t send your decision to your Mac. Reconnect and try again." : {
+
+    },
     "Couldn’t send your decision to your Mac. Tap Review to retry." : {
 
     },
@@ -3445,6 +3505,9 @@
       }
     },
     "Create a webhook to receive Flowcy events." : {
+
+    },
+    "Create an agent in the Agent tab to choose the events it follows." : {
 
     },
     "Create branch" : {
@@ -3729,6 +3792,9 @@
     "Current Folder" : {
 
     },
+    "Current Frame" : {
+
+    },
     "Current Mac" : {
 
     },
@@ -3917,6 +3983,9 @@
 
     },
     "Debate host" : {
+
+    },
+    "Debate Participants" : {
 
     },
     "Debate unavailable" : {
@@ -4915,6 +4984,9 @@
     "Edit Directory" : {
 
     },
+    "Edit Host…" : {
+
+    },
     "Edit MCP Server" : {
       "localizations" : {
         "en" : {
@@ -5214,6 +5286,12 @@
       }
     },
     "Events" : {
+
+    },
+    "Events this agent can follow appear here." : {
+
+    },
+    "Events…" : {
 
     },
     "Explicit Node.js choices must match the committed lockfile. Python supports requirements, pipenv, Poetry and uv. Swift supports Package.swift." : {
@@ -6058,6 +6136,16 @@
         }
       }
     },
+    "Follows %lld of %lld events" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Follows %1$lld of %2$lld events"
+          }
+        }
+      }
+    },
     "Form couldn't be rendered — edit raw JSON." : {
       "localizations" : {
         "ko" : {
@@ -6318,6 +6406,9 @@
       }
     },
     "Host" : {
+
+    },
+    "Host updated" : {
 
     },
     "How it talks and behaves" : {
@@ -8030,6 +8121,9 @@
     "No Activity Yet" : {
 
     },
+    "No Agents" : {
+
+    },
     "No agents found." : {
       "localizations" : {
         "en" : {
@@ -8334,6 +8428,9 @@
           }
         }
       }
+    },
+    "No Events Available" : {
+
     },
     "No files yet. Tap + to add one." : {
       "localizations" : {
@@ -8801,6 +8898,9 @@
           }
         }
       }
+    },
+    "No Subagents Yet" : {
+
     },
     "No subfolders" : {
 
@@ -9847,6 +9947,9 @@
           }
         }
       }
+    },
+    "Permission needed: %@. Tap to review." : {
+
     },
     "Personal Access Token" : {
 
@@ -10998,6 +11101,19 @@
         }
       }
     },
+    "Reviewer %lld · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reviewer %1$lld · %2$@"
+          }
+        }
+      }
+    },
+    "Reviewer updated" : {
+
+    },
     "Reviewers" : {
 
     },
@@ -11270,6 +11386,9 @@
           }
         }
       }
+    },
+    "Saving reviewer…" : {
+
     },
     "Saving template…" : {
 
@@ -11557,6 +11676,12 @@
         }
       }
     },
+    "Screen Sharing Ended" : {
+
+    },
+    "Screen Unavailable" : {
+
+    },
     "screen.control.release" : {
       "comment" : "Button to give up remote control of the Mac.",
       "localizations" : {
@@ -11579,12 +11704,6 @@
           }
         }
       }
-    },
-    "Screen Sharing Ended" : {
-
-    },
-    "Screen Unavailable" : {
-
     },
     "Script" : {
       "localizations" : {
@@ -11952,6 +12071,12 @@
         }
       }
     },
+    "Send Again" : {
+
+    },
+    "Send Again…" : {
+
+    },
     "Send Follow-up" : {
       "localizations" : {
         "zh-Hans" : {
@@ -11962,7 +12087,13 @@
         }
       }
     },
+    "Send this assignment again?" : {
+
+    },
     "Send Voice Message" : {
+
+    },
+    "Sending to your Mac…" : {
 
     },
     "Sending…" : {
@@ -12189,6 +12320,9 @@
 
     },
     "Shows how this device reaches your Mac" : {
+
+    },
+    "Shows the full request" : {
 
     },
     "Sign In" : {
@@ -12798,6 +12932,12 @@
         }
       }
     },
+    "Stream Resolution" : {
+
+    },
+    "Subagents" : {
+
+    },
     "Success" : {
       "localizations" : {
         "ko" : {
@@ -13220,6 +13360,9 @@
 
     },
     "The first Mac with this project open picks the task up. Other Macs leave it alone and show where it runs." : {
+
+    },
+    "The helper may already have acted. Check its thread before retrying." : {
 
     },
     "The Mac could not complete the request." : {
@@ -13763,6 +13906,9 @@
           }
         }
       }
+    },
+    "This request is too long to show in full. Review the rest on your Mac." : {
+
     },
     "This settings form couldn't be rendered. Edit the raw JSON instead." : {
       "localizations" : {

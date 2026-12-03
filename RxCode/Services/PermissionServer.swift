@@ -552,6 +552,11 @@ actor PermissionServer {
 
                 let hookRequest = try JSONDecoder().decode(HookRequestBody.self, from: bodyData)
 
+                if IDEToolRegistry.skipsApproval(forQualifiedName: hookRequest.toolName) {
+                    try await sendHookResponse(connection, decision: "allow", reason: "RxCode IDE tool does not require approval")
+                    return
+                }
+
                 // Native Claude auto mode: return no decision so the CLI's classifier
                 // decides. A hook "allow" would resolve before the classifier runs and
                 // turn Auto into Bypass.

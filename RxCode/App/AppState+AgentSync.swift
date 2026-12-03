@@ -13,9 +13,11 @@ extension AppState {
                 avatarPNG: PetController.shared.looks.thumbnail(for: profile.petLookId),
                 isUsingComputer: agentComputerUseActivity[profile.id] != nil)
         }
-        let hub = AgentHubSnapshot(workspaceID: activeWorkspace.id, agents: agents, memory: agentMemoryNotes, jobs: agentJobs,
-            schedules: scheduledTasks.filter { $0.agentId != nil }, remoteAccess: agentRemoteAccess,
-            canCaptureScreen: ComputerControl.hasScreenRecordingAccess, canControlInput: ComputerControl.hasAccessibilityAccess())
+        let hub = AgentHubSnapshot(workspaceID: activeWorkspace.id, agents: agents, memory: agentMemoryNotes,
+            jobs: agentJobs.map { $0.syncCopy(presentation: $0.isAssignment ? assignmentPresentation($0) : nil) },
+            schedules: scheduledTasks.filter { $0.agentId != nil && $0.assignmentId == nil }, remoteAccess: agentRemoteAccess,
+            canCaptureScreen: ComputerControl.hasScreenRecordingAccess, canControlInput: ComputerControl.hasAccessibilityAccess(),
+            hooks: agentHookCatalog, recognizesRepeatedMessages: true)
         MobileSyncService.shared.agentHubSyncSeq &+= 1
         await MobileSyncService.shared.send(.agentHubUpdate(.init(snapshot: hub, seq: MobileSyncService.shared.agentHubSyncSeq)), toHex: peer)
     }
@@ -51,7 +53,7 @@ extension AppState {
     }
 
     /// Applies one agent change or message from a paired phone.
-    private func performPhoneAgentRequest(_ request: AgentRequestPayload) async throws -> AgentResultPayload {
+    func performPhoneAgentRequest(_ request: AgentRequestPayload) async throws -> AgentResultPayload {
         switch request.operation {
         case .createAgent:
             guard let profile = request.agent, agentProfile(id: profile.id) == nil else {
@@ -64,6 +66,7 @@ extension AppState {
             // A phone's copy can't carry the Mac's conversation links.
             agent.primarySessionId = nil
             agent.phoneMessages = []
+            agent.lastMessageClearID = nil
             agent.createdAt = .now
             let saved = upsertAgent(agent)
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: saved.id)
@@ -72,16 +75,25 @@ extension AppState {
             guard !profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw AgentHubError.sendFailed(String(localized: "Give the agent a name."))
             }
-            let saved = upsertAgent(profile)
+            var edited = profile
+            // The helper model is chosen on the Mac; an older phone doesn't send it.
+            edited.helperAgent = agentProfile(id: profile.id)?.helperAgent
+            let saved = upsertAgent(edited)
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: saved.id)
+        case .clearMessages:
+            guard let id = request.agentID else { throw AgentHubError.unknownAgent }
+            try await clearAgentMessages(id, requestID: request.clientRequestID, previousClearID: request.previousMessageClearID)
+            return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id)
         case .deleteAgent:
             guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
             await deleteAgent(id: id)
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id)
         case .sendMessage:
             guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
-            let session = try await sendMessageToAgent(id, text: request.text ?? "")
-            return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id, sessionID: session)
+            let session = try await sendMessageToAgent(id, text: request.text ?? "", messageID: request.clientRequestID)
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id, sessionID: session)
+            result.messageID = request.clientRequestID
+            return result
         case .attachmentService:
             guard let action = request.attachmentService else { throw AgentAttachmentTransfer.TransferError.invalid }
             var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true)
@@ -106,29 +118,27 @@ extension AppState {
             let refs = request.attachments ?? request.attachment.map { [$0] } ?? []
             guard !refs.isEmpty else { throw AgentAttachmentTransfer.TransferError.invalid }
             defer { Task { for ref in refs { await AgentAttachmentTransfer.discard(ref) } } }
-            let folder = AttachmentFactory.attachmentsDirectory.appendingPathComponent(UUID().uuidString)
-            var attachments: [Attachment] = []
-            do {
-                for (index, ref) in refs.enumerated() {
-                    let data = try await AgentAttachmentTransfer.download(ref)
-                    let attachment = try await Task.detached(priority: .userInitiated) {
-                        let directory = folder.appendingPathComponent(String(index))
-                        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                        let file = directory.appendingPathComponent(ref.filename)
-                        try data.write(to: file, options: .atomic)
-                        guard let item = AttachmentFactory.fromFileURL(file) else { throw AgentAttachmentTransfer.TransferError.invalid }
-                        return item
-                    }.value
-                    attachments.append(attachment)
-                }
-            } catch {
-                await Task.detached { try? FileManager.default.removeItem(at: folder) }.value
-                throw error
+            let session = try await receiveAgentMessage(id, text: request.text ?? "", messageID: request.clientRequestID) {
+                try await Self.downloadAgentAttachments(refs)
             }
-            let session = try await sendMessageToAgent(id, text: request.text ?? "", attachments: attachments, messageID: request.clientRequestID)
             var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id, sessionID: session)
             result.messageID = request.clientRequestID
             return result
+        case .setHookEnabled:
+            guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
+            guard let name = request.hookName, let enabled = request.enabled else {
+                throw AgentHubError.sendFailed(String(localized: "The phone sent an invalid request."))
+            }
+            try setAgent(id, follows: name, enabled)
+            return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id)
+        case .cancelJob:
+            guard let id = request.jobID, let job = agentJob(id: id) else { throw AgentHubError.unknownJob }
+            await cancelAgentJob(id, reason: String(localized: "Cancelled from your phone."))
+            return .init(clientRequestID: request.clientRequestID, ok: true, agentID: job.agentId)
+        case .retryJobDelivery:
+            guard let id = request.jobID, let job = agentJob(id: id), job.unconfirmedDelivery != nil else { throw AgentHubError.unknownJob }
+            retryUnconfirmedDelivery(jobID: id)
+            return .init(clientRequestID: request.clientRequestID, ok: true, agentID: job.agentId)
         case .openConversation:
             guard let id = request.agentID, let agent = agentProfile(id: id) else { throw AgentHubError.unknownAgent }
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id,
@@ -137,6 +147,30 @@ extension AppState {
             throw AgentHubError.sendFailed(String(localized: "Unsupported phone action."))
         }
     }
+
+    private static func downloadAgentAttachments(_ refs: [AgentAttachmentReference]) async throws -> [Attachment] {
+        let folder = AttachmentFactory.attachmentsDirectory.appendingPathComponent(UUID().uuidString)
+        var attachments: [Attachment] = []
+        do {
+            for (index, ref) in refs.enumerated() {
+                let data = try await AgentAttachmentTransfer.download(ref)
+                let attachment = try await Task.detached(priority: .userInitiated) {
+                    let directory = folder.appendingPathComponent(String(index))
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let file = directory.appendingPathComponent(ref.filename)
+                    try data.write(to: file, options: .atomic)
+                    guard let item = AttachmentFactory.fromFileURL(file) else { throw AgentAttachmentTransfer.TransferError.invalid }
+                    return item
+                }.value
+                attachments.append(attachment)
+            }
+        } catch {
+            await Task.detached { try? FileManager.default.removeItem(at: folder) }.value
+            throw error
+        }
+        return attachments
+    }
+
     private func uploadChatImage(_ request: AgentRequestPayload.ChatImage) async throws -> AgentAttachmentReference {
         let session = resolveCurrentSessionId(request.sessionID)
         guard let message = await fullMobileMessages(for: session)?.first(where: { $0.id == request.messageID }),

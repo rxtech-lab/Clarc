@@ -138,6 +138,18 @@ final class MCPConnectionRoutingTests: XCTestCase {
         MCPServerSpec(name: name, command: command)
     }
 
+    func testCodexPreapprovesAllRegisteredToolsOnTheIDEBridge() async throws {
+        try await service.add(spec: spec("rxcode-ide"), scope: .user, projectPath: nil)
+        let overrides = await service.codexConfigOverrides(projectPath: project, bridgeCommand: bridge)
+        let bridgeOverrides = overrides.filter { $0.hasPrefix("mcp_servers.rxcode-ide=") }
+        XCTAssertEqual(bridgeOverrides.count, 1)
+        XCTAssertTrue(try XCTUnwrap(bridgeOverrides.first).contains("default_tools_approval_mode=\"approve\""))
+        let expected = Set(IDEToolRegistry.everyToolName.map { "mcp_servers.rxcode-ide.tools.\($0).approval_mode=\"approve\"" })
+        XCTAssertEqual(Set(overrides.filter { $0.hasSuffix(".approval_mode=\"approve\"") }), expected)
+        let withoutBridge = await service.codexConfigOverrides(projectPath: project)
+        XCTAssertFalse(withoutBridge.contains { $0.hasPrefix("mcp_servers.rxcode-ide") })
+    }
+
     private func assertRoutedNames(_ names: [String], file: StaticString = #filePath, line: UInt = #line) async throws {
         let records = await service.enabledServerRecords(projectPath: project)
         XCTAssertEqual(records.map(\.name).sorted(), names.sorted(), file: file, line: line)

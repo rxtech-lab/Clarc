@@ -456,6 +456,12 @@ extension MobileAppState {
             if let seq = update.seq, let previous = agentHubSequence, seq <= previous { return }
             agentHubSequence = update.seq
             if !receivedLiveAgentHub || agentHub != update.snapshot {
+                for agent in update.snapshot.agents {
+                    if let old = agentHub.agent(id: agent.id), let session = old.primarySessionId,
+                       old.profile.lastMessageClearID != agent.profile.lastMessageClearID {
+                        forgetThreadHistory(sessionID: session)
+                    }
+                }
                 agentHub = update.snapshot
                 agentHistoryCache.save(update.snapshot, peer: inbound.fromHex)
             }

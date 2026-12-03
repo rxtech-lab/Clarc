@@ -32,10 +32,15 @@ final class ChatTerminationDelegate: NSObject, NSApplicationDelegate {
     weak var workspaces: WorkspaceManager?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let active = workspaces?.loadedAppStates.filter { $0.sessionActivity.values.contains(where: \.isStreaming) } ?? []
+        let active = workspaces?.loadedAppStates.filter {
+            $0.agentHubHasUnsavedChanges || $0.sessionActivity.values.contains(where: \.isStreaming)
+        } ?? []
         guard !active.isEmpty else { return .terminateNow }
         Task {
-            for workspace in active { await workspace.checkpointActiveTurns() }
+            for workspace in active {
+                await workspace.checkpointActiveTurns()
+                await workspace.flushAgentHub()
+            }
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -150,6 +155,16 @@ struct RxCodeApp: App {
             }
         }
         .defaultSize(width: 1200, height: 800)
+        .windowStyle(.hiddenTitleBar)
+
+        WindowGroup("Design Studio", id: "design-studio-window", for: DesignStudioWindowValue.self) { $value in
+            if let value {
+                DesignStudioRoot(app: workspaceManager.appState(for: value.workspaceID), planID: value.planID)
+                    .modifier(CacheStoragePresenter(workspaceManager: workspaceManager))
+                    .appThemeForeground()
+            }
+        }
+        .defaultSize(width: 1400, height: 900)
         .windowStyle(.hiddenTitleBar)
 
         // Detached General-route window — opened from the sidebar Projects,

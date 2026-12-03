@@ -1,0 +1,196 @@
+import XCTest
+import RxCodeCore
+@testable import RxCode
+
+extension CodingPlanTests {
+    func designFixture() throws -> DesignMock {
+        let url = try XCTUnwrap(Bundle(for: CodingPlanTests.self).url(forResource: "sample.rxdesign", withExtension: "json"))
+        return try DesignMock.load(Data(contentsOf: url))
+    }
+
+    func savedDesignRoom(model: AgentModel? = nil, markdown: String = "Show a library.") throws -> CodingPlanRoom {
+        let id = UUID()
+        let session = ChatSession(id: id.uuidString, projectId: project.id, title: "Design test", messages: [],
+                                  threadLabel: ChatSession.codingPlanLabel)
+        state.threadStore.upsert(session.summary)
+        var plan = CodingPlan(id: id, goal: "Read a book", source: "", configuration: .init(planner: model ?? planner, reviewers: []))
+        plan.finish(.draft, text: markdown)
+        plan.finish(.reconcile, text: markdown)
+        try state.threadStore.saveCodingPlan(plan)
+        return try XCTUnwrap(state.codingPlanRoom(for: id.uuidString))
+    }
+
+    func fenced(_ json: String) -> String { DesignReply.fence + "\n" + json + "\n" + DesignReply.endFence }
+
+    func testDesignFencesStreamLimitAndRetry() throws {
+        let outline = DesignOutline(try designFixture())
+        let valid = fenced(outline.json)
+        XCTAssertEqual(try DesignReply.decode(DesignOutline.self, from: valid).startScreenID, "home")
+        for bad in [outline.json, valid + "\n" + valid, fenced("{oops}"), "extra\n" + valid] {
+            XCTAssertThrowsError(try DesignReply.decode(DesignOutline.self, from: bad))
+        }
+        XCTAssertNoThrow(try DesignReply.checkStreamingSize(fenced(String(repeating: "x", count: 8192))))
+        XCTAssertThrowsError(try DesignReply.checkStreamingSize(DesignReply.fence + "\n" + String(repeating: "é", count: 4097)))
+        let retry = CodingPlan.designRetryPrompt("Draw a library", error: DesignFormatError("Duplicate node favorites"))
+        XCTAssertTrue(retry.contains("Draw a library") && retry.contains("Duplicate node favorites"))
+    }
+
+    func testDesignGenerationRetryFailureAndSelectiveRework() async throws {
+        let room = try savedDesignRoom(), mock = try designFixture()
+        let backend = backend(.codex)
+        await answer(fenced(DesignOutline(mock).json), using: backend)
+        for s in mock.screens { await answer(fenced(DesignReply.json(s)), using: backend) }
+        state.generateDesign(room: room, cwd: repo.path)
+        await room.designTask?.value
+        let first = try XCTUnwrap(room.designVersions.first, room.designError ?? "")
+        try state.approveDesign(first.id, room: room)
+        for _ in 0..<2 { await answer("Invalid", using: backend) }
+        state.generateDesign(room: room, cwd: repo.path)
+        await room.designTask?.value
+        XCTAssertEqual(room.designVersions.map(\.id), [first.id])
+        XCTAssertEqual(room.plan.approvedDesignVersionID, first.id)
+        XCTAssertTrue(room.designError?.contains("one fenced") == true)
+        let requests = await backend.receivedRequests
+        XCTAssertTrue(requests.last?.prompt.contains("Return exactly one fenced") == true)
+        let c = DesignComment(planID: room.plan.id, versionID: first.id, screenID: "home", nodeID: "favorites", nodeLabel: "", text: "Rename the toggle")
+        try state.addDesignComment(c, room: room)
+        var home = mock.screens[0]
+        home.root.children[0].props["label"] = "Favorite books"
+        await answer(fenced(DesignOutline(mock).json), using: backend)
+        await answer(fenced(DesignReply.json(home)), using: backend)
+        state.reworkDesign(room: room, commentIDs: [c.id], cwd: repo.path)
+        await room.designTask?.value
+        let last = try XCTUnwrap(room.designVersions.last, room.designError ?? "")
+        XCTAssertEqual(last.number, 2)
+        XCTAssertEqual(last.mock.screens, [home] + mock.screens.dropFirst())
+        XCTAssertEqual(room.designComments.first?.status, .sent)
+        XCTAssertEqual(room.designComments.first?.versionID, first.id)
+        XCTAssertNil(room.plan.approvedDesignVersionID)
+        let after = await backend.receivedRequests
+        XCTAssertEqual(after.count, requests.count + 2)
+    }
+
+    func testDesignApprovalHandoffAndLegacyPlan() async throws {
+        let room = try savedDesignRoom(), mock = try designFixture()
+        let version = try XCTUnwrap(room.plan.versions.last)
+        let data = try JSONEncoder().encode(room.plan)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("approvedDesignVersionID"))
+        XCTAssertNil(try JSONDecoder().decode(CodingPlan.self, from: data).approvedDesignVersionID)
+        XCTAssertEqual(CodingPlan.implementationPrompt(for: version, design: nil), "Implement this approved plan and verify the result.\n\n" + version.markdown)
+        let design = try state.threadStore.saveDesignVersion(mock, planID: room.plan.id)
+        try state.approveDesign(design.id, room: room)
+        let prompt = CodingPlan.implementationPrompt(for: version, design: design)
+        XCTAssertTrue(prompt.contains(design.json) && prompt.contains("Library (home)"))
+        let speaker = backend(.codex)
+        window.currentSessionId = room.plan.id.uuidString
+        let nextID = UUID().uuidString
+        await speaker.enqueueScript([.systemInit(sessionId: nextID), .assistantText("Implemented"), .result(sessionId: nextID)], forCwd: repo.path)
+        let started = await state.implementCodingPlan(room, versionID: version.id, model: planner, in: window)
+        XCTAssertNotNil(started)
+        if let key = window.currentSessionId { await state.sessionStates[key]?.streamTask?.value }
+        let requests = await speaker.receivedRequests
+        XCTAssertTrue(requests.last?.prompt.contains(design.json) == true)
+        let key = try XCTUnwrap(window.currentSessionId)
+        XCTAssertEqual(state.sessionStates[key]?.messages.first(where: { $0.role == .user })?.content,
+                       "Implement plan v2 with approved design v1.")
+        let child = try XCTUnwrap(state.threadStore.codingPlan(for: key))
+        XCTAssertEqual(child.approvedDesignVersionID, design.id)
+        state.threadStore.delete(id: room.plan.id.uuidString)
+        XCTAssertNotNil(try state.threadStore.designVersion(id: design.id))
+        state.threadStore.delete(id: key)
+        XCTAssertNil(try state.threadStore.designVersion(id: design.id))
+    }
+
+    func testClaudeTranscriptRestoresThePinnedDesignHandoffAfterReopening() async throws {
+        let room = try savedDesignRoom(), store = state.threadStore
+        let saved = try store.saveDesignVersion(designFixture(), planID: room.plan.id)
+        var plan = room.plan
+        let version = try XCTUnwrap(plan.versions.last)
+        plan.approvedVersionID = version.id
+        plan.approvedDesignVersionID = saved.id
+        let child = ChatSession(id: UUID().uuidString, projectId: project.id, title: "Implement", messages: [],
+                                origin: .cliBacked, parentThreadId: plan.id.uuidString, threadLabel: ChatSession.implementationLabel)
+        try store.saveCodingPlan(plan, implementation: child.summary)
+        _ = try store.saveDesignVersion(designFixture(), planID: room.plan.id)
+
+        let meta = SessionMetaStore()
+        let cli = CLISessionStore(metaStore: meta, projectsRoot: repo.appending(path: "claude-projects"))
+        let directory = await cli.directory(forCwd: repo.path)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let prompt = CodingPlan.implementationPrompt(for: version, design: saved)
+        let row: [String: Any] = ["type": "user", "uuid": UUID().uuidString, "sessionId": child.id,
+                                  "cwd": repo.path, "timestamp": "2026-01-02T12:30:00.000Z",
+                                  "message": ["role": "user", "content": prompt]]
+        let file = directory.appending(path: child.id + ".jsonl")
+        try JSONSerialization.data(withJSONObject: row).write(to: file)
+        let persistence = PersistenceService(metaStore: meta, cliStore: cli, baseURL: repo,
+                                             threadReader: ThreadStoreReader(container: store.container))
+        let reloaded = await persistence.loadFullSession(summary: child.summary, cwd: repo.path)
+        XCTAssertEqual(reloaded?.messages.first?.content, "Implement plan v2 with approved design v1.")
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("rxdesign"))
+    }
+
+    func testMissingApprovedDesignStopsBeforeOpeningAChat() async throws {
+        let room = try savedDesignRoom()
+        room.plan.approvedDesignVersionID = UUID()
+        window.currentSessionId = room.plan.id.uuidString
+        let version = try XCTUnwrap(room.plan.versions.last)
+        let stream = await state.implementCodingPlan(room, versionID: version.id, model: planner, in: window)
+        XCTAssertNil(stream)
+        XCTAssertEqual(room.plan.lastError, "The approved design is missing. Reopen Design Studio to approve a version.")
+        XCTAssertEqual(window.currentSessionId, room.plan.id.uuidString)
+    }
+
+    func testDesignRecordsAcrossFreshStore() throws {
+        let room = try savedDesignRoom()
+        let base = repo.appending(path: "Store")
+        let first = ThreadStore.make(baseURL: base)
+        let s = ChatSession(id: room.plan.id.uuidString, projectId: project.id, title: "Test", messages: [])
+        first.upsert(s.summary)
+        try first.saveCodingPlan(room.plan)
+        let v = try first.saveDesignVersion(designFixture(), planID: room.plan.id)
+        try first.saveDesignComment(.init(planID: room.plan.id, versionID: v.id, screenID: "home", nodeID: "favorites", nodeLabel: "", text: "Use blue", source: .tree))
+        let second = ThreadStore.make(baseURL: base)
+        XCTAssertEqual(try second.designVersions(planID: room.plan.id).map(\.id), [v.id])
+        XCTAssertEqual(try second.designComments(planID: room.plan.id).first?.source, .tree)
+        XCTAssertEqual(try second.designComments(planID: room.plan.id).first?.text, "Use blue")
+    }
+
+    func testLiveDesignHostDrawsAndReworksThreeScreens() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let name = env["RXCODE_TEST_DESIGN_PROVIDER"], let provider = AgentProvider(rawValue: name) else {
+            throw XCTSkip("Set RXCODE_TEST_DESIGN_PROVIDER and RXCODE_TEST_DESIGN_MODEL to exercise an authenticated planning host.")
+        }
+        executionTimeAllowance = 1200
+        let modelID = try XCTUnwrap(env["RXCODE_TEST_DESIGN_MODEL"])
+        await state.codex.setPermissionServer(state.permission)
+        await state.claude.setPermissionServer(state.permission)
+        await state.acp.setPermissionServer(state.permission)
+        if provider == .acp {
+            let path = try XCTUnwrap(env["RXCODE_TEST_DESIGN_ACP"])
+            state.acpClients = [.init(id: "live", displayName: "Live ACP", launch: .binary(path: path, args: ["acp"], env: [:]), models: [])]
+        }
+        let model = AgentModel(provider: provider, id: modelID, displayName: modelID)
+        let room = try savedDesignRoom(model: model, markdown: """
+            Make a reading library with exactly three screens. Library has a favorites toggle, a button opening Book, and a button presenting Settings as a sheet.
+            Book contains a chapter list. Settings contains a search field and Done. Keep the design small.
+            """)
+        state.generateDesign(room: room, cwd: repo.path)
+        await room.designTask?.value
+        let first = try XCTUnwrap(room.designVersions.first, room.designError ?? "Generation did not publish")
+        XCTAssertEqual(first.mock.screens.count, 3)
+        let screen = try XCTUnwrap(first.mock.screen(first.mock.startScreenID))
+        let comment = DesignComment(planID: room.plan.id, versionID: first.id, screenID: screen.id, nodeID: screen.root.id,
+                                    nodeLabel: screen.root.label, text: "Show the title Reading Shelf on this screen. Keep all three screens and their actions.")
+        try state.addDesignComment(comment, room: room)
+        state.reworkDesign(room: room, commentIDs: [comment.id], cwd: repo.path)
+        await room.designTask?.value
+        let second = try XCTUnwrap(room.designVersions.last, room.designError ?? "Rework did not publish")
+        XCTAssertEqual(second.number, 2, room.designError ?? "")
+        XCTAssertTrue(second.json.contains("Reading Shelf"))
+        XCTAssertNotNil(second.mock.screen(containing: comment.nodeID))
+        try state.approveDesign(second.id, room: room)
+        XCTAssertEqual(room.plan.approvedDesignVersionID, second.id)
+    }
+}
+

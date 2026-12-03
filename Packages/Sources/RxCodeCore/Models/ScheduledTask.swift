@@ -44,6 +44,12 @@ public struct ScheduledTask: Identifiable, Codable, Sendable, Hashable {
     /// agent's subagents, which reports back to the agent when it finishes.
     /// `nil` for workspace schedules that run as ordinary chats.
     public var agentId: UUID? = nil
+    /// The assignment this is a check for. When due, it is delivered to that
+    /// assignment's own thread instead of starting a new one, and it appears
+    /// with the assignment rather than among the schedules.
+    public var assignmentId: UUID? = nil
+    /// Why the check was requested, such as "see if the build passed".
+    public var checkReason: String? = nil
 
     public init(
         id: UUID = UUID(),
@@ -74,7 +80,7 @@ public struct ScheduledTask: Identifiable, Codable, Sendable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case id, projectId, name, prompt, cronExpression, isEnabled, agent, notification, createdAt, updatedAt, lastRunAt
         case dueAt, timeZoneIdentifier, reportsPetProgress, petScheduleKind, claimedAt, pendingPetReport, petReportDeliveredAt
-        case agentId
+        case agentId, assignmentId, checkReason
     }
 
     /// Tolerates missing optional keys so records written by older or newer
@@ -100,6 +106,8 @@ public struct ScheduledTask: Identifiable, Codable, Sendable, Hashable {
         pendingPetReport = try? c.decodeIfPresent(String.self, forKey: .pendingPetReport)
         petReportDeliveredAt = try? c.decodeIfPresent(Date.self, forKey: .petReportDeliveredAt)
         agentId = try? c.decodeIfPresent(UUID.self, forKey: .agentId)
+        assignmentId = try? c.decodeIfPresent(UUID.self, forKey: .assignmentId)
+        checkReason = try? c.decodeIfPresent(String.self, forKey: .checkReason)
     }
 
     /// The parsed schedule, or `nil` when `cronExpression` is invalid.

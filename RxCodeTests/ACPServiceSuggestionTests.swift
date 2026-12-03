@@ -45,6 +45,16 @@ final class ACPServiceSuggestionTests: XCTestCase {
         XCTAssertFalse(ACPService.isAskUserPermission(request(title: "Write file.swift", rawInput: .object(["path": .string("a")]))))
     }
 
+    func testIDEApprovalExemptionsRequireTheRxCodeToolIdentity() {
+        for title in ["mcp__rxcode-ide__ide__call_user", "Tool: rxcode-ide/ide__delete_task", "rxcode-ide_ide__agent_rename"] {
+            XCTAssertTrue(ACPService.isIDEPermissionExempt(["title": .string(title)]), title)
+        }
+        for title in ["mcp__external__ide__call_user", "ide__get_projects", "Tool: external/ide__delete_task", "rxcode-ide_ide__call_user_other"] {
+            XCTAssertFalse(ACPService.isIDEPermissionExempt(["title": .string(title)]), title)
+        }
+        XCTAssertTrue(ACPService.isIDEPermissionExempt(["serverName": .string("rxcode-ide"), "title": .string("ide__call_user")]))
+    }
+
     func testFailedBootstrapCanBeRetriedOnSameThread() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("rxcode-acp-retry-\(UUID().uuidString)")

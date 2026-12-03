@@ -215,6 +215,7 @@ extension AppState {
             threadStore.upsert(summary, cliSessionId: newID)
         }
         applySessionIdRedirect(from: oldID, to: newID)
+        renameAgentThread(from: oldID, to: newID)
         shellTrackerRenameSession(from: oldID, to: newID, cwd: cwd)
         for target in [window] + registeredWindows().filter({ $0 !== window }) {
             renameDraftState(from: oldID, to: newID, in: target)

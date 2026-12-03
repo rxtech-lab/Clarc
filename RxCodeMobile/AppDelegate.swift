@@ -60,6 +60,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         #endif
         UNUserNotificationCenter.current().delegate = self
         logger.info("[APNs] notification delegate installed")
+        #if DEBUG
+        // A system permission dialog can obscure the mock UI during navigation or capture.
+        if UITestSupport.isActive { return true }
+        #endif
         Task {
             let granted = (try? await UNUserNotificationCenter.current()
                 .requestAuthorization(options: [.alert, .badge, .sound])) ?? false

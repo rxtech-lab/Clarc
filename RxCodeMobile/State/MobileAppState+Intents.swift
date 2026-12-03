@@ -294,6 +294,11 @@ extension MobileAppState {
     /// Delete a thread. Optimistically drops it from local state.
     func deleteThread(sessionID: String) async {
         let sessionID = resolveSessionID(sessionID)
+        forgetThreadHistory(sessionID: sessionID)
+        await sendThreadAction(sessionID: sessionID, action: .delete)
+    }
+
+    func forgetThreadHistory(sessionID: String) {
         sessions.removeAll { $0.id == sessionID }
         messagesBySession.removeValue(forKey: sessionID)
         restoredAgentSessions.remove(sessionID)
@@ -304,7 +309,6 @@ extension MobileAppState {
         loadingMoreSessions.remove(sessionID)
         finishLoadingThreadMessages(for: sessionID)
         if activeSessionID == sessionID { activeSessionID = nil }
-        await sendThreadAction(sessionID: sessionID, action: .delete)
     }
 
     func replaceSession(sessionID: String, _ transform: (SessionSummary) -> SessionSummary) {

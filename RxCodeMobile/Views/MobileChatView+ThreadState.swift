@@ -75,9 +75,14 @@ extension MobileChatView {
         state.pendingQuestions(sessionID: sessionID)
     }
 
-    /// Desktop prompts awaiting a decision for this thread.
+    /// Desktop prompts for this thread that open as a native alert.
     var sessionConfirmations: [PendingConfirmationPayload] {
-        state.pendingConfirmations(sessionID: sessionID)
+        state.pendingConfirmations(sessionID: sessionID).filter { $0.permission == nil }
+    }
+
+    /// Tool permission requests for this thread, shown as cards in the message list.
+    var sessionPermissions: [PendingConfirmationPayload] {
+        state.pendingConfirmations(sessionID: sessionID).filter { $0.permission != nil }
     }
 
     /// Every plan card for this thread (pending + decided), derived from the

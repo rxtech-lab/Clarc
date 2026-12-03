@@ -5,6 +5,8 @@ public enum DebateRequest: Codable, Sendable {
     case models
     case create(id: UUID, projectID: UUID, goal: String, planner: AgentModel, host: AgentModel?, reviewers: [DebateReviewer])
     case read(sessionID: String, knownRevision: UUID?)
+    case updateHost(sessionID: String, host: AgentModel?)
+    case updateReviewer(sessionID: String, reviewer: DebateReviewer)
     case message(sessionID: String, id: UUID, text: String)
     /// Stops the speaker who is responding. Older Macs reject this request.
     case stop(sessionID: String)
@@ -77,6 +79,11 @@ public struct DebateSnapshot: Codable, Sendable {
     public let canImplement: Bool?
     /// The planner model, suggested for the implementation.
     public let planner: AgentModel?
+    public let hostOverride: AgentModel?
+    /// Absent on Macs that predate host editing.
+    public let canEditHost: Bool?
+    /// Editable reviewer seats. Absent for closed debates and older Macs.
+    public let reviewers: [DebateReviewer]?
     /// Threads implementing this plan, newest first.
     public let implementationThreadIDs: [String]?
 
@@ -84,7 +91,11 @@ public struct DebateSnapshot: Codable, Sendable {
                 liveText: String?, error: String?, approved: Bool, versions: [DebatePlanVersion]? = nil,
                 approvedVersionID: UUID? = nil, speakerModel: String? = nil, liveDisplay: String? = nil,
                 liveTools: [ToolCall]? = nil, liveWritesPlan: Bool? = nil, canResume: Bool? = nil,
-                canImplement: Bool? = nil, planner: AgentModel? = nil, implementationThreadIDs: [String]? = nil) {
+                canImplement: Bool? = nil, planner: AgentModel? = nil, implementationThreadIDs: [String]? = nil,
+                reviewers: [DebateReviewer]? = nil, hostOverride: AgentModel? = nil, canEditHost: Bool? = nil) {
+        self.hostOverride = hostOverride
+        self.canEditHost = canEditHost
+        self.reviewers = reviewers
         self.goal = goal
         self.revision = revision
         self.messages = messages

@@ -15,14 +15,18 @@
   "testTargets" : [
     {
       "selectedTests" : [
+        "MobileAgentConversationUITests/testAssistantMenuKeepsScrollPositionDuringAgentUpdates()",
         "MobileAgentConversationUITests/testRemovingImagePreviewPreservesCaption()",
         "MobileAgentConversationUITests/testAttachButtonSharesComposerDraftBeforeAndAfterFirstMessage()",
+        "MobileAgentConversationUITests/testAgentEventsSwitchFromTheAgentMenuAndNotifications()",
         "MobileAgentConversationUITests/testLongPressShowsCompleteTapbackAndSeparateReactionPicker()",
+        "MobileAgentConversationUITests/testMessageStaysInTheConversationUntilTheMacConfirmsIt()",
         "MobileAgentConversationUITests/testWorkingAgentReceivesFollowupAndHistorySurvivesRelaunch()",
         "MobileAgentScreenUITests/testFullScreenViewerForwardsKeyboardAndPointerInput()",
         "iPhoneNavigationUITests/testCreateDebateAndSendFollowUp()",
         "iPhoneNavigationUITests/testSyncedCodingPlanShowsVersionAndImplementationState()",
         "iPhoneNavigationUITests/testComputerUseConfirmationSendsBothDecisionsToTheMac()",
+        "iPhoneNavigationUITests/testToolPermissionCardInTheThreadSendsEachDecisionToTheMac()",
         "TaskDetailSheetUITests/testCardActionsAreInDropdownMenuAndNotSwipeable()",
         "MobileNativeReorderingUITests/testOnlyDeliberateHoldLiftsTaskCard()",
         "iPhoneNavigationUITests/testDraggingAcrossRowsDoesNotOpenThem()",

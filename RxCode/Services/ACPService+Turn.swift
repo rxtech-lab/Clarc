@@ -382,7 +382,6 @@ extension ACPService {
         )
         entry.continuation = continuation
         entry.permissionMode = permissionMode
-        entry.hasDebateQuestionTool = isEphemeral && mcpServers.contains { $0["name"]?.stringValue == "rxcode-ide" }
         entry.currentStreamId = streamId
         sessions[bootstrapKey] = entry
         streamToKey[streamId] = bootstrapKey
@@ -427,6 +426,9 @@ extension ACPService {
         mutateSession(bootstrapKey) { $0.supportsHostOwnedSteering = Self.supportsHostOwnedSteering(initResult) }
         logger.info("[ACP-MCP] runFreshTurn received \(mcpServers.count, privacy: .public) candidate mcpServers from caller")
         let filteredMCPServers = supportedMCPServers(mcpServers, initResult: initResult)
+        mutateSession(bootstrapKey) { entry in
+            entry.hasIDEBridge = filteredMCPServers.contains { $0["name"]?.stringValue == "rxcode-ide" }
+        }
 
         continuation.yield(.system(SystemEvent(
             subtype: "init",

@@ -450,6 +450,19 @@ extension ACPService {
         return input?["question"]?.stringValue != nil && input?["options"]?.arrayValue != nil
     }
 
+    nonisolated static func isIDEPermissionExempt(_ toolCall: [String: JSONValue]) -> Bool {
+        guard let title = toolCall["title"]?.stringValue else { return false }
+        let label = title.hasPrefix("Tool: ") ? String(title.dropFirst("Tool: ".count)) : title
+        if let server = toolCall["serverName"]?.stringValue {
+            guard server == "rxcode-ide" else { return false }
+            if IDEToolRegistry.toolNamesWithoutApproval.contains(label) { return true }
+        }
+        for prefix in ["rxcode-ide/", "rxcode-ide_"] where label.hasPrefix(prefix) {
+            return IDEToolRegistry.toolNamesWithoutApproval.contains(String(label.dropFirst(prefix.count)))
+        }
+        return IDEToolRegistry.skipsApproval(forQualifiedName: label)
+    }
+
     func startPermissionRequest(key: String, id: JSONValue, params: JSONValue) {
         guard let entry = sessions[key], entry.acceptingUpdates, !entry.cancellationRequested else {
             sendCancelledPermission(key: key, id: id)
@@ -505,7 +518,7 @@ extension ACPService {
         }
         let toolCall = params.objectValue?["toolCall"]?.objectValue ?? [:]
         if entry.isEphemeral {
-            let isQuestion = entry.hasDebateQuestionTool && Self.isAskUserPermission(params)
+            let isQuestion = entry.hasIDEBridge && Self.isAskUserPermission(params)
             logger.info("[ACP] ephemeral permission title=\(toolCall["title"]?.stringValue ?? "-", privacy: .public) question=\(isQuestion, privacy: .public)")
             let option = params.objectValue?["options"]?.arrayValue?
                 .first { $0.objectValue?["kind"]?.stringValue == (isQuestion ? "allow_once" : "reject_once") }?
@@ -526,6 +539,12 @@ extension ACPService {
         let toolName = toolCall["title"]?.stringValue ?? toolCall["kind"]?.stringValue ?? "tool"
         let toolInput = toolCall["rawInput"]?.objectValue ?? [:]
         logger.info("[ACP] permission request tool=\(toolName, privacy: .public) id=\(toolCallId, privacy: .public)")
+
+        if entry.hasIDEBridge, Self.isIDEPermissionExempt(toolCall),
+           params["options"]?.arrayValue?.contains(where: { $0["kind"]?.stringValue == "allow_once" && $0["optionId"]?.stringValue != nil }) == true {
+            sendSelectedOption(key: key, id: id, params: params, kind: "allow_once")
+            return
+        }
 
         guard let server = permissionServer else {
             let optionId = params.objectValue?["options"]?.arrayValue?

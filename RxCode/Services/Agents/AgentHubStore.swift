@@ -10,6 +10,7 @@ actor AgentHubStore {
         var memory: [AgentMemoryNote] = []
         var jobs: [AgentJob] = []
         var remoteAccess = AgentRemoteAccessPolicy()
+        var messages: [AgentMessageBatch] = []
     }
 
     let rootURL: URL
@@ -22,6 +23,7 @@ actor AgentHubStore {
     private var agentsURL: URL { rootURL.appendingPathComponent("agents.json") }
     private var memoryURL: URL { rootURL.appendingPathComponent("agent_memory.json") }
     private var jobsURL: URL { rootURL.appendingPathComponent("agent_jobs.json") }
+    private var messagesURL: URL { rootURL.appendingPathComponent("agent_messages.json") }
     private var remoteAccessURL: URL { rootURL.appendingPathComponent("remote_access.json") }
 
     /// The folder an agent works in when it has no working directory of its own.
@@ -35,15 +37,17 @@ actor AgentHubStore {
             agents: decode([AgentProfile].self, from: agentsURL) ?? [],
             memory: AgentMemoryNote.pruned(decode([AgentMemoryNote].self, from: memoryURL) ?? []),
             jobs: AgentJob.pruned(AgentJob.restored(decode([AgentJob].self, from: jobsURL) ?? [])),
-            remoteAccess: decode(AgentRemoteAccessPolicy.self, from: remoteAccessURL) ?? AgentRemoteAccessPolicy()
+            remoteAccess: decode(AgentRemoteAccessPolicy.self, from: remoteAccessURL) ?? AgentRemoteAccessPolicy(),
+            messages: decode([AgentMessageBatch].self, from: messagesURL) ?? []
         )
     }
 
-    func save(_ contents: Contents) {
-        encode(contents.agents, to: agentsURL)
-        encode(contents.memory, to: memoryURL)
-        encode(contents.jobs, to: jobsURL)
-        encode(contents.remoteAccess, to: remoteAccessURL)
+    func save(_ contents: Contents) throws {
+        try encode(contents.agents, to: agentsURL)
+        try encode(contents.memory, to: memoryURL)
+        try encode(contents.jobs, to: jobsURL)
+        try encode(contents.remoteAccess, to: remoteAccessURL)
+        try encode(contents.messages, to: messagesURL)
     }
 
     /// Creates the agent's home folder and returns its path.
@@ -59,7 +63,7 @@ actor AgentHubStore {
         try? FileManager.default.removeItem(at: url)
     }
 
-    private func encode<T: Encodable>(_ value: T, to url: URL) {
+    private func encode<T: Encodable>(_ value: T, to url: URL) throws {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
@@ -68,6 +72,7 @@ actor AgentHubStore {
             try encoder.encode(value).write(to: url, options: .atomic)
         } catch {
             logger.error("Failed to save \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            throw error
         }
     }
 

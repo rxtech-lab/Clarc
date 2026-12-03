@@ -508,6 +508,34 @@ final class CodingPlanTests: XCTestCase {
         XCTAssertEqual(otherPort, reusedPort)
     }
 
+    func testReplacingActiveReviewerPersistsAndRestartsOnlyTheirTurn() async throws {
+        let writer = backend(.codex), original = backend(.acp), replacement = backend(.claudeCode)
+        await answer("Draft", using: writer)
+        await answer("Agenda", using: writer)
+        await answer("Final plan", using: writer)
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        await original.enqueueScript([.init(delay: 0, event: .textDelta("Review in progress")),
+            .result(sessionId: "original", sideEffect: { for await _ in gate {} })], forCwd: repo.path)
+        await answer("Updated review", using: replacement)
+        var seat = CodingPlan.Reviewer(model: reviewer, prompt: "Check backups")
+        let id = try await state.startCodingPlan(goal: "Plan storage", source: "",
+            configuration: .init(planner: planner, reviewers: [seat]),
+            project: project, worktreePath: nil, worktreeBranch: nil, in: window)
+        let room = try XCTUnwrap(state.codingPlanRoom(for: id))
+        try await waitForText("Review in progress", in: room)
+        seat.model = host
+        seat.prompt = "Check recovery"
+        try state.updateCodingPlanReviewer(seat, in: room, cwd: repo.path)
+        release.finish()
+        await room.task?.value
+        XCTAssertEqual(state.threadStore.codingPlan(for: id)?.configuration.reviewers, [seat])
+        XCTAssertEqual(room.plan.contributions.map(\.text), ["Draft", "Agenda", "Updated review", "Final plan"])
+        XCTAssertEqual(room.plan.contributions.first { $0.role == "Reviewer 1" }?.model, host)
+        let requests = await replacement.receivedRequests
+        XCTAssertTrue(requests.first?.prompt.contains("Check recovery") == true)
+    }
+
     func testFailedReviewerResumesWithoutReplayingTheDraftOrAgenda() async throws {
         let writer = backend(.codex), critic = backend(.acp)
         await answer("Draft once", using: writer)

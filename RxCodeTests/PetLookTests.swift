@@ -19,7 +19,8 @@ struct PetLookTests {
         look.id = UUID().uuidString
         try store.save(look)
         func portrait() async throws -> Data {
-            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            // Other suites can occupy the main actor while the renderer prepares the portrait.
+            let deadline = ContinuousClock.now.advanced(by: .seconds(30))
             while ContinuousClock.now < deadline {
                 if let png = store.thumbnail(for: look.id) { return png }
                 try await Task.sleep(for: .milliseconds(10))

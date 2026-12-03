@@ -122,6 +122,8 @@ extension AppState {
         _ messages: [QueuedMessage], sessionID: String, projectID: UUID, fallbackProvider: AgentProvider,
         sourceWindow: WindowState? = nil
     ) async -> Bool {
+        // Assigned work never joins a turn someone else started.
+        let messages = messages.filter { !$0.requiresSeparateTurn }
         guard !messages.isEmpty, beginQueueDispatch(sessionID: sessionID) else { return false }
         defer { endQueueDispatch(sessionID: sessionID) }
         let text = combinedQueuedText(messages)

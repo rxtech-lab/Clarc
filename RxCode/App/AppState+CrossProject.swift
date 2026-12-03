@@ -8,7 +8,7 @@ import SwiftUI
 extension AppState {
     func processStream(
         streamId: UUID,
-        receiptMessageID: UUID? = nil,
+        receiptMessageIDs: [UUID] = [],
         prompt: String,
         cwd: String,
         cliSessionId: String?,
@@ -39,12 +39,15 @@ extension AppState {
         var sessionKey = internalSessionKey
         guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else { return }
         updateState(sessionKey) { $0.lastStreamEventDate = streamStart }
-        var unreadPromptID = receiptMessageID
+        var promptAccepted = false
+        /// The provider took the prompt, so it must not be sent again.
         func markPromptRead() {
-            guard let id = unreadPromptID else { return }
-            unreadPromptID = nil
+            guard !promptAccepted else { return }
+            promptAccepted = true
+            agentTurnAccepted(streamId)
+            guard !receiptMessageIDs.isEmpty else { return }
             updateState(sessionKey) { state in
-                if let index = state.messages.lastIndex(where: { $0.id == id }) {
+                for index in state.messages.indices where receiptMessageIDs.contains(state.messages[index].id) {
                     state.messages[index].markAgentRead()
                 }
             }
@@ -119,7 +122,9 @@ extension AppState {
                 clientSessionKey: sessionKey,
                 mcpServers: preflight.mcpRecords,
                 ideBridgeCommand: preflight.ideBridgeCommand,
-                history: history
+                history: history,
+                toolPolicy: preflight.toolPolicy,
+                inProcessTools: preflight.inProcessTools
             )
             stream = await backend(for: agentProvider).send(request)
             guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else {
@@ -416,7 +421,7 @@ extension AppState {
                                 let pending = state.pendingSteers.removeFirst()
                                 let acknowledgedAt = Date()
                                 pending.acknowledgedAt = acknowledgedAt
-                                if let i = state.messages.lastIndex(where: { $0.id == pending.id }) {
+                                for i in state.messages.indices where pending.messageIDs.contains(state.messages[i].id) {
                                     state.messages[i].markAgentRead(at: acknowledgedAt)
                                 }
                             }
@@ -447,6 +452,7 @@ extension AppState {
                     }
 
                 case .result(let resultEvent):
+                    if !resultEvent.isError { markPromptRead() }
                     if let percentage = resultEvent.contextWindow?.usedPercentage, percentage.isFinite {
                         updateState(sessionKey) { $0.lastTurnContextUsedPercentage = max(0, min(100, percentage)) }
                     }

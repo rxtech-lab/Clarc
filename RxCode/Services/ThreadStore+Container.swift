@@ -13,6 +13,8 @@ extension ThreadStore {
     static var schema: Schema {
         Schema([
             ChatThread.self,
+            DesignVersionRecord.self,
+            DesignCommentRecord.self,
             TodoSnapshot.self,
             ThreadFileEdit.self,
             ToolDetectedChangeRecord.self,

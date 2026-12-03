@@ -24,12 +24,6 @@ final class DesktopThreadCall {
     private var connectingSound: PetToolSoundPlayer?
     var connect: (VoiceSession) async throws -> Void = { try await $0.start() }
 
-    func target(in window: WindowState, app: AppState) -> Target? {
-        guard let id = window.currentSessionId, let target = target(for: id, app: app),
-              case let .thread(project, _, _, _) = target.conversation, project == window.selectedProject?.id else { return nil }
-        return target
-    }
-
     func target(for sessionKey: String, app: AppState) -> Target? {
         let id = app.resolveCurrentSessionId(sessionKey)
         guard !id.hasPrefix("pending-"), let summary = app.allSessionSummaries.first(where: { $0.id == id }),
@@ -60,8 +54,8 @@ final class DesktopThreadCall {
             if let phone = audio as? PairedVoiceAudioDriver { phone.playToolCue() }
         }
         let session: VoiceSession
-        let agent = app.agentOwning(projectId: project)?.agent
-        if let agent, agent.voiceMode == .codexRealtime {
+        if let agent = app.agentProfile(id: project), app.agentConversationSummary(agent)?.id == thread,
+           agent.voiceMode == .codexRealtime {
             session = realtimeSession(app: app, projectID: project, thread: thread, agent: agent,
                                       config: config, audio: audio, onToolStarted: playToolCue)
         } else {

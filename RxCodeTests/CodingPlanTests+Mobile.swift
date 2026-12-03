@@ -4,6 +4,30 @@ import RxCodeSync
 @testable import RxCode
 
 extension CodingPlanTests {
+    func testDesignOnlyChangesKeepMobileRevisionAndDebatePrivate() async throws {
+        let room = try savedDesignRoom(), mock = try designFixture()
+        let initial = room.revision
+        var notifications = 0
+        state.threadStore.onCodingPlansChanged = { notifications += 1 }
+        let speaker = backend(.codex)
+        await answer(fenced(DesignOutline(mock).json), using: speaker)
+        for screen in mock.screens { await answer(fenced(DesignReply.json(screen)), using: speaker) }
+        state.generateDesign(room: room, cwd: repo.path)
+        await room.designTask?.value
+        let version = try XCTUnwrap(room.designVersions.first)
+        try state.addDesignComment(.init(planID: room.plan.id, versionID: version.id, screenID: "home", nodeID: "favorites",
+                                         nodeLabel: "", text: "Private design feedback"), room: room)
+        XCTAssertEqual(room.revision, initial)
+        XCTAssertEqual(notifications, 0)
+        let data = try await state.performMobileDebate(.read(sessionID: room.plan.id.uuidString, knownRevision: nil))
+        let snapshot = String(decoding: data, as: UTF8.self)
+        for text in ["rxdesign", "Private design feedback", "Favorites only", "Drawing screen"] { XCTAssertFalse(snapshot.contains(text)) }
+        try state.approveDesign(version.id, room: room)
+        try state.approveDesign(version.id, room: room)
+        XCTAssertNotEqual(room.revision, initial)
+        XCTAssertEqual(notifications, 1)
+    }
+
     func testPairedDebateCreationHistoryAndMessageRetry() async throws {
         let model = try XCTUnwrap(state.codingModelSections.flatMap(\.models).first { $0.provider == .acp })
         let speaker = backend(.acp)
@@ -44,6 +68,60 @@ extension CodingPlanTests {
         XCTAssertEqual(after.messages?.map(\.text), ["First draft", "Finished plan", "Where?", "Use local storage"])
         XCTAssertEqual(state.allSessionSummaries.count, 1)
         XCTAssertNil(window.currentSessionId)
+    }
+
+    func testChangeSpeakingHostAndRestorePlannerFromMobile() async throws {
+        let replacement = try XCTUnwrap(state.codingModelSections.flatMap(\.models).first { $0.provider == .acp })
+        let writer = backend(.codex), original = backend(.claudeCode), substitute = backend(.acp)
+        await answer("Draft", using: writer)
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        await original.enqueueScript([.init(delay: 0, event: .textDelta("Writing final plan")),
+            .result(sessionId: "host", sideEffect: { for await _ in gate {} })], forCwd: repo.path)
+        await answer("Updated final plan", using: substitute)
+        let id = try await state.startCodingPlan(goal: "Plan backups", source: "",
+            configuration: .init(planner: planner, hostOverride: host, reviewers: []),
+            project: project, worktreePath: nil, worktreeBranch: nil, in: nil)
+        let room = try XCTUnwrap(state.codingPlanRoom(for: id))
+        try await waitForText("Writing final plan", in: room)
+        _ = try await state.performMobileDebate(.updateHost(sessionID: id, host: replacement))
+        release.finish()
+        await room.task?.value
+        XCTAssertEqual(room.plan.contributions.map(\.text), ["Draft", "Updated final plan"])
+        XCTAssertEqual(room.plan.contributions.last?.model, replacement)
+        state.codingPlanRooms.removeAll()
+        let data = try await state.performMobileDebate(.read(sessionID: id, knownRevision: nil))
+        let snapshot = try JSONDecoder().decode(DebateSnapshot.self, from: data)
+        XCTAssertEqual(snapshot.hostOverride, replacement)
+        XCTAssertEqual(snapshot.canEditHost, true)
+        _ = try await state.performMobileDebate(.updateHost(sessionID: id, host: nil))
+        let saved = try XCTUnwrap(state.threadStore.codingPlan(for: id))
+        XCTAssertNil(saved.configuration.hostOverride)
+        XCTAssertEqual(saved.configuration.host, planner)
+        XCTAssertEqual(saved.contributions.last?.model, replacement)
+    }
+
+    func testPairedDebateEditsReadyReviewerAndRestoresSelection() async throws {
+        let models = state.codingModelSections.flatMap(\.models)
+        let original = try XCTUnwrap(models.first { $0.provider == .acp })
+        let replacement = try XCTUnwrap(models.first { $0.provider != .acp })
+        let speaker = backend(.acp)
+        for response in ["Draft", "Agenda", "Review", "Final plan"] { await answer(response, using: speaker) }
+        var reviewer = DebateReviewer(model: original, prompt: "Check backups")
+        let id = UUID()
+        _ = try await state.performMobileDebate(.create(id: id, projectID: project.id, goal: "Plan storage",
+                                                        planner: original, host: nil, reviewers: [reviewer]))
+        let room = try XCTUnwrap(state.codingPlanRoom(for: id.uuidString))
+        await room.task?.value
+        reviewer.model = replacement
+        reviewer.prompt = "Check recovery"
+        _ = try await state.performMobileDebate(.updateReviewer(sessionID: id.uuidString, reviewer: reviewer))
+        state.codingPlanRooms.removeAll()
+        let read = try await state.performMobileDebate(.read(sessionID: id.uuidString, knownRevision: nil))
+        let snapshot = try JSONDecoder().decode(DebateSnapshot.self, from: read)
+        XCTAssertEqual(snapshot.reviewers, [reviewer])
+        XCTAssertEqual(snapshot.messages?.first { $0.speaker == "Reviewer 1" }?.model, original.displayName)
+        XCTAssertEqual(snapshot.canImplement, true)
     }
 
     func testMobileReviewShowsUnappliedSuggestionsAsDiff() {

@@ -121,7 +121,8 @@ extension ClaudeCodeServer {
         mcpConfigPath: String?,
         extraSystemPrompt: String?,
         permissionMode: PermissionMode,
-        isEphemeral: Bool = false
+        isEphemeral: Bool = false,
+        toolPolicy: BackendToolPolicy = .unrestricted
     ) -> [String] {
         var args: [String] = [
             "-p",
@@ -148,6 +149,13 @@ extension ClaudeCodeServer {
             } else {
                 args.append("--strict-mcp-config")
             }
+        } else if toolPolicy.role == .mainAgent {
+            // The CLI leaves every other built-in tool out of the session, in all
+            // permission modes. The MCP config carries only RxCode's own server.
+            let tools = BackendToolPolicy.mainAgentClaudeTools.joined(separator: ",")
+            args += ["--tools", tools]
+            if !permissionMode.skipsHookPipeline { args += ["--allowedTools", tools] }
+            if mcpConfigPath == nil { args.append("--strict-mcp-config") }
         } else if !permissionMode.skipsHookPipeline {
             // Pre-approve safe tools that don't need to go through hooks via --allowedTools.
             // This eliminates HTTP round-trips from internal agent mechanics like Read/Grep/Task,
@@ -161,6 +169,10 @@ extension ClaudeCodeServer {
             ]
             args += ["--allowedTools", safeTools.joined(separator: ",")]
         }
+
+        let withheld = (toolPolicy.role == .mainAgent ? BackendToolPolicy.mainAgentWithheldClaudeTools : [])
+            + toolPolicy.disallowedTools
+        if !withheld.isEmpty { args += ["--disallowedTools", withheld.joined(separator: ",")] }
 
         if let hookSettingsPath {
             args += ["--settings", hookSettingsPath]

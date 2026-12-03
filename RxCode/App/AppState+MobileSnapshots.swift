@@ -269,7 +269,7 @@ extension AppState {
             attention: mobileAttentionKind(forSessionId: summary.id),
             progress: todos.map(mobileProgressSnapshot(for:)),
             todos: todos,
-            queuedMessages: queued.map { QueuedUserMessage(id: $0.id, text: $0.text) },
+            queuedMessages: queued.filter { $0.reportedJobIDs == nil }.map { QueuedUserMessage(id: $0.id, text: $0.text) },
             hasUncheckedCompletion: sessionStates[summary.id]?.hasUncheckedCompletion ?? false,
             isInterrupted: summary.hasUnfinishedTurn == true && sessionActivity[summary.id]?.isStreaming != true,
             parentThreadId: summary.parentThreadId,
@@ -407,7 +407,8 @@ extension AppState {
     }
 
     /// The same queue is sent on arrival, resolution and reconnect. The phone
-    /// echoes the opaque prompt ID for both IDE and computer-use confirmations.
+    /// echoes the opaque prompt ID for IDE, tool permission and computer-use
+    /// confirmations.
     func mobilePendingConfirmationPayloads() -> [PendingConfirmationPayload] {
         let idePrompts = agentPrompts.confirmations.map { confirmation in
             PendingConfirmationPayload(
@@ -421,20 +422,27 @@ extension AppState {
                 isDestructive: confirmation.request.isDestructive
             )
         }
-        let computerUsePrompts = mobilePendingRequests.values.sorted { $0.id < $1.id }.compactMap { request -> PendingConfirmationPayload? in
-            guard ComputerUsePresentation.recognizes(request.toolName), let sessionID = request.sessionId else { return nil }
+        let permissionPrompts = mobilePendingRequests.values.sorted { $0.id < $1.id }.compactMap { request -> PendingConfirmationPayload? in
+            guard request.needsMobileConfirmation, let sessionID = request.sessionId else { return nil }
+            let isComputerUse = ComputerUsePresentation.recognizes(request.toolName)
+            let detail = request.mobilePermissionDetail
             return PendingConfirmationPayload(
                 id: request.promptID.uuidString,
                 sessionID: resolveCurrentSessionId(sessionID),
                 projectID: projectID(forPromptSession: sessionID),
-                title: String(localized: "Confirm computer use"),
-                message: String(localized: "Allow the agent to control your Mac for the rest of this session?"),
-                confirmLabel: String(localized: "Confirm for This Session"),
-                cancelLabel: String(localized: "Reject"),
-                isDestructive: false
+                title: isComputerUse
+                    ? String(localized: "Confirm computer use")
+                    : String(localized: "Allow \(request.toolName)?"),
+                message: isComputerUse
+                    ? String(localized: "Allow the agent to control your Mac for the rest of this session?")
+                    : detail.summary ?? detail.inputJSON,
+                confirmLabel: isComputerUse ? String(localized: "Confirm for This Session") : String(localized: "Allow"),
+                cancelLabel: isComputerUse ? String(localized: "Reject") : String(localized: "Deny"),
+                isDestructive: false,
+                permission: detail
             )
         }
-        return idePrompts + computerUsePrompts
+        return idePrompts + permissionPrompts
     }
 
     /// Broadcast the current confirmation queue to paired mobile devices.
@@ -644,4 +652,38 @@ extension AppState {
         reindexProgress = nil
     }
 
+}
+
+extension PermissionRequest {
+    /// Questions and plans have their own mobile queues and cards.
+    var needsMobileConfirmation: Bool { toolName != "AskUserQuestion" }
+
+    /// Longest command or tool input sent to the phone. A whole-file write would
+    /// otherwise be repeated in every queue broadcast.
+    static let mobileDetailLimit = 12_000
+
+    var mobilePermissionDetail: PermissionDetailPayload {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let input = (try? encoder.encode(toolInput)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        // Other tools show their whole input, so no argument is hidden.
+        let summaryKeys = switch ToolCategory(toolName: toolName) {
+        case .execution: ["command"]
+        case .fileModification, .readOnly: ["file_path", "path"]
+        case .mcp, .unknown: [String]()
+        }
+        let summary = summaryKeys.lazy.compactMap { toolInput[$0]?.stringValue }.first { !$0.isEmpty }
+        let isComputerUse = ComputerUsePresentation.recognizes(toolName)
+        return PermissionDetailPayload(
+            toolName: toolName,
+            summary: summary.map { String($0.prefix(Self.mobileDetailLimit)) },
+            inputJSON: String(input.prefix(Self.mobileDetailLimit)),
+            isTruncated: input.count > Self.mobileDetailLimit || (summary?.count ?? 0) > Self.mobileDetailLimit,
+            reviewNote: reviewNote,
+            // Confirming computer use already covers the whole session.
+            alwaysAllowLabel: isComputerUse || broadScopeDecision == nil ? nil
+                : bashCommand != nil ? String(localized: "Always allow this command")
+                : String(localized: "Allow this tool for the session")
+        )
+    }
 }

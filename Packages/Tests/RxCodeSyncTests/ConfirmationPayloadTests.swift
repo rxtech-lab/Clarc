@@ -34,5 +34,25 @@ struct ConfirmationPayloadTests {
         }
         #expect(decoded.id == "abc")
         #expect(decoded.confirmed == false)
+        #expect(decoded.always == nil)
+    }
+
+    @Test("tool permission details round trip, and older Macs and phones can leave them out")
+    func permissionDetails() throws {
+        let pending = PendingConfirmationPayload(
+            id: "abc", sessionID: "session-1", projectID: nil, title: "Allow Bash?", message: "swift test",
+            confirmLabel: "Allow", cancelLabel: "Deny", isDestructive: false,
+            permission: PermissionDetailPayload(
+                toolName: "Bash", summary: "swift test", inputJSON: "{}", reviewNote: "Runs code",
+                alwaysAllowLabel: "Always allow this command"
+            )
+        )
+        let decoded = try JSONDecoder().decode(PendingConfirmationPayload.self, from: JSONEncoder().encode(pending))
+        #expect(decoded == pending)
+
+        let older = Data(#"{"id":"a","sessionID":"s","title":"T","confirmLabel":"OK","cancelLabel":"No","isDestructive":false}"#.utf8)
+        #expect(try JSONDecoder().decode(PendingConfirmationPayload.self, from: older).permission == nil)
+        let olderDecision = Data(#"{"id":"a","confirmed":true}"#.utf8)
+        #expect(try JSONDecoder().decode(ConfirmationDecisionPayload.self, from: olderDecision).always == nil)
     }
 }

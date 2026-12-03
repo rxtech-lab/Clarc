@@ -109,6 +109,11 @@ struct RootView: View {
                     showingRemote = false
                 })
         }
+        .fullScreenCover(isPresented: $state.showingAgentScreen, onDismiss: {
+            state.agentScreen.stop(state: state)
+        }) {
+            MobileAgentScreenView().environmentObject(state)
+        }
     }
 
     private var dashboard: some View {

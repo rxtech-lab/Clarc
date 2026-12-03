@@ -30,7 +30,14 @@ extension InputBarView {
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                        queuedSendControl(for: queued)
+                        if queued.assignmentJobID == nil {
+                            queuedSendControl(for: queued)
+                        } else {
+                            Text("Assigned")
+                                .font(.system(size: ClaudeTheme.size(11)))
+                                .foregroundStyle(ClaudeTheme.textTertiary)
+                                .help("An agent assigned this work. It runs as its own turn. Removing it cancels the assignment.")
+                        }
 
                         Button {
                             removeQueuedMessage(queued.id)

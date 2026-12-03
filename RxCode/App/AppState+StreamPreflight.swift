@@ -27,6 +27,10 @@ extension AppState {
         /// Backends that render their own config read these instead.
         var mcpRecords: [MCPServerRecord] = []
         var ideBridgeCommand: MCPBridgeCommand?
+        /// What the turn's provider must withhold.
+        var toolPolicy: BackendToolPolicy = .unrestricted
+        /// RxCode's tools for a provider in this process.
+        var inProcessTools: BackendSendRequest.InProcessTools?
     }
 
     static func taskProgressPromptContext(for provider: AgentProvider, hasIDEBridge: Bool, planMode: Bool) -> String {
@@ -50,6 +54,8 @@ extension AppState {
             """
         }
 
+        let ideQuestionTool = provider == .claudeCode ? IDEToolRegistry.qualifiedAskUserName : IDEToolRegistry.askUser.name
+        let questionToolHint = hasIDEBridge ? "If the native question tool is unavailable, use `\(ideQuestionTool)` for questions. " : ""
         return """
         # Task progress
 
@@ -57,10 +63,23 @@ extension AppState {
         Mark steps in progress when they start and completed when they are done. Keep one checklist and leave its \
         final status visible. \(toolGuidance)
 
-        If work is unfinished, continue until the request is complete within the current mode, the user asks you to \
-        stop, or a blocker requires their input or approval. When pausing with unfinished steps for either reason, \
-        leave them open, explain why, and end with: \(TodoContinuation.waitingMessage)
+        Continue authorized work within the current mode until the request is complete. If the user asks you to \
+        stop, leave unfinished steps open and end with: \(TodoContinuation.waitingMessage)
+
+        \(questionToolHint)\(TodoContinuation.userInputGuidance)
         """
+    }
+
+    /// A turn that ends at once with `message` as its error.
+    static func failedStream(_ message: String, sessionId: String?) -> AsyncStream<StreamEvent> {
+        AsyncStream { continuation in
+            continuation.yield(.user(UserMessage(toolUseId: nil, content: message, isError: true)))
+            continuation.yield(.result(ResultEvent(
+                durationMs: nil, totalCostUsd: nil, sessionId: sessionId ?? "",
+                isError: true, totalTurns: nil, usage: nil, contextWindow: nil
+            )))
+            continuation.finish()
+        }
     }
 
     static func mcpMentionContext(in prompt: String, names: [String]) -> String {
@@ -105,16 +124,18 @@ extension AppState {
                 return StreamPreflight(
                     mcpCodexOverrides: [], acpMCPServers: [], resolvedPrompt: prompt, resolvedModel: model,
                     resolvedEffort: nil, resolvedSendMode: permissionMode,
-                    earlyStream: AsyncStream { continuation in
-                        continuation.yield(.user(UserMessage(toolUseId: nil, content: message, isError: true)))
-                        continuation.yield(.result(ResultEvent(
-                            durationMs: nil, totalCostUsd: nil, sessionId: cliSessionId ?? "",
-                            isError: true, totalTurns: nil, usage: nil, contextWindow: nil
-                        )))
-                        continuation.finish()
-                    }
+                    earlyStream: Self.failedStream(message, sessionId: cliSessionId)
                 )
             }
+        }
+        let toolRole = agentToolRole(forSession: sessionKey, turnID: streamId)
+        if toolRole == .mainAgent, !agentProvider.supportsMainAgentRole {
+            let message = AgentHubError.mainAgentProvider(agentProvider).localizedDescription
+            return StreamPreflight(
+                mcpCodexOverrides: [], acpMCPServers: [], resolvedPrompt: prompt, resolvedModel: model,
+                resolvedEffort: nil, resolvedSendMode: permissionMode,
+                earlyStream: Self.failedStream(message, sessionId: cliSessionId)
+            )
         }
         // Flowcy declares its desktop terminal directly in the HTTPS chat request.
         if agentProvider == .flowcy {
@@ -255,7 +276,7 @@ extension AppState {
         }
 
         let mcpClaudeConfigPath = agentProvider == .claudeCode
-            ? await mcp.writeClaudeConfig(projectPath: cwd, bridgeCommand: bridge)
+            ? await mcp.writeClaudeConfig(projectPath: cwd, bridgeCommand: bridge, role: toolRole)
             : nil
         let taskProgressContext = Self.taskProgressPromptContext(
             for: agentProvider,
@@ -265,17 +286,20 @@ extension AppState {
         let extensionContext = bridge != nil && extensionDevelopmentWorkspaces[streamId] != nil
             ? "For a native RxCode workspace service extension, use ide__create_extension, edit the generated Swift source, then use ide__reload_extension and ide__test_extension to check its response. Repeat reload and test after each source change."
             : ""
-        let records = await mcp.enabledServerRecords(projectPath: cwd)
+        let records = toolRole == .mainAgent ? [] : await mcp.enabledServerRecords(projectPath: cwd)
+        let toolPolicy = backendToolPolicy(role: toolRole, provider: agentProvider, records: records)
+        let assignmentContext = assignmentPromptContext(turnID: streamId, provider: agentProvider)
         let mentionNames = records.map(\.name) + (bridge == nil ? [] : ["rxcode-ide"])
         let mentionContext = agentProvider == .codex && !shouldIncludeIDEMCP
             ? "" : Self.mcpMentionContext(in: prompt, names: mentionNames)
         let codexAndACPContext = [
-            agentContext, mentionContext, taskProgressContext, extensionContext, skillContext, configuredPromptContext, briefingContext, resolvedMemoryContext, hookStartContext,
+            agentContext, assignmentContext, mentionContext, taskProgressContext, extensionContext, skillContext, configuredPromptContext, briefingContext, resolvedMemoryContext, hookStartContext,
         ]
         switch agentProvider {
         case .claudeCode:
             logPreflight("claudeMCP", detail: "hasConfig=\(mcpClaudeConfigPath != nil)")
             appendExtraSystemPrompt(agentContext)
+            appendExtraSystemPrompt(assignmentContext)
             appendExtraSystemPrompt(mentionContext)
             appendExtraSystemPrompt(taskProgressContext)
             if mcpClaudeConfigPath != nil { appendExtraSystemPrompt(extensionContext) }
@@ -288,7 +312,8 @@ extension AppState {
             mcpCodexOverrides = await mcp.codexConfigOverrides(
                 projectPath: cwd,
                 bridgeCommand: bridge,
-                disableAllServers: !shouldIncludeIDEMCP
+                disableAllServers: !shouldIncludeIDEMCP,
+                role: toolRole
             )
             if !shouldIncludeIDEMCP {
                 mcpCodexOverrides += ["--disable", "plugins"]
@@ -308,6 +333,7 @@ extension AppState {
             // The harness renders one system prompt per turn, so background
             // context goes there rather than into the user's message.
             appendExtraSystemPrompt(agentContext)
+            appendExtraSystemPrompt(assignmentContext)
             if localModels.model(id: resolvedModel)?.studioKind.isStudio == false {
                 appendExtraSystemPrompt(mentionContext)
                 appendExtraSystemPrompt(taskProgressContext)
@@ -337,7 +363,8 @@ extension AppState {
         case .acp:
             acpMCPServers = await mcp.acpMCPServers(
                 projectPath: cwd,
-                bridgeCommand: bridge
+                bridgeCommand: bridge,
+                role: toolRole
             )
             logPreflight("acpMCP", detail: "servers=\(acpMCPServers.count)")
             resolvedPrompt = Self.promptWithBackgroundContext(codexAndACPContext, prompt: resolvedPrompt)
@@ -386,7 +413,10 @@ extension AppState {
             // provider switch above writes the same servers into the three
             // rendered fields; these are the source those were rendered from.
             mcpRecords: records,
-            ideBridgeCommand: bridge.map { MCPBridgeCommand(command: $0.command, args: $0.args) }
+            ideBridgeCommand: bridge.map { MCPBridgeCommand(command: $0.command, args: $0.args) },
+            toolPolicy: toolPolicy,
+            inProcessTools: agentProvider == .localAgent && toolRole != .direct && shouldIncludeIDEMCP
+                ? inProcessAgentTools(sessionKey: sessionKey, role: toolRole) : nil
         )
     }
 }

@@ -7,6 +7,47 @@ import XCTest
 /// workspace file change detection across multi-message / parallel `exec-*` turns.
 final class CodexTokenUsageTests: XCTestCase {
 
+    func testMainAgentKeepsMCPTransportsWhenDisablingServers() {
+        let bridge: JSONValue = ["command": "/usr/bin/nc", "args": ["localhost", "1234"]]
+        let servers: JSONValue = [
+            "rxcode-ide": bridge,
+            "NotionTeam": ["url": "https://example.test/mcp", "tool_timeout_sec": .null],
+            "Local.Tools": ["command": "example", "enabled": true]
+        ]
+        let plugins: JSONValue = [
+            "postman@postman": ["enabled": true],
+            "existing@disabled": ["enabled": false]
+        ]
+        let config = CodexAppServer.mainAgentThreadConfig(from: ["mcp_servers": servers, "plugins": plugins])
+        XCTAssertEqual(config?["plugins"], [
+            "postman@postman": ["enabled": false],
+            "existing@disabled": ["enabled": false]
+        ])
+        XCTAssertEqual(config?["mcp_servers"], [
+            "rxcode-ide": bridge,
+            "NotionTeam": ["url": "https://example.test/mcp", "enabled": false],
+            "Local.Tools": ["command": "example", "enabled": false]
+        ])
+        XCTAssertNil(CodexAppServer.mainAgentThreadConfig(from: ["mcp_servers": [:]]))
+    }
+
+    func testMainAgentRequiresAnIsolatedConnectedBridgeAcrossInventoryPages() throws {
+        let bridge: JSONValue = ["name": "rxcode-ide", "runtimeStatus": "connected"]
+        let disabled: JSONValue = ["name": "optional", "runtimeStatus": "disabled"]
+        var inventory = CodexAppServer.MainAgentMCPInventory()
+        XCTAssertEqual(try inventory.nextCursor(after: ["data": [bridge], "nextCursor": "page2"], cwd: "/tmp"), "page2")
+        XCTAssertNil(try inventory.nextCursor(after: ["data": [disabled]], cwd: "/tmp"))
+        for page: JSONValue in [
+            ["data": [disabled]],
+            ["data": [["name": "rxcode-ide", "runtimeStatus": "failed"]]],
+            ["data": [bridge, ["name": "postman-mcp", "runtimeStatus": "connected"]]],
+            ["data": [["name": "rxcode-ide", "pluginId": "external", "runtimeStatus": "connected"]]]
+        ] {
+            var check = CodexAppServer.MainAgentMCPInventory()
+            XCTAssertThrowsError(try check.nextCursor(after: page, cwd: "/tmp"))
+        }
+    }
+
     func testStartupRejectionsFinishTheTurnWhileTheServerIsStillOpen() async throws {
         let fm = FileManager.default
         let directory = fm.temporaryDirectory.appending(path: UUID().uuidString)

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "title": "Reading Library",
+  "startScreenID": "home",
+  "initialState": {"favorites": false, "query": "", "view": "All"},
+  "screens": [
+    {"id": "home", "name": "Library", "root": {
+      "id": "library", "kind": "navigationStack",
+      "props": {"navTitle": "Library", "navTitleDisplayMode": "large"},
+      "children": [
+        {"id": "favorites", "kind": "toggle", "props": {"label": "Favorites only", "stateKey": "favorites"}, "modifiers": [{"name": "padding", "value": 12}]},
+        {"id": "open-book", "kind": "button", "props": {"label": "Open book", "style": "borderedProminent"}, "actions": [{"type": "navigate", "screenID": "book"}]},
+        {"id": "preferences", "kind": "button", "props": {"label": "Preferences"}, "actions": [{"type": "presentSheet", "screenID": "settings", "detent": "medium"}]}
+      ]
+    }},
+    {"id": "book", "name": "Book", "root": {
+      "id": "book-page", "kind": "navigationStack", "props": {"navTitle": "Book", "navTitleDisplayMode": "inline"},
+      "children": [
+        {"id": "chapters", "kind": "list", "children": [{"id": "contents", "kind": "section", "props": {"title": "Contents"},
+          "children": [{"id": "chapter-one", "kind": "text", "props": {"text": "Chapter one"}}]}]},
+        {"id": "edit-book", "kind": "button", "props": {"label": "Edit preferences"}, "actions": [{"type": "presentSheet", "screenID": "settings", "detent": "large"}]}
+      ]
+    }},
+    {"id": "settings", "name": "Preferences", "root": {
+      "id": "settings-page", "kind": "vstack", "modifiers": [{"name": "padding", "value": 16}],
+      "children": [
+        {"id": "search", "kind": "textField", "props": {"placeholder": "Find a book", "style": "search", "stateKey": "query"}},
+        {"id": "filter", "kind": "picker", "props": {"label": "Show", "stateKey": "view", "options": ["All", "Recent"], "style": "segmented"}},
+        {"id": "done", "kind": "button", "props": {"label": "Done"}, "actions": [{"type": "dismiss"}]}
+      ]
+    }}
+  ]
+}
+
