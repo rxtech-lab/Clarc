@@ -53,6 +53,10 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     private var dynamicMessagesBySession: [String: [ChatMessage]] = [:]
     private var newSessionRequest: NewSessionRequestPayload?
     var latestNewSessionRequest: NewSessionRequestPayload? { queue.sync { newSessionRequest } }
+    private var uploadListeners: [NWListener] = []
+    private var uploadedFiles: [String: Data] = [:]
+    private var receivedPhotos: [Data] = []
+    var newThreadPhotos: [Data] { queue.sync { receivedPhotos } }
     private var userMessages: [UserMessagePayload] = []
     var receivedUserMessages: [UserMessagePayload] { queue.sync { userMessages } }
     /// Off to leave messages to agents unconfirmed, like a Mac that is asleep.
@@ -196,10 +200,68 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
             connection = nil
             listener?.cancel()
             listener = nil
+            uploadListeners.forEach { $0.cancel() }
+            uploadListeners.removeAll()
         }
     }
 
     // MARK: - Connection handling
+
+    /// Each registration issues a one-use loopback PUT URL for encrypted file bytes.
+    private func registerUpload(size: Int, requestID: UUID, relay: NWConnection) {
+        do {
+            let parameters = NWParameters.tcp
+            parameters.requiredInterfaceType = .loopback
+            let upload = try NWListener(using: parameters)
+            uploadListeners.append(upload)
+            let ticket = UUID().uuidString
+            upload.newConnectionHandler = { [weak self] client in
+                guard let self else { return }
+                client.start(queue: self.queue)
+                self.readUpload(on: client, ticket: ticket, expected: size + 28, received: Data())
+            }
+            upload.stateUpdateHandler = { [weak self, weak upload] state in
+                guard let self else { return }
+                var result = AgentResultPayload(clientRequestID: requestID, ok: true)
+                switch state {
+                case .ready:
+                    guard let port = upload?.port else { return }
+                    let json = """
+                    {"ticket":"\(ticket)","upload":{"url":"http://127.0.0.1:\(port)/\(ticket)","headers":{}}}
+                    """
+                    result.registration = try? JSONDecoder().decode(AgentAttachmentTransfer.Registration.self, from: Data(json.utf8))
+                case .failed(let error):
+                    result = .init(clientRequestID: requestID, ok: false, error: error.localizedDescription)
+                default:
+                    return
+                }
+                self.send(.agentResult(result), on: relay)
+            }
+            upload.start(queue: queue)
+        } catch {
+            send(.agentResult(.init(clientRequestID: requestID, ok: false, error: error.localizedDescription)), on: relay)
+        }
+    }
+
+    private func readUpload(on client: NWConnection, ticket: String, expected: Int, received: Data) {
+        client.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] chunk, _, complete, error in
+            guard let self, let chunk, error == nil else { client.cancel(); return }
+            var bytes = received
+            bytes.append(chunk)
+            if let separator = bytes.range(of: Data("\r\n\r\n".utf8)), bytes.count - separator.upperBound >= expected {
+                let headers = String(decoding: bytes[..<separator.lowerBound], as: UTF8.self)
+                let valid = headers.hasPrefix("PUT /\(ticket) HTTP/1.") && bytes.count - separator.upperBound == expected
+                    && self.uploadedFiles[ticket] == nil
+                if valid { self.uploadedFiles[ticket] = bytes.suffix(expected) }
+                let response = "HTTP/1.1 \(valid ? "200 OK" : "400 Bad Request")\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                client.send(content: Data(response.utf8), completion: .contentProcessed { _ in client.cancel() })
+            } else if !complete {
+                self.readUpload(on: client, ticket: ticket, expected: expected, received: bytes)
+            } else {
+                client.cancel()
+            }
+        }
+    }
 
     private func accept(_ connection: NWConnection) {
         self.connection = connection
@@ -274,6 +336,27 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
                  on: connection)
         case .agentRequest(let request) where request.operation == .refresh:
             sendAgentHub(on: connection)
+        case .agentRequest(let request) where request.operation == .attachmentService:
+            if case .register(let size) = request.attachmentService {
+                registerUpload(size: size, requestID: request.clientRequestID, relay: connection)
+            }
+        case .agentRequest(let request) where request.operation == .startThreadWithAttachments:
+            do {
+                guard let session = request.newSession, session.clientRequestID == request.clientRequestID,
+                      let files = request.attachments, !files.isEmpty else { throw URLError(.cannotDecodeContentData) }
+                receivedPhotos = try files.map { ref in
+                    guard let encrypted = uploadedFiles[ref.ticket], encrypted.count == ref.size + 28 else {
+                        throw URLError(.cannotDecodeContentData)
+                    }
+                    return try AES.GCM.open(AES.GCM.SealedBox(combined: encrypted), using: SymmetricKey(data: ref.key))
+                }
+                newSessionRequest = session
+                let created = registerNewSession(for: session)
+                send(.snapshot(currentSnapshot(activeSessionID: created.pendingID)), on: connection)
+                send(.agentResult(.init(clientRequestID: request.clientRequestID, ok: true, sessionID: created.pendingID)), on: connection)
+            } catch {
+                send(.agentResult(.init(clientRequestID: request.clientRequestID, ok: false, error: error.localizedDescription)), on: connection)
+            }
         case .agentRequest(let request) where request.operation == .setHookEnabled:
             if let name = request.hookName, let index = baseFixtures.agentHub?.agents.firstIndex(where: { $0.id == request.agentID }) {
                 baseFixtures.agentHub?.agents[index].profile.hookSubscriptions.removeAll { $0 == name }
@@ -326,6 +409,7 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     private func debateReply(_ operation: DebateRequest) throws -> Data {
         let encoder = JSONEncoder()
         switch operation {
+        case .image: throw CocoaError(.fileNoSuchFile)
         case .models:
             let model = AgentModel(provider: .codex, id: "planner", displayName: "Test planner")
             return try encoder.encode([AgentModelSection(id: "codex", title: "Codex", provider: .codex, models: [model])])

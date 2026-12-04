@@ -1,5 +1,6 @@
 import RxCodeCore
 import RxCodeSync
+import ImageIO
 import XCTest
 
 /// iPhone navigation flows (UI test cases 1 & 3).
@@ -141,6 +142,44 @@ final class iPhoneNavigationUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    @MainActor
+    func testNewThreadAcceptsPhotoWithoutCaption() throws {
+        let session = try UITestRunner.launch(.phone, on: self)
+        let r = session.robot
+        r.tap(r.projectsTab, "Projects")
+        r.tap(r.anyProjectRow, "Project")
+        r.tap(r.app.buttons["project-new-thread"], "New Thread")
+        let send = r.app.buttons["new-thread-send"]
+        r.assertExists(send, "Send")
+        XCTAssertFalse(send.isEnabled)
+        let preview = r.app.images["agent-attachment-preview"].firstMatch
+        func selectPhoto() {
+            r.tap(r.app.buttons["new-thread-attach-photos"], "Choose Photos")
+            let photo = r.app.images.matching(NSPredicate(format: "label BEGINSWITH[c] 'Photo,' OR label BEGINSWITH[c] 'Screenshot,'")).firstMatch
+            XCTAssertTrue(photo.waitForExistence(timeout: 35))
+            photo.tap()
+            let add = r.app.navigationBars["Photos"].buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Add' OR label == 'Done'")).firstMatch
+            r.tap(add, "Add photo")
+            XCTAssertTrue(preview.waitForExistence(timeout: 60))
+        }
+        selectPhoto()
+        XCTAssertTrue(send.isEnabled)
+        attachScreenshot(r.app, name: "Photo in New Thread")
+        r.tap(r.app.buttons["remove-attachment-preview"].firstMatch, "Remove photo")
+        r.assertDisappears(preview, "Removed photo")
+        XCTAssertFalse(send.isEnabled)
+        selectPhoto()
+        r.tap(send, "Send photo")
+        r.assertExists(r.chatScreen, "Created thread")
+        let request = try XCTUnwrap(session.server.latestNewSessionRequest)
+        XCTAssertEqual(request.initialText, "")
+        let images = session.server.newThreadPhotos
+        XCTAssertEqual(images.count, 1)
+        let bytes = try XCTUnwrap(images.first)
+        let image = try XCTUnwrap(CGImageSourceCreateWithData(bytes as CFData, nil))
+        XCTAssertNotNil(CGImageSourceCreateImageAtIndex(image, 0, nil))
     }
 
     @MainActor

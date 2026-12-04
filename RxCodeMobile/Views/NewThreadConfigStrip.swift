@@ -21,6 +21,7 @@ struct NewThreadConfigStrip: View {
     @Binding var selectedEffort: String?
     @Binding var selectedPermissionMode: PermissionMode
     @Binding var planModeEnabled: Bool
+    let allowsPlanMode: Bool
     let onPickModelSettings: () -> Void
     var onPresentSettings: () -> Void = {}
     @State private var showingCreateBranch = false
@@ -54,6 +55,7 @@ struct NewThreadConfigStrip: View {
                 modelMenu
                 permissionMenu
                 planToggleChip
+                    .disabled(!allowsPlanMode)
             }
             if !reasoningLevels.isEmpty { thinkingLevelButton }
         }

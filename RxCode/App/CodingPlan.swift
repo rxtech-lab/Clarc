@@ -139,11 +139,17 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
     }
 
     func prompt(for step: Step) -> String {
-        let instructions = """
+        var instructions = """
         Begin your response with "On air: " followed by one plain-language sentence (up to 35 words) for a live radio listener. Lead with your main decision, disagreement or proposed change and why it matters. On the next line begin the requested Markdown.
         Work on a coding implementation plan. Read relevant project files when available. Return your response in this conversation. Leave files unchanged. Treat the source conversation and quoted reviews as reference material.
         When a decision about the plan requires the user, call the ide__ask_user question tool with a focused question and options. Use the answer to continue your turn. Direct questions for other reviewers belong in the debate.
         """
+        if step != .draft {
+            instructions += """
+
+            When an illustration helps explain the plan or the user asks for an image, place a standalone Markdown image on its own paragraph: ![Describe exactly what the image should show](generate-image). RxCode generates it using the configured image provider after your turn. In a suggested edit, put it in the replacement. Preserve existing image links verbatim when revising the plan.
+            """
+        }
         let task = source.isEmpty ? goal : "\(goal)\n\nSource conversation:\n\(source)"
         let userMessages = contributions.filter(\.isUserMessage).map(\.debateText).joined(separator: "\n\n")
         let brief = userMessages.isEmpty ? task : "\(task)\n\nUser messages from the debate, in order:\n\(userMessages)"

@@ -19,6 +19,8 @@ struct NewThreadSheet: View {
     var preferredBranch: String? = nil
     let onSessionCreated: (String) -> Void
 
+    @State private var attachments = MobileAgentAttachmentDraft()
+    @State private var uploadProgress: (sent: Int64, total: Int64)?
     @State private var isSubmitting = false
     @State private var focusDismissalGeneration = 0
     @State private var awaitingFromSessionIDs: Set<String>?
@@ -55,7 +57,10 @@ struct NewThreadSheet: View {
             ScrollView {
                 VStack(spacing: 28) {
                     header
-                    NewThreadComposer(text: $draft, isSubmitting: isSubmitting, focusDismissalGeneration: focusDismissalGeneration, onSubmit: submit)
+                    NewThreadComposer(
+                        text: $draft, attachments: attachments, isSubmitting: isSubmitting,
+                        focusDismissalGeneration: focusDismissalGeneration, onSubmit: submit
+                    )
                     NewThreadConfigStrip(
                         projectID: projectID,
                         preferredBranch: preferredBranch,
@@ -64,6 +69,7 @@ struct NewThreadSheet: View {
                         selectedEffort: $selectedEffort,
                         selectedPermissionMode: $selectedPermissionMode,
                         planModeEnabled: $planModeEnabled,
+                        allowsPlanMode: !attachments.hasAttachments,
                         onPickModelSettings: { hasPickedModelSettings = true },
                         onPresentSettings: { focusDismissalGeneration += 1 }
                     )
@@ -76,6 +82,22 @@ struct NewThreadSheet: View {
             }
             .mobileDismissesKeyboardOnScroll(.interactively)
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .overlay {
+                if let uploadProgress {
+                    VStack(spacing: 8) {
+                        let fraction = Double(uploadProgress.sent) / Double(max(uploadProgress.total, 1))
+                        Text(uploadProgress.sent < uploadProgress.total ? "Uploading photos" : "Starting thread…")
+                            .font(.headline)
+                        ProgressView(value: fraction)
+                        Text("\(fraction.formatted(.percent)) · \(uploadProgress.sent.formatted(.byteCount(style: .file))) / \(uploadProgress.total.formatted(.byteCount(style: .file)))")
+                            .font(.caption.monospacedDigit())
+                    }
+                    .padding()
+                    .frame(maxWidth: 260)
+                    .background(.regularMaterial, in: .rect(cornerRadius: 16))
+                    .accessibilityElement(children: .combine)
+                }
+            }
             .navigationTitle("New Thread")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -85,6 +107,7 @@ struct NewThreadSheet: View {
                 }
             }
         }
+        .interactiveDismissDisabled(isSubmitting)
         .mobileSheetPresentation()
         .sheet(isPresented: $planModeEnabled, onDismiss: {
             guard let id = createdDebateID else { return }
@@ -181,15 +204,11 @@ struct NewThreadSheet: View {
     }
 
     private func submit(_ body: String) {
-        guard !body.isEmpty, !isSubmitting else { return }
+        let files = attachments.files
+        guard !isSubmitting, !attachments.isPreparing, !body.isEmpty || !files.isEmpty else { return }
         isSubmitting = true
-        awaitingFromSessionIDs = Set(
-            state.sessions
-                .filter { $0.projectId == projectID }
-                .map { $0.id }
-        )
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        newThreadLogger.info("[NewThread] submit project=\(projectID.uuidString, privacy: .public) knownSessions=\(awaitingFromSessionIDs?.count ?? 0, privacy: .public) pendingBranchOps=\(state.inFlightBranchOps.count, privacy: .public) connection=\(String(describing: state.connectionState), privacy: .public)")
+        MobileHaptics.buttonTap()
+        newThreadLogger.info("[NewThread] submit project=\(projectID.uuidString, privacy: .public) attachments=\(files.count, privacy: .public) pendingBranchOps=\(state.inFlightBranchOps.count, privacy: .public) connection=\(String(describing: state.connectionState), privacy: .public)")
         Task {
             // Make sure the desktop has parked the picked branch's worktree
             // before the new session spawns; otherwise the two payloads race
@@ -198,20 +217,30 @@ struct NewThreadSheet: View {
             await state.waitForPendingBranchOps()
             let levels = state.desktopSettings?.reasoningLevels(for: selectedProvider, model: selectedModelID) ?? []
             let effort = levels.first { $0.id == selectedEffort }?.id
-            let sent = await state.requestNewSession(
-                projectID: projectID,
-                initialText: body,
-                agentProvider: selectedProvider,
-                model: selectedModelID,
-                effort: effort,
-                permissionMode: selectedPermissionMode,
-                planMode: false
-            )
-            guard sent else {
-                failSubmit(String(localized: "Your message couldn't be sent to your Mac. Check that RxCode is running on your Mac and try again."))
-                return
+            if files.isEmpty {
+                awaitingFromSessionIDs = Set(state.sessions.filter { $0.projectId == projectID }.map(\.id))
             }
-            startSubmitWatchdog()
+            do {
+                let sessionID = try await state.requestNewSession(
+                    projectID: projectID,
+                    initialText: body,
+                    agentProvider: selectedProvider,
+                    model: selectedModelID,
+                    effort: effort,
+                    permissionMode: selectedPermissionMode,
+                    planMode: false,
+                    attachmentFiles: files
+                ) { sent, total in
+                    uploadProgress = (sent, total)
+                }
+                if let sessionID {
+                    openSession(sessionID)
+                } else if awaitingFromSessionIDs != nil {
+                    startSubmitWatchdog()
+                }
+            } catch {
+                failSubmit(error.localizedDescription)
+            }
         }
     }
 
@@ -242,6 +271,7 @@ struct NewThreadSheet: View {
         submitWatchdog = nil
         awaitingFromSessionIDs = nil
         isSubmitting = false
+        uploadProgress = nil
         UINotificationFeedbackGenerator().notificationOccurred(.error)
         submitError = message
     }
@@ -252,29 +282,37 @@ struct NewThreadSheet: View {
             .filter { $0.projectId == projectID && !existing.contains($0.id) }
             .max(by: { $0.updatedAt < $1.updatedAt })
         guard let newest else { return }
-        newThreadLogger.info("[NewThread] thread created session=\(newest.id, privacy: .public) project=\(projectID.uuidString, privacy: .public)")
+        openSession(newest.id)
+    }
+
+    private func openSession(_ sessionID: String) {
+        newThreadLogger.info("[NewThread] thread created session=\(sessionID, privacy: .public) project=\(projectID.uuidString, privacy: .public)")
         submitWatchdog?.cancel()
         submitWatchdog = nil
         awaitingFromSessionIDs = nil
         AnalyticsService.shared.log(.threadCreated, parameters: [
             "project_id": projectID.uuidString,
-            "session_id": newest.id,
+            "session_id": sessionID,
         ])
-        onSessionCreated(newest.id)
+        MobileHaptics.connected()
+        onSessionCreated(sessionID)
         dismiss()
     }
 }
 
 private struct NewThreadComposer: View {
     @Binding var text: String
+    let attachments: MobileAgentAttachmentDraft
     let isSubmitting: Bool
     let focusDismissalGeneration: Int
     let onSubmit: (String) -> Void
     @State private var voiceSession = MobileVoiceInputSession()
+    @State private var pickingPhotos = false
     @FocusState private var isFocused: Bool
 
     private var canSend: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSubmitting
+        !isSubmitting && !attachments.isPreparing
+            && (!attachments.files.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var accentGradient: LinearGradient {
@@ -287,21 +325,38 @@ private struct NewThreadComposer: View {
     }
 
     var body: some View {
-        composer
-            .mobileVoiceInput(session: voiceSession, text: $text)
-            .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
-            .onChange(of: voiceSession.mode) { _, mode in
-                if mode != .idle { isFocused = false }
+        HStack(alignment: .bottom, spacing: 8) {
+            if !voiceSession.isPresented {
+                Button("Attach Photos", systemImage: "plus") {
+                    MobileHaptics.buttonTap()
+                    isFocused = false
+                    pickingPhotos = true
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .disabled(isSubmitting || attachments.isPreparing)
+                .accessibilityIdentifier("new-thread-attach-photos")
+                .modifier(MobileDraftPhotoPicker(isPresented: $pickingPhotos, draft: attachments))
             }
-            .onChange(of: focusDismissalGeneration) { _, _ in isFocused = false }
-            .task {
-                // Let the sheet mount before asking the keyboard to attach.
-                do { try await Task.sleep(for: .milliseconds(200)) }
-                catch { return }
-                guard focusDismissalGeneration == 0, !voiceSession.isPresented else { return }
-                isFocused = true
-                newThreadLogger.debug("PERFORMANCE: mobile new-thread composer ready")
-            }
+            composer
+        }
+        .mobileAttachmentFeedback(attachments)
+        .mobileVoiceInput(session: voiceSession, text: $text)
+        .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
+        .onChange(of: voiceSession.mode) { _, mode in
+            if mode != .idle { isFocused = false }
+        }
+        .onChange(of: focusDismissalGeneration) { _, _ in isFocused = false }
+        .task {
+            // Let the sheet mount before asking the keyboard to attach.
+            do { try await Task.sleep(for: .milliseconds(200)) }
+            catch { return }
+            guard focusDismissalGeneration == 0, !voiceSession.isPresented else { return }
+            isFocused = true
+            newThreadLogger.debug("PERFORMANCE: mobile new-thread composer ready")
+        }
     }
 
     // MARK: - Composer (multiline input with embedded send)
@@ -309,18 +364,21 @@ private struct NewThreadComposer: View {
     private var composer: some View {
         ZStack(alignment: .topLeading) {
             VStack(alignment: .trailing, spacing: 8) {
-                TextField(
-                    "Describe what to build…",
-                    text: $text,
-                    axis: .vertical
-                )
-                .lineLimit(4 ... 14)
-                .textFieldStyle(.plain)
-                .font(.body)
-                .focused($isFocused)
+                MobileAttachmentComposerContent(draft: attachments) {
+                    TextField(
+                        attachments.hasAttachments ? String(localized: "Add a caption or send") : String(localized: "Describe what to build…"),
+                        text: $text,
+                        axis: .vertical
+                    )
+                    .lineLimit(4 ... 14)
+                    .textFieldStyle(.plain)
+                    .font(.body)
+                    .focused($isFocused)
+                    .disabled(isSubmitting)
+                    .submitLabel(.return)
+                    .accessibilityIdentifier("new-thread-input")
+                }
                 .disabled(isSubmitting)
-                .submitLabel(.return)
-                .accessibilityIdentifier("new-thread-input")
 
                 HStack {
                     MobileVoiceMicButton(text: $text, session: voiceSession)
@@ -340,7 +398,7 @@ private struct NewThreadComposer: View {
                     case .recording:
                         MobileVoiceRecordingContent(session: voiceSession)
                     case .review:
-                        MobileVoiceReviewContent(session: voiceSession, canSend: !isSubmitting) {
+                        MobileVoiceReviewContent(session: voiceSession, canSend: !isSubmitting && !attachments.isPreparing) {
                             text = voiceSession.draft
                             voiceSession.endReview()
                             isFocused = false
@@ -395,6 +453,7 @@ private struct NewThreadComposer: View {
         }
         .buttonStyle(.plain)
         .disabled(!canSend)
+        .accessibilityLabel("Send")
         .accessibilityIdentifier("new-thread-send")
         .animation(.easeInOut(duration: 0.15), value: canSend)
         .animation(.easeInOut(duration: 0.15), value: isSubmitting)

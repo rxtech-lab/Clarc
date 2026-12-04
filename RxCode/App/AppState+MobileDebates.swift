@@ -66,6 +66,12 @@ extension AppState {
                 reviewers: room.canEditParticipants ? plan.configuration.reviewers : nil,
                 hostOverride: plan.configuration.hostOverride, canEditHost: room.canEditParticipants
             ))
+        case let .image(sessionID, imageID):
+            let plan = try mobileDebateRoom(sessionID).plan
+            let url = CodingPlanImages.directory(for: plan.id).appending(path: "\(imageID.uuidString).jpg")
+            return try await Task.detached {
+                try JSONEncoder().encode(Data(contentsOf: url))
+            }.value
         case let .updateHost(sessionID, host):
             let room = try mobileDebateRoom(sessionID)
             if let host, !codingModelSections.flatMap(\.models).contains(where: { $0.key == host.key }) {

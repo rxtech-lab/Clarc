@@ -1,13 +1,16 @@
 import RxCodeChatKit
+import RxCodeCore
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct CodingPlanDownloadMenu: View {
+    let planID: UUID
     let markdown: String
     let versionNumber: Int?
     @State private var document: PlanDownload?
     @State private var showingExporter = false
     @State private var error: String?
+    @State private var preparing = false
 
     var body: some View {
         Menu {
@@ -18,9 +21,10 @@ struct CodingPlanDownloadMenu: View {
         }
         .labelStyle(.iconOnly)
         .fixedSize()
+        .overlay { if preparing { ProgressView().controlSize(.small) } }
         .help("Download plan")
         .accessibilityIdentifier("coding-plan-download")
-        .disabled(markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .disabled(preparing || markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         .fileExporter(isPresented: $showingExporter, document: document,
                       contentType: document?.type ?? .markdown, defaultFilename: document?.filename) { result in
             if case .failure(let failure) = result { error = failure.localizedDescription }
@@ -29,13 +33,27 @@ struct CodingPlanDownloadMenu: View {
     }
 
     private func prepare(_ type: UTType) {
-        do {
-            let suffix = versionNumber.map { "v\($0)" } ?? "draft"
-            document = try PlanDownload(markdown: markdown, type: type, filename: "Implementation Plan - \(suffix)")
-            showingExporter = true
-        } catch {
-            self.error = error.localizedDescription
+        preparing = true
+        Task {
+            defer { preparing = false }
+            do {
+                let images = try await Self.imageData(in: markdown, planID: planID)
+                let suffix = versionNumber.map { "v\($0)" } ?? "draft"
+                document = try PlanDownload(markdown: markdown, images: images, type: type, filename: "Implementation Plan - \(suffix)")
+                showingExporter = true
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
+    }
+
+    @concurrent private static func imageData(in markdown: String, planID: UUID) async throws -> [URL: Data] {
+        var images: [URL: Data] = [:]
+        for reference in PlanImageReference.images(in: markdown, planID: planID) {
+            let file = CodingPlanImages.directory(for: planID).appending(path: "\(reference.id.uuidString).jpg")
+            images[reference.url] = try Data(contentsOf: file)
+        }
+        return images
     }
 }
 
@@ -49,8 +67,15 @@ private struct PlanDownload: FileDocument {
     let type: UTType
     let filename: String
 
-    @MainActor init(markdown: String, type: UTType, filename: String) throws {
-        data = type == .pdf ? try MarkdownPDF.data(for: markdown) : Data(markdown.utf8)
+    @MainActor init(markdown: String, images: [URL: Data], type: UTType, filename: String) throws {
+        if type == .pdf {
+            data = try MarkdownPDF.data(for: markdown, images: images)
+        } else {
+            let portable = images.reduce(markdown) { text, image in
+                text.replacingOccurrences(of: "](\(image.key.absoluteString))", with: "](data:image/jpeg;base64,\(image.value.base64EncodedString()))")
+            }
+            data = Data(portable.utf8)
+        }
         self.type = type
         self.filename = filename
     }

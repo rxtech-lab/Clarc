@@ -212,6 +212,7 @@ struct MobileAgentScreenView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("remote-mac-viewer")
+        .tint(.white)
         .preferredColorScheme(.dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)

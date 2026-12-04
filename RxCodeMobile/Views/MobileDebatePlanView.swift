@@ -14,6 +14,7 @@ struct MobileDebatePlanView: View {
         case version(DebatePlanVersion, number: Int)
     }
 
+    let sessionID: String
     let page: Page
     let canComment: Bool
     let comment: (PlanMarkdownBlock, String, Int?) -> Void
@@ -28,7 +29,7 @@ struct MobileDebatePlanView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     header(String(localized: "Live plan"), detail: String(localized: "Being written on your Mac"))
-                    MarkdownContentView(text: markdown, showsTrailingCursor: true)
+                    MobilePlanMarkdown(sessionID: sessionID, text: markdown, streaming: true)
                 }
                 .padding()
             }
@@ -64,7 +65,7 @@ struct MobileDebatePlanView: View {
     }
 
     private func passage(_ block: PlanMarkdownBlock, in markdown: String, number: Int) -> some View {
-        MarkdownContentView(text: block.markdown)
+        MobilePlanMarkdown(sessionID: sessionID, text: block.markdown)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
             .contextMenu {
@@ -82,6 +83,67 @@ struct MobileDebatePlanView: View {
             .accessibilityAction(named: "Comment") {
                 if canComment { comment(block, markdown, number) }
             }
+    }
+}
+
+private struct MobilePlanMarkdown: View {
+    @EnvironmentObject private var state: MobileAppState
+    let sessionID: String
+    let text: String
+    var streaming = false
+    @State private var localURLs: [URL: URL] = [:]
+    @State private var loadError: String?
+    @State private var attempt = 0
+
+    private struct LoadID: Equatable {
+        let images: Set<PlanImageReference>
+        let attempt: Int
+    }
+
+    private var images: Set<PlanImageReference> {
+        guard let id = UUID(uuidString: sessionID) else { return [] }
+        return PlanImageReference.images(in: text, planID: id)
+    }
+
+    var body: some View {
+        let references = images
+        let markdown = localURLs.reduce(text) { text, pair in
+            text.replacingOccurrences(of: pair.key.absoluteString, with: pair.value.absoluteString)
+        }
+        MarkdownContentView(text: markdown, showsTrailingCursor: streaming)
+            .task(id: LoadID(images: references, attempt: attempt)) {
+                await load(references)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if let loadError {
+                    Button("Retry image", systemImage: "arrow.clockwise") {
+                        MobileHaptics.buttonTap()
+                        attempt += 1
+                    }
+                    .accessibilityHint(loadError)
+                }
+            }
+    }
+
+    private func load(_ references: Set<PlanImageReference>) async {
+        loadError = nil
+        guard !references.isEmpty else { return }
+        do {
+            let directory = URL.cachesDirectory.appending(path: "PlanImages/\(sessionID)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            for reference in references {
+                let local = directory.appending(path: "\(reference.id.uuidString).jpg")
+                if !FileManager.default.fileExists(atPath: local.path) {
+                    let request = DebateRequest.image(sessionID: sessionID, imageID: reference.id)
+                    let data = try await state.autopilotSend(.debates, .debate, body: request, as: Data.self)
+                    try Task.checkCancellation()
+                    try data.write(to: local, options: .atomic)
+                }
+                localURLs[reference.url] = local
+            }
+        } catch {
+            if !Task.isCancelled { loadError = error.localizedDescription }
+        }
     }
 }
 

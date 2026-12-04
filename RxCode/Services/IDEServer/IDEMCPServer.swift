@@ -353,13 +353,17 @@ actor IDEMCPServer {
         connection.start(queue: .global(qos: .userInitiated))
         Self.logger.info("[IDE] accepted connection id=\(id.uuidString, privacy: .public) on port \(port) session=\(sessionKey, privacy: .public)")
 
-        await runMCP(
-            connection: connection,
-            connectionId: id,
-            sessionKey: sessionKey,
-            capabilities: capabilities,
-            toolExposures: toolExposures
-        )
+        await withTaskGroup(of: Void.self) { images in
+            await runMCP(
+                connection: connection,
+                connectionId: id,
+                sessionKey: sessionKey,
+                capabilities: capabilities,
+                toolExposures: toolExposures,
+                images: &images
+            )
+            if connection.state != .ready { images.cancelAll() }
+        }
 
         connection.cancel()
         allocations[sessionKey]?.connections.removeValue(forKey: id)
@@ -374,8 +378,10 @@ actor IDEMCPServer {
         connectionId: UUID,
         sessionKey: String,
         capabilities: CapabilitySet,
-        toolExposures: [ToolExposure]?
+        toolExposures: [ToolExposure]?,
+        images: inout TaskGroup<Void>
     ) async {
+        var imageCount = 0
         var pendingBuffer = Data()
         var chunkCount = 0
         while true {
@@ -395,7 +401,9 @@ actor IDEMCPServer {
                     sessionKey: allocation.toolSessionKey ?? sessionKey,
                     capabilities: capabilities,
                     toolExposures: toolExposures,
-                    connectionId: connectionId
+                    connectionId: connectionId,
+                    images: &images,
+                    imageCount: &imageCount
                 )
             }
             // Read more bytes; bail when the peer half-closes.
@@ -443,7 +451,9 @@ actor IDEMCPServer {
         sessionKey: String,
         capabilities: CapabilitySet,
         toolExposures: [ToolExposure]?,
-        connectionId: UUID
+        connectionId: UUID,
+        images: inout TaskGroup<Void>,
+        imageCount: inout Int
     ) async {
         let bytes = Data(data)
         guard
@@ -517,34 +527,70 @@ actor IDEMCPServer {
             }
             let arguments = params["arguments"] as? [String: Any] ?? [:]
             let argsValue = JSONValue.fromAny(arguments)
-            let callStart = Date()
-            do {
-                guard let handler else {
-                    throw IDEToolError.handlerFailed("IDE handler not attached")
+            let requestID: any Sendable
+            if let number = id as? NSNumber {
+                requestID = number
+            } else if let string = id as? String {
+                requestID = string
+            } else {
+                await replyError(id: NSNull(), code: -32600, message: "Invalid request ID", on: connection)
+                return
+            }
+            let execute: @Sendable () async -> Void = { [self] in
+                guard !Task.isCancelled else { return }
+                await executeTool(name: name, arguments: argsValue, id: requestID, handler: handler,
+                                  connection: connection, connectionId: connectionId, sessionKey: sessionKey)
+            }
+            // Image batches can take minutes. Let remote renders overlap while keeping
+            // local model runs and other IDE operations in their usual order.
+            if name == "ide__generate_media", argsValue["kind"]?.stringValue == "image",
+               let selection = try? await MediaGenerationSelection.resolve(kind: .image, arguments: argsValue, sessionKey: sessionKey),
+               selection.provider != .local {
+                if imageCount == 3 {
+                    await images.next()
+                    imageCount -= 1
                 }
-                Self.logger.info("[IDE.call→] conn=\(connTag, privacy: .public) session=\(sessionKey, privacy: .public) tool=\(name, privacy: .public)")
-                let result = try await handler.ideHandleToolCall(
-                    name: name,
-                    arguments: argsValue,
-                    sessionKey: sessionKey
-                )
-                let elapsed = Date().timeIntervalSince(callStart)
-                Self.logger.info("[IDE.call←] conn=\(connTag, privacy: .public) session=\(sessionKey, privacy: .public) tool=\(name, privacy: .public) elapsed=\(String(format: "%.1f", elapsed))s")
-                let payload = Self.wrapToolResult(result)
-                await reply(id: id!, result: payload, on: connection)
-                Self.logger.info("[IDE.sent] conn=\(connTag, privacy: .public) session=\(sessionKey, privacy: .public) reply=tools/call tool=\(name, privacy: .public)")
-            } catch let error as IDEToolError {
-                let elapsed = Date().timeIntervalSince(callStart)
-                Self.logger.warning("[IDE.call✗] conn=\(connTag, privacy: .public) session=\(sessionKey, privacy: .public) tool=\(name, privacy: .public) elapsed=\(String(format: "%.1f", elapsed))s err=\(Self.errorMessage(for: error), privacy: .public)")
-                await replyError(id: id!, code: Self.errorCode(for: error), message: Self.errorMessage(for: error), on: connection)
-            } catch {
-                let elapsed = Date().timeIntervalSince(callStart)
-                Self.logger.warning("[IDE.call✗] conn=\(connTag, privacy: .public) session=\(sessionKey, privacy: .public) tool=\(name, privacy: .public) elapsed=\(String(format: "%.1f", elapsed))s err=\(error.localizedDescription, privacy: .public)")
-                await replyError(id: id!, code: -32603, message: error.localizedDescription, on: connection)
+                images.addTask { await execute() }
+                imageCount += 1
+            } else {
+                await execute()
             }
 
         default:
             await replyError(id: id!, code: -32601, message: "Method not found: \(method ?? "<nil>")", on: connection)
+        }
+    }
+
+    private func executeTool(
+        name: String, arguments: JSONValue, id: any Sendable, handler: (any IDEToolHandling)?,
+        connection: NWConnection, connectionId: UUID, sessionKey: String
+    ) async {
+        guard connection.state != .cancelled, !Task.isCancelled else { return }
+        let connTag = connectionId.uuidString.prefix(8)
+        let callStart = Date()
+        do {
+            guard let handler else {
+                throw IDEToolError.handlerFailed("IDE handler not attached")
+            }
+            Self.logger.info("[IDE.call→] conn=\(connTag, privacy: .public) session=\(sessionKey, privacy: .public) tool=\(name, privacy: .public)")
+            let result = try await handler.ideHandleToolCall(
+                name: name,
+                arguments: arguments,
+                sessionKey: sessionKey
+            )
+            let elapsed = Date().timeIntervalSince(callStart)
+            Self.logger.info("[IDE.call←] conn=\(connTag, privacy: .public) session=\(sessionKey, privacy: .public) tool=\(name, privacy: .public) elapsed=\(String(format: "%.1f", elapsed))s")
+            let payload = Self.wrapToolResult(result)
+            await reply(id: id, result: payload, on: connection)
+            Self.logger.info("[IDE.sent] conn=\(connTag, privacy: .public) session=\(sessionKey, privacy: .public) reply=tools/call tool=\(name, privacy: .public)")
+        } catch let error as IDEToolError {
+            let elapsed = Date().timeIntervalSince(callStart)
+            Self.logger.warning("[IDE.call✗] conn=\(connTag, privacy: .public) session=\(sessionKey, privacy: .public) tool=\(name, privacy: .public) elapsed=\(String(format: "%.1f", elapsed))s err=\(Self.errorMessage(for: error), privacy: .public)")
+            await replyError(id: id, code: Self.errorCode(for: error), message: Self.errorMessage(for: error), on: connection)
+        } catch {
+            let elapsed = Date().timeIntervalSince(callStart)
+            Self.logger.warning("[IDE.call✗] conn=\(connTag, privacy: .public) session=\(sessionKey, privacy: .public) tool=\(name, privacy: .public) elapsed=\(String(format: "%.1f", elapsed))s err=\(error.localizedDescription, privacy: .public)")
+            await replyError(id: id, code: -32603, message: error.localizedDescription, on: connection)
         }
     }
 

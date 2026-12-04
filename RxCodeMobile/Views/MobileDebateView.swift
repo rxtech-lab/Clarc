@@ -155,7 +155,7 @@ struct MobileDebateView: View {
                     withAnimation(.easeInOut(duration: 0.2)) { tab = .plan }
                 }
             case .plan:
-                MobileDebatePlanView(page: planPage, canComment: canComment) { block, markdown, number in
+                MobileDebatePlanView(sessionID: sessionID, page: planPage, canComment: canComment) { block, markdown, number in
                     commentTarget = MobilePlanCommentTarget(block: block, markdown: markdown, versionNumber: number)
                 }
             }

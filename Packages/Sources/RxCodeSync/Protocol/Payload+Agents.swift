@@ -193,6 +193,8 @@ public struct AgentRequestPayload: Codable, Sendable {
         case sendMessage
         case attachmentService
         case sendAttachment
+        /// Creates a project thread with the supplied files on its first turn.
+        case startThreadWithAttachments
         case fetchChatImage
         case addMemory
         case updateMemory
@@ -241,6 +243,7 @@ public struct AgentRequestPayload: Codable, Sendable {
     public var chatImage: ChatImage?
     public var attachments: [AgentAttachmentReference]?
     public var attachment: AgentAttachmentReference?
+    public var newSession: NewSessionRequestPayload?
     public var memory: AgentMemoryNote?
     public var memoryID: UUID?
     public var schedule: ScheduledTask?
