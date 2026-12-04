@@ -1,6 +1,7 @@
 import RxCodeCore
 import SwiftUI
 import Testing
+import ViewInspector
 @testable import RxCodeChatKit
 
 @Suite(.serialized)
@@ -23,6 +24,18 @@ struct TranscriptMessageSliderTests {
     }
 
     #if os(macOS)
+    @Test func pinnedSliderShowsItsMarksWhileIdleAndIgnoresInput() throws {
+        let navigation = TranscriptMessageNavigation()
+        let overlay = TranscriptMessageSliderOverlay(
+            items: SliderTestModel().items, navigation: navigation, isPinned: true
+        ) { _ in Issue.record("The pinned slider moved the transcript.") }
+
+        #expect(!navigation.isVisible)
+        let slider = try overlay.inspect().find(viewWithAccessibilityIdentifier: "user-message-slider")
+        #expect(slider.isDisabled())
+        #expect(!slider.allowsHitTesting())
+    }
+
     @Test(arguments: [false, true])
     func agentConversationOpensAtBottom(loadsFromDisk: Bool) async throws {
         _ = NSApplication.shared

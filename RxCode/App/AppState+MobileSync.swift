@@ -571,17 +571,23 @@ extension AppState {
     }
 
     func handleMobileNewSessionRequest(_ request: NewSessionRequestPayload, fromHex: String) async {
-        guard let project = projects.first(where: { $0.id == request.projectID }) else {
-            logger.error("[MobileSync] new thread requested for unknown project=\(request.projectID.uuidString, privacy: .public)")
+        do {
+            let sessionID = try await startMobileSession(request)
+            await sendMobileSnapshot(toHex: fromHex, activeSessionID: sessionID)
+        } catch {
+            logger.error("[MobileSync] new thread failed project=\(request.projectID.uuidString, privacy: .public): \(error.localizedDescription, privacy: .public)")
             await sendMobileSnapshot(toHex: fromHex, activeSessionID: nil)
-            return
+        }
+    }
+
+    func startMobileSession(_ request: NewSessionRequestPayload, attachments: [Attachment] = []) async throws -> String {
+        guard let project = projects.first(where: { $0.id == request.projectID }) else {
+            throw AgentHubError.sendFailed(String(localized: "The project is no longer available on your Mac."))
         }
 
         let initialText = request.initialText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !initialText.isEmpty else {
-            let sessionID = createMobilePlaceholderSession(project: project, requestID: request.clientRequestID)
-            await sendMobileSnapshot(toHex: fromHex, activeSessionID: sessionID)
-            return
+        guard !initialText.isEmpty || !attachments.isEmpty else {
+            return createMobilePlaceholderSession(project: project, requestID: request.clientRequestID)
         }
 
         let window = WindowState()
@@ -609,8 +615,13 @@ extension AppState {
             window.pendingWorktreePath = pending.path
             window.pendingWorktreeBranch = pending.branch
         }
-        _ = await sendPrompt(initialText, displayText: initialText, in: window)
-        await sendMobileSnapshot(toHex: fromHex, activeSessionID: window.currentSessionId)
+        let prompt = buildPromptWithAttachments(initialText, attachments: attachments)
+        guard await sendPrompt(prompt, displayText: initialText, attachments: attachments,
+                               messageID: request.clientRequestID, in: window) != nil,
+              let sessionID = window.currentSessionId else {
+            throw AgentHubError.sendFailed(String(localized: "Your Mac couldn't start the thread."))
+        }
+        return resolveCurrentSessionId(sessionID)
     }
 
     /// Apply a mobile-initiated lifecycle action (rename / archive / unarchive /

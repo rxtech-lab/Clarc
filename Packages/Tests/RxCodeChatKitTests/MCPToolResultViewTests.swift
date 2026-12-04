@@ -18,6 +18,36 @@ struct MCPToolResultViewTests {
         #expect(labels.contains("Image not available"))
     }
 
+    @Test("Generated images survive live Claude results and MCP result envelopes")
+    func mediaResultPaths() throws {
+        let payload = #"{"savedPath":"/tmp/a generated image.png"}"#
+        let parts: JSONValue = .array([["type": "text", "text": .string(payload)]])
+        let frame: JSONValue = ["message": ["content": [
+            ["type": "tool_result", "tool_use_id": "media-1", "content": parts]
+        ]]]
+        let message = try JSONDecoder().decode(UserMessage.self, from: JSONEncoder().encode(frame))
+        #expect(message.toolUseId == "media-1")
+        #expect(!message.isError)
+        var tool = ToolCall(id: "media-1", name: "ide__generate_media", input: ["kind": "image"])
+        let envelope: JSONValue = ["content": parts]
+        for result in [message.content, String(decoding: try JSONEncoder().encode(envelope), as: UTF8.self)] {
+            tool.result = result
+            #expect(GeneratedImageToolView(toolCall: tool, isStreaming: false).path == "/tmp/a generated image.png")
+        }
+    }
+
+    @Test("Image failures display the original tool error")
+    func mediaErrorMessage() throws {
+        let frame = #"{"message":{"content":[{"type":"tool_result","tool_use_id":"image-1","is_error":true,"content":"Connection closed"}]}}"#
+        let message = try JSONDecoder().decode(UserMessage.self, from: Data(frame.utf8))
+        #expect(message.isError)
+        let tool = ToolCall(id: "image-1", name: "ide__generate_media", input: ["kind": "image"],
+                            result: message.content, isError: message.isError)
+        let labels = try ToolResultView(toolCall: tool).inspect().findAll(ViewType.Text.self)
+            .compactMap { try? $0.string() }
+        #expect(labels.contains("Connection closed"))
+    }
+
     @Test("Namespaced IDE actions have the same readable title in the transcript and details")
     func namespacedIDEToolLabels() throws {
         let tool = ToolCall(id: "todos", name: "mcp__rxcode-ide__ide__set_todos")

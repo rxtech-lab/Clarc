@@ -121,6 +121,7 @@ final class TranscriptMessageNavigation {
 struct TranscriptMessageSliderOverlay: View {
     let items: [ChatTranscriptListItem]
     let navigation: TranscriptMessageNavigation
+    let isPinned: Bool
     let onSelect: (Int) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -128,7 +129,7 @@ struct TranscriptMessageSliderOverlay: View {
     var body: some View {
         // Index the loaded messages only while the slider is in use. The
         // slider observes row changes independently of the transcript.
-        let shown = navigation.isVisible || voiceOver
+        let shown = isPinned || navigation.isVisible || voiceOver
         ZStack(alignment: .trailing) {
             if shown {
                 let stops = TranscriptMessageStop.stops(in: items)
@@ -142,15 +143,20 @@ struct TranscriptMessageSliderOverlay: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: shown)
-        .allowsHitTesting(shown)
+        .allowsHitTesting(shown && !isPinned)
     }
 
+    @ViewBuilder
     private func slider(for stops: [TranscriptMessageStop]) -> some View {
-        let slider = TranscriptMessageSlider(stops: stops, navigation: navigation, onSelect: onSelect)
+        let slider = TranscriptMessageSlider(stops: stops, navigation: navigation, isPinned: isPinned, onSelect: onSelect)
         #if os(macOS)
-        return TranscriptSliderScrollHost(content: slider, surface: navigation.surface)
+        if isPinned {
+            slider.disabled(true).opacity(0.55)
+        } else {
+            TranscriptSliderScrollHost(content: slider, surface: navigation.surface)
+        }
         #else
-        return slider
+        slider
         #endif
     }
 
@@ -166,12 +172,14 @@ struct TranscriptMessageSliderOverlay: View {
 private struct TranscriptMessageSlider: View {
     let stops: [TranscriptMessageStop]
     let navigation: TranscriptMessageNavigation
+    let isPinned: Bool
     let onSelect: (Int) -> Void
 
     @GestureState private var dragging = false
     @State private var dragID: String?
 
     private var currentIndex: Int {
+        if isPinned { return stops.count - 1 }
         if let dragID, let index = stops.firstIndex(where: { $0.id == dragID }) { return index }
         let row = navigation.visibleRow
         return stops.lastIndex { $0.row <= row } ?? 0
@@ -252,6 +260,7 @@ private struct TranscriptMessageSlider: View {
         .accessibilityLabel("Your messages")
         .accessibilityValue("Message \(currentIndex + 1) of \(stops.count)")
         .accessibilityAdjustableAction { direction in
+            guard !isPinned else { return }
             switch direction {
             case .increment: onSelect(stops[min(stops.count - 1, currentIndex + 1)].row)
             case .decrement: onSelect(stops[max(0, currentIndex - 1)].row)

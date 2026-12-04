@@ -23,6 +23,22 @@ final class MobileAgentAttachmentDraft {
             self.thumbnail = prepared.isImage ? thumbnail ?? Self.makeThumbnail(from: prepared.data) : nil
         }
 
+        var encryptedByteCount: Int64 { Int64(byteCount) + 28 }
+
+        @MainActor
+        func dataForUpload(peer: String, messageID: UUID, index: Int) async throws -> Data {
+            let data = try await Task.detached { try Data(contentsOf: self.url, options: .mappedIfSafe) }.value
+            if let thumbnail {
+                let cache = MobileChatImage.uploadedFile(peer: peer, id: messageID, index: index)
+                MobileChatImage.cacheThumbnail(UIImage(cgImage: thumbnail), at: cache)
+                await Task.detached(priority: .utility) {
+                    try? FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? FileManager.default.copyItem(at: self.url, to: cache)
+                }.value
+            }
+            return data
+        }
+
         static func makeThumbnail(from data: Data) -> CGImage? {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil),
                   CGImageSourceGetType(source) as String? != UTType.pdf.identifier else { return nil }
@@ -139,19 +155,11 @@ final class MobileAgentAttachmentDraft {
             guard let token = await RxAuthService.shared.accessToken() else {
                 throw MobileAgentRequestError.failed("Sign in to Flowcy to send attachments.")
             }
-            let total = message.files.reduce(Int64(0)) { $0 + Int64($1.byteCount + 28) }
+            let total = message.files.reduce(Int64(0)) { $0 + $1.encryptedByteCount }
             var uploaded: Int64 = 0
             for (index, file) in message.files.enumerated() {
                 guard state.pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
-                let data = try await Task.detached { try Data(contentsOf: file.url, options: .mappedIfSafe) }.value
-                if let thumbnail = file.thumbnail {
-                    let cache = MobileChatImage.uploadedFile(peer: peer, id: id, index: index)
-                    MobileChatImage.cacheThumbnail(UIImage(cgImage: thumbnail), at: cache)
-                    await Task.detached(priority: .utility) {
-                        try? FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        try? FileManager.default.copyItem(at: file.url, to: cache)
-                    }.value
-                }
+                let data = try await file.dataForUpload(peer: peer, messageID: id, index: index)
                 let offset = uploaded
                 let ref = try await AgentAttachmentTransfer.upload(data, filename: file.name, token: token) { sent, _ in
                     Task { @MainActor in
@@ -162,7 +170,7 @@ final class MobileAgentAttachmentDraft {
                     }
                 }
                 refs.append(ref)
-                uploaded += Int64(file.byteCount + 28)
+                uploaded += file.encryptedByteCount
                 if pending?.id == id { pending?.progress = Double(uploaded) / Double(max(total, 1)) }
             }
             guard state.pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
@@ -201,7 +209,6 @@ struct MobileAgentAttachmentMenu: View {
     let draft: MobileAgentAttachmentDraft
     @State private var pickingFile = false
     @State private var pickingPhoto = false
-    @State private var photos: [PhotosPickerItem] = []
 
     var body: some View {
         Menu {
@@ -248,23 +255,34 @@ struct MobileAgentAttachmentMenu: View {
                 if (error as NSError).code != NSUserCancelledError { draft.error = error.localizedDescription }
             }
         }
-        .photosPicker(isPresented: $pickingPhoto, selection: $photos, selectionBehavior: .ordered, matching: .images)
-        .onChange(of: photos) { _, items in
-            guard !items.isEmpty else { return }
-            photos = []
-            let selections = items.map { item in
-                let name = "Photo." + (item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg")
-                return MobileAgentAttachmentDraft.Preparation(name: name, requiresImage: true)
-            }
-            Task {
-                await draft.prepare(selections) { index in
-                    guard let data = try await items[index].loadTransferable(type: Data.self) else {
-                        throw AgentAttachmentTransfer.TransferError.invalid
+        .modifier(MobileDraftPhotoPicker(isPresented: $pickingPhoto, draft: draft))
+    }
+}
+
+struct MobileDraftPhotoPicker: ViewModifier {
+    @Binding var isPresented: Bool
+    let draft: MobileAgentAttachmentDraft
+    @State private var photos: [PhotosPickerItem] = []
+
+    func body(content: Content) -> some View {
+        content
+            .photosPicker(isPresented: $isPresented, selection: $photos, selectionBehavior: .ordered, matching: .images)
+            .onChange(of: photos) { _, items in
+                guard !items.isEmpty else { return }
+                photos = []
+                let selections = items.map { item in
+                    let name = "Photo." + (item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg")
+                    return MobileAgentAttachmentDraft.Preparation(name: name, requiresImage: true)
+                }
+                Task {
+                    await draft.prepare(selections) { index in
+                        guard let data = try await items[index].loadTransferable(type: Data.self) else {
+                            throw AgentAttachmentTransfer.TransferError.invalid
+                        }
+                        return data
                     }
-                    return data
                 }
             }
-        }
     }
 }
 

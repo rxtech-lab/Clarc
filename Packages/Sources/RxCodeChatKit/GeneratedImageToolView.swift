@@ -17,12 +17,22 @@ struct GeneratedImageToolView: View {
     private enum Phase { case generating, ready, failed }
 
     private var output: [String: JSONValue] {
-        guard let result = toolCall.result, let data = result.data(using: .utf8),
-              let object = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { return [:] }
-        return object
+        guard let result = toolCall.result,
+              let value = try? JSONDecoder().decode(JSONValue.self, from: Data(result.utf8)) else { return [:] }
+        if let structured = value["structuredContent"]?.objectValue, structured["savedPath"] != nil || structured["paths"] != nil {
+            return structured
+        }
+        for block in value["content"]?.arrayValue ?? value.arrayValue ?? [] {
+            guard let text = block["text"]?.stringValue else { continue }
+            if let payload = try? JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8)) {
+                return payload
+            }
+            if toolCall.isError { return ["displayError": .string(text)] }
+        }
+        return value.objectValue ?? [:]
     }
 
-    private var path: String? { output["savedPath"]?.stringValue ?? output["paths"]?.arrayValue?.first?.stringValue }
+    var path: String? { output["savedPath"]?.stringValue ?? output["paths"]?.arrayValue?.first?.stringValue }
 
     private var revisedPrompt: String? {
         let prompt = output["revisedPrompt"]?.stringValue ?? toolCall.input["prompt"]?.stringValue
@@ -38,6 +48,7 @@ struct GeneratedImageToolView: View {
 
     private var failureMessage: String {
         output["displayError"]?.stringValue
+            ?? (toolCall.isError ? toolCall.result.flatMap { $0.isEmpty ? nil : $0 } : nil)
             ?? (toolCall.isError ? String(localized: "Image generation failed") : String(localized: "Image not available"))
     }
 

@@ -5,6 +5,7 @@ public enum DebateRequest: Codable, Sendable {
     case models
     case create(id: UUID, projectID: UUID, goal: String, planner: AgentModel, host: AgentModel?, reviewers: [DebateReviewer])
     case read(sessionID: String, knownRevision: UUID?)
+    case image(sessionID: String, imageID: UUID)
     case updateHost(sessionID: String, host: AgentModel?)
     case updateReviewer(sessionID: String, reviewer: DebateReviewer)
     case message(sessionID: String, id: UUID, text: String)

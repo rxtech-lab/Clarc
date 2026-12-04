@@ -151,25 +151,18 @@ extension UserMessage: Decodable {
         case isError = "is_error"
     }
 
-    private struct ContentBlockItem: Decodable {
-        let type: String?
-        let text: String?
-        let content: String?
-        let toolUseId: String?
-
-        private enum CodingKeys: String, CodingKey {
-            case type, text, content
-            case toolUseId = "tool_use_id"
-        }
-    }
-
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let messageContainer = try container.nestedContainer(
             keyedBy: MessageCodingKeys.self,
             forKey: .message
         )
-        self.isError = try messageContainer.decodeIfPresent(Bool.self, forKey: .isError) ?? false
+        let blocks = try? messageContainer.decode([JSONValue].self, forKey: .content)
+        let toolBlock = blocks?.first { $0["tool_use_id"]?.stringValue != nil }
+        self.toolUseId = try messageContainer.decodeIfPresent(String.self, forKey: .toolUseId)
+            ?? toolBlock?["tool_use_id"]?.stringValue
+        self.isError = try messageContainer.decodeIfPresent(Bool.self, forKey: .isError)
+            ?? toolBlock?["is_error"]?.boolValue ?? false
         self.isReplay = try container.decodeIfPresent(Bool.self, forKey: .isReplay) ?? false
 
         // MCP Apps need the full CallToolResult, including structured content and
@@ -178,23 +171,19 @@ extension UserMessage: Decodable {
            result["structuredContent"] != nil || result["_meta"] != nil,
            let data = try? JSONEncoder().encode(result), let text = String(data: data, encoding: .utf8) {
             self.content = text
-            let blocks = try? messageContainer.decode([JSONValue].self, forKey: .content)
-            self.toolUseId = try messageContainer.decodeIfPresent(String.self, forKey: .toolUseId)
-                ?? blocks?.first(where: { $0["tool_use_id"] != nil })?["tool_use_id"]?.stringValue
             return
         }
 
-        var blockToolUseId: String?
         if let stringContent = try? messageContainer.decode(String.self, forKey: .content) {
             self.content = stringContent
-        } else if let blocks = try? messageContainer.decode([ContentBlockItem].self, forKey: .content) {
-            let texts = blocks.compactMap { $0.type == "tool_result" ? $0.content : ($0.text ?? $0.content) }
-            self.content = texts.joined(separator: "\n")
-            blockToolUseId = blocks.first(where: { $0.toolUseId != nil })?.toolUseId
         } else {
-            self.content = ""
+            self.content = blocks?.compactMap { block in
+                if let parts = block["content"]?.arrayValue {
+                    return parts.compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
+                }
+                return block["text"]?.stringValue ?? block["content"]?.stringValue
+            }.joined(separator: "\n") ?? ""
         }
-        self.toolUseId = try messageContainer.decodeIfPresent(String.self, forKey: .toolUseId) ?? blockToolUseId
     }
 }
 

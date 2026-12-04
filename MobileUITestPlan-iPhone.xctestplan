@@ -23,6 +23,7 @@
         "MobileAgentConversationUITests/testMessageStaysInTheConversationUntilTheMacConfirmsIt()",
         "MobileAgentConversationUITests/testWorkingAgentReceivesFollowupAndHistorySurvivesRelaunch()",
         "MobileAgentScreenUITests/testFullScreenViewerForwardsKeyboardAndPointerInput()",
+        "iPhoneNavigationUITests/testNewThreadAcceptsPhotoWithoutCaption()",
         "iPhoneNavigationUITests/testCreateDebateAndSendFollowUp()",
         "iPhoneNavigationUITests/testSyncedCodingPlanShowsVersionAndImplementationState()",
         "iPhoneNavigationUITests/testComputerUseConfirmationSendsBothDecisionsToTheMac()",

@@ -55,6 +55,10 @@ final class MobileAgentScreenUITests: XCTestCase {
         waitUntil { display.frame.height > fittedHeight * 1.25 }
 
         app.buttons["Stream Resolution"].tap()
+        let resolutionPicker = XCTAttachment(screenshot: app.screenshot())
+        resolutionPicker.name = "Stream resolution choices"
+        resolutionPicker.lifetime = .keepAlways
+        add(resolutionPicker)
         app.buttons["4K"].tap()
         waitUntil {
             server.receivedScreenRequests.contains {
@@ -69,6 +73,10 @@ final class MobileAgentScreenUITests: XCTestCase {
             }
         }
         app.buttons["Choose Display"].tap()
+        let displayPicker = XCTAttachment(screenshot: app.screenshot())
+        displayPicker.name = "Display choices"
+        displayPicker.lifetime = .keepAlways
+        add(displayPicker)
         app.staticTexts["Studio Display"].tap()
         waitUntil {
             server.receivedScreenRequests.contains { $0.action == .selectDisplay && $0.sessionID == sessionID && $0.displayID == 2 }

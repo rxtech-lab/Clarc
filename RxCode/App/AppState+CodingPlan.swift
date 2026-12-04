@@ -39,6 +39,7 @@ final class CodingPlanRoom {
     var turnStartIndex = 0
     /// Comments on selected plan text, sent with the next debate message.
     var queuedComments: [CodingPlanQueuedComment] = []
+    var generatingImage = false
     var isHandingOff = false
     var canEditParticipants: Bool { !isHandingOff && designRunID == nil && plan.approvedVersionID == nil }
     var runID: UUID?
@@ -53,6 +54,7 @@ final class CodingPlanRoom {
     }
 
     func stop() {
+        generatingImage = false
         runID = nil
         questions?.close()
         task?.cancel()
@@ -172,7 +174,22 @@ extension AppState {
                     }
                     if try await questions.receivedAnswerAfterTurn() { continue }
                     guard room.runID == run, !Task.isCancelled else { return }
-                    let response = try result.get()
+                    var response = try result.get()
+                    if step != .draft {
+                        response.text = try await CodingPlanImages.resolve(response.text) { description in
+                            guard room.runID == run else { throw CancellationError() }
+                            room.generatingImage = true
+                            defer { if room.runID == run { room.generatingImage = false } }
+                            let media = try await self.handleMediaTool(name: "ide__generate_media",
+                                arguments: .object(["kind": .string("image"), "prompt": .string(description)]),
+                                sessionKey: planID)
+                            guard let path = media["savedPath"]?.stringValue else {
+                                throw PlanningTurnError(message: "The image provider did not return a plan image.")
+                            }
+                            return try await CodingPlanImages.save(path: path, planID: room.plan.id)
+                        }
+                        guard room.runID == run, !Task.isCancelled else { return }
+                    }
                     let broadcastBody = CodingPlanBroadcast(response.text, hostRevision: step.isHostRevision).body
                     guard !broadcastBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         throw PlanningTurnError(message: "The agent returned a radio update without its planning response.")
@@ -339,7 +356,15 @@ extension AppState {
         if inChatTab { window.generalRoute = .chat }
         let number = (room.plan.versions.firstIndex { $0.id == version.id } ?? 0) + 1
         let display = design.map { CodingPlan.designHandoff(planNumber: number, designNumber: $0.number) }
-        let stream = await sendPrompt(CodingPlan.implementationPrompt(for: version, design: design), displayText: display,
+        let images = PlanImageReference.images(in: version.markdown, planID: approved.id)
+            .sorted { $0.id.uuidString < $1.id.uuidString }
+            .map { reference in
+                let file = CodingPlanImages.directory(for: approved.id).appending(path: "\(reference.id.uuidString).jpg")
+                return Attachment(type: .image, name: file.lastPathComponent, path: file.path)
+            }
+        let prompt = CodingPlan.implementationPrompt(for: version, design: design)
+        let stream = await sendPrompt(buildPromptWithAttachments(prompt, attachments: images),
+                                      displayText: display ?? prompt, attachments: images,
                                       implementationPlan: approved, in: window)
         if stream == nil, window.currentSessionId == nil {
             selectSession(id: originID, inChatTab: inChatTab, in: window)

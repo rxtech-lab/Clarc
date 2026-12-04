@@ -30,13 +30,16 @@ final class TranscriptLiveScroll {
 #if os(macOS)
 import AppKit
 
+@Observable
 final class TranscriptScrollSurface: NSObject {
+    private(set) var hasReservedTail = false
+    @ObservationIgnored private var pendingTailMeasurement = false
     let liveFollow = TranscriptLiveScroll()
     private let onUserScroll: (Int, Bool) -> Void
-    private weak var table: NSTableView?
-    private var liveScrolling = false
-    private var lastOffsetY: CGFloat = 0
-    private var lastContentHeight: CGFloat = 0
+    @ObservationIgnored private weak var table: NSTableView?
+    @ObservationIgnored private var liveScrolling = false
+    @ObservationIgnored private var lastOffsetY: CGFloat = 0
+    @ObservationIgnored private var lastContentHeight: CGFloat = 0
 
     init(onUserScroll: @escaping (Int, Bool) -> Void) {
         self.onUserScroll = onUserScroll
@@ -55,6 +58,7 @@ final class TranscriptScrollSurface: NSObject {
         center.removeObserver(self)
         liveFollow.cancel()
         self.table = table
+        scheduleTailMeasurement()
         liveScrolling = false
         lastOffsetY = scroll.contentView.bounds.minY
         lastContentHeight = table.frame.height
@@ -64,6 +68,19 @@ final class TranscriptScrollSurface: NSObject {
         center.addObserver(self, selector: #selector(contentResized), name: NSView.frameDidChangeNotification, object: table)
     }
 
+    // AppKit can resize rows several times within a SwiftUI update. Sample
+    // the final tail geometry after layout before updating the overlay.
+    private func scheduleTailMeasurement() {
+        guard !pendingTailMeasurement else { return }
+        pendingTailMeasurement = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            pendingTailMeasurement = false
+            let reserved = reservedTailHeight > 0
+            if hasReservedTail != reserved { hasReservedTail = reserved }
+        }
+    }
+
     @objc private func started() {
         liveScrolling = true
         liveFollow.cancel()
@@ -71,6 +88,7 @@ final class TranscriptScrollSurface: NSObject {
     @objc private func ended() { liveScrolling = false }
 
     @objc private func contentResized() {
+        scheduleTailMeasurement()
         guard let table else { return }
         let height = table.frame.height
         let grew = height > lastContentHeight + 0.5
@@ -100,6 +118,7 @@ final class TranscriptScrollSurface: NSObject {
     }
 
     @objc private func scrolled() {
+        scheduleTailMeasurement()
         guard let table, let clip = table.enclosingScrollView?.contentView else { return }
         let offset = clip.bounds.minY
         guard offset != lastOffsetY else { return }

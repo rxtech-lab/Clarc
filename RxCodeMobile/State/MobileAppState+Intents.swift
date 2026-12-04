@@ -100,11 +100,8 @@ extension MobileAppState {
         sessions.first(where: { $0.id == resolveSessionID(sessionID) })?.queuedMessages ?? []
     }
 
-    /// Sends the sheet's model, thinking level, and modes together so they
-    /// apply to the thread's first turn.
-    /// Returns `false` when the request could not be sent (not paired or the
-    /// transport rejected it), so the caller can stop waiting for the thread.
-    @discardableResult
+    /// Image sends receive the created session ID directly. Text-only sends
+    /// continue to discover the new session through the desktop snapshot.
     func requestNewSession(
         projectID: UUID,
         initialText: String? = nil,
@@ -112,12 +109,12 @@ extension MobileAppState {
         model: String? = nil,
         effort: String? = nil,
         permissionMode: PermissionMode? = nil,
-        planMode: Bool = false
-    ) async -> Bool {
-        guard isPaired else {
-            logger.error("[NewThread] request dropped: mobile is not paired project=\(projectID.uuidString, privacy: .public)")
-            return false
-        }
+        planMode: Bool = false,
+        attachmentFiles: [MobileAgentAttachmentDraft.File],
+        progress: @escaping @MainActor (Int64, Int64) -> Void
+    ) async throws -> String? {
+        guard isPaired else { throw URLError(.notConnectedToInternet) }
+        let peer = pairedDesktopPubkey
         let payload = NewSessionRequestPayload(
             projectID: projectID,
             initialText: initialText,
@@ -128,13 +125,48 @@ extension MobileAppState {
             permissionMode: permissionMode,
             planMode: planMode
         )
+        guard !attachmentFiles.isEmpty else {
+            try await client.send(.newSessionRequest(payload), toHex: peer)
+            return nil
+        }
+
+        let total = attachmentFiles.reduce(Int64(0)) { $0 + $1.encryptedByteCount }
+        var uploaded: Int64 = 0
+        var references: [AgentAttachmentReference] = []
+        var tickets: [String] = []
+        progress(0, total)
         do {
-            try await client.send(.newSessionRequest(payload), toHex: pairedDesktopPubkey)
-            logger.info("[NewThread] request sent id=\(payload.clientRequestID.uuidString, privacy: .public) project=\(projectID.uuidString, privacy: .public) connection=\(String(describing: self.connectionState), privacy: .public) desktopKey=\(String(self.pairedDesktopPubkey.prefix(12)), privacy: .public)")
-            return true
+            for (index, file) in attachmentFiles.enumerated() {
+                let data = try await file.dataForUpload(peer: peer, messageID: payload.clientRequestID, index: index)
+                guard isPaired, pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
+                let response = try await performAgentRequest(.init(operation: .attachmentService, attachmentService: .register(size: file.byteCount)))
+                guard let registration = response.registration else { throw AgentAttachmentTransfer.TransferError.invalid }
+                tickets.append(registration.ticket)
+                let offset = uploaded
+                let reference = try await AgentAttachmentTransfer.upload(data, filename: file.name, registration: registration) { sent, _ in
+                    Task { @MainActor in
+                        let cumulative = min(total, offset + sent)
+                        guard cumulative > uploaded else { return }
+                        uploaded = cumulative
+                        progress(uploaded, total)
+                    }
+                }
+                references.append(reference)
+                uploaded = offset + file.encryptedByteCount
+                progress(uploaded, total)
+            }
+            guard isPaired, pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
+            var request = AgentRequestPayload(clientRequestID: payload.clientRequestID, operation: .startThreadWithAttachments,
+                                              attachments: references)
+            request.newSession = payload
+            let result = try await performAgentRequest(request, timeout: .seconds(150))
+            guard isPaired, pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
+            guard let id = result.sessionID else { throw MobileAgentRequestError.failed(String(localized: "Your Mac couldn't start the thread.")) }
+            return resolveSessionID(id)
         } catch {
-            logger.error("[NewThread] request send failed project=\(projectID.uuidString, privacy: .public) connection=\(String(describing: self.connectionState), privacy: .public): \(error.localizedDescription, privacy: .public)")
-            return false
+            uploaded = total // Ignore any trailing URLSession progress callbacks.
+            for ticket in tickets { await AgentAttachmentTransfer.discard(ticket: ticket) }
+            throw error
         }
     }
 

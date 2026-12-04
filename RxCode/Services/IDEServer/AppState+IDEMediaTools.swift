@@ -53,14 +53,7 @@ extension AppState {
         guard let prompt = arguments["prompt"]?.stringValue, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw IDEToolError.invalidArguments("A prompt is required.")
         }
-        var selection: MediaGenerationSelection?
-        if kind == .image, let session = PetLookCreationSession.sessions[sessionKey] {
-            selection = session.imageSelection
-        } else { selection = MediaGenerationPreferences.shared.selection(kind) }
-        if let provider = arguments["provider"]?.stringValue {
-            guard let provider = MediaGenerationSelection.Provider(rawValue: provider) else { throw IDEToolError.invalidArguments("Unknown media provider.") }
-            selection = .init(provider: provider, model: arguments["model"]?.stringValue ?? "")
-        } else if let model = arguments["model"]?.stringValue { selection?.model = model }
+        let selection = try MediaGenerationSelection.resolve(kind: kind, arguments: arguments, sessionKey: sessionKey)
         guard let selection else { throw IDEToolError.notSupported("Choose a \(kind.rawValue) model in Settings → Media first.") }
         let source = arguments["source_path"]?.stringValue
         if let source {
@@ -182,5 +175,19 @@ extension AppState {
         }
         guard let generated else { throw IDEToolError.handlerFailed("Codex did not return a generated image. Verify that your Codex account supports image generation.") }
         return .object(["savedPath": .string(generated.path), "paths": .array([.string(generated.path)]), "kind": .string("image"), "provider": .string("codex")])
+    }
+}
+
+extension MediaGenerationSelection {
+    @MainActor static func resolve(kind: MediaGenerationKind, arguments: RxCodeCore.JSONValue, sessionKey: String) throws -> Self? {
+        var selection: MediaGenerationSelection?
+        if kind == .image, let session = PetLookCreationSession.sessions[sessionKey] {
+            selection = session.imageSelection
+        } else { selection = MediaGenerationPreferences.shared.selection(kind) }
+        if let provider = arguments["provider"]?.stringValue {
+            guard let provider = MediaGenerationSelection.Provider(rawValue: provider) else { throw IDEToolError.invalidArguments("Unknown media provider.") }
+            selection = .init(provider: provider, model: arguments["model"]?.stringValue ?? "")
+        } else if let model = arguments["model"]?.stringValue { selection?.model = model }
+        return selection
     }
 }

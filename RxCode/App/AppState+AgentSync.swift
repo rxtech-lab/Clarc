@@ -46,6 +46,9 @@ extension AppState {
                 result = .init(clientRequestID: request.clientRequestID, ok: false, error: error.localizedDescription, agentID: request.agentID)
             }
             guard MobileSyncService.shared.isPairedPeer(peer) else { return }
+            if request.operation == .startThreadWithAttachments, let sessionID = result.sessionID {
+                await sendMobileSnapshot(toHex: peer, activeSessionID: sessionID)
+            }
             await MobileSyncService.shared.send(.agentResult(result), toHex: peer)
             if request.operation != .fetchChatImage && request.operation != .attachmentService { await sendAgentHub(to: peer) }
         default: break
@@ -113,6 +116,13 @@ extension AppState {
             guard let image = request.chatImage else { throw AgentAttachmentTransfer.TransferError.invalid }
             let ref = try await uploadChatImage(image)
             return .init(clientRequestID: request.clientRequestID, ok: true, attachment: ref)
+        case .startThreadWithAttachments:
+            guard let session = request.newSession, session.clientRequestID == request.clientRequestID,
+                  let refs = request.attachments, !refs.isEmpty else { throw AgentAttachmentTransfer.TransferError.invalid }
+            defer { Task { for ref in refs { await AgentAttachmentTransfer.discard(ref) } } }
+            let attachments = try await Self.downloadAgentAttachments(refs)
+            let sessionID = try await startMobileSession(session, attachments: attachments)
+            return .init(clientRequestID: request.clientRequestID, ok: true, sessionID: sessionID)
         case .sendAttachment:
             guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
             let refs = request.attachments ?? request.attachment.map { [$0] } ?? []

@@ -63,7 +63,12 @@ struct CodingPlanWorkspace: View {
         .background(ClaudeTheme.background)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("coding-plan-workspace")
-        .overlay { if room.isHandingOff { PlanningProgress(label: "Starting implementation…") } }
+        .overlay {
+            if room.isHandingOff { PlanningProgress(label: "Starting implementation…") }
+            else if room.generatingImage {
+                PlanningProgress(label: "Generating plan image…").allowsHitTesting(false)
+            }
+        }
         .onChange(of: plan.lastError, initial: true) { _, error in debateError = error }
         .planningError($debateError)
         .sheet(isPresented: $showingReviewers) {
@@ -448,6 +453,7 @@ struct CodingPlanWorkspace: View {
                 }
                 if !plan.versions.isEmpty { versionsMenu }
                 CodingPlanDownloadMenu(
+                    planID: plan.id,
                     markdown: page.markdown,
                     versionNumber: plan.versions.firstIndex { $0.id == page.versionID }.map { $0 + 1 }
                 )

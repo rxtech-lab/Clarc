@@ -145,6 +145,51 @@ struct AgentHubPayloadTests {
         #expect(AgentAttachmentTransfer.endpoint.host == "www.flowcy.dev")
     }
 
+    @Test("photo-only thread requests preserve the project, first-turn settings and image order")
+    func photoOnlyNewThread() throws {
+        let session = NewSessionRequestPayload(projectID: UUID(), initialText: "", selectedAgentProvider: .codex,
+                                               selectedModel: "model-a", selectedEffort: "high", permissionMode: .auto)
+        let references = ["before", "after"].map {
+            AgentAttachmentReference(ticket: $0, key: Data(repeating: 2, count: 32), filename: "Photo.webp", size: 1024)
+        }
+        var request = AgentRequestPayload(clientRequestID: session.clientRequestID, operation: .startThreadWithAttachments,
+                                          attachments: references)
+        request.newSession = session
+        guard case .agentRequest(let received) = try roundTrip(.agentRequest(request)).decoded else {
+            Issue.record("Expected an agent request for a new thread")
+            return
+        }
+        #expect(received.operation == .startThreadWithAttachments)
+        let settings = try #require(received.newSession)
+        #expect(received.clientRequestID == session.clientRequestID)
+        #expect(settings.clientRequestID == received.clientRequestID)
+        #expect(settings.projectID == session.projectID)
+        #expect(settings.initialText == "")
+        #expect(settings.selectedAgentProvider == .codex)
+        #expect(settings.selectedModel == "model-a")
+        #expect(settings.selectedEffort == "high")
+        #expect(settings.permissionMode == .auto)
+        #expect(received.attachments?.map(\.ticket) == ["before", "after"])
+    }
+
+    @Test("older phones can start a text thread without first-turn settings")
+    func legacyTextNewThread() throws {
+        let requestID = UUID()
+        let projectID = UUID()
+        let json = """
+            {"type":"new_session_request","data":{
+            "clientRequestID":"\(requestID)","projectID":"\(projectID)","initialText":"Review this change"}}
+            """
+        guard case .newSessionRequest(let request) = try JSONDecoder().decode(Payload.self, from: Data(json.utf8)) else {
+            Issue.record("Expected a legacy new session request")
+            return
+        }
+        #expect(request.clientRequestID == requestID)
+        #expect(request.projectID == projectID)
+        #expect(request.initialText == "Review this change")
+        #expect(request.selectedAgentProvider == nil)
+    }
+
     @Test("attachment preparation converts image bytes to WebP regardless of the filename")
     func preparesImageUpload() throws {
         let context = try #require(CGContext(data: nil, width: 2304, height: 128, bitsPerComponent: 8, bytesPerRow: 0,

@@ -5,7 +5,7 @@ import SwiftUI
 
 public enum MarkdownPDF {
     /// Lay out successive pages with the same TextKit blocks used in the plan viewer.
-    public static func data(for markdown: String) throws -> Data {
+    public static func data(for markdown: String, images: [URL: Data] = [:]) throws -> Data {
         let style = MarkdownStyle(bodyFontSize: 12, bodyColor: .black, secondaryColor: .black.opacity(0.8),
                                   accentColor: .blue, codeTextColor: .black, codeBackground: .gray.opacity(0.08),
                                   codeHeaderBackground: .gray.opacity(0.14), borderColor: .gray,
@@ -13,6 +13,15 @@ public enum MarkdownPDF {
         let document = MarkdownTextDocument(text: markdown, baseURL: nil, style: style,
                                             markedRanges: [], striking: false, highlightCode: false)
         let storage = NSTextStorage(attributedString: document.content)
+        for request in document.images {
+            guard let data = images[request.url], let image = NSImage(data: data),
+                  image.size.width > 0, image.size.height > 0 else { continue }
+            let scale = min(1, 510 / image.size.width, 680 / image.size.height)
+            image.size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            let attachment = NSTextAttachment()
+            attachment.attachmentCell = NSTextAttachmentCell(imageCell: image)
+            storage.addAttribute(.attachment, value: attachment, range: request.range)
+        }
         let layout = NSLayoutManager()
         storage.addLayoutManager(layout)
 

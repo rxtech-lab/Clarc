@@ -207,10 +207,16 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
     public var body: some View {
         let latestUser = items.last(where: \.isUserMessage)
         let latestUserID = latestUser?.id
+        let readingPosition = navigation.readingPosition(for: latestUserID)
+        let readingHistory = readingPosition != nil
         #if os(macOS)
+        let sliderPinned = !isAgentConversation && !readingHistory
+            && (isStreaming || items.last(where: { !$0.isMessageListAccessory })?.isUserMessage == true)
+            && navigation.surface.hasReservedTail
         let placingAttachment = false
         let placingInitialRows = isAgentConversation && !hasAppeared
         #else
+        let sliderPinned = false
         // Keep initial placement unanimated while UIKit replaces estimated
         // heights with measured heights, before enabling animated inserts.
         let latestContent = items.last(where: { !$0.isMessageListAccessory })
@@ -220,8 +226,6 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         let placingAttachment = isAgentConversation && isAtBottom && latestContent?.isPendingAttachment == true
         let placingInitialRows = isAgentConversation && !initialHistoryPlaced && isAtBottom
         #endif
-        let readingPosition = navigation.readingPosition(for: latestUserID)
-        let readingHistory = readingPosition != nil
         let followsAgentLayout = isAgentConversation && !placingInitialRows && !placingAttachment && !readingHistory && isAtBottom
         let releasesPin = !isAgentConversation && readingHistory && (readingPosition?.releasesPin == true
             || items.last(where: { !$0.isMessageListAccessory })?.isUserMessage == true)
@@ -261,7 +265,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         }
         .overlay(alignment: .trailing) {
             if showsMessageSlider {
-                TranscriptMessageSliderOverlay(items: items, navigation: navigation) { row in
+                TranscriptMessageSliderOverlay(items: items, navigation: navigation, isPinned: sliderPinned) { row in
                     guard let latestUserID else { return }
                     isAtBottom = navigation.select(row: row, latestUserID: latestUserID)
                 }

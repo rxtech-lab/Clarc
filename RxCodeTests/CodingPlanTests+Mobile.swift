@@ -1,3 +1,6 @@
+import AppKit
+import PDFKit
+import RxCodeChatKit
 import XCTest
 import RxCodeCore
 import RxCodeSync
@@ -163,5 +166,69 @@ extension CodingPlanTests {
         let approved = try decoder.decode(DebateSnapshot.self, from: after)
         XCTAssertTrue(approved.approved)
         XCTAssertEqual(approved.implementationThreadIDs?.count, 1)
+    }
+}
+
+extension CodingPlanTests {
+    func testReviewerImageSurvivesReconciliationStorageAndMobileRead() async throws {
+        let room = try savedDesignRoom(markdown: "Show a library.")
+        let planID = room.plan.id
+        defer { try? FileManager.default.removeItem(at: CodingPlanImages.directory(for: planID)) }
+        _ = room.plan.addReviewer(.init(model: reviewer, prompt: "Illustrate the library."))
+        let source = try XCTUnwrap(NSImage(systemSymbolName: "books.vertical", accessibilityDescription: nil)?.tiffRepresentation)
+        let input = repo.appending(path: "books.tiff")
+        try source.write(to: input)
+        let review = """
+        > Show the layout.
+
+        ```suggestion
+        Show a library.
+        ---
+        Show a library.
+
+        ![Library with book covers](generate-image)
+        ```
+        """
+        let resolved = try await CodingPlanImages.resolve(review) { description in
+            XCTAssertEqual(description, "Library with book covers")
+            return try await CodingPlanImages.save(path: input.path, planID: planID)
+        }
+        room.plan.finish(.review(0), text: resolved)
+        let proposal = try XCTUnwrap(room.plan.versions.last?.markdown)
+        let image = try XCTUnwrap(PlanImageReference.images(in: proposal, planID: planID).first)
+        XCTAssertTrue(PlanImageReference.images(in: proposal, planID: UUID()).isEmpty)
+        let final = try await CodingPlanImages.resolve(proposal) { _ in
+            XCTFail("The host must reuse the reviewer's illustration")
+            throw CancellationError()
+        }
+        room.plan.finish(.reconcile, text: final)
+        try state.threadStore.saveCodingPlan(room.plan)
+        XCTAssertEqual(state.threadStore.codingPlan(for: planID.uuidString)?.versions.last?.markdown, proposal)
+        let result = try await state.performMobileDebate(.image(sessionID: planID.uuidString, imageID: image.id))
+        let data = try JSONDecoder().decode(Data.self, from: result)
+        XCTAssertNotNil(NSImage(data: data))
+        let pdf = try MarkdownPDF.data(for: final, images: [image.url: data])
+        let page = try XCTUnwrap(PDFDocument(data: pdf)?.page(at: 0)?.pageRef)
+        var resources: CGPDFDictionaryRef?
+        var objects: CGPDFDictionaryRef?
+        let dictionary = try XCTUnwrap(page.dictionary)
+        XCTAssertTrue(CGPDFDictionaryGetDictionary(dictionary, "Resources", &resources))
+        let resourceDictionary = try XCTUnwrap(resources)
+        XCTAssertTrue(CGPDFDictionaryGetDictionary(resourceDictionary, "XObject", &objects))
+    }
+
+    func testHostImageRequestsSkipSamplesAndReuseRepeatedImages() async throws {
+        let example = "```markdown\n![Example](generate-image)\n```"
+        let request = "![Two library shelves](generate-image)"
+        let file = repo.appending(path: "library illustration.jpg")
+        var calls = 0
+        let response = try await CodingPlanImages.resolve([example, request, request].joined(separator: "\n\n")) { description in
+            calls += 1
+            XCTAssertEqual(description, "Two library shelves")
+            return file
+        }
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(response.contains(example))
+        XCTAssertEqual(response.components(separatedBy: file.absoluteString).count, 3)
     }
 }
