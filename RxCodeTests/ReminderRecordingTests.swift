@@ -45,6 +45,20 @@ final class ReminderRecordingTests: XCTestCase {
         let tools = try await app.mcp.list(projectPath: project.path)
         XCTAssertTrue(tools.contains { $0.name == "release-tests" })
 
+        // Reorder while the repair card is still pending and the worker has not claimed it.
+        let move = TaskBoardRequestPayload(projectID: project.id, operation: .moveTask, taskID: fixture.repairCard,
+                                           status: .pending, sortIndex: 0)
+        await app.handleMobileTaskBoardRequest(move, fromHex: "rehearsal")
+        let deadline = ContinuousClock.now + .seconds(5)
+        var saved = await app.persistence.loadTaskBoard(projectId: project.id)
+        while saved.tasks(in: .pending).first?.id != fixture.repairCard, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            saved = await app.persistence.loadTaskBoard(projectId: project.id)
+        }
+        XCTAssertEqual(saved.tasks(in: .pending).map(\.id), [fixture.repairCard, fixture.releaseCard, fixture.helpCard])
+        let mobile = await app.mobileTaskBoardSnapshot(for: project.id)
+        XCTAssertEqual(mobile.board.tasks(in: .pending).first?.id, fixture.repairCard)
+
         let result = try await app.sendCrossProject(projectId: fixture.monitor, threadId: fixture.monitorThread,
                                                     prompt: fixture.watch, timeoutSeconds: 15)
         XCTAssertNil(result.error)
@@ -74,13 +88,6 @@ final class ReminderRecordingTests: XCTestCase {
         XCTAssertTrue(transcript?.messages.contains { $0.role == .assistant && $0.content.contains("testReminderFiresOnce passed") } == true)
         XCTAssertTrue(app.mobileBranchBriefings().contains { $0.briefing.contains("received 1") })
 
-        let move = TaskBoardRequestPayload(projectID: project.id, operation: .moveTask, taskID: fixture.repairCard,
-                                           status: .pending, sortIndex: 0)
-        await app.handleMobileTaskBoardRequest(move, fromHex: "rehearsal")
-        let saved = await app.persistence.loadTaskBoard(projectId: project.id)
-        XCTAssertEqual(saved.tasks(in: .pending).map(\.id), [fixture.repairCard, fixture.releaseCard, fixture.helpCard])
-        let mobile = await app.mobileTaskBoardSnapshot(for: project.id)
-        XCTAssertEqual(mobile.board.tasks(in: .pending).first?.id, fixture.repairCard)
         try keepEvidence(journal, name: "approved-monitor-to-worker")
     }
 
