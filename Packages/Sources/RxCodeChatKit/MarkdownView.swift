@@ -76,6 +76,14 @@ public struct MarkdownContentView: View {
     private var strikeProgress: CGFloat?
     private var openAnnotation: ((Int, CGRect) -> Void)?
     private var selectionHandler: ((MarkdownTextSelection?) -> Void)?
+    private var imagePreviewHeight: CGFloat?
+
+    /// Limits images in the selectable renderer and lets readers open the originals.
+    public func imagePreviews(maxHeight: CGFloat) -> Self {
+        var copy = self
+        copy.imagePreviewHeight = max(1, maxHeight)
+        return copy
+    }
 
     /// Reports the settled text selection, or `nil` once it collapses.
     public func onTextSelection(_ handler: @escaping (MarkdownTextSelection?) -> Void) -> Self {
@@ -128,12 +136,14 @@ public struct MarkdownContentView: View {
     @ViewBuilder
     private var content: some View {
         #if os(macOS)
-        if !markedRanges.isEmpty || selectionHandler != nil || (!showsTrailingCursor && !fadeNewText && text.contains(where: \.isNewline)) {
+        if !markedRanges.isEmpty || selectionHandler != nil ||
+            (!showsTrailingCursor && !fadeNewText && (imagePreviewHeight != nil || text.contains(where: \.isNewline))) {
             SelectableMarkdownView(
                 text: text,
                 baseURL: baseURL,
                 style: style,
                 expandsHorizontally: expandsHorizontally,
+                imagePreviewHeight: imagePreviewHeight,
                 onOpenLink: onOpenLink,
                 markedRanges: markedRanges,
                 strikeProgress: strikeProgress,

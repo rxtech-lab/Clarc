@@ -109,7 +109,7 @@ extension AppState {
 
     /// Derive a UI status for the chat row in the project sidebar.
     func chatStatus(forSessionId id: String, in window: WindowState) -> ChatStatus {
-        if window.pendingPermissions.contains(where: { $0.sessionId == id }) {
+        if window.pendingPermissions.contains(where: { $0.isShown(inSession: id) }) {
             return .awaitingPermission
         }
         // Debate turns run on ephemeral backend streams that never reach `sessionActivity`.

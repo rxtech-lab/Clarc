@@ -346,6 +346,20 @@ final class LocalStudioBackendTests: XCTestCase {
         } catch DecisionScorer.ScoreError.tokenizer { }
     }
 
+    func testManagedDecisionServerUsesNativeRoutes() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DecisionServerFixture.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let scorer = DecisionScorer(baseURL: LlamaServerManager.baseURL(port: 8080),
+                                    readout: DecisionReadout(), contextSize: 2048, session: session)
+
+        let tokens = try await scorer.tokenize(" yes")
+        XCTAssertEqual(tokens, [9542])
+        let logprobs = try await scorer.nextTokenLogprobs(tokens)
+        XCTAssertEqual(logprobs, [9542: -0.25])
+    }
+
     func testDecisionStateCombinesContextAndWebResults() {
         XCTAssertEqual(DecisionTool.state(question: "Is it safe?", context: [], sources: []), "Is it safe?")
         let state = DecisionTool.state(question: "q", context: [" notes "], sources: [.init(title: "T", url: "https://e.com", snippet: "S")])
@@ -385,6 +399,31 @@ final class LocalStudioBackendTests: XCTestCase {
         let statement = scorer.readout.probabilities(try await scorer.scores(state: "The film was excellent.",
             request: DecisionRequest(question: "The review is positive.")))
         XCTAssertGreaterThan(statement[1], statement[0], "\(statement)")
+    }
+}
+
+nonisolated private final class DecisionServerFixture: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let status: Int
+        let body: String
+        switch (request.httpMethod, url.path) {
+        case ("POST", "/tokenize"):
+            (status, body) = (200, #"{"tokens":[9542]}"#)
+        case ("POST", "/completion"):
+            (status, body) = (200, #"{"completion_probabilities":[{"top_logprobs":[{"id":9542,"logprob":-0.25}]}]}"#)
+        default:
+            (status, body) = (404, "{}")
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
 

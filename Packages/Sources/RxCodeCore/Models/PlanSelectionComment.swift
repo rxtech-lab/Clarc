@@ -73,7 +73,7 @@ public nonisolated struct PlanMarkdownBlock: Identifiable, Equatable, Sendable {
         var blocks: [(range: NSRange, isList: Bool)] = []
         var current: NSRange?
         var currentIsList = false
-        var fence: (marker: Character, length: Int)?
+        var fence: (marker: Character, length: Int, isVisual: Bool)?
         var location = 0
 
         func close() {
@@ -92,6 +92,7 @@ public nonisolated struct PlanMarkdownBlock: Identifiable, Equatable, Sendable {
                 current = current.map { NSUnionRange($0, lineRange) } ?? lineRange
                 if trimmed.count >= open.length, trimmed.allSatisfy({ $0 == open.marker }) {
                     fence = nil
+                    if open.isVisual { close() }
                 }
                 continue
             }
@@ -100,6 +101,9 @@ public nonisolated struct PlanMarkdownBlock: Identifiable, Equatable, Sendable {
                 continue
             }
             let indented = line.first == " " || line.first == "\t"
+            // A storyboard or design studio block renders as its own preview.
+            let isVisual = !indented && PlanVisualBlock.opening(trimmed) != nil
+            if isVisual { close() }
             if current == nil {
                 // A passage indented under a list item, or the next item of the
                 // same list, continues that list.
@@ -114,7 +118,7 @@ public nonisolated struct PlanMarkdownBlock: Identifiable, Equatable, Sendable {
             current = current.map { NSUnionRange($0, lineRange) } ?? lineRange
             if let marker = trimmed.first, marker == "`" || marker == "~" {
                 let length = trimmed.prefix { $0 == marker }.count
-                if length >= 3 { fence = (marker, length) }
+                if length >= 3 { fence = (marker, length, isVisual) }
             }
         }
         close()

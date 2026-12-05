@@ -75,6 +75,73 @@ struct MarkdownSelectionTests {
         #expect(view.measure(width: 240, expandsHorizontally: true).height > 0)
     }
 
+    @Test("Plan image previews draw the whole image within the measured bounds")
+    func planImagePreview() async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).tiff")
+        let source = NSImage(size: NSSize(width: 800, height: 400), flipped: false) { rect in
+            NSColor.red.setFill()
+            rect.fill()
+            NSColor.blue.setFill()
+            NSRect(x: rect.midX, y: 0, width: rect.width / 2, height: rect.height).fill()
+            return true
+        }
+        try #require(source.tiffRepresentation).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let host = NSHostingView(rootView: ScrollView {
+            MarkdownContentView(text: "Before\n\n![Scene reference](\(url.absoluteString))\n\nAfter")
+                .imagePreviews(maxHeight: 200)
+        })
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 350),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+
+        let view = try #require(markdownView(in: host))
+        let storage = try #require(view.textStorage)
+        let imageRange = (storage.string as NSString).range(of: "\u{FFFC}")
+        try #require(imageRange.location != NSNotFound)
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(10)
+        var attachment: NSTextAttachment?
+        repeat {
+            attachment = storage.attribute(.attachment, at: imageRange.location, effectiveRange: nil) as? NSTextAttachment
+            if let attachment, view.textView(view, urlForContentsOf: attachment, at: imageRange.location) == url { break }
+            try await Task.sleep(for: .milliseconds(10))
+        } while clock.now < deadline
+        let loaded = try #require(attachment)
+        try #require(view.textView(view, urlForContentsOf: loaded, at: imageRange.location) == url)
+        host.layoutSubtreeIfNeeded()
+        #expect(view.bounds.height > 200)
+
+        let layout = try #require(view.layoutManager)
+        let container = try #require(view.textContainer)
+        for (width, imageSize) in [(600.0, CGSize(width: 400, height: 200)), (180.0, CGSize(width: 180, height: 90))] {
+            let size = view.measure(width: width, expandsHorizontally: true)
+            let glyphs = layout.glyphRange(forCharacterRange: imageRange, actualCharacterRange: nil)
+            let frame = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            #expect(layout.attachmentSize(forGlyphAt: glyphs.location) == imageSize)
+
+            let canvas = NSImage(size: size)
+            canvas.lockFocusFlipped(true)
+            NSColor.white.setFill()
+            NSRect(origin: .zero, size: size).fill()
+            layout.drawGlyphs(forGlyphRange: layout.glyphRange(for: container), at: .zero)
+            canvas.unlockFocus()
+
+            let data = try #require(canvas.tiffRepresentation)
+            let bitmap = try #require(NSBitmapImageRep(data: data))
+            let scale = CGFloat(bitmap.pixelsWide) / size.width
+            let left = bitmap.colorAt(x: Int((frame.minX + frame.width / 4) * scale), y: Int(frame.midY * scale))
+            let right = bitmap.colorAt(x: Int((frame.maxX - frame.width / 4) * scale), y: Int(frame.midY * scale))
+            #expect((left?.usingColorSpace(.deviceRGB)?.redComponent ?? 0) > 0.9)
+            #expect((right?.usingColorSpace(.deviceRGB)?.blueComponent ?? 0) > 0.9)
+        }
+    }
+
     @Test("Unsupported diagrams keep all their Mermaid source")
     func unsupportedDiagrams() {
         for body in ["sequenceDiagram\nA->>B: Save", "flowchart TD\nA --> B\nA --> C",

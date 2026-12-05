@@ -256,6 +256,9 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
                 .environment(\.presentTapbackPicker, { tapbackSelection = $0 })
                 #endif
                 .padding(item.agentLayout == nil ? rowPadding : agentRowPadding)
+                #if os(macOS)
+                .modifier(TranscriptRowMeasurement(id: item.id))
+                #endif
                 .background {
                     TranscriptScrollReader(surface: navigation.surface)
                         .frame(width: 0, height: 0)
@@ -375,6 +378,29 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         #endif
     }
 }
+
+#if os(macOS)
+/// AgentMessageListUI 1.5 caches heights by message ID, but its hosting cell
+/// reports changes by height alone. Give a recycled cell a distinct layout
+/// pass so it reports the final height even for equally tall messages.
+private struct TranscriptRowMeasurement: ViewModifier {
+    let id: String
+    @State private var measuredID: String
+
+    init(id: String) {
+        self.id = id
+        _measuredID = State(initialValue: id)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.bottom, measuredID == id ? 0 : 1)
+            .onGeometryChange(for: String.self) { _ in id } action: { laidOutID in
+                measuredID = laidOutID
+            }
+    }
+}
+#endif
 
 /// The native list refreshes visible hosting configurations even when only a
 /// streaming accessory changed. Compare complete message values so settled

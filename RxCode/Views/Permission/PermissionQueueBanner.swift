@@ -14,7 +14,7 @@ struct PermissionQueueBanner: View {
 
     private var pendingRequests: [PermissionRequest] {
         windowState.pendingPermissions.filter {
-            $0.sessionId == windowState.currentSessionId && !ComputerUsePresentation.recognizes($0.toolName)
+            $0.isShown(inSession: windowState.currentSessionId) && !ComputerUsePresentation.recognizes($0.toolName)
         }
     }
 

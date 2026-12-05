@@ -26,6 +26,21 @@ public enum IDEToolRegistry {
         ])
     )
 
+    /// Offered only by the scoped debate handler.
+    public static let createPlanStoryboard = IDETool(
+        name: "ide__create_plan_storyboard",
+        description: "Queue a storyboard for the current debate plan. Supply four visual scene descriptions in reading order, or omit scenes to illustrate the current plan automatically. RxCode draws and displays them when this turn finishes. Repeating the call updates the pending descriptions.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: .object([
+            "type": .string("object"),
+            "properties": .object(["scenes": .object([
+                "type": .string("array"), "minItems": .number(4), "maxItems": .number(4),
+                "items": .object(["type": .string("string")])
+            ])]),
+            "additionalProperties": .bool(false)
+        ])
+    )
+
     public static let mcpToolPrefix = "mcp__rxcode-ide__"
     public static let qualifiedAskUserName = mcpToolPrefix + askUser.name
 

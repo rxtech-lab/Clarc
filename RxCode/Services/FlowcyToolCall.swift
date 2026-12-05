@@ -21,7 +21,15 @@ nonisolated struct FlowcyToolCall {
         "inputSchema": IDEToolRegistry.askUser.inputSchema,
     ])
 
+    // Flowcy exposes native plan presentations under its published show_ui tool name.
+    static let storyboardDefinition: JSONValue = .object([
+        "name": .string("show_ui"),
+        "description": .string(IDEToolRegistry.createPlanStoryboard.description),
+        "inputSchema": IDEToolRegistry.createPlanStoryboard.inputSchema,
+    ])
+
     private enum Action {
+        case storyboard([String: JSONValue])
         case terminal(String)
         case question([String: JSONValue])
     }
@@ -31,6 +39,7 @@ nonisolated struct FlowcyToolCall {
 
     private var name: String {
         switch action {
+        case .storyboard: "show_ui"
         case .terminal: "bash"
         case .question: IDEToolRegistry.askUser.name
         }
@@ -39,14 +48,16 @@ nonisolated struct FlowcyToolCall {
     var input: [String: JSONValue] {
         switch action {
         case .terminal(let command): ["command": .string(command)]
-        case .question(let arguments): arguments
+        case .question(let arguments), .storyboard(let arguments): arguments
         }
     }
 
-    init?(event: JSONValue, terminalEnabled: Bool, questionEnabled: Bool) {
+    init?(event: JSONValue, terminalEnabled: Bool, questionEnabled: Bool, storyboardEnabled: Bool = false) {
         guard let id = event["id"]?.stringValue, !id.isEmpty,
               let arguments = event["arguments"]?.objectValue else { return nil }
         switch event["name"]?.stringValue {
+        case "show_ui" where storyboardEnabled:
+            action = .storyboard(arguments)
         case "bash" where terminalEnabled:
             guard arguments.count == 1, let command = arguments["command"]?.stringValue,
                   !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -86,6 +97,15 @@ nonisolated struct FlowcyToolCall {
         let localID = localID(streamID: request.streamId)
         try Task.checkCancellation()
         switch action {
+        case .storyboard(let arguments):
+            guard let tools = request.inProcessTools else { throw IDEToolError.notSupported("No active debate.") }
+            do {
+                let result = try await tools.call(IDEToolRegistry.createPlanStoryboard.name, .object(arguments))
+                return UserMessage(toolUseId: localID, content: result.stringValue ?? "", isError: false)
+            } catch {
+                try Task.checkCancellation()
+                return UserMessage(toolUseId: localID, content: error.localizedDescription, isError: true)
+            }
         case .question(let arguments):
             guard let askUser = request.askUser else { throw IDEToolError.notSupported("This turn cannot ask a question.") }
             let answer = try await askUser(.object(arguments))

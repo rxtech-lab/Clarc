@@ -29,7 +29,7 @@ struct DesignCommentPopover: View {
                 .lineLimit(2...6).textFieldStyle(.roundedBorder).accessibilityIdentifier("design-comment-text")
             HStack {
                 Spacer()
-                Button("Save Comment") {
+                Button("Add to Chat") {
                     do { try save(draft) } catch { self.error = error.localizedDescription }
                 }.buttonStyle(.borderedProminent).disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("design-save-comment")

@@ -444,6 +444,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
 
     var slashFilteredCommands: [SlashCommand] {
         SlashCommandRegistry.filtered(by: slashQuery, agent: chatBridge.agentProvider)
+            .filter { !isAgentConversation || $0.name != "model" }
     }
 
     var userMessageHistory: [String] {

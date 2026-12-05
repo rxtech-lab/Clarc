@@ -13,6 +13,7 @@ struct SelectableMarkdownView: NSViewRepresentable {
     let baseURL: URL?
     let style: MarkdownStyle
     let expandsHorizontally: Bool
+    let imagePreviewHeight: CGFloat?
     let onOpenLink: MarkdownView.LinkHandler?
     let markedRanges: [NSRange]
     let strikeProgress: CGFloat?
@@ -33,7 +34,8 @@ struct SelectableMarkdownView: NSViewRepresentable {
         }
         view.openAnnotation = openAnnotation
         view.onSelect = onSelect
-        view.display(text: text, baseURL: baseURL, style: style, markedRanges: markedRanges, striking: strikeProgress != nil,
+        view.display(text: text, baseURL: baseURL, style: style, imagePreviewHeight: imagePreviewHeight,
+                     markedRanges: markedRanges, striking: strikeProgress != nil,
                      tracksSource: onSelect != nil)
         if let strikeProgress { view.setStrikeProgress(strikeProgress) }
     }
@@ -65,6 +67,7 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
         var baseURL: URL?
         var colors: [Color]
         var metrics: [CGFloat]
+        var imagePreviewHeight: CGFloat?
         var markedRanges: [NSRange]
         var striking: Bool
         var tracksSource: Bool
@@ -90,12 +93,13 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
         imageTasks.removeAll()
     }
 
-    func display(text: String, baseURL: URL?, style: MarkdownStyle, markedRanges: [NSRange] = [], striking: Bool = false,
-                 tracksSource: Bool = false) {
+    func display(text: String, baseURL: URL?, style: MarkdownStyle, imagePreviewHeight: CGFloat? = nil,
+                 markedRanges: [NSRange] = [], striking: Bool = false, tracksSource: Bool = false) {
         let next = Input(text: text, baseURL: baseURL,
                          colors: [style.bodyColor, style.secondaryColor, style.accentColor, style.codeTextColor,
                                   style.codeBackground, style.codeHeaderBackground, style.borderColor, style.tableHeaderBackground],
                          metrics: [style.bodyFontSize, style.lineSpacing, style.blockSpacing],
+                         imagePreviewHeight: imagePreviewHeight,
                          markedRanges: markedRanges, striking: striking, tracksSource: tracksSource)
         guard input != next else { return }
         let previousSelection = input?.text == text ? selectedRange() : nil
@@ -117,7 +121,8 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
         linkTextAttributes = [.cursor: NSCursor.pointingHand]
 
         let document = MarkdownTextDocument(text: text, baseURL: baseURL, style: style, markedRanges: markedRanges,
-                                            striking: striking, tracksSource: tracksSource)
+                                            striking: striking, tracksSource: tracksSource,
+                                            compactImagePlaceholder: imagePreviewHeight != nil)
         setStrikeProgress(0)
         strikeRanges = document.strikeRanges
         sourceMap = document.sourceMap
@@ -148,7 +153,8 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
                 guard let data = try? await Self.loadImage(at: image.url), !Task.isCancelled,
                       let nativeImage = NSImage(data: data), nativeImage.isValid, let self else { return }
                 let attachment = NSTextAttachment()
-                attachment.attachmentCell = MarkdownImageCell(image: nativeImage)
+                attachment.attachmentCell = MarkdownImageCell(image: nativeImage, previewHeight: imagePreviewHeight,
+                                                               sourceURL: imagePreviewHeight == nil ? nil : image.url)
                 textStorage?.addAttribute(.attachment, value: attachment, range: image.range)
                 invalidateIntrinsicContentSize()
                 needsLayout = true
@@ -248,6 +254,10 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
         return true
     }
 
+    func textView(_ textView: NSTextView, urlForContentsOf textAttachment: NSTextAttachment, at charIndex: Int) -> URL? {
+        (textAttachment.attachmentCell as? MarkdownImageCell)?.sourceURL
+    }
+
     func setStrikeProgress(_ progress: CGFloat) {
         guard progress != strikeProgress, let layoutManager else { return }
         for range in strikeRanges {
@@ -301,12 +311,14 @@ final class MarkdownTextDocument {
     private let style: MarkdownStyle
     private let baseURL: URL?
     private let highlightCode: Bool
+    private let compactImagePlaceholder: Bool
     private var tables: [Int: NSTextTable] = [:]
     private var quoteBlocks: [Int: NSTextTableBlock] = [:]
 
     init(text: String, baseURL: URL?, style: MarkdownStyle, markedRanges: [NSRange], striking: Bool,
-         tracksSource: Bool = false, highlightCode: Bool = true) {
+         tracksSource: Bool = false, highlightCode: Bool = true, compactImagePlaceholder: Bool = false) {
         self.highlightCode = highlightCode
+        self.compactImagePlaceholder = compactImagePlaceholder
         self.style = style
         self.baseURL = baseURL
         if !markedRanges.isEmpty || tracksSource { sourceMap = MarkdownSourceMap(markdown: text) }
@@ -565,7 +577,12 @@ final class MarkdownTextDocument {
 
     private func appendImage(url: URL, alt: String, paragraph: NSParagraphStyle) {
         let attachment = NSTextAttachment()
-        attachment.attachmentCell = NSTextAttachmentCell(textCell: alt.isEmpty ? url.lastPathComponent : alt)
+        let description = alt.isEmpty ? url.lastPathComponent : alt
+        if compactImagePlaceholder, let icon = NSImage(systemSymbolName: "photo", accessibilityDescription: description) {
+            attachment.attachmentCell = NSTextAttachmentCell(imageCell: icon)
+        } else {
+            attachment.attachmentCell = NSTextAttachmentCell(textCell: description)
+        }
         let text = NSMutableAttributedString(attachment: attachment)
         let range = NSRange(location: content.length, length: text.length)
         text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
@@ -605,15 +622,26 @@ final class MarkdownTextDocument {
 
 private final class MarkdownImageCell: NSTextAttachmentCell {
     private let imageSize: NSSize
+    private let previewHeight: CGFloat?
+    let sourceURL: URL?
 
-    init(image: NSImage) {
+    init(image: NSImage, previewHeight: CGFloat?, sourceURL: URL?) {
         imageSize = image.size
+        self.previewHeight = previewHeight
+        self.sourceURL = sourceURL
         super.init(imageCell: image)
     }
 
     required init(coder: NSCoder) {
         imageSize = .zero
+        previewHeight = nil
+        sourceURL = nil
         super.init(coder: coder)
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        // TextKit sizes the glyph with cellFrame, but the default cell draws the image at its original size.
+        image?.draw(in: cellFrame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
     override nonisolated func cellFrame(
@@ -622,11 +650,13 @@ private final class MarkdownImageCell: NSTextAttachmentCell {
         glyphPosition position: NSPoint,
         characterIndex charIndex: Int
     ) -> NSRect {
-        guard imageSize.width > 0 else {
+        guard imageSize.width > 0, imageSize.height > 0 else {
             return super.cellFrame(for: textContainer, proposedLineFragment: lineFrag,
                                    glyphPosition: position, characterIndex: charIndex)
         }
-        let scale = min(1, max(1, lineFrag.width - position.x) / imageSize.width)
+        let widthScale = max(1, lineFrag.width - position.x) / imageSize.width
+        let heightScale = previewHeight.map { $0 / imageSize.height } ?? 1
+        let scale = min(1, widthScale, heightScale)
         return NSRect(x: 0, y: 0, width: imageSize.width * scale, height: imageSize.height * scale)
     }
 }

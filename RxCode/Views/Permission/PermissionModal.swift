@@ -77,6 +77,7 @@ struct PermissionModal: View {
 
     private var detailsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
+            SubagentPromptSourceLabel(sessionKey: request.sessionId)
             if let reviewNote = request.reviewNote {
                 Label {
                     Text(reviewNote)

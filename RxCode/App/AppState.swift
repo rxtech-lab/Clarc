@@ -338,6 +338,8 @@ final class AppState: IDEToolHandling {
     @ObservationIgnored var agentContactedTurns: Set<UUID> = []
     /// Cancels the fallback alert of each pending approval.
     @ObservationIgnored var agentApprovalTimers: [String: @MainActor () -> Void] = [:]
+    /// Prompts of unassigned subagent turns already passed to their main agent.
+    @ObservationIgnored var relayedHelperPromptIDs: Set<String> = []
     /// Messages to agents that haven't been read yet. Persisted.
     @ObservationIgnored var agentMessageBatches: [AgentMessageBatch] = []
     @ObservationIgnored var agentIntakeTail: [UUID: Task<String, Error>] = [:]
@@ -869,6 +871,10 @@ final class AppState: IDEToolHandling {
     /// returns the override if one is registered, otherwise falls through to
     /// the real service. Production code never writes to this dictionary.
     var agentBackendOverrides: [AgentProvider: any AgentBackend] = [:]
+
+    #if DEBUG
+    var reminderRecordingTake: ReminderRecordingTake?
+    #endif
 
     /// What each provider's backend reported for `availableReasoningLevels()`.
     /// A property of the agent binary rather than of any thread, so it is

@@ -1,8 +1,174 @@
+import AppKit
+import CoreGraphics
+import RxCodeChatKit
+import SwiftUI
 import XCTest
 import RxCodeCore
 @testable import RxCode
 
 extension CodingPlanTests {
+    func testStandaloneStoryBoardMessageInvokesToolAndLinksReplyEvenIfHostOnlyWritesText() async throws {
+        var plan = CodingPlan(id: UUID(), goal: "Show checkout", source: "",
+                              configuration: .init(planner: planner, hostOverride: host, reviewers: []))
+        plan.finish(.draft, text: "Select a product.")
+        plan.finish(.reconcile, text: "Select a product and check out.")
+        let session = ChatSession(id: plan.id.uuidString, projectId: project.id, title: plan.goal, threadLabel: "Plan")
+        state.threadStore.upsert(session.summary)
+        try state.threadStore.saveCodingPlan(plan)
+        let room = try XCTUnwrap(state.codingPlanRoom(for: session.id))
+        let moderator = backend(.claudeCode)
+        await answer("Illustrate checkout.", using: moderator)
+        // Fail the media planning step before it can reach any configured image provider.
+        await answer("Invalid scene array", using: moderator)
+        try state.sendCodingPlanMessage(" Story Board! ", to: room, cwd: repo.path)
+        await room.task?.value
+        let saved = try XCTUnwrap(state.threadStore.codingPlan(for: session.id))
+        let version = try XCTUnwrap(saved.versions.last)
+        XCTAssertEqual(version.id, plan.versions.last?.id)
+        XCTAssertEqual(saved.contributions.last?.storyboardVersionID, version.id)
+        XCTAssertEqual(version.pendingStoryboardPrompts, [])
+        XCTAssertNotNil(room.storyboardError)
+        XCTAssertNil(saved.lastError)
+    }
+
+    func testFlowcyStoryboardPresentationIsScopedToDebateTurns() async throws {
+        let input: JSONValue = .object(["scenes": .array(["One", "Two", "Three", "Four"].map(JSONValue.string))])
+        let event: JSONValue = .object(["id": .string("board"), "name": .string("show_ui"), "arguments": input])
+        XCTAssertNil(FlowcyToolCall(event: event, terminalEnabled: false, questionEnabled: false))
+        let call = try XCTUnwrap(FlowcyToolCall(event: event, terminalEnabled: false, questionEnabled: true, storyboardEnabled: true))
+        let turn = BackendSendRequest(streamId: UUID(), prompt: "Story board", cwd: repo.path, sessionId: nil,
+                                      model: nil, permissionMode: .plan, isEphemeral: true, clientSessionKey: "debate",
+                                      inProcessTools: .init(tools: [IDEToolRegistry.createPlanStoryboard]) { name, arguments in
+            XCTAssertEqual(name, IDEToolRegistry.createPlanStoryboard.name)
+            XCTAssertEqual(arguments, input)
+            return .string("Queued")
+        })
+        let result = try await call.execute(request: turn, sessionID: "debate", permission: state.permission)
+        XCTAssertEqual(result.content, "Queued")
+    }
+
+    func testAgentCreatesAndRendersStoryboardOnExistingPlan() async throws {
+        var plan = CodingPlan(id: UUID(), goal: "Illustrate checkout", source: "",
+                              configuration: .init(planner: planner, reviewers: []))
+        plan.finish(.draft, text: "Choose an item and check out.")
+        let session = ChatSession(id: plan.id.uuidString, projectId: project.id, title: plan.goal, threadLabel: "Plan")
+        state.threadStore.upsert(session.summary)
+        try state.threadStore.saveCodingPlan(plan)
+        let room = try XCTUnwrap(state.codingPlanRoom(for: session.id))
+        let run = UUID()
+        room.runID = run
+        let tools = CodingPlanQuestions(appState: state, room: room, runID: run)
+        let name = IDEToolRegistry.createPlanStoryboard.name
+        let advertised = await tools.ideAvailableTools(forSession: session.id)
+        XCTAssertTrue(advertised.contains { $0.name == name })
+        do {
+            _ = try await tools.ideHandleToolCall(name: name, arguments: .object(["scenes": .array([])]), sessionKey: session.id)
+            XCTFail("An empty storyboard should be rejected")
+        } catch IDEToolError.invalidArguments { }
+        let prompts = ["Browse", "Select", "Pay", "Receipt"]
+        let arguments = JSONValue.object(["scenes": .array(prompts.map(JSONValue.string))])
+        _ = try await tools.ideHandleToolCall(name: name, arguments: arguments, sessionKey: session.id)
+        room.plan.finish(.reply, text: "The storyboard follows checkout.", storyboardPrompts: tools.storyboardPrompts)
+        let version = try XCTUnwrap(room.plan.versions.last)
+        XCTAssertEqual(version.id, plan.versions.last?.id)
+        XCTAssertEqual(version.pendingStoryboardPrompts, prompts)
+
+        let sheet = repo.appending(path: "sheet.tiff")
+        let data = try XCTUnwrap(NSImage(systemSymbolName: "cart", accessibilityDescription: nil)?.tiffRepresentation)
+        try data.write(to: sheet)
+        defer { try? FileManager.default.removeItem(at: CodingPlanImages.directory(for: plan.id)) }
+        var calls = 0
+        try await state.generateStoryboard(room: room, version: version, cwd: repo.path) { prompt in
+            calls += 1
+            XCTAssertTrue(prompt.contains("Top left: Browse"))
+            XCTAssertTrue(prompt.contains("Bottom right: Receipt"))
+            return sheet
+        }
+        let saved = try XCTUnwrap(state.threadStore.codingPlan(for: session.id)?.versions.last)
+        XCTAssertEqual(calls, 1)
+        XCTAssertNil(saved.pendingStoryboardPrompts)
+        let scenes = try XCTUnwrap(saved.storyboard)
+        XCTAssertEqual(scenes.map(\.prompt), prompts)
+        XCTAssertEqual(Set(scenes.map(\.image)).count, 4)
+        XCTAssertTrue(scenes.allSatisfy { NSImage(contentsOf: $0.image) != nil })
+        room.runID = nil
+        try await checkStoryboardSheet(room: room, sceneID: scenes[0].id)
+        room.plan.finish(.reconcile, text: "Check out and see the receipt.")
+        XCTAssertEqual(room.plan.versions.last?.storyboard?.map(\.id), scenes.map(\.id))
+        tools.close()
+        do {
+            _ = try await tools.ideHandleToolCall(name: name, arguments: arguments, sessionKey: session.id)
+            XCTFail("A closed turn should reject a storyboard")
+        } catch is CancellationError { }
+    }
+
+    private func checkStoryboardSheet(room: CodingPlanRoom, sceneID: UUID) async throws {
+        let bridge = ChatBridge()
+        let view = CodingPlanWorkspace(room: room, returnToChat: nil)
+            .environment(state!).environment(window!).environment(bridge)
+            .frame(width: 1000, height: 720)
+        let panel = NSWindow(contentViewController: NSHostingController(rootView: view))
+        panel.orderBack(nil)
+        defer {
+            if let sheet = panel.attachedSheet { panel.endSheet(sheet) }
+            panel.orderOut(nil)
+        }
+        var role: CFTypeRef?
+        AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXRoleAttribute as CFString, &role)
+        func find(_ identifier: String, sheet: Bool = false) async throws -> AnyObject {
+            let deadline = ContinuousClock.now + .seconds(5)
+            repeat {
+                var nodes: [AnyObject] = (sheet ? panel.attachedSheet : panel).map { [$0] } ?? []
+                while let node = nodes.popLast() {
+                    if node.accessibilityIdentifier?() == identifier { return node }
+                    nodes.append(contentsOf: (node.accessibilityChildren?() ?? []).map { $0 as AnyObject })
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            } while ContinuousClock.now < deadline
+            throw PlanningTurnError(message: "Missing storyboard control \(identifier)")
+        }
+        let scene = "coding-plan-storyboard-scene-\(sceneID)"
+        _ = try await find(scene)
+        let open = try await find("coding-plan-open-storyboard")
+        XCTAssertEqual(open.accessibilityPerformPress?(), true)
+        _ = try await find(scene, sheet: true)
+    }
+
+    func testStoryboardSplitsOddSizedSheetInReadingOrder() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 7, height: 9, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let panels = try CodingPlanImages.panels(of: XCTUnwrap(context.makeImage()))
+        XCTAssertEqual(panels.map(\.width), [3, 4, 3, 4])
+        XCTAssertEqual(panels.map(\.height), [4, 4, 5, 5])
+    }
+
+    func testStoryboardMediaPersistsOnItsPlanVersion() throws {
+        var plan = CodingPlan(id: UUID(), goal: "Show the checkout", source: "",
+                              configuration: .init(planner: planner, reviewers: []))
+        plan.finish(.draft, text: "Select and buy an item.")
+        plan.finish(.reconcile, text: "Review the cart before checkout.")
+        let source = ChatSession(id: plan.id.uuidString, projectId: project.id, title: plan.goal, threadLabel: "Plan")
+        state.threadStore.upsert(source.summary)
+        try state.threadStore.saveCodingPlan(plan)
+        let room = try XCTUnwrap(state.codingPlanRoom(for: source.id))
+        let version = try XCTUnwrap(room.plan.versions.last)
+        let still = repo.appending(path: "cart.jpg")
+        let clip = repo.appending(path: "checkout.mp4")
+        var scenes = (1...4).map { PlanStoryboardScene(prompt: "Scene \($0)", image: still) }
+        scenes[2].medium = .video
+        scenes[2].video = clip
+        try state.saveStoryboard(scenes, versionID: version.id, room: room)
+
+        let saved = try XCTUnwrap(state.threadStore.codingPlan(for: source.id))
+        XCTAssertNil(saved.versions.first?.storyboard)
+        let restored = try XCTUnwrap(saved.versions.last)
+        XCTAssertEqual(restored.storyboard?.map(\.id), scenes.map(\.id))
+        XCTAssertEqual(restored.storyboard?.map(\.selectedFile), [still, still, clip, still])
+        XCTAssertEqual(restored.storyboard?[2].image, still)
+        XCTAssertTrue(CodingPlan.implementationPrompt(for: restored).contains("3. [video] Scene 3 (\(clip.path))"))
+    }
+
     func testDebateStreamsOncePerRoleAndHandsOnlyTheChosenVersionToFreshThread() async throws {
         let writer = backend(.codex), moderator = backend(.claudeCode), critic = backend(.acp)
         let implementer = backend(.flowcy)

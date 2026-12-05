@@ -256,12 +256,15 @@ final class AgentPromptDispatchTests: XCTestCase {
         let backend = MockAgentBackend(provider: .claudeCode)
         state.agentBackendOverrides[.claudeCode] = backend
         var agent = AgentProfile(name: "Calendar")
+        agent.agent = TaskAgentConfig(provider: .claudeCode, model: "sonnet")
         agent.workingDirectory = NSTemporaryDirectory()
         let session = UUID().uuidString
         state.agentProfiles = [agent]
         state.allSessionSummaries = [.init(id: session, projectId: agent.id, title: agent.name,
                                            createdAt: .now, updatedAt: .now, isPinned: false, agentProvider: .claudeCode)]
         state.updateState(session) {
+            $0.model = "haiku"
+            $0.permissionMode = .acceptEdits
             $0.agentProvider = .claudeCode
             $0.isStreaming = true
             $0.activeStreamId = UUID()
@@ -288,6 +291,8 @@ final class AgentPromptDispatchTests: XCTestCase {
         XCTAssertEqual(declined, 1)
         XCTAssertEqual(linked, session)
         XCTAssertEqual(requests.map(\.sessionId), [session])
+        XCTAssertEqual(requests.first?.model, "sonnet")
+        XCTAssertEqual(requests.first?.permissionMode, .auto)
         XCTAssertTrue(requests.first?.prompt.hasSuffix("Check next week") == true)
         XCTAssertEqual(state.sessionStates[session]?.messages.filter { $0.role == .user }.map(\.content), ["Next week"])
         XCTAssertTrue(state.threadStore.loadQueue(sessionKey: session).isEmpty)

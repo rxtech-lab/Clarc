@@ -61,6 +61,8 @@ extension DesignSimulatorSession: DesignSimulatorServing {}
             try await session.boot(device)
             try Task.checkCancellation()
             await list()
+            guard !Task.isCancelled, deviceID == device.id else { return }
+            await open()
         } catch {
             if !Task.isCancelled { fail(error, room: room) }
         }
@@ -68,7 +70,9 @@ extension DesignSimulatorSession: DesignSimulatorServing {}
 
     func open() async {
         guard let device else { return }
-        do { try await session.open(device) } catch { self.error = error.localizedDescription }
+        do {
+            try await session.open(device)
+        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
     func stop(room: CodingPlanRoom) {

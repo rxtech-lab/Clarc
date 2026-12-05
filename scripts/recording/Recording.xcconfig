@@ -1,0 +1,10 @@
+// Build the crew's Mac app alongside the regular app and its test hosts.
+RECORDING_ID_RxCode = app.rxlab.flowcy.code.recording
+RECORDING_ID_RxCodeDesktopWidget = app.rxlab.flowcy.code.recording.DesktopWidget
+RECORDING_ID_RxCodeUITests = app.rxlab.flowcy.code.recording.uitests
+RECORDING_ID_RxCodeTests = app.rxlab.flowcy.code.recording.tests
+PRODUCT_BUNDLE_IDENTIFIER = $(RECORDING_ID_$(TARGET_NAME):default=app.rxlab.flowcy.recording.$(TARGET_NAME:rfc1034identifier))
+CODE_SIGN_IDENTITY = -
+CODE_SIGN_STYLE = Manual
+DEVELOPMENT_TEAM =
+CODE_SIGN_ENTITLEMENTS =

@@ -18,6 +18,9 @@ final class DesktopPairedCall {
     private var deadline: Task<Void, Never>?
     private var sessionTask: Task<Void, Never>?
     private var phoneReady = false
+    #if DEBUG
+    private var greetedRecordingCall: UUID?
+    #endif
     private let thread = DesktopThreadCall.shared
     private let pet = PetController.shared
 
@@ -86,7 +89,19 @@ final class DesktopPairedCall {
                     }, changed: { [weak self] status in
                         guard let self, id == invite.id else { return }
                         switch status {
-                        case .connected: deadline?.cancel()
+                        case .connected:
+                            deadline?.cancel()
+                            #if DEBUG
+                            if invite.origin == .agent, app.reminderRecordingTake != nil,
+                               case .thread(_, ReminderRecording.monitorThread, _, _) = invite.conversation,
+                               greetedRecordingCall != invite.id, let session = thread.session {
+                                greetedRecordingCall = invite.id
+                                Task { @MainActor [weak self] in
+                                    guard self?.id == invite.id, session.lifecycle == .active else { return }
+                                    try? await session.send(text: "Report the reminder finding.")
+                                }
+                            }
+                            #endif
                         case .disconnected: armDeadline(invite.id)
                         case .failed, .closed: host?.end(invite.id, reason: .failed)
                         default: break

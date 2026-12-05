@@ -62,14 +62,14 @@ import XCTest
         field.click()
         field.typeText(text)
         item("design-save-comment").click()
-        XCTAssertTrue(item("design-selected-node").waitForExistence(timeout: 3))
+        XCTAssertTrue(item("studio-chat-queued").waitForExistence(timeout: 3), "The comment waits in the chat sidebar.")
     }
 
     func testQuickCanvasCommentsApprovalAndRelaunch() throws {
         try launch()
         let node = item("design-node-favorites")
         XCTAssertTrue(node.waitForExistence(timeout: 4))
-        node.coordinate(withNormalizedOffset: .init(dx: 0.6, dy: 0.5)).click()
+        node.coordinate(withNormalizedOffset: .init(dx: 0.6, dy: 0.5)).rightClick()
         saveComment("Keep this label")
         let row = item("design-tree-favorites")
         if !row.exists {

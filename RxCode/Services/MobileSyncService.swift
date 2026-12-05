@@ -104,7 +104,11 @@ final class MobileSyncService: ObservableObject {
             self.identity = DeviceIdentity(privateKey: Curve25519.KeyAgreement.PrivateKey())
         } else {
             do {
-                self.identity = try DeviceIdentity.loadOrCreate()
+                if AppSupport.isReminderRecording {
+                    self.identity = try DeviceIdentity.loadOrCreate(service: "app.rxlab.flowcy.code.recording.deviceKey")
+                } else {
+                    self.identity = try DeviceIdentity.loadOrCreate()
+                }
             } catch {
                 Self.logFatalKeychain(error)
                 fatalError("Failed to load device identity: \(error)")

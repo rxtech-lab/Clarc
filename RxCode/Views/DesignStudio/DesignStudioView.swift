@@ -42,7 +42,11 @@ struct DesignStudioView: View {
     @State private var pickingVersion: DesignVersion?
     @State private var showingIssues = false
     @State private var approvalWarning: String?
+    @State private var panel = Panel.chat
+    @State private var confirmingReset = false
     @State private var error: String?
+
+    private enum Panel { case chat, element }
 
     private var cwd: String {
         guard let row = app.threadStore.fetch(id: room.plan.id.uuidString) else { return "" }
@@ -71,10 +75,12 @@ struct DesignStudioView: View {
         HSplitView {
             sidebar.frame(minWidth: 155, idealWidth: 210, maxWidth: 300)
             canvas.frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .bottom, spacing: 0) { canvasBar }
+                .overlay(alignment: .top) { canvasStatus }
                 .background(.background.secondary)
-            inspector.frame(minWidth: 150, idealWidth: 204, maxWidth: 270)
+            sidePanel.frame(minWidth: 250, idealWidth: 310, maxWidth: 440)
         }
-        .frame(minWidth: 760, minHeight: 460)
+        .frame(minWidth: 860, minHeight: 460)
         .navigationTitle("Design Studio")
         .toolbar { studioToolbar }
         .onAppear { app.loadDesigns(room) }
@@ -108,89 +114,152 @@ struct DesignStudioView: View {
             Button("Cancel", role: .cancel) {}
             Button("Approve") { approve() }
         }
+        .confirmationDialog("Start this mock UI from scratch?", isPresented: $confirmingReset) {
+            Button("Start from Scratch") { startFromScratch() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This publishes a blank screen as the next version, clears the refinement chat and removes any approval. Earlier versions stay in the version menu.")
+        }
         .planningError($error)
-        .overlay(alignment: .bottom) {
-            if let progress = room.designProgress {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(progress)
-                    Button("Cancel") { room.designTask?.cancel() }
-                }.padding(10).background(.regularMaterial, in: .capsule).padding()
-            } else if let problem = room.designError {
-                HStack {
-                    Label(problem, systemImage: "exclamationmark.triangle").textSelection(.enabled)
-                    Button("Dismiss") { room.designError = nil }
-                }.padding(10).background(.regularMaterial, in: .rect(cornerRadius: 10)).padding()
+    }
+
+    @ViewBuilder private var canvasStatus: some View {
+        if let progress = room.designProgress {
+            PlanStudioProgress(label: progress) { app.stopDesign(room) }
+        } else if let problem = room.designError {
+            HStack {
+                Label(problem, systemImage: "exclamationmark.triangle").textSelection(.enabled)
+                Button("Dismiss") { room.designError = nil }
             }
+            .padding(10).glassEffect(.regular, in: .rect(cornerRadius: 12)).padding()
         }
     }
 
     @ToolbarContentBuilder private var studioToolbar: some ToolbarContent {
-        ToolbarItemGroup {
-            Picker("Preview mode", selection: $simulatorMode) { Text("Quick").tag(false); Text("Simulator").tag(true) }
-                .pickerStyle(.segmented).fixedSize().accessibilityIdentifier("design-mode")
-            if simulatorMode {
-                Picker("Simulator device", selection: $simulator.deviceID) {
-                    if simulator.devices.isEmpty { Text("No devices").tag(String?.none) }
-                    ForEach(simulator.devices) { d in
-                        Text("\(d.name) · iOS \(d.runtime)").tag(Optional(d.id)).disabled(!d.supported)
-                    }
-                }.labelsHidden().accessibilityIdentifier("design-simulator-device")
-                if let label = room.designSimulatorStatus.label {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(label)
-                        if case .failed = room.designSimulatorStatus, let prior = simulator.lastConfirmed {
-                            Text("Last confirmed v\(prior.number)")
-                        }
-                    }.font(.caption).padding(.horizontal, 7).padding(.vertical, 4).background(.quaternary, in: .capsule)
-                }
-            } else {
-                Picker("Device", selection: $device) { ForEach(DesignDevice.allCases) { Text($0.name).tag($0) } }
-                    .labelsHidden().accessibilityIdentifier("design-device")
-                Button("Rotate", systemImage: "rotate.right") { rotated.toggle() }.labelStyle(.iconOnly)
-                Toggle("Dark appearance", systemImage: dark ? "moon.fill" : "sun.max", isOn: $dark).labelStyle(.iconOnly)
-            }
+        ToolbarItem(placement: .navigation) { versionMenu }
+        ToolbarItem(placement: .principal) {
             Picker("Canvas interaction", selection: $interaction) {
                 Text("Select").tag(DesignInteraction.select)
                 Text("Interact").tag(DesignInteraction.interact)
-            }.pickerStyle(.segmented).fixedSize().accessibilityIdentifier("design-interaction")
+            }
+            .pickerStyle(.segmented).fixedSize()
+            .help("Select elements to comment on them, or interact with the mock UI")
+            .accessibilityIdentifier("design-interaction")
         }
-        ToolbarItemGroup {
-            Menu {
-                ForEach(room.designVersions.reversed()) { v in
-                    Button("v\(v.number) · \(v.mock.title)") { versionID = v.id }
-                }
-            } label: { Text("v\(version?.number ?? 0)") }
-            .accessibilityIdentifier("design-versions")
+        ToolbarItem(placement: .primaryAction) {
             Button { showingIssues.toggle() } label: {
-                Label("Issues (\(issueCount))", systemImage: "text.bubble")
-            }.labelStyle(.titleAndIcon).accessibilityIdentifier("design-issues")
+                Label("Issues (\(issueCount))", systemImage: issueCount > 0 ? "exclamationmark.bubble" : "text.bubble")
+            }
+            .labelStyle(.titleAndIcon)
+            .help("Review open comments and layout problems")
+            .accessibilityIdentifier("design-issues")
             .popover(isPresented: $showingIssues) {
                 DesignIssuesPopover(comments: issueComments, issues: issues, canSend: room.canRunDesign) { comments, problems in
                     showingIssues = false
                     app.reworkDesign(room: room, commentIDs: comments, issues: problems, cwd: cwd)
                 }
             }
-            if let version {
-                let approved = room.plan.approvedDesignVersionID == version.id
-                Button(approved ? String(localized: "Approved") : String(localized: "Approve v\(version.number)")) {
-                    if simulatorMode, simulator.confirmed?.id != version.id {
-                        if let seen = simulator.confirmed ?? simulator.lastConfirmed {
-                            approvalWarning = String(localized: "Simulator is showing v\(seen.number). Approve v\(version.number) anyway?")
-                        } else {
-                            approvalWarning = String(localized: "Simulator has not confirmed a version. Approve v\(version.number) anyway?")
+        }
+        if let version {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) { approveButton(version) }
+        }
+    }
+
+    private var versionMenu: some View {
+        Menu {
+            ForEach(room.designVersions.reversed()) { v in
+                Button("v\(v.number) · \(v.mock.title)") { versionID = v.id }
+            }
+            if !room.designVersions.isEmpty {
+                Divider()
+                Button("Start from Scratch…", systemImage: "eraser") { confirmingReset = true }
+                    .disabled(!room.canRunDesign)
+            }
+        } label: {
+            Label("v\(version?.number ?? 0)", systemImage: "square.stack.3d.up").labelStyle(.titleAndIcon)
+        }
+        .help("Switch between design versions")
+        .accessibilityIdentifier("design-versions")
+    }
+
+    private func approveButton(_ version: DesignVersion) -> some View {
+        let approved = room.plan.approvedDesignVersionID == version.id
+        return Button {
+            if simulatorMode, simulator.confirmed?.id != version.id {
+                if let seen = simulator.confirmed ?? simulator.lastConfirmed {
+                    approvalWarning = String(localized: "Simulator is showing v\(seen.number). Approve v\(version.number) anyway?")
+                } else {
+                    approvalWarning = String(localized: "Simulator has not confirmed a version. Approve v\(version.number) anyway?")
+                }
+            } else { approve() }
+        } label: {
+            Label(approved ? String(localized: "Approved") : String(localized: "Approve v\(version.number)"),
+                  systemImage: approved ? "checkmark.seal.fill" : "checkmark.seal")
+                .labelStyle(.titleAndIcon)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!room.canRunDesign || approved)
+        .help(room.canRunDesign ? "Approve the selected design" : "Wait for the current turn to finish")
+        .accessibilityIdentifier("design-approve")
+    }
+
+    /// Preview controls float over the canvas, the way Xcode previews do, so the window toolbar
+    /// only holds document actions.
+    private var canvasBar: some View {
+        HStack(spacing: 10) {
+            Picker("Preview mode", selection: $simulatorMode) { Text("Quick").tag(false); Text("Simulator").tag(true) }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .accessibilityIdentifier("design-mode")
+            Divider().frame(height: 16)
+            if simulatorMode {
+                Picker("Simulator device", selection: $simulator.deviceID) {
+                    if simulator.devices.isEmpty { Text("No devices").tag(String?.none) }
+                    ForEach(simulator.devices) { d in
+                        Text("\(d.name) · iOS \(d.runtime)").tag(Optional(d.id)).disabled(!d.supported)
+                    }
+                }
+                .labelsHidden().fixedSize()
+                .accessibilityIdentifier("design-simulator-device")
+                if let label = room.designSimulatorStatus.label {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(label)
+                        if case .failed = room.designSimulatorStatus, let prior = simulator.lastConfirmed {
+                            Text("Last confirmed v\(prior.number)").foregroundStyle(.secondary)
                         }
-                    } else { approve() }
-                }.disabled(!room.canRunDesign || approved)
-                    .help(room.canRunDesign ? "Approve the selected design" : "Wait for the current turn to finish")
-                    .accessibilityIdentifier("design-approve")
+                    }
+                    .font(.caption).lineLimit(1)
+                }
+            } else {
+                Picker("Device", selection: $device) { ForEach(DesignDevice.allCases) { Text($0.name).tag($0) } }
+                    .labelsHidden().fixedSize()
+                    .accessibilityIdentifier("design-device")
+                Button("Rotate", systemImage: "rotate.right") { rotated.toggle() }
+                    .help("Rotate the device")
+                Toggle("Dark appearance", systemImage: dark ? "moon.fill" : "sun.max", isOn: $dark)
+                    .toggleStyle(.button)
+                    .help(dark ? "Use light appearance" : "Use dark appearance")
             }
         }
+        .labelStyle(.iconOnly).buttonStyle(.borderless)
+        .controlSize(.small)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.bottom, 12).padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("design-canvas-bar")
     }
 
     private func approve() {
         guard let version else { return }
         do { try app.approveDesign(version.id, room: room) } catch { self.error = error.localizedDescription }
+    }
+
+    private func startFromScratch() {
+        do {
+            try app.startDesignFromScratch(room: room)
+            panel = .chat
+        } catch { self.error = error.localizedDescription }
     }
 
     private var sidebar: some View {
@@ -203,6 +272,7 @@ struct DesignStudioView: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("design-screen-\(s.id)")
                         .accessibilityAddTraits(screen?.id == s.id ? .isSelected : [])
                         .listRowBackground(screen?.id == s.id ? Color.accentColor.opacity(0.16) : Color.clear)
+                        .contextMenu { Button("Refine…", systemImage: "pencil") { refine(s) } }
                 }.listStyle(.sidebar)
             }.frame(minHeight: 100, idealHeight: 190)
             VStack(alignment: .leading, spacing: 0) {
@@ -227,6 +297,12 @@ struct DesignStudioView: View {
         if simulatorMode { Task { await simulator.show(id) } } else { runtime?.show(id) }
     }
 
+    private func refine(_ screen: DesignMock.Screen) {
+        guard let inspected else { return }
+        selectScreen(screen.id)
+        select(screen.root.id, in: inspected, source: simulatorMode ? .simulator : .canvas)
+    }
+
     private func treeRow(_ node: DesignMock.Node) -> some View {
         let count = inspected.map { notes(for: $0).filter { $0.nodeID == node.id }.count } ?? 0
         return Button {
@@ -242,6 +318,9 @@ struct DesignStudioView: View {
             }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("design-tree-\(node.id)")
             .accessibilityAddTraits(node.id == selectedNodeID ? .isSelected : [])
+            .contextMenu {
+                Button("Refine…", systemImage: "pencil") { if let inspected { select(node.id, in: inspected, source: .tree) } }
+            }
             .popover(isPresented: anchored(node.id, source: .tree)) { commentEditor }
     }
 
@@ -265,8 +344,13 @@ struct DesignStudioView: View {
         } else {
             ContentUnavailableView {
                 Label("No mock UI yet", systemImage: "rectangle.3.group")
+            } description: {
+                Text("Let the agent draft the screens from the plan, or start with a blank screen and describe what you want.")
             } actions: {
-                Button("Create Mock UI") { app.generateDesign(room: room, cwd: cwd) }.disabled(!room.canRunDesign)
+                Button("Draft with Agent") { app.generateDesign(room: room, cwd: cwd) }
+                    .buttonStyle(.borderedProminent).disabled(!room.canRunDesign)
+                Button("Start from Scratch") { startFromScratch() }.disabled(!room.canRunDesign)
+                    .accessibilityIdentifier("design-start-from-scratch")
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -289,7 +373,54 @@ struct DesignStudioView: View {
                 try app.addDesignComment(.init(planID: room.plan.id, versionID: v.id, screenID: screen.id,
                                                nodeID: node.id, nodeLabel: node.label, text: text, source: comment.source), room: room)
                 self.comment = nil
+                panel = .chat
             }.id(comment.nodeID)
+        }
+    }
+
+    private var sidePanel: some View {
+        VStack(spacing: 0) {
+            Picker("Panel", selection: $panel) {
+                Text("Chat").tag(Panel.chat)
+                Text("Element").tag(Panel.element)
+            }
+            .pickerStyle(.segmented).labelsHidden().padding(10)
+            .accessibilityIdentifier("design-panel")
+            Divider()
+            switch panel {
+            case .chat: chat
+            case .element: inspector
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    /// Open comments go with the next message. The latest version is the one the agent reworks.
+    private var queuedComments: [DesignComment] {
+        room.designVersions.last.map { notes(for: $0).filter { $0.status == .open } } ?? []
+    }
+
+    private var chat: some View {
+        PlanStudioSidebar(
+            messages: room.plan.designChat ?? [],
+            queued: queuedComments.map { .init(id: $0.id, title: $0.nodeLabel, note: $0.text) },
+            progress: room.designProgress,
+            hint: room.designVersions.isEmpty ? "Create the first version, then describe changes here."
+                : "Right-click an element or a screen to comment on it, or describe a change here.",
+            placeholder: "Ask for a change…", isEnabled: room.canRunDesign && !room.designVersions.isEmpty,
+            openItem: { id in
+                guard let latest = room.designVersions.last, let note = queuedComments.first(where: { $0.id == id }) else { return }
+                if !simulatorMode, version?.id != latest.id { versionID = latest.id }
+                selectScreen(note.screenID)
+                // Selecting another version resets the canvas first.
+                Task { select(note.nodeID, in: latest, source: simulatorMode ? .simulator : .canvas) }
+            },
+            removeItem: { id in
+                do { try app.deleteDesignComment(id, room: room) } catch { self.error = error.localizedDescription }
+            },
+            stop: { app.stopDesign(room) }
+        ) { message in
+            app.reworkDesign(room: room, commentIDs: Set(queuedComments.map(\.id)), message: message, cwd: cwd)
         }
     }
 

@@ -135,10 +135,16 @@ private struct DesignCanvasPointer: NSViewRepresentable {
             super.viewDidMoveToWindow()
             stop()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown]) { [weak self] event in
                 guard let self, let window, event.window === window else { return event }
                 let point = convert(event.locationInWindow, from: nil)
                 let inside = visibleRect.contains(point)
+                // A right-click comments on the element in either mode.
+                if event.type == .rightMouseDown {
+                    guard inside else { return event }
+                    select?(point)
+                    return nil
+                }
                 if event.type == .leftMouseDown {
                     captured = inside && (interaction == .select || event.modifierFlags.contains(.option))
                     if captured { select?(point); return nil }

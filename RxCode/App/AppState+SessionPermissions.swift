@@ -11,6 +11,9 @@ extension AppState {
     }
 
     func queuePermissionRequest(_ request: PermissionRequest) {
+        var request = request
+        // A subagent's prompt also shows in its main agent's conversation.
+        request.relaySessionId = helperPromptRelay(forSession: request.sessionId)?.conversation
         if CodingPlanQuestions.owns(request.id) {
             // A stopped turn may already have withdrawn this queued notification.
             guard let id = request.sessionId.flatMap(UUID.init(uuidString:)),
@@ -23,7 +26,7 @@ extension AppState {
             window.pendingPermissions.removeAll { $0.id == request.id }
             window.pendingPermissions.append(request)
             if isQuestion, window.presentedPermissionId == nil,
-               let sessionID, sessionID == window.currentSessionId {
+               sessionID != nil, request.isShown(inSession: window.currentSessionId) {
                 window.presentedPermissionId = request.id
             }
         }
@@ -52,10 +55,16 @@ extension AppState {
         }
     }
 
+    func conversationPermissionMode(_ mode: PermissionMode, in window: WindowState) -> PermissionMode {
+        if let project = window.selectedProject, agentProfile(id: project.id) != nil { return .auto }
+        return mode
+    }
+
     /// Sets the permission mode for the current session and persists it in the session state.
     /// If there's a live CLI session for this window, re-register with the PermissionServer so
     /// the new mode takes effect for the next tool call without restarting the stream.
     func setSessionPermissionMode(_ mode: PermissionMode, in window: WindowState) {
+        let mode = conversationPermissionMode(mode, in: window)
         window.sessionPermissionMode = mode
         let key = window.currentSessionId ?? window.newSessionKey
         updateState(key) { $0.permissionMode = mode }
@@ -85,7 +94,7 @@ extension AppState {
         // The plan toggle only affects the CLI `--permission-mode` flag, not the
         // hook auto-approve policy. ExitPlanMode is always exempt from auto-approve
         // (see PermissionServer.autoApproveReason).
-        let hookSessionMode = window.sessionPermissionMode ?? permissionMode
+        let hookSessionMode = conversationPermissionMode(window.sessionPermissionMode ?? permissionMode, in: window)
         Task { [permission] in
             await permission.registerSession(sid: sid, projectKey: projectPath, mode: hookSessionMode)
         }

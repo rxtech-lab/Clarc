@@ -7,7 +7,9 @@ struct PlanningToolPermissions: RxAgentCore.PermissionResolving {
 
     func resolve(_ request: RxAgentCore.PermissionRequest) async -> RxAgentCore.PermissionDecision {
         guard canAskUser, request.toolName == IDEToolRegistry.askUser.name ||
-                request.toolName == IDEToolRegistry.qualifiedAskUserName else { return .deny }
+                request.toolName == IDEToolRegistry.qualifiedAskUserName ||
+                request.toolName == IDEToolRegistry.createPlanStoryboard.name ||
+                request.toolName == IDEToolRegistry.mcpToolPrefix + IDEToolRegistry.createPlanStoryboard.name else { return .deny }
         return .allow
     }
 }

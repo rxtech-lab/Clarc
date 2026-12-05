@@ -15,7 +15,7 @@ extension CodingPlanUITests {
             try:
                 rpc(1, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "fixture", "version": "1"}})
                 tools = rpc(2, "tools/list", {})["result"]["tools"]
-                assert [tool["name"] for tool in tools] == ["ide__ask_user"]
+                assert {tool["name"] for tool in tools} == {"ide__ask_user", "ide__create_plan_storyboard"}
                 assert "error" in rpc(3, "tools/call", {"name": "ide__get_projects", "arguments": {}})
                 result = rpc(4, "tools/call", {"name": "ide__ask_user", "arguments": {
                     "question": "How many backups should be kept?", "options": ["One copy", "Two copies"]}})

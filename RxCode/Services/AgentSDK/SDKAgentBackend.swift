@@ -207,6 +207,7 @@ actor SDKAgentBackend: AgentBackend {
             localTools += inProcess.tools.map { tool in
                 AnyAgentTool(name: tool.name, description: tool.description, inputSchema: SDKJSON(tool.inputSchema)) { arguments, _ in
                     let result = try await inProcess.call(tool.name, AppJSON(arguments))
+                    if let text = result.stringValue { return .text(text) }
                     let blocks = result["content"]?.arrayValue ?? []
                     return .text(blocks.compactMap { $0["text"]?.stringValue }.joined(separator: "\n"))
                 }
@@ -237,7 +238,7 @@ actor SDKAgentBackend: AgentBackend {
             permissions: permissions,
             localTools: localTools,
             allowedTools: request.isEphemeral
-                ? ["Read", "Glob", "Grep"] + (request.askUser == nil ? [] : [question.name])
+                ? ["Read", "Glob", "Grep"] + localTools.map(\.name) + (provider == .localAgent || request.askUser == nil ? [] : [question.name, IDEToolRegistry.createPlanStoryboard.name])
                 : (isMainAgent ? readOnlyTools : nil),
             disallowedTools: request.toolPolicy.disallowedTools
         )

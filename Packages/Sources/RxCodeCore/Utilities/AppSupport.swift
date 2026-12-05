@@ -24,6 +24,10 @@ public enum AppSupport {
         if isScreenshotCapture {
             return FileManager.default.temporaryDirectory.appendingPathComponent("RxCodeMarketingCapture", isDirectory: true)
         }
+        if isReminderRecording {
+            return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("RxCode.Recording", isDirectory: true)
+        }
         #endif
         if let override = ProcessInfo.processInfo.environment["RXCODE_APP_SUPPORT_DIR"],
            !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -47,6 +51,14 @@ public enum AppSupport {
     public static var isScreenshotCapture: Bool {
         #if DEBUG
         Bundle.main.bundleIdentifier == "com.rxlab.RxCode.screenshots"
+        #else
+        false
+        #endif
+    }
+
+    public static var isReminderRecording: Bool {
+        #if DEBUG
+        Bundle.main.bundleIdentifier == "app.rxlab.flowcy.code.recording" && !isTestProcess
         #else
         false
         #endif

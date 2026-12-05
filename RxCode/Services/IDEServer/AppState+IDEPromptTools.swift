@@ -8,6 +8,8 @@ struct AgentConfirmation: Identifiable, Hashable {
     let request: ConfirmationTool.Request
     let sessionKey: String
     let projectId: UUID?
+    /// The main agent conversation that also shows a subagent's confirmation.
+    var relaySessionKey: String?
     var isMinimized = false
 
     /// Whether the desktop pet / voice companion asked for this confirmation.
@@ -119,7 +121,8 @@ extension AppState {
     /// `false` when they cancel or the waiting call is cancelled.
     func requestAgentConfirmation(_ request: ConfirmationTool.Request, sessionKey: String) async -> Bool {
         let projectId = projectID(forPromptSession: sessionKey)
-        let confirmation = AgentConfirmation(request: request, sessionKey: sessionKey, projectId: projectId)
+        var confirmation = AgentConfirmation(request: request, sessionKey: sessionKey, projectId: projectId)
+        confirmation.relaySessionKey = helperPromptRelay(forSession: sessionKey)?.conversation
         let id = confirmation.id
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -150,7 +153,10 @@ extension AppState {
     /// Queue independently per thread, including after a provider renames its session.
     func agentConfirmations(forSession sessionKey: String) -> [AgentConfirmation] {
         let resolved = resolveCurrentSessionId(sessionKey)
-        return agentPrompts.confirmations.filter { resolveCurrentSessionId($0.sessionKey) == resolved }
+        return agentPrompts.confirmations.filter {
+            resolveCurrentSessionId($0.sessionKey) == resolved
+                || $0.relaySessionKey.map(resolveCurrentSessionId) == resolved
+        }
     }
 
     /// Confirmations the desktop pet / voice companion is waiting on that the
@@ -216,7 +222,7 @@ extension AppState {
             window = open
         } else {
             guard let summary = allSessionSummaries.first(where: { $0.id == sessionID }),
-                  let project = projects.first(where: { $0.id == summary.projectId })
+                  let project = sessionProject(id: summary.projectId)
             else { return }
             window = WindowState()
             window.selectedProject = project

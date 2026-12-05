@@ -1,0 +1,55 @@
+"""The recording workspace's test runner, also available as a stdio MCP tool."""
+
+import json
+from pathlib import Path
+import runpy
+import sys
+
+
+def testReminderFiresOnce():
+    alerts = []
+    source = Path(__file__).with_name("reminder.py")
+    runpy.run_path(str(source))["deliver_reminder"](alerts.append)
+    passed = alerts == ["Reminder"]
+    status = "passed" if passed else "failed"
+    return passed, f"testReminderFiresOnce {status}. Expected 1 alert, received {len(alerts)}."
+
+
+def serve():
+    for line in sys.stdin:
+        request = json.loads(line)
+        if "id" not in request:
+            continue
+        method = request.get("method")
+        response = {"jsonrpc": "2.0", "id": request["id"]}
+        if method == "initialize":
+            response["result"] = {
+                "protocolVersion": "2024-11-05",
+                "serverInfo": {"name": "release-tests", "version": "1.0"},
+                "capabilities": {"tools": {}},
+            }
+        elif method == "tools/list":
+            response["result"] = {"tools": [{
+                "name": "testReminderFiresOnce",
+                "description": "Run the reminder delivery test against the current sample file.",
+                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+            }]}
+        elif method == "tools/call" and request.get("params", {}).get("name") == "testReminderFiresOnce":
+            passed, message = testReminderFiresOnce()
+            response["result"] = {"content": [{"type": "text", "text": message}], "isError": not passed}
+        elif method == "ping":
+            response["result"] = {}
+        else:
+            response["error"] = {"code": -32601, "message": "Unknown method or tool"}
+        print(json.dumps(response), flush=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--stdio"]:
+        serve()
+    elif sys.argv[1:] == ["--deliver"]:
+        runpy.run_path(str(Path(__file__).with_name("reminder.py")))["deliver_reminder"](print)
+    else:
+        passed, message = testReminderFiresOnce()
+        print(message)
+        sys.exit(0 if passed else 1)

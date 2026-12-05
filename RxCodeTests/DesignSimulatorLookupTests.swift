@@ -11,6 +11,24 @@ import XCTest
         return try Data(contentsOf: url)
     }
 
+    func testSimulatorLaunchUsesSelectedXcodeAndDevice() throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let contents = root.appending(path: "Xcode Beta.app/Contents")
+        let developer = contents.appending(path: "Developer")
+        let simulator = developer.appending(path: "Applications/Simulator.app")
+        let hub = contents.appending(path: "Applications/DeviceHub.app")
+        let id = UUID().uuidString
+
+        XCTAssertThrowsError(try DesignSimulatorSession.openArguments(for: id, developerDirectory: developer))
+        try FileManager.default.createDirectory(at: simulator, withIntermediateDirectories: true)
+        XCTAssertEqual(try DesignSimulatorSession.openArguments(for: id, developerDirectory: developer),
+                       ["-a", simulator.path, "--args", "-CurrentDeviceUDID", id])
+        try FileManager.default.createDirectory(at: hub, withIntermediateDirectories: true)
+        XCTAssertEqual(try DesignSimulatorSession.openArguments(for: id, developerDirectory: developer),
+                       ["-a", hub.path, "devices://device/open?id=\(id)"])
+    }
+
     func testInnermostTaggedElementAndSystemOverlays() throws {
         let tree = try JSONDecoder().decode(JSONValue.self, from: fixture("design-maestro-hierarchy"))
         func hit(_ x: Double, _ y: Double) -> String? { MaestroDesignDriver.designNodeID(in: tree, at: CGPoint(x: x/400, y: y/800)) }

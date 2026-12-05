@@ -28,6 +28,8 @@ struct ChatToolbarControls: View {
     @Environment(AppState.self) var appState
     @Environment(WindowState.self) var windowState
 
+    @Environment(\.isAgentConversation) private var isAgentConversation
+
     let placement: ChatToolbarControlsPlacement
 
     init(placement: ChatToolbarControlsPlacement = .toolbar) {
@@ -81,80 +83,14 @@ struct ChatToolbarControls: View {
     var body: some View {
         HStack(spacing: placement == .composer ? 8 : 4) {
             if placement == .composer {
-                if let threadID = windowState.currentSessionId {
+                if !isAgentConversation, let threadID = windowState.currentSessionId {
                     ThreadUsageChip(threadID: threadID, preferredProvider: effectiveProvider)
                         .id(threadID)
                 }
                 Spacer(minLength: 12)
             }
 
-            Menu {
-                Section("Permission Mode") {
-                    ForEach(PermissionMode.allCases.filter { $0 != .plan }, id: \.self) { mode in
-                        Button {
-                            appState.setSessionPermissionMode(mode, in: windowState)
-                        } label: {
-                            Text(mode.displayName)
-                            if effectiveMode == mode { Image(systemName: "checkmark") }
-                        }
-                    }
-                }
-            } label: {
-                controlLabel(
-                    title: effectiveMode.displayNameText,
-                    icon: nil,
-                    isAccent: placement == .composer,
-                    isActive: false
-                )
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("Permission mode: \(effectiveMode.displayNameText)")
-            .accessibilityIdentifier("permission-mode-menu")
-
-            Menu {
-                Section("Model Picker") {
-                    ForEach(appState.availableAgentModelSections(in: windowState), id: \.id) { section in
-                        Section {
-                            ForEach(section.models, id: \.key) { model in
-                                Button {
-                                    appState.setSessionModel(model.id, provider: model.provider, in: windowState)
-                                } label: {
-                                    let isSelected = effectiveProvider == model.provider && effectiveModel == model.id
-                                    if let iconURL = section.iconURL {
-                                        Label {
-                                            Text(isSelected ? "\(model.displayName) ✓" : model.displayName)
-                                        } icon: {
-                                            ACPIconView(url: iconURL, size: 14)
-                                        }
-                                    } else {
-                                        Text(isSelected ? "\(model.displayName) ✓" : model.displayName)
-                                    }
-                                }
-                            }
-                            if section.provider == .flowcy, appState.isSignedIn {
-                                Button("Reload Flowcy Models") { Task { await appState.refreshFlowcyModels() } }
-                                    .disabled(appState.flowcyModelRequestID != nil)
-                                    .help(appState.flowcyModelError ?? "Refresh the model list from Flowcy.")
-                            }
-                        } header: {
-                            Text(section.title)
-                        }
-                    }
-                }
-            } label: {
-                controlLabel(
-                    title: "\(effectiveProvider == .codex ? "Codex · " : "")\(appState.modelDisplayLabel(effectiveModel, provider: effectiveProvider))",
-                    icon: nil,
-                    isAccent: false,
-                    isActive: false
-                )
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("Model: \(effectiveProvider.displayNameText) · \(appState.modelDisplayLabel(effectiveModel, provider: effectiveProvider))")
-            .accessibilityIdentifier("provider-model-menu")
-            .popoverTip(RxCodeTips.AgentSelectionTip(), arrowEdge: .top)
+            if !isAgentConversation { sessionMenus }
 
             // Hidden for an agent with no reasoning control — ACP has no
             // standard one, and an empty menu reads as a broken control.
@@ -188,6 +124,77 @@ struct ChatToolbarControls: View {
             appState.reconcileSessionEffort(in: windowState, provider: provider)
         }
         .frame(maxWidth: placement == .composer ? .infinity : nil, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var sessionMenus: some View {
+        Menu {
+            Section("Permission Mode") {
+                ForEach(PermissionMode.allCases.filter { $0 != .plan }, id: \.self) { mode in
+                    Button {
+                        appState.setSessionPermissionMode(mode, in: windowState)
+                    } label: {
+                        Text(mode.displayName)
+                        if effectiveMode == mode { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        } label: {
+            controlLabel(
+                title: effectiveMode.displayNameText,
+                icon: nil,
+                isAccent: placement == .composer,
+                isActive: false
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Permission mode: \(effectiveMode.displayNameText)")
+        .accessibilityIdentifier("permission-mode-menu")
+
+        Menu {
+            Section("Model Picker") {
+                ForEach(appState.availableAgentModelSections(in: windowState), id: \.id) { section in
+                    Section {
+                        ForEach(section.models, id: \.key) { model in
+                            Button {
+                                appState.setSessionModel(model.id, provider: model.provider, in: windowState)
+                            } label: {
+                                let isSelected = effectiveProvider == model.provider && effectiveModel == model.id
+                                if let iconURL = section.iconURL {
+                                    Label {
+                                        Text(isSelected ? "\(model.displayName) ✓" : model.displayName)
+                                    } icon: {
+                                        ACPIconView(url: iconURL, size: 14)
+                                    }
+                                } else {
+                                    Text(isSelected ? "\(model.displayName) ✓" : model.displayName)
+                                }
+                            }
+                        }
+                        if section.provider == .flowcy, appState.isSignedIn {
+                            Button("Reload Flowcy Models") { Task { await appState.refreshFlowcyModels() } }
+                                .disabled(appState.flowcyModelRequestID != nil)
+                                .help(appState.flowcyModelError ?? "Refresh the model list from Flowcy.")
+                        }
+                    } header: {
+                        Text(section.title)
+                    }
+                }
+            }
+        } label: {
+            controlLabel(
+                title: "\(effectiveProvider == .codex ? "Codex · " : "")\(appState.modelDisplayLabel(effectiveModel, provider: effectiveProvider))",
+                icon: nil,
+                isAccent: false,
+                isActive: false
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Model: \(effectiveProvider.displayNameText) · \(appState.modelDisplayLabel(effectiveModel, provider: effectiveProvider))")
+        .accessibilityIdentifier("provider-model-menu")
+        .popoverTip(RxCodeTips.AgentSelectionTip(), arrowEdge: .top)
     }
 
     @ViewBuilder
@@ -293,7 +300,7 @@ struct ChatDetailModifiers: ViewModifier {
     var presentedRequest: PermissionRequest? {
         guard let id = windowState.presentedPermissionId else { return nil }
         return windowState.pendingPermissions.first {
-            $0.id == id && $0.sessionId == windowState.currentSessionId
+            $0.id == id && $0.isShown(inSession: windowState.currentSessionId)
         }
     }
 

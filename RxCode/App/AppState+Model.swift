@@ -93,6 +93,13 @@ extension AppState {
                              }))
         }
 
+        #if DEBUG
+        if reminderRecordingTake != nil, localModels.installed.isEmpty {
+            sections.append(("localAgent", AgentProvider.localAgent.displayNameText, .localAgent, nil,
+                             [AgentModel(provider: .localAgent, id: "recording-local", displayName: "Recording model")]))
+        }
+        #endif
+
         // Preserve provider groups so subscription and separately billed models
         // remain distinguishable. Selection keys still identify the ACP client.
         for client in acpClients where client.enabled {

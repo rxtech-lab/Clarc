@@ -64,6 +64,35 @@ nonisolated enum CodingPlanImages {
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else {
             throw PlanningTurnError(message: "The image provider returned an unreadable plan image.")
         }
+        return try write(image, planID: planID)
+    }
+
+    @concurrent static func splitSheet(path: String, planID: UUID) async throws -> [URL] {
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                       kCGImageSourceCreateThumbnailWithTransform: true,
+                       kCGImageSourceThumbnailMaxPixelSize: 2880] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+              let sheet = CGImageSourceCreateThumbnailAtIndex(source, 0, options),
+              sheet.width >= 2, sheet.height >= 2 else {
+            throw PlanningTurnError(message: "The provider returned an unreadable storyboard sheet.")
+        }
+        return try panels(of: sheet).map { try write($0, planID: planID) }
+    }
+
+    static func panels(of sheet: CGImage) throws -> [CGImage] {
+        let width = sheet.width / 2
+        let height = sheet.height / 2
+        return try (0..<4).map { index in
+            let x = index.isMultiple(of: 2) ? 0 : width
+            let y = index < 2 ? 0 : height
+            let bounds = CGRect(x: x, y: y, width: x == 0 ? width : sheet.width - x,
+                                height: y == 0 ? height : sheet.height - y)
+            guard let panel = sheet.cropping(to: bounds) else { throw CocoaError(.fileReadCorruptFile) }
+            return panel
+        }
+    }
+
+    private static func write(_ image: CGImage, planID: UUID) throws -> URL {
         let data = NSMutableData()
         guard let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw CocoaError(.fileWriteUnknown)

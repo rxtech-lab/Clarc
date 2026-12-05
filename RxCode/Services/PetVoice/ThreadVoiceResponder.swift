@@ -73,12 +73,16 @@ final class ThreadVoiceResponder: VoiceResponder {
             ? try await app.permission.writeHookSettingsFile() : nil
         try Task.checkCancellation()
         let backend = app.backend(for: provider)
+        var backendKey = callKey
+        #if DEBUG
+        if app.reminderRecordingTake != nil { backendKey = id }
+        #endif
         let request = BackendSendRequest(
             streamId: streamID, prompt: preflight.resolvedPrompt, cwd: cwd, sessionId: nativeID,
             model: preflight.resolvedModel, effort: preflight.resolvedEffort, permissionMode: preflight.resolvedSendMode,
             planMode: sendMode == .plan, hookSettingsPath: hooks, mcpClaudeConfigPath: preflight.mcpClaudeConfigPath,
             extraSystemPrompt: preflight.extraSystemPrompt, mcpCodexOverrides: preflight.mcpCodexOverrides,
-            acpMCPServers: preflight.acpMCPServers, acpSpec: preflight.acpSpec, clientSessionKey: callKey,
+            acpMCPServers: preflight.acpMCPServers, acpSpec: preflight.acpSpec, clientSessionKey: backendKey,
             mcpServers: preflight.mcpRecords, ideBridgeCommand: preflight.ideBridgeCommand,
             history: state.messages + history, toolPolicy: preflight.toolPolicy, inProcessTools: preflight.inProcessTools
         )
