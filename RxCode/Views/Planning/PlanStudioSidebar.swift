@@ -22,35 +22,39 @@ struct PlanStudioSidebar: View {
     /// Returned to the composer if the agent stops before it answers.
     @State private var sent = ""
     @State private var position = ScrollPosition(edge: .bottom)
+    @State private var composerHeight: CGFloat = 0
     @FocusState private var focused: Bool
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSend: Bool { isEnabled && progress == nil && (!text.isEmpty || !queued.isEmpty) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            transcript
-            Divider()
-            composer.padding(12)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("studio-chat")
-        .onChange(of: queued) { old, new in if new.count >= old.count { focused = true } }
-        .onChange(of: progress == nil) { _, finished in
-            guard finished else { return }
-            if messages.last?.isUser == true, draft.isEmpty { draft = sent }
-            sent = ""
-        }
-        .onChange(of: messages.last?.id) {
-            withAnimation(reduceMotion ? nil : .easeOut) { position.scrollTo(edge: .bottom) }
-        }
+        // Like the debate room, the composer floats over the transcript, which scrolls beneath it.
+        transcript
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) {
+                composer
+                    .padding(.horizontal, 12).padding(.bottom, 12)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { composerHeight = $0 }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("studio-chat")
+            .onChange(of: queued) { old, new in if new.count >= old.count { focused = true } }
+            .onChange(of: progress == nil) { _, finished in
+                guard finished else { return }
+                if messages.last?.isUser == true, draft.isEmpty { draft = sent }
+                sent = ""
+            }
+            .onChange(of: messages.last?.id) {
+                withAnimation(reduceMotion ? nil : .easeOut) { position.scrollTo(edge: .bottom) }
+            }
     }
 
     @ViewBuilder private var transcript: some View {
         if messages.isEmpty, progress == nil {
             ContentUnavailableView("Refine with the Agent", systemImage: "bubble.left.and.text.bubble.right", description: Text(hint))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.bottom, composerHeight)
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -65,6 +69,7 @@ struct PlanStudioSidebar: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, composerHeight)
             }
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom)
@@ -106,22 +111,28 @@ struct PlanStudioSidebar: View {
                     .lineLimit(1...7)
                     .focused($focused)
                     .onSubmit(submit)
+                    .padding(.vertical, 4)
                     .accessibilityIdentifier("studio-chat-text")
-                if progress != nil {
-                    Button("Stop", systemImage: "stop.circle.fill", action: stop)
-                        .accessibilityIdentifier("studio-chat-stop")
-                } else {
-                    Button("Send", systemImage: "arrow.up.circle.fill", action: submit)
-                        .disabled(!canSend)
-                        .accessibilityIdentifier("studio-chat-send")
+                Group {
+                    if progress != nil {
+                        Button("Stop", systemImage: "stop.circle.fill", action: stop)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("studio-chat-stop")
+                    } else {
+                        Button("Send", systemImage: "arrow.up.circle.fill", action: submit)
+                            .foregroundStyle(ClaudeTheme.accent)
+                            .disabled(!canSend)
+                            .accessibilityIdentifier("studio-chat-send")
+                    }
                 }
+                .font(.title2)
             }
             .labelStyle(.iconOnly).buttonStyle(.plain)
-            .imageScale(.large)
         }
-        .padding(10)
-        .background(.background.secondary, in: .rect(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary).allowsHitTesting(false) }
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: ClaudeTheme.cornerRadiusPill))
         .disabled(!isEnabled && progress == nil)
     }
 

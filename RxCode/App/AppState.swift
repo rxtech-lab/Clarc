@@ -338,6 +338,8 @@ final class AppState: IDEToolHandling {
     @ObservationIgnored var agentContactedTurns: Set<UUID> = []
     /// Cancels the fallback alert of each pending approval.
     @ObservationIgnored var agentApprovalTimers: [String: @MainActor () -> Void] = [:]
+    /// Prompts of unassigned subagent turns already passed to their main agent.
+    @ObservationIgnored var relayedHelperPromptIDs: Set<String> = []
     /// Messages to agents that haven't been read yet. Persisted.
     @ObservationIgnored var agentMessageBatches: [AgentMessageBatch] = []
     @ObservationIgnored var agentIntakeTail: [UUID: Task<String, Error>] = [:]

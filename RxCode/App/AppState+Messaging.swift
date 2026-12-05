@@ -121,6 +121,11 @@ extension AppState {
             startNewChat(in: window)
             return true
         case "model":
+            if let project = window.selectedProject, agentProfile(id: project.id) != nil {
+                window.errorMessage = String(localized: "Change this agent’s model in Edit Agent.")
+                window.showError = true
+                return true
+            }
             if parts.count > 1 {
                 let arg = String(parts[1]).trimmingCharacters(in: .whitespaces).lowercased()
                 let flattened = availableAgentModelSections(in: window).flatMap(\.models)
@@ -341,7 +346,12 @@ extension AppState {
         }
         let existingSessionId = window.currentSessionId
         let isNewSession = existingSessionId == nil
+        if let agent = agentProfile(id: project.id) {
+            // Resumed threads may still carry settings from the old chat pickers.
+            applyAgentConversationSettings(agent, to: window)
+        }
         let selection = effectiveModelSelection(in: window)
+        let basePermissionMode = window.sessionPermissionMode ?? permissionMode
         let existingState = existingSessionId.flatMap { sessionStates[$0] }
         // Capture the model and effort together before preparing the turn.
         let effectiveProvider = existingState?.agentProvider ?? selection.provider
@@ -527,7 +537,6 @@ extension AppState {
         resumeTaskForStreamingSession(sessionKey)
         await beginTurnRecovery(sessionID: sessionKey, streamID: streamId)
 
-        let basePermissionMode = window.sessionPermissionMode ?? permissionMode
         // Plan-mode boolean overrides the dropdown for the CLI `--permission-mode` flag only.
         // The dropdown choice is preserved and re-applied automatically once plan-mode is toggled back off.
         let cliPermissionMode: PermissionMode = window.sessionPlanMode ? .plan : basePermissionMode

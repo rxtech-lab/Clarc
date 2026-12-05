@@ -3357,6 +3357,9 @@
     "Add to .gitignore…" : {
 
     },
+    "Add to Chat" : {
+
+    },
     "Add to Message" : {
 
     },
@@ -4707,6 +4710,9 @@
           }
         }
       }
+    },
+    "Ask for a change…" : {
+
     },
     "Ask Host" : {
 
@@ -7782,6 +7788,9 @@
     "Comment on the visible preview" : {
 
     },
+    "Comment queued" : {
+
+    },
     "Comments" : {
 
     },
@@ -9062,6 +9071,7 @@
 
     },
     "Create Mock UI" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -9343,6 +9353,9 @@
           }
         }
       }
+    },
+    "Create the first version, then describe changes here." : {
+
     },
     "Create tracking reference" : {
 
@@ -10840,6 +10853,9 @@
     "Describe the requested changes…" : {
 
     },
+    "Describe the scenes…" : {
+
+    },
     "Describe the story and tasks, or choose a text or PDF file." : {
       "localizations" : {
         "zh-Hans" : {
@@ -10859,6 +10875,9 @@
           }
         }
       }
+    },
+    "Describe the story you want to tell." : {
+
     },
     "Describe the task, or choose a text or PDF file." : {
       "localizations" : {
@@ -10951,6 +10970,7 @@
 
     },
     "Design needs attention" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -11693,6 +11713,9 @@
         }
       }
     },
+    "Draft with Agent" : {
+
+    },
     "Draft, debate, and revise an implementation plan before coding begins." : {
 
     },
@@ -11766,6 +11789,7 @@
       }
     },
     "Draw screens from this plan" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -12250,6 +12274,9 @@
     "Edit this card view" : {
 
     },
+    "Edit this comment" : {
+
+    },
     "Edit usage integration" : {
 
     },
@@ -12456,6 +12483,9 @@
           }
         }
       }
+    },
+    "Empty Storyboard" : {
+
     },
     "Empty Xcode Configuration" : {
       "localizations" : {
@@ -14365,9 +14395,6 @@
         }
       }
     },
-    "Generate Storyboard" : {
-
-    },
     "Generate Title" : {
       "localizations" : {
         "ko" : {
@@ -14781,6 +14808,9 @@
 
     },
     "Hide agents sidebar" : {
+
+    },
+    "Hide Chat" : {
 
     },
     "Hide chat sidebar" : {
@@ -15372,9 +15402,6 @@
 
     },
     "Ignore Patterns" : {
-
-    },
-    "Illustrate this plan with four scenes drawn together in one image." : {
 
     },
     "Image" : {
@@ -16841,6 +16868,12 @@
           }
         }
       }
+    },
+    "Let the agent draft four scenes from the plan, or describe your own in the chat." : {
+
+    },
+    "Let the agent draft the screens from the plan, or start with a blank screen and describe what you want." : {
+
     },
     "Lets this agent ring your iPhone with a voice call from its conversation." : {
 
@@ -20842,9 +20875,6 @@
         }
       }
     },
-    "No Storyboard" : {
-
-    },
     "No Subagents Yet" : {
 
     },
@@ -22049,6 +22079,9 @@
         }
       }
     },
+    "Open Scene" : {
+
+    },
     "Open Screen Recording Settings…" : {
 
     },
@@ -22080,7 +22113,7 @@
         }
       }
     },
-    "Open storyboard" : {
+    "Open Storyboard" : {
 
     },
     "Open System Settings" : {
@@ -22596,6 +22629,9 @@
           }
         }
       }
+    },
+    "Panel" : {
+
     },
     "Parameters" : {
 
@@ -23773,6 +23809,9 @@
     "Publish this branch to its remote" : {
 
     },
+    "Published v%lld." : {
+
+    },
     "Publishing branch…" : {
 
     },
@@ -24384,6 +24423,12 @@
           }
         }
       }
+    },
+    "Refine" : {
+
+    },
+    "Refine with the Agent" : {
+
     },
     "Refine…" : {
 
@@ -25359,6 +25404,9 @@
     "Render" : {
 
     },
+    "Render Updated Storyboard" : {
+
+    },
     "Replace RELEASE_TOKEN secret" : {
       "localizations" : {
         "ko" : {
@@ -25988,6 +26036,12 @@
 
     },
     "Rewording commit…" : {
+
+    },
+    "Right-click a scene to comment on it, or describe a change here." : {
+
+    },
+    "Right-click an element or a screen to comment on it, or describe a change here." : {
 
     },
     "Ringing iPhone…" : {
@@ -27056,6 +27110,9 @@
           }
         }
       }
+    },
+    "Screen 1" : {
+
     },
     "Screen Recording Access" : {
 
@@ -28701,6 +28758,9 @@
     "Show chat" : {
 
     },
+    "Show Chat" : {
+
+    },
     "Show chat history" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -30062,6 +30122,12 @@
     "Start Debate" : {
 
     },
+    "Start from Scratch" : {
+
+    },
+    "Start from Scratch…" : {
+
+    },
     "Start Implementation" : {
 
     },
@@ -30082,6 +30148,12 @@
       }
     },
     "Start Rebase" : {
+
+    },
+    "Start this mock UI from scratch?" : {
+
+    },
+    "Start this storyboard from scratch?" : {
 
     },
     "Start Voice Mode" : {
@@ -30670,6 +30742,12 @@
 
     },
     "Switch to %@" : {
+
+    },
+    "Switch to an image." : {
+
+    },
+    "Switch to video." : {
 
     },
     "Switch to WebKit" : {
@@ -31264,6 +31342,9 @@
           }
         }
       }
+    },
+    "The agent drafts this when the debate finishes." : {
+
     },
     "The agent emails you only when the result needs your attention." : {
       "localizations" : {
@@ -32145,6 +32226,9 @@
     "There are no unresolved conflicts in this checkout." : {
 
     },
+    "There is no mock UI yet. Ask the agent for a draft, or open the studio and start from a blank screen." : {
+
+    },
     "There is unsent content in the follow-up field. Are you sure you want to discard it?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -32509,6 +32593,9 @@
     "This project no longer exists." : {
 
     },
+    "This publishes a blank screen as the next version, clears the refinement chat and removes any approval. Earlier versions stay in the version menu." : {
+
+    },
     "This removes the history stored on this Mac. RxCode also uses it to avoid sending a briefing twice." : {
       "localizations" : {
         "zh-Hans" : {
@@ -32518,6 +32605,9 @@
           }
         }
       }
+    },
+    "This removes the scenes and the refinement chat from this plan version." : {
+
     },
     "This removes the workspace and its settings. Files on disk are not deleted." : {
       "localizations" : {
@@ -32606,6 +32696,9 @@
           }
         }
       }
+    },
+    "This storyboard is empty. Ask the agent for a draft, or open it and describe your own scenes." : {
+
     },
     "This task has no chat thread." : {
       "localizations" : {
@@ -33382,6 +33475,9 @@
           }
         }
       }
+    },
+    "Untitled Mock UI" : {
+
     },
     "Untitled story" : {
       "localizations" : {
@@ -34676,6 +34772,9 @@
       }
     },
     "What should change here?" : {
+
+    },
+    "What should change in this scene?" : {
 
     },
     "What should the host change?" : {

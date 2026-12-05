@@ -29,6 +29,7 @@ extension AppState {
         return PendingAttention(
             permissions: Set(window.pendingPermissions.filter {
                 $0.sessionId.map { resolveCurrentSessionId($0) == resolved } ?? false
+                    || $0.relaySessionId.map { resolveCurrentSessionId($0) == resolved } ?? false
             }.map(\.id)).count,
             confirmations: agentConfirmations(forSession: sessionKey).count
         )

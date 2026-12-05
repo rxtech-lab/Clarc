@@ -610,7 +610,8 @@ extension AppState {
         answers: [Int: AskUserQuestion.Answer],
         in window: WindowState
     ) async {
-        let key = window.currentSessionId ?? window.newSessionKey
+        // A subagent's question can be answered from its main agent's conversation.
+        let key = mobilePendingRequests[toolUseId]?.sessionId ?? window.currentSessionId ?? window.newSessionKey
         let turnEnded = !isSessionTurnRunning(key) && !CodingPlanQuestions.owns(toolUseId)
         var followUp: String?
 

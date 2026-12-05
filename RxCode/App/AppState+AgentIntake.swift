@@ -96,7 +96,7 @@ extension AppState {
         let id = "pending-agent-\(messageID.uuidString)"
         let session = ChatSession(
             id: id, projectId: agent.id, title: ChatSession.defaultTitle, agentProvider: provider, model: model,
-            effort: config.effort, permissionMode: config.permissionMode, origin: .legacyRxCode
+            effort: config.effort, permissionMode: .auto, origin: .legacyRxCode
         )
         allSessionSummaries.insert(session.summary, at: 0)
         threadStore.upsert(session.summary)
@@ -105,7 +105,7 @@ extension AppState {
             state.agentProvider = provider
             state.model = model
             state.setEffort(config.effort)
-            state.permissionMode = config.permissionMode
+            state.permissionMode = .auto
             if provider == .acp { state.acpClientId = acpSelectionParts(for: model)?.clientId }
         }
         registerAgentSession(id, projectId: agent.id)

@@ -63,7 +63,7 @@ extension AppState {
         case .question where report.approvalID == nil:
             "Answer it yourself with job_id when you can. Ask the user only for what you don't know."
         case .approval, .question:
-            "Only the user can decide this, in the helper's thread. Tell them now with a message or a call, passing the approval_id. You can't approve it yourself."
+            approvalGuidance
         case .update, .result, .failure:
             "Decide whether the user needs to know. Routine news needs no contact: reply with exactly \"\(AgentPromptBuilder.noReply)\". Otherwise send one message, or call if it is urgent."
         }
@@ -86,11 +86,49 @@ extension AppState {
 
     // MARK: Approvals
 
-    /// Takes over a prompt raised by an assigned turn: it shows in Subagents at
-    /// once, and the main agent is told first. `false` for every other turn,
-    /// whose prompts notify the user as usual.
+    /// The main agent conversation that shows a prompt raised in `sessionKey`,
+    /// when that thread is one of an agent's subagents. `nil` for every other
+    /// thread, including the agent's own conversations.
+    func helperPromptRelay(forSession sessionKey: String?) -> (agentID: UUID, job: AgentJob?, conversation: String)? {
+        guard let sessionKey, !sessionKey.hasPrefix("pet-") else { return nil }
+        let resolved = resolveCurrentSessionId(sessionKey)
+        let job = activeAssignment(forSession: resolved).map(\.job).flatMap { $0.isAssignment ? $0 : nil }
+            ?? agentJobs
+                .filter { $0.isAssignment && $0.sessionKey.map(resolveCurrentSessionId) == resolved }
+                .max { $0.createdAt < $1.createdAt }
+        let agentID: UUID
+        if let job {
+            agentID = job.agentId
+        } else if let context = agentContext(forSession: sessionKey), context.role == .subagent {
+            agentID = context.agent.id
+        } else {
+            return nil
+        }
+        guard !agentsBeingDeleted.contains(agentID),
+              let conversation = agentNoticeDestination(agentID, preferred: job?.parentSessionId),
+              conversation != resolved else { return nil }
+        return (agentID, job, conversation)
+    }
+
+    /// The subagent thread a relayed prompt came from, named for its card.
+    func helperPromptSourceTitle(forSession sessionKey: String?) -> String? {
+        guard let sessionKey, let relay = helperPromptRelay(forSession: sessionKey) else { return nil }
+        let threadID = resolveCurrentSessionId(sessionKey)
+        return relay.job?.displayTitle
+            ?? allSessionSummaries.first { $0.id == threadID }?.title
+            ?? String(localized: "Subagent")
+    }
+
+    /// Passes a prompt raised by a subagent thread to its main agent; its card
+    /// already shows in that agent's conversation. `true` when RxCode took over
+    /// alerting the user, as for an assigned turn, which also shows in
+    /// Subagents. `false` when the prompt notifies the user as usual.
     func assignmentNeedsUser(promptID: String, sessionKey: String?, title: String, isQuestion: Bool) -> Bool {
-        guard let sessionKey, let (job, delivery) = activeAssignment(forSession: sessionKey), job.isAssignment else { return false }
+        guard let sessionKey else { return false }
+        guard let (job, delivery) = activeAssignment(forSession: sessionKey), job.isAssignment else {
+            relayHelperPrompt(promptID: promptID, sessionKey: sessionKey, title: title, isQuestion: isQuestion)
+            return false
+        }
         guard !job.approvals.contains(where: { $0.id == promptID }) else { return true }
         updateAgentJob(job.id, immediately: true) { job in
             job.approvals.append(AgentJob.Approval(id: promptID, title: title, isQuestion: isQuestion))
@@ -106,6 +144,38 @@ extension AppState {
         }
         return true
     }
+
+    /// Tells the main agent about a prompt from a subagent turn that isn't part
+    /// of an assignment, such as one the user started in the helper's thread.
+    /// The user is still notified as usual, since no fallback alert follows.
+    private func relayHelperPrompt(promptID: String, sessionKey: String, title: String, isQuestion: Bool) {
+        guard let relay = helperPromptRelay(forSession: sessionKey),
+              relayedHelperPromptIDs.insert(promptID).inserted else { return }
+        let threadID = resolveCurrentSessionId(sessionKey)
+        let threadTitle = helperPromptSourceTitle(forSession: sessionKey) ?? String(localized: "Subagent")
+        let asked = isQuestion
+            ? "Your subagent “\(threadTitle)” asked the user a question."
+            : "Your subagent “\(threadTitle)” wants to use \(title) and needs the user's approval."
+        Task { [weak self] in
+            await self?.deliverAgentNotice(to: relay.agentID, preferredSession: relay.conversation) { [weak self] _ in
+                // Decided while it was waiting to go out.
+                guard let self, mobilePendingRequests[promptID] != nil
+                    || agentPrompts.confirmations.contains(where: { $0.id.uuidString == promptID }) else { return nil }
+                return AgentNotice(
+                    text: """
+                    [RxCode] \(asked)
+                    thread_id: \(threadID)
+                    approval_id: \(promptID)
+                    The card for it is shown in this conversation, and the user has been notified. Only the user can decide it; you can't approve it yourself. Unless the user needs more context to decide, reply with exactly "\(AgentPromptBuilder.noReply)".
+                    """,
+                    displayText: String(localized: "↩︎ “\(threadTitle)”: \(Self.reportLabel(isQuestion ? .question : .approval))")
+                )
+            }
+        }
+    }
+
+    private static let approvalGuidance =
+        "The card for it is shown in this conversation, so the user can decide here. Only the user can decide it; you can't approve it yourself. If they may be away, tell them now with a message or a call, passing the approval_id."
 
     /// The main agent hasn't passed the approval on, so RxCode does, once.
     private func sendUnrelayedApproval(_ approvalID: String, jobID: UUID) {
@@ -134,6 +204,7 @@ extension AppState {
     /// The user decided, or the turn that asked is gone.
     func assignmentPromptsResolved(_ ids: Set<String>) {
         for id in ids { agentApprovalTimers.removeValue(forKey: id)?() }
+        relayedHelperPromptIDs.subtract(ids)
         guard agentJobs.contains(where: { $0.approvals.contains { ids.contains($0.id) } }) else { return }
         for index in agentJobs.indices { agentJobs[index].approvals.removeAll { ids.contains($0.id) } }
         persistAgentHub(immediately: true)

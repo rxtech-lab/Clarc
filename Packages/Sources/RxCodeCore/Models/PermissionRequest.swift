@@ -16,6 +16,9 @@ public struct PermissionRequest: Identifiable, Sendable {
     public let sessionId: String?
     /// Why Auto review sent this request to the user instead of approving it.
     public let reviewNote: String?
+    /// The main agent conversation that also shows this request, when a
+    /// subagent's thread raised it, so the user can decide without leaving it.
+    public var relaySessionId: String?
 
     public init(
         id: String,
@@ -33,6 +36,19 @@ public struct PermissionRequest: Identifiable, Sendable {
         self.streamPermissionMode = streamPermissionMode
         self.sessionId = sessionId
         self.reviewNote = reviewNote
+    }
+
+    /// Whether the chat showing `sessionId` should offer this request: the
+    /// thread that raised it, or the main agent conversation it was relayed to.
+    public func isShown(inSession sessionId: String?) -> Bool {
+        guard let sessionId else { return false }
+        return self.sessionId == sessionId || relaySessionId == sessionId
+    }
+
+    /// Raised by a subagent and shown in another thread's chat.
+    public func isRelayed(toSession sessionId: String?) -> Bool {
+        guard let sessionId, relaySessionId == sessionId else { return false }
+        return self.sessionId != sessionId
     }
 
     /// The exact command of a Bash call, which can be allowed for the project.

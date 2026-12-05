@@ -58,6 +58,7 @@ struct AgentPromptUIModifier: ViewModifier {
                 switch prompt {
                 case .confirmation(let confirmation):
                     AgentConfirmationSheet(confirmation: confirmation)
+                        .environment(windowState)
                 case .enableExtension(let request):
                     NavigationStack {
                         SystemExtensionBrowser()
@@ -111,6 +112,7 @@ private struct AgentConfirmationSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    SubagentPromptSourceLabel(sessionKey: confirmation.sessionKey)
                     Text(confirmation.request.title)
                         .font(.title2.bold())
                     if let message = confirmation.request.message {

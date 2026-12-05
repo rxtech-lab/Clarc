@@ -51,6 +51,9 @@ struct QuestionSheetView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+            SubagentPromptSourceLabel(sessionKey: request.sessionId)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
             if totalQuestions > 1 {
                 questionNavigator
                     .padding(.top, 12)

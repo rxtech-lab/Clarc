@@ -81,7 +81,7 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
 
     private var pendingComputerUseRequest: PermissionRequest? {
         windowState.pendingPermissions.first {
-            $0.sessionId == windowState.currentSessionId && ComputerUsePresentation.recognizes($0.toolName)
+            $0.isShown(inSession: windowState.currentSessionId) && ComputerUsePresentation.recognizes($0.toolName)
         }
     }
 
@@ -94,7 +94,9 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
                 Label("Confirm computer use for this session", systemImage: "desktopcomputer")
                     .font(.headline)
                     .foregroundStyle(ClaudeTheme.textPrimary)
-                Text("Codex is waiting to use your computer. Confirm to allow computer use for the rest of this session.")
+                Text(request.isRelayed(toSession: windowState.currentSessionId)
+                    ? "A subagent is waiting to use your computer. Confirm to allow computer use for the rest of its session."
+                    : "Codex is waiting to use your computer. Confirm to allow computer use for the rest of this session.")
                     .font(.callout)
                     .foregroundStyle(ClaudeTheme.textSecondary)
                 HStack(spacing: 12) {

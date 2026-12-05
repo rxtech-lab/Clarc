@@ -757,6 +757,35 @@ extension AgentHookTests {
         try await waitUntil("approval routed to owner") { !self.queued(owner.session).isEmpty }
     }
 
+    func testSubagentPromptShowsInMainConversationAndReachesMainAgent() async throws {
+        let owner = try addAgent("Nova")
+        let subagents = try XCTUnwrap(state.agentProfile(id: owner.id)).subagentProjectId
+        let helper = addConversation(to: subagents)
+        state.queuePermissionRequest(PermissionRequest(
+            id: "helper-edit", toolName: "Edit", toolInput: [:], runToken: "token", sessionId: helper
+        ))
+        let request = try XCTUnwrap(state.mobilePendingRequests["helper-edit"])
+        XCTAssertEqual(request.relaySessionId, owner.session)
+        XCTAssertTrue(request.isShown(inSession: owner.session))
+        XCTAssertTrue(request.isShown(inSession: helper))
+        XCTAssertTrue(request.isRelayed(toSession: owner.session))
+        XCTAssertEqual(state.helperPromptSourceTitle(forSession: helper), "Chat")
+        try await waitUntil("prompt relayed to owner") { !self.queued(owner.session).isEmpty }
+        XCTAssertTrue(queued(owner.session)[0].contains("approval_id: helper-edit"))
+        XCTAssertTrue(queued(owner.session)[0].contains("thread_id: \(helper)"))
+
+        // Repeats of the same prompt are told once.
+        state.queuePermissionRequest(request)
+        try await settle()
+        XCTAssertEqual(queued(owner.session).count, 1)
+
+        // The main agent's own prompts already show in its conversation.
+        state.queuePermissionRequest(PermissionRequest(
+            id: "own-edit", toolName: "Edit", toolInput: [:], runToken: "token", sessionId: owner.session
+        ))
+        XCTAssertNil(state.mobilePendingRequests["own-edit"]?.relaySessionId)
+    }
+
     func testCalendarOnlyCountsCurrentTimedEvents() {
         let now = Date.now
         let event = CalendarBusyEntry(start: now.addingTimeInterval(-60), end: now.addingTimeInterval(60))

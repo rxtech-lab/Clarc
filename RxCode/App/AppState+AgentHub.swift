@@ -198,16 +198,27 @@ extension AppState {
         window.generalRoute = .agents
     }
 
-    /// Points a new chat's model controls at the agent's configuration.
     func applyAgentModel(_ agent: AgentProfile, to window: WindowState) {
+        applyAgentConversationSettings(agent, to: window)
+        if let effort = resolvedAgentConfig(agent).effort, !effort.isEmpty { window.sessionEffort = effort }
+    }
+
+    /// Applies the profile even when a conversation was restored with older session overrides.
+    func applyAgentConversationSettings(_ agent: AgentProfile, to window: WindowState) {
         let config = resolvedAgentConfig(agent)
-        if let model = config.model, !model.isEmpty {
-            setSessionModel(model, provider: config.provider, in: window)
-        } else if let provider = config.provider {
-            window.sessionAgentProvider = provider
+        let provider = config.provider ?? selectedAgentProvider
+        let model = config.model ?? fallbackModel(for: provider, project: agentConversationProject(agent))
+        window.sessionAgentProvider = provider
+        window.sessionModel = model
+        window.sessionPermissionMode = .auto
+        let clientID = provider == .acp ? acpSelectionParts(for: model)?.clientId : nil
+        updateState(window.currentSessionId ?? window.newSessionKey) { state in
+            if state.agentProvider != provider || state.model != model { state.activeModelName = nil }
+            state.agentProvider = provider
+            state.model = model
+            state.acpClientId = clientID
+            state.permissionMode = .auto
         }
-        if let effort = config.effort, !effort.isEmpty { window.sessionEffort = effort }
-        if let mode = config.permissionMode { setSessionPermissionMode(mode, in: window) }
     }
 
     /// Sends the agent a message from the user. Returns the conversation, which

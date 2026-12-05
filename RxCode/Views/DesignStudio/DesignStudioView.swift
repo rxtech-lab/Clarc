@@ -75,6 +75,8 @@ struct DesignStudioView: View {
         HSplitView {
             sidebar.frame(minWidth: 155, idealWidth: 210, maxWidth: 300)
             canvas.frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .bottom, spacing: 0) { canvasBar }
+                .overlay(alignment: .top) { canvasStatus }
                 .background(.background.secondary)
             sidePanel.frame(minWidth: 250, idealWidth: 310, maxWidth: 440)
         }
@@ -119,84 +121,133 @@ struct DesignStudioView: View {
             Text("This publishes a blank screen as the next version, clears the refinement chat and removes any approval. Earlier versions stay in the version menu.")
         }
         .planningError($error)
-        .overlay(alignment: .bottom) {
-            if let progress = room.designProgress {
-                PlanStudioProgress(label: progress) { app.stopDesign(room) }
-            } else if let problem = room.designError {
-                HStack {
-                    Label(problem, systemImage: "exclamationmark.triangle").textSelection(.enabled)
-                    Button("Dismiss") { room.designError = nil }
-                }.padding(10).background(.regularMaterial, in: .rect(cornerRadius: 10)).padding()
+    }
+
+    @ViewBuilder private var canvasStatus: some View {
+        if let progress = room.designProgress {
+            PlanStudioProgress(label: progress) { app.stopDesign(room) }
+        } else if let problem = room.designError {
+            HStack {
+                Label(problem, systemImage: "exclamationmark.triangle").textSelection(.enabled)
+                Button("Dismiss") { room.designError = nil }
             }
+            .padding(10).glassEffect(.regular, in: .rect(cornerRadius: 12)).padding()
         }
     }
 
     @ToolbarContentBuilder private var studioToolbar: some ToolbarContent {
-        ToolbarItemGroup {
-            Picker("Preview mode", selection: $simulatorMode) { Text("Quick").tag(false); Text("Simulator").tag(true) }
-                .pickerStyle(.segmented).fixedSize().accessibilityIdentifier("design-mode")
-            if simulatorMode {
-                Picker("Simulator device", selection: $simulator.deviceID) {
-                    if simulator.devices.isEmpty { Text("No devices").tag(String?.none) }
-                    ForEach(simulator.devices) { d in
-                        Text("\(d.name) · iOS \(d.runtime)").tag(Optional(d.id)).disabled(!d.supported)
-                    }
-                }.labelsHidden().accessibilityIdentifier("design-simulator-device")
-                if let label = room.designSimulatorStatus.label {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(label)
-                        if case .failed = room.designSimulatorStatus, let prior = simulator.lastConfirmed {
-                            Text("Last confirmed v\(prior.number)")
-                        }
-                    }.font(.caption).padding(.horizontal, 7).padding(.vertical, 4).background(.quaternary, in: .capsule)
-                }
-            } else {
-                Picker("Device", selection: $device) { ForEach(DesignDevice.allCases) { Text($0.name).tag($0) } }
-                    .labelsHidden().accessibilityIdentifier("design-device")
-                Button("Rotate", systemImage: "rotate.right") { rotated.toggle() }.labelStyle(.iconOnly)
-                Toggle("Dark appearance", systemImage: dark ? "moon.fill" : "sun.max", isOn: $dark).labelStyle(.iconOnly)
-            }
+        ToolbarItem(placement: .navigation) { versionMenu }
+        ToolbarItem(placement: .principal) {
             Picker("Canvas interaction", selection: $interaction) {
                 Text("Select").tag(DesignInteraction.select)
                 Text("Interact").tag(DesignInteraction.interact)
-            }.pickerStyle(.segmented).fixedSize().accessibilityIdentifier("design-interaction")
+            }
+            .pickerStyle(.segmented).fixedSize()
+            .help("Select elements to comment on them, or interact with the mock UI")
+            .accessibilityIdentifier("design-interaction")
         }
-        ToolbarItemGroup {
-            Menu {
-                ForEach(room.designVersions.reversed()) { v in
-                    Button("v\(v.number) · \(v.mock.title)") { versionID = v.id }
-                }
-                if !room.designVersions.isEmpty {
-                    Divider()
-                    Button("Start from Scratch…", systemImage: "eraser") { confirmingReset = true }
-                        .disabled(!room.canRunDesign)
-                }
-            } label: { Text("v\(version?.number ?? 0)") }
-            .accessibilityIdentifier("design-versions")
+        ToolbarItem(placement: .primaryAction) {
             Button { showingIssues.toggle() } label: {
-                Label("Issues (\(issueCount))", systemImage: "text.bubble")
-            }.labelStyle(.titleAndIcon).accessibilityIdentifier("design-issues")
+                Label("Issues (\(issueCount))", systemImage: issueCount > 0 ? "exclamationmark.bubble" : "text.bubble")
+            }
+            .labelStyle(.titleAndIcon)
+            .help("Review open comments and layout problems")
+            .accessibilityIdentifier("design-issues")
             .popover(isPresented: $showingIssues) {
                 DesignIssuesPopover(comments: issueComments, issues: issues, canSend: room.canRunDesign) { comments, problems in
                     showingIssues = false
                     app.reworkDesign(room: room, commentIDs: comments, issues: problems, cwd: cwd)
                 }
             }
-            if let version {
-                let approved = room.plan.approvedDesignVersionID == version.id
-                Button(approved ? String(localized: "Approved") : String(localized: "Approve v\(version.number)")) {
-                    if simulatorMode, simulator.confirmed?.id != version.id {
-                        if let seen = simulator.confirmed ?? simulator.lastConfirmed {
-                            approvalWarning = String(localized: "Simulator is showing v\(seen.number). Approve v\(version.number) anyway?")
-                        } else {
-                            approvalWarning = String(localized: "Simulator has not confirmed a version. Approve v\(version.number) anyway?")
+        }
+        if let version {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) { approveButton(version) }
+        }
+    }
+
+    private var versionMenu: some View {
+        Menu {
+            ForEach(room.designVersions.reversed()) { v in
+                Button("v\(v.number) · \(v.mock.title)") { versionID = v.id }
+            }
+            if !room.designVersions.isEmpty {
+                Divider()
+                Button("Start from Scratch…", systemImage: "eraser") { confirmingReset = true }
+                    .disabled(!room.canRunDesign)
+            }
+        } label: {
+            Label("v\(version?.number ?? 0)", systemImage: "square.stack.3d.up").labelStyle(.titleAndIcon)
+        }
+        .help("Switch between design versions")
+        .accessibilityIdentifier("design-versions")
+    }
+
+    private func approveButton(_ version: DesignVersion) -> some View {
+        let approved = room.plan.approvedDesignVersionID == version.id
+        return Button {
+            if simulatorMode, simulator.confirmed?.id != version.id {
+                if let seen = simulator.confirmed ?? simulator.lastConfirmed {
+                    approvalWarning = String(localized: "Simulator is showing v\(seen.number). Approve v\(version.number) anyway?")
+                } else {
+                    approvalWarning = String(localized: "Simulator has not confirmed a version. Approve v\(version.number) anyway?")
+                }
+            } else { approve() }
+        } label: {
+            Label(approved ? String(localized: "Approved") : String(localized: "Approve v\(version.number)"),
+                  systemImage: approved ? "checkmark.seal.fill" : "checkmark.seal")
+                .labelStyle(.titleAndIcon)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!room.canRunDesign || approved)
+        .help(room.canRunDesign ? "Approve the selected design" : "Wait for the current turn to finish")
+        .accessibilityIdentifier("design-approve")
+    }
+
+    /// Preview controls float over the canvas, the way Xcode previews do, so the window toolbar
+    /// only holds document actions.
+    private var canvasBar: some View {
+        HStack(spacing: 10) {
+            Picker("Preview mode", selection: $simulatorMode) { Text("Quick").tag(false); Text("Simulator").tag(true) }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .accessibilityIdentifier("design-mode")
+            Divider().frame(height: 16)
+            if simulatorMode {
+                Picker("Simulator device", selection: $simulator.deviceID) {
+                    if simulator.devices.isEmpty { Text("No devices").tag(String?.none) }
+                    ForEach(simulator.devices) { d in
+                        Text("\(d.name) · iOS \(d.runtime)").tag(Optional(d.id)).disabled(!d.supported)
+                    }
+                }
+                .labelsHidden().fixedSize()
+                .accessibilityIdentifier("design-simulator-device")
+                if let label = room.designSimulatorStatus.label {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(label)
+                        if case .failed = room.designSimulatorStatus, let prior = simulator.lastConfirmed {
+                            Text("Last confirmed v\(prior.number)").foregroundStyle(.secondary)
                         }
-                    } else { approve() }
-                }.disabled(!room.canRunDesign || approved)
-                    .help(room.canRunDesign ? "Approve the selected design" : "Wait for the current turn to finish")
-                    .accessibilityIdentifier("design-approve")
+                    }
+                    .font(.caption).lineLimit(1)
+                }
+            } else {
+                Picker("Device", selection: $device) { ForEach(DesignDevice.allCases) { Text($0.name).tag($0) } }
+                    .labelsHidden().fixedSize()
+                    .accessibilityIdentifier("design-device")
+                Button("Rotate", systemImage: "rotate.right") { rotated.toggle() }
+                    .help("Rotate the device")
+                Toggle("Dark appearance", systemImage: dark ? "moon.fill" : "sun.max", isOn: $dark)
+                    .toggleStyle(.button)
+                    .help(dark ? "Use light appearance" : "Use dark appearance")
             }
         }
+        .labelStyle(.iconOnly).buttonStyle(.borderless)
+        .controlSize(.small)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.bottom, 12).padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("design-canvas-bar")
     }
 
     private func approve() {

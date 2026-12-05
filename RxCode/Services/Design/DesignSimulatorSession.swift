@@ -8,7 +8,7 @@ nonisolated enum DesignSimulatorStatus: Equatable {
         case .idle: nil
         case .booting(let name): String(localized: "Booting \(name)…")
         case .installingPlayer: String(localized: "Installing player…")
-        case .loading(let n): String(localized: "Loading v\(n) in Simulator…")
+        case .loading(let n): String(localized: "Loading v\(n)… Tap Open in Simulator if prompted.")
         case .viewing(let n): String(localized: "Simulator: Viewing v\(n)")
         case .disconnected: String(localized: "Simulator disconnected")
         case .failed: String(localized: "Simulator setup failed")
@@ -37,7 +37,7 @@ actor DesignSimulatorSession {
     private let acknowledgmentTimeout: Duration
 
     init(player: URL? = Bundle.main.url(forResource: "RxCodeDesignPlayer", withExtension: "app"),
-         acknowledgmentTimeout: Duration = .seconds(15),
+         acknowledgmentTimeout: Duration = .seconds(60),
          run: @escaping Run = { args, timeout in try await DesignCommand.run("/usr/bin/xcrun", ["simctl"] + args, timeout: timeout) }) {
         self.player = player
         self.acknowledgmentTimeout = acknowledgmentTimeout
@@ -69,14 +69,28 @@ actor DesignSimulatorSession {
     }
 
     func open(_ device: DesignSimulatorDevice) async throws {
-        _ = try await DesignCommand.run("/usr/bin/open", ["-b", "com.apple.iphonesimulator", "--args", "-CurrentDeviceUDID", device.id])
+        let output = try await DesignCommand.run("/usr/bin/xcode-select", ["--print-path"])
+        let path = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let arguments = try Self.openArguments(for: device.id, developerDirectory: URL(filePath: path, directoryHint: .isDirectory))
+        _ = try await DesignCommand.run("/usr/bin/open", arguments)
+    }
+
+    static func openArguments(for deviceID: String, developerDirectory: URL) throws -> [String] {
+        let hub = developerDirectory.deletingLastPathComponent().appending(path: "Applications/DeviceHub.app")
+        if FileManager.default.fileExists(atPath: hub.path) {
+            let url = URL(string: "devices://device/open")!.appending(queryItems: [.init(name: "id", value: deviceID)])
+            return ["-a", hub.path, url.absoluteString]
+        }
+        let simulator = developerDirectory.appending(path: "Applications/Simulator.app")
+        guard FileManager.default.fileExists(atPath: simulator.path) else {
+            throw DesignFormatError("Could not find Device Hub or Simulator in the selected Xcode installation (\(developerDirectory.path)). Check Xcode → Settings → Locations → Command Line Tools.")
+        }
+        return ["-a", simulator.path, "--args", "-CurrentDeviceUDID", deviceID]
     }
 
     func boot(_ device: DesignSimulatorDevice) async throws {
         guard device.supported else { throw DesignFormatError("The design player requires iOS 26 or later.") }
-        if !device.booted { _ = try await run(["boot", device.id], 60) }
-        _ = try await run(["bootstatus", device.id], 150)
-        try await open(device)
+        _ = try await run(["bootstatus", device.id, "-b"], 150)
     }
 
     private func container(_ device: String, _ kind: String) async throws -> URL {
@@ -124,7 +138,7 @@ actor DesignSimulatorSession {
             }
             try await Task.sleep(for: .milliseconds(150))
         }
-        throw DesignFormatError("The player did not confirm v\(version.number) before the request timed out.")
+        throw DesignFormatError("The player did not confirm v\(version.number) in time. Open the simulator window, accept the Design Player prompt if shown, then reconnect.")
     }
 
     func display(_ connection: Connection) throws -> DesignPlayerRequest.Display {

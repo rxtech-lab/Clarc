@@ -167,7 +167,7 @@ struct AgentDetailView: View {
             AgentThreadContextBanner(agent: agent, openConversation: {
                 state.openAgentConversation(agent.id, in: window)
             })
-            ChatView(inputAccessory: { ChatToolbarControls(placement: .composer) }, aboveInputAccessory: {
+            ChatView(showsStatusLine: isSubagentThread, inputAccessory: { ChatToolbarControls(placement: .composer) }, aboveInputAccessory: {
                 VStack(spacing: 8) {
                     AgentConfirmationBanner()
                     PermissionQueueBanner()
