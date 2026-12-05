@@ -2,6 +2,8 @@ import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
 
+private let planImagePreviewHeight: CGFloat = 420
+
 struct TrackedPlanMarkdown: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let markdown: String
@@ -10,6 +12,8 @@ struct TrackedPlanMarkdown: View {
     var animateEdits = false
     var compact = false
     var addComment: ((Int, String) throws -> Void)?
+    /// The whole plan and where `markdown` starts in it, when this view shows one passage.
+    var source: (markdown: String, offset: Int)?
     /// Queues a comment on selected text: the quote, its source range, and the comment.
     var queueComment: ((String, NSRange?, String) -> Void)?
 
@@ -52,11 +56,11 @@ struct TrackedPlanMarkdown: View {
             PlanSelectionCommentPopover(
                 quote: draft.selection.text,
                 location: CodingPlanQueuedComment(
-                    quote: "", lines: CodingPlanQueuedComment.lines(for: draft.selection.sourceRange, in: markdown),
+                    quote: "", lines: CodingPlanQueuedComment.lines(for: planRange(draft.selection.sourceRange), in: source?.markdown ?? markdown),
                     versionNumber: nil, comment: "").location,
                 cancel: { commentDraft = nil }
             ) { comment in
-                queueComment?(draft.selection.text, draft.selection.sourceRange, comment)
+                queueComment?(draft.selection.text, planRange(draft.selection.sourceRange), comment)
                 commentDraft = nil
                 textSelection = nil
                 draft.selection.clear()
@@ -82,8 +86,13 @@ struct TrackedPlanMarkdown: View {
         }
     }
 
+    private func planRange(_ range: NSRange?) -> NSRange? {
+        range.map { NSRange(location: $0.location + (source?.offset ?? 0), length: $0.length) }
+    }
+
     private var document: MarkdownContentView {
         let view = MarkdownContentView(text: markdown, style: compact ? .rxCodeCompact : .rxCodeChat)
+            .imagePreviews(maxHeight: planImagePreviewHeight)
             .annotating(edits.compactMap(\.range)) { index, anchor in
                 selection = Selection(id: index, anchor: anchor)
             }
@@ -157,6 +166,7 @@ private struct PlanStrikethrough: View {
         }
         var body: some View {
             MarkdownContentView(text: markdown, style: compact ? .rxCodeCompact : .rxCodeChat)
+                .imagePreviews(maxHeight: planImagePreviewHeight)
                 .crossingOut(ranges, progress: min(1, max(0, progress)))
         }
     }

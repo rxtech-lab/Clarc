@@ -64,6 +64,9 @@ struct RxCodeApp: App {
         _workspaceManager = State(initialValue: manager)
         terminationDelegate.workspaces = manager
         #if DEBUG
+        if ReminderRecording.enabled {
+            UserDefaults.standard.set(true, forKey: "onboardingCompleted")
+        }
         if AppSupport.isScreenshotCapture {
             UserDefaults.standard.set(true, forKey: "onboardingCompleted")
             UserDefaults.standard.set(false, forKey: "showMenuBarExtra")
@@ -106,6 +109,15 @@ struct RxCodeApp: App {
         .defaultLaunchBehavior(.presented)
         .commands {
             WindowActionCommands(updateService: updateService)
+            #if DEBUG
+            if ReminderRecording.enabled {
+                CommandMenu("Recording") {
+                    Button("Show Reminder Alerts") { Task { await appState.showRecordingReminders() } }
+                    Button("Open Release Checklist") { appState.openRecordingDocument("Release checklist.txt") }
+                    Button("Open Draft Help") { appState.openRecordingDocument("Help.md") }
+                }
+            }
+            #endif
             CommandMenu("Theme") {
                 ForEach(AppTheme.allCases) { theme in
                     Button {

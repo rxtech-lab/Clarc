@@ -14365,6 +14365,9 @@
         }
       }
     },
+    "Generate Storyboard" : {
+
+    },
     "Generate Title" : {
       "localizations" : {
         "ko" : {
@@ -14380,6 +14383,9 @@
           }
         }
       }
+    },
+    "Generate Video" : {
+
     },
     "Generates notification summaries and translations independently of the General Agent. Defaults to Apple Intelligence. Supports Claude Code, Codex, ACP clients, and installed local text models (MLX / GGUF). During calls, the voice assistant announces updates. If generation fails, the original text is preserved." : {
 
@@ -15366,6 +15372,15 @@
 
     },
     "Ignore Patterns" : {
+
+    },
+    "Illustrate this plan with four scenes drawn together in one image." : {
+
+    },
+    "Image" : {
+
+    },
+    "Image Unavailable" : {
 
     },
     "Images" : {
@@ -20827,6 +20842,9 @@
         }
       }
     },
+    "No Storyboard" : {
+
+    },
     "No Subagents Yet" : {
 
     },
@@ -22061,6 +22079,9 @@
           }
         }
       }
+    },
+    "Open storyboard" : {
+
     },
     "Open System Settings" : {
 
@@ -24503,6 +24524,9 @@
         }
       }
     },
+    "Regenerate %@" : {
+
+    },
     "Regenerate from README" : {
 
     },
@@ -26805,6 +26829,12 @@
           }
         }
       }
+    },
+    "Scene %lld" : {
+
+    },
+    "Scene medium" : {
+
     },
     "Schedule" : {
       "localizations" : {
@@ -30394,6 +30424,9 @@
         }
       }
     },
+    "Storyboard" : {
+
+    },
     "Strategy" : {
 
     },
@@ -31797,6 +31830,9 @@
 
     },
     "The project for this checkout is no longer available." : {
+
+    },
+    "The project is no longer available on your Mac." : {
 
     },
     "The project was added on this Mac, but it couldn't be synced to the cloud: %@" : {
@@ -34225,6 +34261,9 @@
         }
       }
     },
+    "Video" : {
+
+    },
     "Video Not Found" : {
 
     },
@@ -35249,6 +35288,9 @@
       }
     },
     "Your Flowcy account has no enabled speech models." : {
+
+    },
+    "Your Mac couldn't start the thread." : {
 
     },
     "Your Mac transcribes your speech, sends it to this agent’s chat model, and reads its reply aloud." : {

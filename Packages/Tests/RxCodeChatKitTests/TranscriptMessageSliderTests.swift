@@ -24,6 +24,33 @@ struct TranscriptMessageSliderTests {
     }
 
     #if os(macOS)
+    @Test func multilineUserCardFitsItsTranscriptCell() async throws {
+        _ = NSApplication.shared
+        let model = SliderTestModel()
+        let prompt = Array(repeating: "A paragraph of the pull request description.", count: 9)
+            .joined(separator: "\n\n")
+        model.items = [.message(ChatMessage(role: .user, content: prompt))]
+        let host = NSHostingView(rootView: SliderTestChat(model: model).environment(ChatBridge()))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 540),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        func cardFits(containing phrase: String) -> Bool {
+            guard let table = findView(NSTableView.self, in: host), table.numberOfRows == 2,
+                  let cell = table.view(atColumn: 0, row: 0, makeIfNecessary: false),
+                  let text = findView(NSTextView.self, in: cell), text.string.contains(phrase) else { return false }
+            let rect = text.convert(text.bounds, to: table)
+            let row = table.rect(ofRow: 0)
+            return rect.height > 80 && row.contains(rect.insetBy(dx: 0, dy: -14))
+        }
+        try #require(await waitForLayout(in: host) { cardFits(containing: "description") })
+        let replacement = prompt.replacingOccurrences(of: "description", with: "summary")
+        model.items = [.message(ChatMessage(role: .user, content: replacement))]
+        #expect(try await waitForLayout(in: host) { cardFits(containing: "summary") })
+    }
+
     @Test func pinnedSliderShowsItsMarksWhileIdleAndIgnoresInput() throws {
         let navigation = TranscriptMessageNavigation()
         let overlay = TranscriptMessageSliderOverlay(

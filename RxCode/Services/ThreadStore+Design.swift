@@ -65,6 +65,11 @@ extension ThreadStore {
         try context.transaction { context.insert(DesignCommentRecord(stored)) }
     }
 
+    func deleteDesignComment(_ id: UUID) throws {
+        let rows = try context.fetch(FetchDescriptor(predicate: #Predicate<DesignCommentRecord> { $0.id == id }))
+        try context.transaction { for row in rows { context.delete(row) } }
+    }
+
     /// Keep versions referenced by surviving implementation threads. Once the last owner is deleted they can be collected.
     func deleteDesignRecords(for rows: [ChatThread]) throws {
         let deleting = Set(rows.map(\.id))

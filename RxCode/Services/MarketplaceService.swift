@@ -43,6 +43,9 @@ actor MarketplaceService {
     // MARK: - Fetch Catalog
 
     func fetchCatalog(forceRefresh: Bool = false) async -> [MarketplacePlugin] {
+        #if DEBUG
+        if ReminderRecording.enabled { return [Self.reminderSkill] }
+        #endif
         if !forceRefresh,
            let cacheDate,
            Date().timeIntervalSince(cacheDate) < cacheTTL,
@@ -326,9 +329,28 @@ actor MarketplaceService {
 
     // MARK: - Installation
 
+    #if DEBUG
+    private static let reminderSkill = MarketplacePlugin(
+        name: "reminder-testing", description: ReminderRecording.skill, author: "Reminder Release",
+        category: "development", homepage: "", marketplace: "Reminder Release", sourceType: .local, skillPaths: [])
+
+    func seedReminderTestingSkill() throws {
+        let skill = Self.reminderSkill
+        var config = try loadConfig()
+        config.plugins.removeAll { $0.id == skill.id }
+        config.plugins.append(MarketplacePluginRecord(name: skill.name, marketplace: skill.marketplace,
+                                                      summary: skill.description, category: skill.category, marketplaceSource: nil,
+                                                      sourceType: .local, instructions: ReminderRecording.skill))
+        try saveConfig(config)
+    }
+    #endif
+
     /// Retrieve installed plugin names from RxCode state, plus legacy Claude installs.
     func installedPluginNames() async -> Set<String> {
         var names = Set((try? loadConfig().plugins.map(\.name)) ?? [])
+        #if DEBUG
+        if ReminderRecording.enabled { return names }
+        #endif
         names.formUnion(await installedClaudePluginNames())
         return names
     }

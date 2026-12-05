@@ -12,6 +12,7 @@ struct CodingPlanWorkspace: View {
     @State private var selectedVersionID: UUID?
     @State private var newestArrival: UUID?
     @State private var revision: CodingPlan.Version?
+    @State private var storyboard: StoryboardTarget?
     @State private var implementing: CodingPlan.Version?
     @State private var showingReviewers = false
     @State private var newReviewer: CodingPlan.Reviewer?
@@ -24,6 +25,13 @@ struct CodingPlanWorkspace: View {
     @State private var showingQueuedComments = false
     @State private var status: String?
     @GestureState private var dividerTranslation: CGFloat = 0
+
+    private struct StoryboardTarget: Identifiable {
+        let versionID: UUID
+        var sceneID: UUID?
+        var refining = false
+        var id: UUID { versionID }
+    }
 
     private var plan: CodingPlan { room.plan }
     private var cwd: String {
@@ -90,6 +98,11 @@ struct CodingPlanWorkspace: View {
                 selectedVersionID = nil
             }
         }
+        .sheet(item: $storyboard) { target in
+            PlanStoryboardSheet(room: room, versionID: target.versionID, cwd: cwd, sourcePlan: returnToChat == nil,
+                                initialRefinement: target.refining ? target.sceneID : nil,
+                                selection: target.refining ? nil : target.sceneID)
+        }
         .sheet(item: $implementing) { chosen in
             CodingPlanImplementationSheet(model: plan.configuration.planner,
                 versionNumber: (plan.versions.firstIndex { $0.id == chosen.id } ?? 0) + 1,
@@ -104,6 +117,7 @@ struct CodingPlanWorkspace: View {
         }
         .onChange(of: plan.id) { radio.stop() }
         .onDisappear { radio.stop() }
+        .task(id: plan.id) { if returnToChat == nil { appState.loadDesigns(room) } }
     }
 
     private func splitWorkspace(width: CGFloat) -> some View {
@@ -321,6 +335,12 @@ struct CodingPlanWorkspace: View {
             }
             if index != nil, !message.isReview, let briefing = message.briefing { agentFeedback(briefing) }
             if let index { planChip(versionAt: index, fromUser: message.model == nil) }
+            if let id = message.storyboardVersionID, let target = plan.versions.first(where: { $0.id == id }) {
+                Button("Open Storyboard", systemImage: "rectangle.split.2x2") {
+                    storyboard = .init(versionID: target.id)
+                }
+                .accessibilityIdentifier("coding-plan-open-storyboard")
+            }
         }
     }
 
@@ -430,7 +450,6 @@ struct CodingPlanWorkspace: View {
     private var documentPane: some View {
         let page = documentPage
         return VStack(alignment: .leading, spacing: 0) {
-            if returnToChat == nil { DesignStudioCard(room: room, cwd: cwd) }
             HStack {
                 Label("Implementation Plan", systemImage: "doc.text").font(.headline).lineLimit(1)
                 Spacer(minLength: 4)
@@ -454,7 +473,7 @@ struct CodingPlanWorkspace: View {
                 if !plan.versions.isEmpty { versionsMenu }
                 CodingPlanDownloadMenu(
                     planID: plan.id,
-                    markdown: page.markdown,
+                    markdown: page.versionID.flatMap { id in plan.versions.first { $0.id == id } }?.portableMarkdown ?? page.markdown,
                     versionNumber: plan.versions.firstIndex { $0.id == page.versionID }.map { $0 + 1 }
                 )
             }
@@ -466,20 +485,14 @@ struct CodingPlanWorkspace: View {
                         ContentUnavailableView("Awaiting the Draft", systemImage: "doc.text", description: Text("The planner’s response will appear here."))
                     } else {
                         ScrollView {
-                            Group {
+                            VStack(alignment: .leading, spacing: 16) {
                                 if case .writing = page.id {
-                                    if page.markdown.contains("```mermaid") {
-                                        VStack(alignment: .leading, spacing: 0) {
-                                            MarkdownContentView(text: page.markdown)
-                                            Text(verbatim: "▍").foregroundStyle(.secondary).accessibilityHidden(true)
-                                        }
-                                    } else {
-                                        MarkdownContentView(text: page.markdown, showsTrailingCursor: true, fadeNewText: !reduceMotion)
-                                    }
+                                    LivePlanDocumentView(markdown: page.markdown, fadeNewText: !reduceMotion)
                                 } else {
-                                    TrackedPlanMarkdown(markdown: page.markdown, edits: page.edits, reviewer: page.reviewer,
+                                    PlanDocumentView(markdown: page.markdown, edits: page.edits, reviewer: page.reviewer,
                                         animateEdits: page.animateEdits, addComment: commentAction(for: page.versionID),
-                                        queueComment: queueAction(for: page))
+                                        queueComment: queueAction(for: page)) { visualCard($0) }
+                                    ForEach(unplacedVisuals(in: page), id: \.self) { visualCard($0) }
                                 }
                             }
                             .frame(maxWidth: 820, alignment: .leading)
@@ -497,6 +510,32 @@ struct CodingPlanWorkspace: View {
         .overlay(alignment: .top) { statusOverlay }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("coding-plan-document")
+    }
+
+    @ViewBuilder private func visualCard(_ kind: PlanVisualBlock.Kind) -> some View {
+        switch kind {
+        case .storyboard:
+            if let version {
+                StoryboardPlanCard(room: room, version: version, cwd: cwd,
+                                   editable: returnToChat == nil && plan.approvedVersionID == nil && !room.isHandingOff) { scene, refining in
+                    storyboard = .init(versionID: version.id, sceneID: scene, refining: refining)
+                }
+            }
+        case .designStudio:
+            DesignStudioCard(room: room, cwd: cwd, editable: returnToChat == nil)
+        }
+    }
+
+    /// Visuals made for plans without a block, such as a storyboard requested in the debate, follow the text.
+    private func unplacedVisuals(in page: DocumentPage) -> [PlanVisualBlock.Kind] {
+        let placed = PlanVisualBlock.find(in: page.markdown).map(\.kind)
+        return PlanVisualBlock.Kind.allCases.filter { kind in
+            guard !placed.contains(kind) else { return false }
+            switch kind {
+            case .storyboard: return page.versionID == version?.id && (version?.storyboard != nil || version?.pendingStoryboardPrompts != nil)
+            case .designStudio: return returnToChat == nil && (!room.designVersions.isEmpty || room.designRunID != nil)
+            }
+        }
     }
 
     private struct DocumentPage {
@@ -612,9 +651,10 @@ struct CodingPlanWorkspace: View {
                 Button("Implement…", systemImage: "play.fill") { implementing = version }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("coding-plan-implement")
+                    .disabled(room.storyboardProgress != nil)
             }
         }
-        .disabled(room.isHandingOff || room.designRunID != nil)
+        .disabled(room.isHandingOff || (room.designRunID != nil && !room.isDraftingDesign))
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
 

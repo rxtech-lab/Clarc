@@ -97,7 +97,7 @@ struct CodingPlanChatSurface<Chat: View>: View {
         .sheet(item: $fullPlan) { version in
             NavigationStack {
                 ScrollView {
-                    MarkdownContentView(text: version.markdown)
+                    MarkdownContentView(text: version.portableMarkdown)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(22)
                 }

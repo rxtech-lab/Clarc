@@ -11,6 +11,8 @@ nonisolated struct DesignOutline: Codable, Sendable {
     var screens: [Screen]
     var initialState: [String: JSONValue]
     var redrawScreenIDs: [String]?
+    /// What the agent tells the user about a rework.
+    var reply: String?
 
     init(_ mock: DesignMock) {
         title = mock.title
@@ -118,7 +120,8 @@ nonisolated extension CodingPlan {
     func designReworkPrompt(outline: DesignOutline, feedback: String) -> String {
         """
         Revise this existing screen outline for the selected feedback. Keep unaffected screens and stable IDs.
-        Return the same outline shape plus redrawScreenIDs listing each screen whose layout, links or use of state must change.
+        Return the same outline shape plus redrawScreenIDs listing each screen whose layout, links or use of state must change,
+        and reply, one or two plain sentences telling the user what you are changing.
         Add or remove screens only if the flow needs it. \(designReplyFormat)
 
         \(designContext)

@@ -870,6 +870,10 @@ final class AppState: IDEToolHandling {
     /// the real service. Production code never writes to this dictionary.
     var agentBackendOverrides: [AgentProvider: any AgentBackend] = [:]
 
+    #if DEBUG
+    var reminderRecordingTake: ReminderRecordingTake?
+    #endif
+
     /// What each provider's backend reported for `availableReasoningLevels()`.
     /// A property of the agent binary rather than of any thread, so it is
     /// fetched once per provider and read by the composer's effort picker.

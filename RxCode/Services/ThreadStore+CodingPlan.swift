@@ -20,7 +20,7 @@ extension ThreadStore {
         return plan
     }
 
-    func saveCodingPlan(_ plan: CodingPlan, implementation: ChatSession.Summary? = nil) throws {
+    func saveCodingPlan(_ plan: CodingPlan, implementation: ChatSession.Summary? = nil, notifying: Bool = true) throws {
         guard let source = fetch(id: plan.id.uuidString) else {
             throw PlanningTurnError(message: "The planning thread has been deleted.")
         }
@@ -42,7 +42,7 @@ extension ThreadStore {
         source.codingPlanData = data
         do {
             try context.save()
-            onCodingPlansChanged?()
+            if notifying { onCodingPlansChanged?() }
         } catch {
             source.codingPlanData = oldData
             if let child { context.delete(child) }

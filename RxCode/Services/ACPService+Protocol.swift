@@ -518,10 +518,14 @@ extension ACPService {
         }
         let toolCall = params.objectValue?["toolCall"]?.objectValue ?? [:]
         if entry.isEphemeral {
-            let isQuestion = entry.hasIDEBridge && Self.isAskUserPermission(params)
-            logger.info("[ACP] ephemeral permission title=\(toolCall["title"]?.stringValue ?? "-", privacy: .public) question=\(isQuestion, privacy: .public)")
+            let name = IDEToolRegistry.createPlanStoryboard.name
+            let title = toolCall["title"]?.stringValue ?? ""
+            let storyboard = [name, IDEToolRegistry.mcpToolPrefix + name, "rxcode-ide_" + name,
+                              "rxcode-ide/" + name, "Tool: rxcode-ide/" + name].contains(title)
+            let allowed = entry.hasIDEBridge && (Self.isAskUserPermission(params) || storyboard)
+            logger.info("[ACP] ephemeral permission title=\(toolCall["title"]?.stringValue ?? "-", privacy: .public) allowed=\(allowed, privacy: .public)")
             let option = params.objectValue?["options"]?.arrayValue?
-                .first { $0.objectValue?["kind"]?.stringValue == (isQuestion ? "allow_once" : "reject_once") }?
+                .first { $0.objectValue?["kind"]?.stringValue == (allowed ? "allow_once" : "reject_once") }?
                 .objectValue?["optionId"]?.stringValue
             if let option {
                 sendResult(key: key, id: id, result: .object([

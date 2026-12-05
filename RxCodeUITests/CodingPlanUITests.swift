@@ -367,6 +367,33 @@ final class CodingPlanUITests: XCTestCase {
         app.buttons["Cancel"].click()
     }
 
+    func testStoryBoardReplyOpensItsSheet() throws {
+        try launchFixture()
+        try Data().write(to: finishDraft)
+        control("composer-add-menu").click()
+        control("composer-plan-mode").click()
+        let goal = app.textViews["coding-plan-goal"].firstMatch
+        XCTAssertTrue(goal.waitForExistence(timeout: 8))
+        goal.click()
+        enterText("Plan settings storage.", in: goal)
+        app.buttons["coding-plan-start"].click()
+        XCTAssertTrue(control("coding-plan-implement").waitForExistence(timeout: 30))
+        let composer = app.textViews["coding-plan-message"].firstMatch
+        composer.click()
+        enterText("story board", in: composer)
+        app.typeKey(.return, modifierFlags: [])
+        // The fixture returns plain text for the four-scene planning turn. The
+        // saved request must still open in its own sheet so it can be retried.
+        XCTAssertTrue(control("coding-plan-storyboard-error").waitForExistence(timeout: 25))
+        XCTAssertTrue(control("coding-plan-draft-storyboard").exists)
+        let open = app.buttons["coding-plan-open-storyboard"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        open.click()
+        XCTAssertTrue(app.sheets.buttons["storyboard-draft"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.sheets.descendants(matching: .any)["studio-chat-text"].firstMatch.exists)
+        app.sheets.buttons["Done"].firstMatch.click()
+    }
+
     func testActiveAndReadyPlanRowsDoNotShowInterrupted() throws {
         try launchFixture()
         control("composer-add-menu").click()

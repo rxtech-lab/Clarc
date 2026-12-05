@@ -126,9 +126,10 @@ actor FlowcyCloudBackend: AgentBackend {
         return messages
     }
 
-    private func modelStep(model: String?, messages: [JSONValue], terminalEnabled: Bool, questionEnabled: Bool = false,
+    private func modelStep(model: String?, messages: [JSONValue], terminalEnabled: Bool, questionEnabled: Bool = false, storyboardEnabled: Bool = false,
                            onText: @Sendable (String) -> Void) async throws -> ModelStep {
         var tools = terminalEnabled ? [FlowcyToolCall.terminalDefinition] : []
+        if storyboardEnabled { tools.append(FlowcyToolCall.storyboardDefinition) }
         if questionEnabled { tools.append(FlowcyToolCall.questionDefinition) }
         var fields: [String: JSONValue] = ["messages": .array(messages), "tools": .array(tools)]
         if let model, model != AgentModel.flowcyDefaultID { fields["modelId"] = .string(model) }
@@ -157,7 +158,7 @@ actor FlowcyCloudBackend: AgentBackend {
                 step.text += text
                 onText(text)
             case "tool-call":
-                guard let call = FlowcyToolCall(event: event, terminalEnabled: terminalEnabled, questionEnabled: questionEnabled) else {
+                guard let call = FlowcyToolCall(event: event, terminalEnabled: terminalEnabled, questionEnabled: questionEnabled, storyboardEnabled: storyboardEnabled) else {
                     throw IDEToolError.handlerFailed("Flowcy requested an unavailable or invalid tool.")
                 }
                 try countPayload(line.utf8.count)
@@ -181,7 +182,7 @@ actor FlowcyCloudBackend: AgentBackend {
             let step: ModelStep
             do {
                 step = try await modelStep(model: request.model, messages: messages, terminalEnabled: terminalEnabled,
-                                           questionEnabled: questionEnabled) { continuation.yield(.textDelta($0)) }
+                                           questionEnabled: questionEnabled, storyboardEnabled: Self.offersStoryboard(request)) { continuation.yield(.textDelta($0)) }
             } catch RequestError.invalidChatRequest where questionEnabled && round == 1 {
                 // Older deployments reject new tool declarations before starting inference.
                 questionEnabled = false
@@ -215,6 +216,10 @@ actor FlowcyCloudBackend: AgentBackend {
         }
     }
 
+    private static func offersStoryboard(_ request: BackendSendRequest) -> Bool {
+        request.isEphemeral && request.inProcessTools?.tools.contains { $0.name == IDEToolRegistry.createPlanStoryboard.name } == true
+    }
+
     func send(_ request: BackendSendRequest) -> AsyncStream<StreamEvent> {
         let (stream, continuation) = AsyncStream<StreamEvent>.makeStream()
         let task = Task {
@@ -231,6 +236,7 @@ actor FlowcyCloudBackend: AgentBackend {
                 await permission.registerSession(sid: permissionSessionID, projectKey: request.cwd, mode: request.permissionMode)
             }
             var tools = terminalEnabled ? ["Bash"] : []
+            if Self.offersStoryboard(request) { tools.append("show_ui") }
             if request.askUser != nil { tools.append(IDEToolRegistry.askUser.name) }
             continuation.yield(.system(SystemEvent(subtype: "init", sessionId: sessionId, tools: tools,
                                                     model: request.model, claudeCodeVersion: nil)))

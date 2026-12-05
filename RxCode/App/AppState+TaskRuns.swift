@@ -148,6 +148,13 @@ extension AppState {
         // route can be restored, and also replaces its current chat selection.
         let window = WindowState()
         window.selectedProject = project
+        #if DEBUG
+        if reminderRecordingTake != nil, project.id == ReminderRecording.project,
+           let id = task.sessionKey, let summary = allSessionSummaries.first(where: { $0.id == id }) {
+            window.currentSessionId = id
+            await hydrateSessionIfNeeded(summary: summary, project: project)
+        }
+        #endif
 
         // Apply the agent assignment onto the per-session overrides.
         if let model = task.agent.model, !model.isEmpty {

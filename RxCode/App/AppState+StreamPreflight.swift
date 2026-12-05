@@ -113,6 +113,12 @@ extension AppState {
         includePriorContext: Bool = true,
         streamStart: Date
     ) async -> StreamPreflight {
+        #if DEBUG
+        if reminderRecordingTake != nil {
+            return StreamPreflight(mcpCodexOverrides: [], acpMCPServers: [], resolvedPrompt: prompt,
+                                   resolvedModel: model, resolvedSendMode: permissionMode)
+        }
+        #endif
         // Chat and agent projects have no repository; their folder may not exist yet.
         if projectId == Project.globalChatID || isAgentProject(projectId) {
             do {

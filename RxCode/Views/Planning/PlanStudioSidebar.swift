@@ -1,0 +1,150 @@
+import RxCodeChatKit
+import RxCodeCore
+import SwiftUI
+
+/// The refinement chat beside a studio. Comments left on a scene or an element queue above the
+/// composer and go to the agent with the next message.
+struct PlanStudioSidebar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let messages: [PlanStudioMessage]
+    let queued: [PlanStudioMessage.Item]
+    let progress: String?
+    /// Explains how to leave a comment in this studio.
+    let hint: LocalizedStringKey
+    let placeholder: LocalizedStringKey
+    /// False while the plan is closed to changes or another turn is running.
+    let isEnabled: Bool
+    let openItem: (UUID) -> Void
+    let removeItem: (UUID) -> Void
+    let stop: () -> Void
+    let send: (String) -> Void
+    @State private var draft = ""
+    /// Returned to the composer if the agent stops before it answers.
+    @State private var sent = ""
+    @State private var position = ScrollPosition(edge: .bottom)
+    @FocusState private var focused: Bool
+
+    private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSend: Bool { isEnabled && progress == nil && (!text.isEmpty || !queued.isEmpty) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            transcript
+            Divider()
+            composer.padding(12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("studio-chat")
+        .onChange(of: queued) { old, new in if new.count >= old.count { focused = true } }
+        .onChange(of: progress == nil) { _, finished in
+            guard finished else { return }
+            if messages.last?.isUser == true, draft.isEmpty { draft = sent }
+            sent = ""
+        }
+        .onChange(of: messages.last?.id) {
+            withAnimation(reduceMotion ? nil : .easeOut) { position.scrollTo(edge: .bottom) }
+        }
+    }
+
+    @ViewBuilder private var transcript: some View {
+        if messages.isEmpty, progress == nil {
+            ContentUnavailableView("Refine with the Agent", systemImage: "bubble.left.and.text.bubble.right", description: Text(hint))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(messages) { row($0) }
+                    if let progress {
+                        HStack(spacing: 8) {
+                            AnimatedDotsView().accessibilityHidden(true)
+                            Text(progress).font(.callout).foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("studio-chat-progress")
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollPosition($position)
+            .defaultScrollAnchor(.bottom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func row(_ message: PlanStudioMessage) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(message.items) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(item.title, systemImage: "text.bubble").font(.caption.weight(.semibold))
+                    if !item.note.isEmpty { MarkdownContentView(text: item.note, style: .rxCodeChatUser, expandsHorizontally: false) }
+                }
+                .foregroundStyle(ClaudeTheme.userBubbleText)
+            }
+            if !message.text.isEmpty {
+                MarkdownContentView(text: message.text, style: message.isUser ? .rxCodeChatUser : .rxCodeCompact, expandsHorizontally: false)
+            }
+        }
+        .bubbleStyle(message.isUser ? .user : .assistant)
+        .padding(message.isUser ? .leading : .trailing, 20)
+        .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(message.isUser ? "studio-chat-user" : "studio-chat-agent")
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !queued.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) { ForEach(queued) { chip($0) } }
+                }
+                .scrollIndicators(.never)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(placeholder, text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...7)
+                    .focused($focused)
+                    .onSubmit(submit)
+                    .accessibilityIdentifier("studio-chat-text")
+                if progress != nil {
+                    Button("Stop", systemImage: "stop.circle.fill", action: stop)
+                        .accessibilityIdentifier("studio-chat-stop")
+                } else {
+                    Button("Send", systemImage: "arrow.up.circle.fill", action: submit)
+                        .disabled(!canSend)
+                        .accessibilityIdentifier("studio-chat-send")
+                }
+            }
+            .labelStyle(.iconOnly).buttonStyle(.plain)
+            .imageScale(.large)
+        }
+        .padding(10)
+        .background(.background.secondary, in: .rect(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary).allowsHitTesting(false) }
+        .disabled(!isEnabled && progress == nil)
+    }
+
+    private func chip(_ item: PlanStudioMessage.Item) -> some View {
+        Button { openItem(item.id) } label: {
+            Label(item.title, systemImage: "text.bubble.fill")
+                .font(.caption.weight(.medium)).lineLimit(1)
+                .foregroundStyle(ClaudeTheme.accentText)
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(ClaudeTheme.accent.opacity(0.14), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .help(item.note)
+        .accessibilityHint("Edit this comment")
+        .accessibilityIdentifier("studio-chat-queued")
+        .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { removeItem(item.id) } }
+    }
+
+    private func submit() {
+        guard canSend else { return }
+        sent = text
+        draft = ""
+        send(sent)
+    }
+}

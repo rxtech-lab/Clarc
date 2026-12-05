@@ -4,8 +4,8 @@ import RxCodeCore
 @Observable
 final class CodingPlanRoom {
     private(set) var revision = UUID()
-    private var publishingDesign = false
-    var plan: CodingPlan { didSet { if !publishingDesign { revision = UUID() } } }
+    private var keepsRevision = false
+    var plan: CodingPlan { didSet { if !keepsRevision { revision = UUID() } } }
     var designRunID: UUID?
     var designProgress: String?
     var designError: String?
@@ -14,14 +14,27 @@ final class CodingPlanRoom {
     var designSimulatorStatus: DesignSimulatorStatus = .idle
     @ObservationIgnored var designTask: Task<Void, Never>?
     @ObservationIgnored var loadedDesigns = false
+    /// The agent is drawing the first mock UI from the plan. Continuing the debate or
+    /// implementing the plan replaces this draft.
+    var isDraftingDesign = false
+    /// Set once the user stops the first draft or starts from scratch.
+    @ObservationIgnored var skipsDesignDraft = false
     var canRunDesign: Bool { runID == nil && designRunID == nil && !isHandingOff }
+    var canContinuePlan: Bool { runID == nil && !isHandingOff && (designRunID == nil || isDraftingDesign) }
+
+    /// Update studio data without sending the debate to paired phones again.
+    func replacePlanKeepingRevision(_ plan: CodingPlan) {
+        keepsRevision = true
+        self.plan = plan
+        keepsRevision = false
+    }
 
     func didPublishDesign(_ version: DesignVersion) {
         designVersions.append(version)
         if plan.approvedDesignVersionID != nil {
-            publishingDesign = true
-            plan.approvedDesignVersionID = nil
-            publishingDesign = false
+            var updated = plan
+            updated.approvedDesignVersionID = nil
+            replacePlanKeepingRevision(updated)
         }
     }
     var liveTurn = PlanningTurn() {
@@ -39,6 +52,11 @@ final class CodingPlanRoom {
     var turnStartIndex = 0
     /// Comments on selected plan text, sent with the next debate message.
     var queuedComments: [CodingPlanQueuedComment] = []
+    var storyboardError: String?
+    var storyboardProgress: String?
+    /// Scene comments waiting in the storyboard sidebar.
+    var storyboardRefinements: [StoryboardRefinement] = []
+    @ObservationIgnored var storyboardTask: Task<Void, Never>?
     var generatingImage = false
     var isHandingOff = false
     var canEditParticipants: Bool { !isHandingOff && designRunID == nil && plan.approvedVersionID == nil }
@@ -137,6 +155,7 @@ extension AppState {
                     room.task = nil
                     room.runID = nil
                     room.liveTurn = PlanningTurn()
+                    draftDesignIfRequested(room: room, cwd: cwd)
                 }
                 if room.runID == nil {
                     debatingCodingPlanIDs.remove(planID)
@@ -148,6 +167,7 @@ extension AppState {
             do {
                 while let step = room.plan.nextStep, room.runID == run {
                     let turnID = UUID()
+                    let storyboardCommand = room.plan.hasStoryboardCommand
                     let turnStart = room.plan.contributions.endIndex
                     room.turnStartIndex = turnStart
                     let speaker = room.plan.speaker(for: step)
@@ -175,6 +195,10 @@ extension AppState {
                     if try await questions.receivedAnswerAfterTurn() { continue }
                     guard room.runID == run, !Task.isCancelled else { return }
                     var response = try result.get()
+                    if storyboardCommand, questions.storyboardPrompts == nil {
+                        _ = try await questions.ideHandleToolCall(name: IDEToolRegistry.createPlanStoryboard.name,
+                                                                   arguments: .object([:]), sessionKey: planID)
+                    }
                     if step != .draft {
                         response.text = try await CodingPlanImages.resolve(response.text) { description in
                             guard room.runID == run else { throw CancellationError() }
@@ -195,11 +219,22 @@ extension AppState {
                         throw PlanningTurnError(message: "The agent returned a radio update without its planning response.")
                     }
                     var updated = room.plan
-                    updated.finish(step, text: response.text, toolCalls: response.toolCalls, at: turnStart)
+                    updated.finish(step, text: response.text, toolCalls: response.toolCalls, at: turnStart,
+                                   storyboardPrompts: questions.storyboardPrompts)
                     try threadStore.saveCodingPlan(updated)
                     room.plan = updated
                     let message = updated.contributions[turnStart]
                     room.publishBriefing(message.radioSummary, role: speaker.role, turnID: turnID)
+                    if questions.storyboardPrompts != nil { room.storyboardError = nil }
+                    // Draft a storyboard block once the round settles. An explicit request draws right away.
+                    if let version = updated.versions.last, version.pendingStoryboardPrompts != nil, room.storyboardError == nil,
+                       questions.storyboardPrompts != nil || updated.nextStep == nil {
+                        do { try await generateStoryboard(room: room, version: version, cwd: cwd) }
+                        catch {
+                            guard room.runID == run, !Task.isCancelled else { return }
+                            room.storyboardError = error.localizedDescription
+                        }
+                    }
                 }
             } catch {
                 guard room.runID == run, !Task.isCancelled, let step = room.plan.nextStep else { return }
@@ -260,6 +295,7 @@ extension AppState {
     func sendCodingPlanMessage(_ text: String, id: UUID = UUID(), to room: CodingPlanRoom, cwd: String) throws {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
+        cancelDesignDraft(room)
         guard room.designRunID == nil else { throw DesignFormatError("Wait for the design turn to finish.") }
         guard !room.plan.contributions.contains(where: { $0.id == id }) else { return }
         guard !room.isHandingOff, room.plan.approvedVersionID == nil else {
@@ -283,10 +319,11 @@ extension AppState {
         _ room: CodingPlanRoom, base: UUID, text: String, askHost: Bool, comment: String? = nil, cwd: String
     ) throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, room.canRunDesign, room.plan.nextStep == nil,
+        guard !trimmed.isEmpty, room.canContinuePlan, room.plan.nextStep == nil,
               !room.isHandingOff, room.plan.approvedVersionID == nil, room.plan.versions.last?.id == base else {
             throw PlanningTurnError(message: "The plan has changed. Reopen the latest version to revise it.")
         }
+        cancelDesignDraft(room)
         var updated = room.plan
         if askHost {
             updated.contributions.append(.init(role: "You", model: nil, text: trimmed))
@@ -297,6 +334,12 @@ extension AppState {
         try threadStore.saveCodingPlan(updated)
         room.plan = updated
         if askHost { resumeCodingPlan(room, cwd: cwd) }
+        else {
+            if updated.versions.last?.pendingStoryboardPrompts != nil, room.storyboardError == nil, let version = updated.versions.last {
+                draftStoryboard(room: room, versionID: version.id, cwd: cwd)
+            }
+            draftDesignIfRequested(room: room, cwd: cwd)
+        }
     }
 
     func addCodingPlanComment(_ text: String, to editIndex: Int, in versionID: UUID, room: CodingPlanRoom) throws {
@@ -320,11 +363,12 @@ extension AppState {
         let sourceID = room.plan.id.uuidString
         guard let originID = window.currentSessionId,
               originID == sourceID || threadStore.fetch(id: originID)?.implementationPlanID == room.plan.id,
-              room.canRunDesign, room.plan.nextStep == nil,
+              room.canContinuePlan, room.plan.nextStep == nil,
               let version = room.plan.versions.first(where: { $0.id == versionID }),
               let source = threadStore.fetch(id: sourceID) else { return nil }
         let sourceRoom = codingPlanRoom(for: sourceID) ?? room
-        guard sourceRoom.canRunDesign else { return nil }
+        guard sourceRoom.canContinuePlan, sourceRoom.storyboardProgress == nil else { return nil }
+        cancelDesignDraft(sourceRoom)
         room.isHandingOff = true
         sourceRoom.isHandingOff = true
         defer { room.isHandingOff = false; sourceRoom.isHandingOff = false }
@@ -362,9 +406,13 @@ extension AppState {
                 let file = CodingPlanImages.directory(for: approved.id).appending(path: "\(reference.id.uuidString).jpg")
                 return Attachment(type: .image, name: file.lastPathComponent, path: file.path)
             }
+        let sceneImages = (version.storyboard ?? []).filter { $0.medium == .image }.map { scene in
+            Attachment(type: .image, name: scene.image.lastPathComponent, path: scene.image.path)
+        }
+        let attachments = images + sceneImages
         let prompt = CodingPlan.implementationPrompt(for: version, design: design)
-        let stream = await sendPrompt(buildPromptWithAttachments(prompt, attachments: images),
-                                      displayText: display ?? prompt, attachments: images,
+        let stream = await sendPrompt(buildPromptWithAttachments(prompt, attachments: attachments),
+                                      displayText: display ?? prompt, attachments: attachments,
                                       implementationPlan: approved, in: window)
         if stream == nil, window.currentSessionId == nil {
             selectSession(id: originID, inChatTab: inChatTab, in: window)
@@ -377,6 +425,7 @@ extension AppState {
         if let room = codingPlanRooms.removeValue(forKey: id) {
             room.stop()
             room.designTask?.cancel()
+            room.storyboardTask?.cancel()
         }
         debatingCodingPlanIDs.remove(id.uuidString)
     }

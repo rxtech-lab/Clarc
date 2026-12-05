@@ -42,7 +42,14 @@ struct MobileDebatePlanView: View {
                     header("v\(number) · \(version.title)",
                            detail: canComment ? String(localized: "Touch and hold a passage to comment on it.") : nil)
                     ForEach(PlanMarkdownBlock.split(version.markdown)) { block in
-                        passage(block, in: version.markdown, number: number)
+                        if let visual = PlanVisualBlock.find(in: block.markdown).first, visual.range.location == 0 {
+                            visualCard(visual, in: version)
+                        } else {
+                            passage(block, in: version.markdown, number: number)
+                        }
+                    }
+                    if let storyboard = version.storyboard, PlanVisualBlock.first(.storyboard, in: version.markdown) == nil {
+                        MobilePlanMarkdown(sessionID: sessionID, text: storyboard)
                     }
                 }
                 .padding()
@@ -62,6 +69,26 @@ struct MobileDebatePlanView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, 4)
+    }
+
+    /// The studios run on the Mac. The phone shows the finished scenes, or what the agent plans to draw.
+    private func visualCard(_ block: PlanVisualBlock, in version: DebatePlanVersion) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch block.kind {
+            case .storyboard:
+                Label("Storyboard", systemImage: "rectangle.split.2x2").font(.headline)
+                MobilePlanMarkdown(sessionID: sessionID, text: version.storyboard ?? block.content)
+            case .designStudio:
+                Label("Design Studio", systemImage: "rectangle.3.group").font(.headline)
+                MobilePlanMarkdown(sessionID: sessionID, text: block.content)
+                Text("Open this plan on your Mac to see the mock UI.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("debate-plan-\(block.kind.rawValue)")
     }
 
     private func passage(_ block: PlanMarkdownBlock, in markdown: String, number: Int) -> some View {

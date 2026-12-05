@@ -145,7 +145,7 @@ extension ClaudeCodeServer {
         if isEphemeral {
             args += ["--no-session-persistence", "--tools", "Read,Glob,Grep"]
             if mcpConfigPath != nil {
-                args += ["--allowedTools", IDEToolRegistry.qualifiedAskUserName]
+                args += ["--allowedTools", IDEToolRegistry.qualifiedAskUserName, IDEToolRegistry.mcpToolPrefix + IDEToolRegistry.createPlanStoryboard.name]
             } else {
                 args.append("--strict-mcp-config")
             }

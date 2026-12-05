@@ -28,16 +28,75 @@ extension AppState {
         room.designComments = try threadStore.designComments(planID: room.plan.id)
     }
 
+    func deleteDesignComment(_ id: UUID, room: CodingPlanRoom) throws {
+        try threadStore.deleteDesignComment(id)
+        room.designComments = try threadStore.designComments(planID: room.plan.id)
+    }
+
+    /// The agent asked for a mock UI by adding its block to the plan, so it draws the first version.
+    func draftDesignIfRequested(room: CodingPlanRoom, cwd: String) {
+        guard room.canRunDesign, !room.skipsDesignDraft, room.designError == nil, room.plan.lastError == nil,
+              room.plan.nextStep == nil, room.plan.approvedVersionID == nil, let version = room.plan.versions.last,
+              PlanVisualBlock.first(.designStudio, in: version.markdown) != nil else { return }
+        loadDesigns(room)
+        guard room.loadedDesigns, room.designVersions.isEmpty else { return }
+        generateDesign(room: room, cwd: cwd)
+        room.isDraftingDesign = room.designRunID != nil
+    }
+
+    /// Replaces an unfinished first draft. It starts again when the debate settles.
+    func cancelDesignDraft(_ room: CodingPlanRoom) {
+        guard room.isDraftingDesign else { return }
+        room.designTask?.cancel()
+        finishDesignRun(room)
+    }
+
+    /// The user stopped the current design turn.
+    func stopDesign(_ room: CodingPlanRoom) {
+        if room.isDraftingDesign { room.skipsDesignDraft = true }
+        room.designTask?.cancel()
+        finishDesignRun(room)
+    }
+
+    private func finishDesignRun(_ room: CodingPlanRoom) {
+        room.designRunID = nil
+        room.designTask = nil
+        room.designProgress = nil
+        room.isDraftingDesign = false
+    }
+
+    /// Publishes an empty screen as the next version. Earlier versions stay in the version menu.
+    func startDesignFromScratch(room: CodingPlanRoom) throws {
+        loadDesigns(room)
+        guard room.loadedDesigns, room.canRunDesign else { throw DesignFormatError("Wait for the current turn to finish.") }
+        let screen = DesignMock.Screen(id: "screen-1", name: String(localized: "Screen 1"), root: .init(id: "screen-1-root", kind: .vstack))
+        let mock = DesignMock(title: String(localized: "Untitled Mock UI"), startScreenID: screen.id, screens: [screen])
+        let version = try threadStore.saveDesignVersion(mock, planID: room.plan.id)
+        room.skipsDesignDraft = true
+        room.designError = nil
+        room.didPublishDesign(version)
+        room.designComments = try threadStore.designComments(planID: room.plan.id)
+        if room.plan.designChat != nil { try updateStudioChat(\.designChat, room: room) { $0 = nil } }
+    }
+
     func generateDesign(room: CodingPlanRoom, cwd: String) {
         startDesign(room: room, cwd: cwd, reworking: false, commentIDs: [], issues: [])
     }
 
-    func reworkDesign(room: CodingPlanRoom, commentIDs: Set<UUID>, issues: [DesignIssue] = [], cwd: String) {
-        guard !commentIDs.isEmpty || !issues.isEmpty else { return }
-        startDesign(room: room, cwd: cwd, reworking: true, commentIDs: commentIDs, issues: issues)
+    func reworkDesign(room: CodingPlanRoom, commentIDs: Set<UUID>, issues: [DesignIssue] = [], message: String = "", cwd: String) {
+        let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !commentIDs.isEmpty || !issues.isEmpty || !message.isEmpty, room.canRunDesign, !room.designVersions.isEmpty else { return }
+        let history = PlanStudioMessage.history(room.plan.designChat)
+        let items = room.designComments.filter { commentIDs.contains($0.id) }
+            .map { PlanStudioMessage.Item(id: $0.id, title: $0.nodeLabel, note: $0.text) }
+            + issues.map { PlanStudioMessage.Item(id: UUID(), title: $0.message, note: "") }
+        do { try appendStudioMessage(.init(isUser: true, text: message, items: items), to: \.designChat, room: room) }
+        catch { room.designError = error.localizedDescription; return }
+        startDesign(room: room, cwd: cwd, reworking: true, commentIDs: commentIDs, issues: issues, message: message, history: history)
     }
 
-    private func startDesign(room: CodingPlanRoom, cwd: String, reworking: Bool, commentIDs: Set<UUID>, issues: [DesignIssue]) {
+    private func startDesign(room: CodingPlanRoom, cwd: String, reworking: Bool, commentIDs: Set<UUID>, issues: [DesignIssue],
+                             message: String = "", history: String = "") {
         guard room.canRunDesign else { return }
         loadDesigns(room)
         guard room.loadedDesigns else { return }
@@ -49,28 +108,25 @@ extension AppState {
         room.designProgress = String(localized: "Writing screen outline…")
         room.designError = nil
         room.designTask = Task {
-            defer {
-                if room.designRunID == run {
-                    room.designRunID = nil
-                    room.designTask = nil
-                    room.designProgress = nil
-                }
-            }
+            defer { if room.designRunID == run { finishDesignRun(room) } }
             do {
                 let comments = room.designComments.filter { commentIDs.contains($0.id) }
                 let carried = old.map { DesignMock.carryForward(comments: comments, to: $0) } ?? comments
                 var redraw = Set(carried.map(\.screenID) + issues.compactMap(\.screenID))
                 var feedback = carried.map { "Screen \($0.screenID), element \($0.nodeID) (\($0.nodeLabel)): \($0.text)" }
                 feedback += issues.map { "Screen \($0.screenID ?? ""): \($0.message)" }
+                if !message.isEmpty { feedback.append("Request: " + message) }
                 let notes = feedback.joined(separator: "\n")
                 let affected = old?.screens.filter { redraw.contains($0.id) } ?? []
-                let prompt = old.map { plan.designReworkPrompt(outline: .init($0), feedback: notes + "\n" + DesignReply.json(affected)) }
+                let prompt = old.map { plan.designReworkPrompt(outline: .init($0), feedback: history + notes + "\n" + DesignReply.json(affected)) }
                     ?? plan.designOutlinePrompt
-                let outline: DesignOutline = try await designReply(prompt, plan: plan, cwd: cwd) { text in
+                var outline: DesignOutline = try await designReply(prompt, plan: plan, cwd: cwd) { text in
                     let outline = try DesignReply.decode(DesignOutline.self, from: text)
                     try outline.check()
                     return outline
                 }
+                let reply = outline.reply?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                outline.reply = nil
                 redraw.formUnion(outline.redrawScreenIDs ?? [])
                 var screens: [String: DesignMock.Screen] = [:]
                 var used = Set<String>()
@@ -109,6 +165,11 @@ extension AppState {
                 let version = try threadStore.saveDesignVersion(mock, planID: plan.id, sending: commentIDs)
                 room.didPublishDesign(version)
                 room.designComments = try threadStore.designComments(planID: plan.id)
+                if reworking {
+                    let published = String(localized: "Published v\(version.number).")
+                    let text = [reply, published].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                    try appendStudioMessage(.init(isUser: false, text: text), to: \.designChat, room: room)
+                }
             } catch {
                 if room.designRunID == run && !Task.isCancelled { room.designError = error.localizedDescription }
             }

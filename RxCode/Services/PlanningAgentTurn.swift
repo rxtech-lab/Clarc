@@ -156,12 +156,19 @@ extension AppState {
             if bridge != nil { Task { [ideMCPServer] in await ideMCPServer.release(sessionKey: id.uuidString) } }
         }
         let servers: [RxAgentCore.MCPServerSpec] = bridge.map { [.ideBridge($0)] } ?? []
+        let storyboardApproval = "mcp_servers.rxcode-ide.tools.\(IDEToolRegistry.createPlanStoryboard.name).approval_mode=\"approve\""
         let codexOverrides = model.provider == .codex
             ? await mcp.codexConfigOverrides(projectPath: cwd, disableAllServers: true)
-                + MCPConfigRenderer.codexOverrides(servers: servers, toolServer: nil) + ["--disable", "plugins"]
+                + MCPConfigRenderer.codexOverrides(servers: servers, toolServer: nil)
+                + (bridge == nil ? [] : ["-c", storyboardApproval]) + ["--disable", "plugins"]
             : []
         let askUser: BackendSendRequest.AskUser? = if let questions {
             { arguments in try await questions.ask(arguments) }
+        } else { nil }
+        let localTools: BackendSendRequest.InProcessTools? = if let questions, model.provider == .localAgent || model.provider == .flowcy {
+            .init(tools: [IDEToolRegistry.createPlanStoryboard]) { name, arguments in
+                try await questions.ideHandleToolCall(name: name, arguments: arguments, sessionKey: id.uuidString)
+            }
         } else { nil }
         let request = BackendSendRequest(
             streamId: id, prompt: prompt, cwd: cwd, sessionId: nil,
@@ -172,7 +179,7 @@ extension AppState {
             mcpCodexOverrides: codexOverrides,
             acpMCPServers: model.provider == .acp
                 ? MCPConfigRenderer.acpServers(servers: servers, toolServer: nil, supportsHTTP: false, supportsSSE: false).map(AppJSON.init) : [],
-            acpSpec: spec, clientSessionKey: id.uuidString, ideBridgeCommand: bridge, askUser: askUser
+            acpSpec: spec, clientSessionKey: id.uuidString, ideBridgeCommand: bridge, askUser: askUser, inProcessTools: localTools
         )
         return try await Self.readPlanningTurn(request, backend: backend(for: model.provider),
                                                inactivityTimeout: inactivityTimeout, questions: questions, validateText: validateText, onUpdate: onUpdate)
@@ -203,7 +210,8 @@ extension AppState {
                                 let detail = await backend.consumeStderr(for: id) ?? buffer.failure
                                 throw PlanningTurnError(message: detail ?? (answer.isEmpty ? "The agent could not finish this turn." : answer))
                             }
-                            let final = buffer.finalText
+                            var final = buffer.finalText
+                            if final.isEmpty, let fallback = await questions?.storyboardOnlyReply { final = fallback }
                             try validateText?(final)
                             guard !final.isEmpty else { throw PlanningTurnError(message: "The agent returned an empty response.") }
                             return PlanningTurn(text: final, toolCalls: buffer.toolCalls)

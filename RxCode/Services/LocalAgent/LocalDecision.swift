@@ -180,7 +180,10 @@ nonisolated struct DecisionScorer {
     }
 
     private func post(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
-        var request = URLRequest(url: baseURL.appending(path: path))
+        // The managed server exposes an OpenAI base URL ending in /v1.
+        // Tokenization and verdict logprobs use llama.cpp's native routes.
+        let serverURL = baseURL.lastPathComponent == "v1" ? baseURL.deletingLastPathComponent() : baseURL
+        var request = URLRequest(url: serverURL.appending(path: path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)

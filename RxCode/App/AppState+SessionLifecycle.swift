@@ -109,6 +109,9 @@ extension AppState {
     /// session, then persist it via `renameSession` if the title is still the placeholder.
     /// No-op if the session was already renamed manually or the LLM call fails.
     func maybeGenerateLLMTitle(for sessionId: String) async {
+        #if DEBUG
+        if reminderRecordingTake != nil { return }
+        #endif
         let resolved = resolveCurrentSessionId(sessionId)
         guard let summary = allSessionSummaries.first(where: { $0.id == resolved }) else {
             logger.warning("Title generation skipped: no summary for \(resolved) (original \(sessionId))")

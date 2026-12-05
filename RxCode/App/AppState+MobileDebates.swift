@@ -47,7 +47,7 @@ extension AppState {
             let plan = room.plan
             let changed = revision != room.revision
             let messages = changed ? plan.contributions.map { mobileDebateMessage($0, in: plan) } : nil
-            let versions = changed ? plan.versions.map { DebatePlanVersion(id: $0.id, title: $0.title, markdown: $0.markdown) } : nil
+            let versions = changed ? plan.versions.map { DebatePlanVersion(id: $0.id, title: $0.title, markdown: $0.markdown, storyboard: $0.storyboardMarkdown) } : nil
             let step = room.runID == nil ? nil : plan.nextStep
             let speaker = step.map { plan.speaker(for: $0) }
             return try encoder.encode(DebateSnapshot(
@@ -60,7 +60,7 @@ extension AppState {
                 liveTools: step == nil || room.liveTurn.toolCalls.isEmpty ? nil : room.liveTurn.toolCalls,
                 liveWritesPlan: step?.writesPlan,
                 canResume: room.canRunDesign && plan.nextStep != nil && plan.approvedVersionID == nil && !room.isHandingOff,
-                canImplement: room.canRunDesign && plan.nextStep == nil && !room.isHandingOff && !plan.versions.isEmpty,
+                canImplement: room.canContinuePlan && plan.nextStep == nil && !room.isHandingOff && !plan.versions.isEmpty,
                 planner: plan.configuration.planner,
                 implementationThreadIDs: threadStore.implementationThreads(for: plan.id).map(\.id),
                 reviewers: room.canEditParticipants ? plan.configuration.reviewers : nil,
@@ -111,7 +111,7 @@ extension AppState {
     private func implementMobileDebate(_ sessionID: String, versionID: UUID, model: AgentModel,
                                        effort: String?) async throws -> RxCodeSync.SessionSummary {
         let room = try mobileDebateRoom(sessionID)
-        guard room.canRunDesign, room.plan.nextStep == nil, !room.isHandingOff else {
+        guard room.canContinuePlan, room.plan.nextStep == nil else {
             throw MobileRemoteConfigError.invalidRequest("Wait for the debate to finish before implementing the plan.")
         }
         guard room.plan.versions.contains(where: { $0.id == versionID }) else {

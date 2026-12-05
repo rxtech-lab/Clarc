@@ -51,11 +51,14 @@ public struct DebatePlanVersion: Codable, Sendable, Identifiable, Equatable {
     public let id: UUID
     public let title: String
     public let markdown: String
+    /// Scene pictures as Markdown, shown in place of the plan's storyboard block. Nil until they are drawn.
+    public let storyboard: String?
 
-    public init(id: UUID, title: String, markdown: String) {
+    public init(id: UUID, title: String, markdown: String, storyboard: String? = nil) {
         self.id = id
         self.title = title
         self.markdown = markdown
+        self.storyboard = storyboard
     }
 }
 

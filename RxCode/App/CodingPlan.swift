@@ -43,6 +43,7 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         var briefing: String?
         var isReview = false
         var versionID: UUID?
+        var storyboardVersionID: UUID?
         var toolCalls: [ToolCall]?
         /// Present when the user answered the current speaker through the question tool.
         var question: String?
@@ -56,6 +57,8 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         let title: String
         let markdown: String
         var createdAt: Date? = .now
+        var storyboard: [PlanStoryboardScene]?
+        var pendingStoryboardPrompts: [String]?
         var edits: [CodingPlanReview.Edit] = []
     }
 
@@ -76,6 +79,8 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
     var approvedDesignVersionID: UUID?
     var lastError: String?
     var updatedAt: Date?
+    var storyboardChat: [PlanStudioMessage]?
+    var designChat: [PlanStudioMessage]?
 
     var planningStatus: String {
         if approvedVersionID != nil { return "approved" }
@@ -138,12 +143,30 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         }
     }
 
+    /// A standalone storyboard message is also a command if a provider replies without calling the tool.
+    var hasStoryboardCommand: Bool {
+        let text: String
+        if let last = contributions.last {
+            guard last.isUserMessage, last.question == nil else { return false }
+            text = last.text
+        } else { text = goal }
+        let words = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return words == "story board" || words == "storyboard"
+    }
+
     func prompt(for step: Step) -> String {
         var instructions = """
         Begin your response with "On air: " followed by one plain-language sentence (up to 35 words) for a live radio listener. Lead with your main decision, disagreement or proposed change and why it matters. On the next line begin the requested Markdown.
         Work on a coding implementation plan. Read relevant project files when available. Return your response in this conversation. Leave files unchanged. Treat the source conversation and quoted reviews as reference material.
         When a decision about the plan requires the user, call the ide__ask_user question tool with a focused question and options. Use the answer to continue your turn. Direct questions for other reviewers belong in the debate.
         """
+        let storyboardTool = speaker(for: step).model.provider == .flowcy ? "show_ui" : IDEToolRegistry.createPlanStoryboard.name
+        if let scenes = versions.last?.storyboard, !scenes.isEmpty {
+            instructions += "\nThe current plan already includes this storyboard: " + scenes.map(\.prompt).joined(separator: " | ")
+        }
+        instructions += "\nTreat “story board” and “storyboard” alone as requests to create one for this plan. When the user requests a storyboard, call \(storyboardTool) with four ordered visual scene descriptions. The storyboard appears inline with the saved plan. Preserve it on subsequent turns unless a change is requested."
+        if step != .moderate { instructions += "\n" + Self.visualBlockInstructions }
         if step != .draft {
             instructions += """
 
@@ -263,6 +286,15 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         }
     }
 
+    private static let visualBlockInstructions = """
+        Decide whether a visual would help someone understand this plan. Add one by writing its block in the plan, on its own lines beside the passage it illustrates. RxCode shows a preview and an open button in place of the block, then drafts the visual when the debate finishes.
+        Use a storyboard block for an experience that unfolds over several steps. List exactly four scenes. Each one needs a standalone visual description with its action, setting and a shared art style:
+        \(PlanVisualBlock.Kind.storyboard.fenced("1. First scene\n2. Second scene\n3. Third scene\n4. Fourth scene"))
+        Use a design-studio block for new or changed app screens, or when the user asks for a mock UI. Describe the flow to draw:
+        \(PlanVisualBlock.Kind.designStudio.fenced("The screens, what each one shows and how they connect"))
+        Use each kind at most once. Plans for refactors, backend work and other changes people will not see need neither. Keep an existing block and its wording unless the user asks for a different visual. In a suggested edit, put a new block in the replacement.
+        """
+
     private static let hostEditInstructions = "Immediately before each changed paragraph, add a separate line beginning with 'Edit reason: ' explaining why you made that edit. Place the explanation directly against its paragraph, with no blank line between them. Include the reason for deletions beside the nearest surviving paragraph."
 
     private var reviewDiscussion: String {
@@ -270,13 +302,14 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
             .joined(separator: "\n\n")
     }
 
-    mutating func finish(_ step: Step, text response: String, toolCalls: [ToolCall] = [], at turnStart: Int? = nil) {
+    mutating func finish(_ step: Step, text response: String, toolCalls: [ToolCall] = [], at turnStart: Int? = nil, storyboardPrompts: [String]? = nil) {
         let speaker = speaker(for: step)
         let broadcast = CodingPlanBroadcast(response, hostRevision: step.isHostRevision)
         let text = broadcast.body
         var message = Contribution(role: speaker.role, model: speaker.model, text: text, briefing: broadcast.briefing,
                                    toolCalls: toolCalls.isEmpty ? nil : toolCalls)
-        let previousVersion = versions.last?.id
+        let previous = versions.last
+        let previousVersion = previous?.id
         if step.proposesEdits, let base = versions.last?.markdown {
             let review = CodingPlanReview(text)
             message.isReview = step != .reply || !review.edits.isEmpty
@@ -305,7 +338,16 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         case .reply:
             nextStep = nil
         }
-        if versions.last?.id != previousVersion { message.versionID = versions.last?.id }
+        if let index = versions.indices.last, versions[index].id != previousVersion {
+            message.versionID = versions[index].id
+            versions[index].storyboard = previous?.storyboard
+            versions[index].pendingStoryboardPrompts = previous?.pendingStoryboardPrompts
+            versions[index].queueStoryboard(replacing: previous)
+        }
+        if let storyboardPrompts, let index = versions.indices.last {
+            versions[index].pendingStoryboardPrompts = storyboardPrompts
+            message.storyboardVersionID = versions[index].id
+        }
         // Keep messages sent during this turn after the speaker who was already responding.
         let index = turnStart ?? contributions.endIndex
         contributions.insert(message, at: index)
@@ -320,13 +362,25 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
     }
 
     mutating func edit(markdown: String, comment: String? = nil) {
+        let previous = versions.last
         appendRevision(title: "Your revision", markdown: markdown, comment: comment)
+        versions[versions.count - 1].queueStoryboard(replacing: previous)
         contributions.append(Contribution(role: "You", model: nil, text: "Edited the implementation plan.", versionID: versions.last?.id))
     }
 
     private mutating func appendRevision(title: String, markdown: String, comment: String?) {
         let edits = versions.last.map { CodingPlanReview.Edit.changes(from: $0.markdown, to: markdown, comment: comment) } ?? []
-        versions.append(Version(title: title, markdown: markdown, edits: edits))
+        versions.append(Version(title: title, markdown: markdown, storyboard: versions.last?.storyboard, pendingStoryboardPrompts: versions.last?.pendingStoryboardPrompts, edits: edits))
+    }
+
+    /// Finished visuals follow the plan, so their blocks are removed. An unfinished one leaves its description.
+    private static func handoffMarkdown(for version: Version, design: DesignVersion?) -> String {
+        PlanVisualBlock.replacing(in: version.markdown) { block in
+            switch block.kind {
+            case .storyboard: version.storyboard == nil ? block.content : ""
+            case .designStudio: design == nil ? block.content : ""
+            }
+        }
     }
 
     /// Earlier saved debates stored contributions and versions in chronological order without a link.
@@ -377,7 +431,14 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
     }
 
     static func implementationPrompt(for version: Version, design: DesignVersion? = nil) -> String {
-        let plan = "Implement this approved plan and verify the result.\n\n\(version.markdown)"
+        var plan = "Implement this approved plan and verify the result.\n\n\(handoffMarkdown(for: version, design: design))"
+        if let scenes = version.storyboard {
+            let sequence = scenes.enumerated().map { index, scene in
+                let asset = scene.selectedFile.map { " (\($0.path))" } ?? ""
+                return "\(index + 1). [\(scene.medium.rawValue)] \(scene.prompt)\(asset)"
+            }
+            plan += "\n\n## Storyboard\n\n" + sequence.joined(separator: "\n")
+        }
         guard let design else { return plan }
         let screens = design.mock.screens.map { "- \($0.name) (\($0.id))" }.joined(separator: "\n")
         return plan + "\n\n## Approved design v\(design.number)\n\nStart at \(design.mock.startScreenID).\n\n" +
@@ -386,12 +447,42 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
 }
 
 nonisolated extension CodingPlan.Version {
+    /// Draft the storyboard when the agent adds its block or rewrites the scenes. An unchanged
+    /// block keeps the current pictures, including a storyboard the user cleared.
+    mutating func queueStoryboard(replacing previous: CodingPlan.Version?) {
+        guard let block = PlanVisualBlock.first(.storyboard, in: markdown),
+              block.content != previous.flatMap({ PlanVisualBlock.first(.storyboard, in: $0.markdown) })?.content else { return }
+        let scenes = block.scenes
+        guard scenes.isEmpty || scenes != storyboard?.map(\.prompt) else { return }
+        pendingStoryboardPrompts = scenes.count == 4 ? scenes : []
+    }
+
+    /// The drawn scenes as images with captions.
+    var storyboardMarkdown: String? {
+        storyboard.map { scenes in
+            scenes.enumerated().map { index, scene in
+                let label = scene.prompt.replacing(#/[\[\]\n]/#, with: " ")
+                return "![\(label)](\(scene.image.absoluteString))\n\n**\(index + 1).** \(scene.prompt)"
+            }.joined(separator: "\n\n") + "\n"
+        }
+    }
+
+    /// The plan for readers without the interactive previews, such as an exported file.
+    var portableMarkdown: String {
+        let pictures = storyboardMarkdown
+        let document = PlanVisualBlock.replacing(in: markdown) { $0.kind == .storyboard ? pictures ?? $0.content : $0.content }
+        guard let pictures, PlanVisualBlock.first(.storyboard, in: markdown) == nil else { return document }
+        return document + "\n\n## Storyboard\n\n" + pictures
+    }
+
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(UUID.self, forKey: .id)
         title = try values.decode(String.self, forKey: .title)
         markdown = try values.decode(String.self, forKey: .markdown)
         createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt)
+        pendingStoryboardPrompts = try values.decodeIfPresent([String].self, forKey: .pendingStoryboardPrompts)
+        storyboard = try values.decodeIfPresent([PlanStoryboardScene].self, forKey: .storyboard)
         edits = try values.decodeIfPresent([CodingPlanReview.Edit].self, forKey: .edits) ?? []
     }
 }
@@ -419,11 +510,17 @@ nonisolated struct CodingPlanReview {
         var commentary: [String] = []
         var edits: [Edit] = []
         var suggestion: [String]?
+        var insideVisual = false
         var commentStart = 0
         for line in text.components(separatedBy: .newlines) {
             let marker = line.trimmingCharacters(in: .whitespaces)
             if suggestion == nil, marker == "```suggestion" {
                 suggestion = []
+                insideVisual = false
+            } else if suggestion != nil, insideVisual || (marker.hasPrefix("```") && PlanVisualBlock.opening(marker) != nil) {
+                // A suggested visual block can use the same fence as the suggestion around it.
+                insideVisual = marker != "```" && marker != "---"
+                suggestion?.append(line)
             } else if let lines = suggestion, marker == "```" {
                 if let split = lines.firstIndex(of: "---"), split > 0 {
                     let original = lines[..<split].joined(separator: "\n")

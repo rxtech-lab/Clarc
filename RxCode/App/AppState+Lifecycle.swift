@@ -114,6 +114,16 @@ extension AppState {
 
         await persistence.migrateSessionsToGlobalStorage()
         #if DEBUG
+        if ReminderRecording.enabled {
+            do {
+                try await prepareReminderRecording()
+            } catch {
+                let alert = NSAlert(error: error)
+                alert.messageText = "Could not open the reminder recording workspace"
+                alert.runModal()
+                return
+            }
+        }
         do { try await seedDesignStudioUITestIfRequested() }
         catch { logger.error("Cannot load the Design Studio test fixture: \(error.localizedDescription)") }
         if AppSupport.isUnitTesting, ProcessInfo.processInfo.environment["RXCODE_UI_TESTING"] == "1",
