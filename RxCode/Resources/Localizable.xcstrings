@@ -6232,6 +6232,9 @@
     "Change task model" : {
 
     },
+    "Change this agent’s model in Edit Agent." : {
+
+    },
     "Changes" : {
 
     },
@@ -14264,6 +14267,9 @@
         }
       }
     },
+    "From subagent “%@”" : {
+
+    },
     "func checkShowMenu(context: Context) async throws -> Bool" : {
       "localizations" : {
         "ko" : {
@@ -17386,6 +17392,7 @@
 
     },
     "Loading v%lld in Simulator…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -17400,6 +17407,9 @@
           }
         }
       }
+    },
+    "Loading v%lld… Tap Open in Simulator if prompted." : {
+
     },
     "Loading..." : {
       "localizations" : {
@@ -25922,6 +25932,9 @@
         }
       }
     },
+    "Review open comments and layout problems" : {
+
+    },
     "Review Pending Confirmation" : {
 
     },
@@ -26065,6 +26078,9 @@
           }
         }
       }
+    },
+    "Rotate the device" : {
+
     },
     "Rotate token & reinstall" : {
       "localizations" : {
@@ -27800,6 +27816,9 @@
           }
         }
       }
+    },
+    "Select elements to comment on them, or interact with the mock UI" : {
+
     },
     "Select Model" : {
       "localizations" : {
@@ -30532,6 +30551,9 @@
     "Style" : {
 
     },
+    "Subagent" : {
+
+    },
     "Subagent thread working for %@" : {
 
     },
@@ -30688,6 +30710,9 @@
           }
         }
       }
+    },
+    "Switch between design versions" : {
+
     },
     "Switch between the Markdown source and its preview" : {
       "localizations" : {
@@ -33774,6 +33799,9 @@
     "Use as Pet" : {
 
     },
+    "Use dark appearance" : {
+
+    },
     "Use default Makefile lookup" : {
       "localizations" : {
         "ko" : {
@@ -33830,6 +33858,9 @@
       }
     },
     "Use installed /Applications/Google Chrome.app when Chrome for Testing is not downloaded" : {
+
+    },
+    "Use light appearance" : {
 
     },
     "Use Manage Extensions to enable an installed contributor, or ask an agent to create one in a project chat." : {

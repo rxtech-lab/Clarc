@@ -1,6 +1,7 @@
 import Foundation
 import RxCodeCore
 import RxCodeSync
+import ScreenCaptureKit
 
 /// A viewer is bound to one authenticated pairing and a fresh session ID.
 @MainActor
@@ -43,7 +44,7 @@ final class ScreenShareService {
 
     private func publishState() {
         guard let peer, let session else { return }
-        let state = ScreenShareStatePayload(sessionID: session, status: .active, controlGranted: granted, displays: displays, activeDisplayID: displayID, captureMaxDimension: sizing.maxDimension)
+        let state = ScreenShareStatePayload(sessionID: session, status: .active, controlGranted: granted, displays: displays, activeDisplayID: displayID, captureMaxDimension: sizing.maxDimension, targetFramesPerSecond: sizing.framesPerSecond)
         Task { await MobileSyncService.shared.send(.screenShareState(state), toHex: peer) }
     }
 
@@ -108,7 +109,7 @@ final class ScreenShareService {
     func acknowledge(_ ack: ScreenFrameAckPayload, from sender: String) {
         guard peer == sender, session == ack.sessionID else { return }
         acknowledged = max(acknowledged, ack.seq)
-        if let sample = pendingSample, sample.seq == ack.seq {
+        if let sample = pendingSample, sample.seq <= ack.seq {
             pendingSample = nil
             recordDelivery(sample.sent.duration(to: .now))
         }
@@ -122,37 +123,70 @@ final class ScreenShareService {
 
     private func capture(sessionID: UUID, peer: String) async {
         var sequence: UInt64 = 0
-        var lastDisplayID: UInt32?
-        var lastFrame = Date.distantPast
+        var stream: SCStream?
+        var source: ScreenShareCapture?
+        var activeDisplay: UInt32?
+        var activeDimension = 0
+        var activeFPS = 0
+        var lastSent = ContinuousClock.now
+        defer {
+            if let stream { Task { try? await stream.stopCapture() } }
+        }
         do {
             while !Task.isCancelled && session == sessionID {
+                let tick = ContinuousClock.now
                 guard MobileSyncService.shared.isPairedPeer(peer), Date.now.timeIntervalSince(lastContact) < 15 else { stop(); return }
-                if lastDisplayID != displayID || sequence <= acknowledged || Date.now.timeIntervalSince(lastFrame) >= 2 {
-                    guard let target = displayID else { throw ComputerControl.ControlError.displayUnavailable }
-                    if let sample = pendingSample, sample.sent.duration(to: .now) >= .seconds(2) {
-                        recordDelivery(sample.sent.duration(to: .now))
-                        pendingSample = nil
+                guard let target = displayID else { throw ComputerControl.ControlError.displayUnavailable }
+                let fps = sizing.framesPerSecond
+                let dimension = sizing.maxDimension
+                let changed = activeDisplay != target || activeDimension != dimension || activeFPS != fps
+                if changed {
+                    if let previous = stream {
+                        stream = nil
+                        try? await previous.stopCapture()
                     }
-                    let dimension = sizing.maxDimension
-                    let frame: ComputerControl.Capture
+                    try Task.checkCancellation()
+                    let next = ScreenShareCapture(quality: fps == 30 ? 0.65 : 0.48)
                     do {
-                        frame = try await ComputerControl.capture(displayID: target, maxDimension: dimension, quality: 0.48, showsCursor: true)
+                        stream = try await next.start(displayID: target, maxDimension: dimension, fps: fps)
                     } catch {
                         guard session == sessionID, !Task.isCancelled else { return }
                         if refreshDisplays() { publishState() }
                         if displayID != nil && target != displayID { continue }
                         throw error
                     }
-                    guard session == sessionID, !Task.isCancelled, MobileSyncService.shared.isPairedPeer(peer) else { return }
-                    guard target == displayID, dimension == sizing.maxDimension else { continue }
-                    lastDisplayID = target
-                    sequence += 1
-                    lastFrame = .now
-                    pendingSample = (sequence, .now)
-                    await MobileSyncService.shared.send(.screenFrame(.init(sessionID: sessionID, seq: sequence, displayID: frame.display.id,
-                        jpeg: frame.jpeg, width: frame.width, height: frame.height)), toHex: peer)
+                    source = next
+                    activeDisplay = target
+                    activeDimension = dimension
+                    activeFPS = fps
+                    continue
                 }
-                try await Task.sleep(for: .milliseconds(250))
+
+                let timedOut = lastSent.duration(to: tick) >= .seconds(2)
+                if let sample = pendingSample, sample.sent.duration(to: tick) >= .seconds(2) {
+                    pendingSample = nil
+                    recordDelivery(sample.sent.duration(to: tick))
+                }
+                // A small pipeline lets Smooth span a relay round trip without building a backlog.
+                let window: UInt64 = fps == 30 ? 4 : 1
+                if sequence - min(sequence, acknowledged) < window || timedOut {
+                    let latest: ScreenShareCapture.Frame?
+                    do {
+                        latest = try source?.latest(resend: timedOut)
+                    } catch {
+                        if refreshDisplays() { publishState() }
+                        if displayID != nil && target != displayID { continue }
+                        throw error
+                    }
+                    if let frame = latest {
+                        sequence += 1
+                        lastSent = tick
+                        if pendingSample == nil { pendingSample = (sequence, tick) }
+                        await MobileSyncService.shared.send(.screenFrame(.init(sessionID: sessionID, seq: sequence,
+                            displayID: target, jpeg: frame.jpeg, width: frame.width, height: frame.height)), toHex: peer)
+                    }
+                }
+                try await Task.sleep(until: tick + .seconds(1.0 / Double(fps)), clock: .continuous)
             }
         } catch {
             if session == sessionID { stop(message: error.localizedDescription) }

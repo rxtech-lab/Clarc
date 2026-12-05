@@ -6,15 +6,27 @@ public enum ScreenShareResolution: Int, CaseIterable, Sendable {
     case ultraHD = 3840
 }
 
+public enum ScreenShareMotion: Int, CaseIterable, Sendable {
+    case dataSaver = 4
+    case smooth = 30
+}
+
 /// Adapts to end-to-end frame delivery time, including relay and viewer latency.
 public struct ScreenShareFrameSizing {
     public private(set) var maxDimension: Int
+    public let framesPerSecond: Int
     private let adaptive: Bool
+    private let autoCeiling: Int
     private var consecutiveFastFrames = 0
 
     public init(request: ScreenShareRequestPayload) {
         adaptive = request.adaptiveResolution == true
-        maxDimension = adaptive ? ScreenShareResolution.hd.rawValue
+        let fps = request.framesPerSecond
+        framesPerSecond = fps == Double(ScreenShareMotion.smooth.rawValue) ? 30 : 4
+        let smooth = framesPerSecond == ScreenShareMotion.smooth.rawValue
+        let autoStart: ScreenShareResolution = smooth ? .fullHD : .hd
+        autoCeiling = fps == nil ? ScreenShareResolution.ultraHD.rawValue : autoStart.rawValue
+        maxDimension = adaptive ? autoStart.rawValue
             : min(max(320, request.maxDimension ?? 1024), ScreenShareResolution.ultraHD.rawValue)
     }
 
@@ -27,7 +39,7 @@ public struct ScreenShareFrameSizing {
         } else if elapsed < .milliseconds(150) {
             consecutiveFastFrames += 1
             if consecutiveFastFrames == 8 {
-                maxDimension = tiers.first { $0 > maxDimension } ?? maxDimension
+                maxDimension = tiers.first { $0 > maxDimension && $0 <= autoCeiling } ?? maxDimension
                 consecutiveFastFrames = 0
             }
         } else {

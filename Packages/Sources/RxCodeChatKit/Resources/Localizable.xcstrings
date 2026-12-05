@@ -528,6 +528,9 @@
         }
       }
     },
+    "A subagent is waiting to use your computer. Confirm to allow computer use for the rest of its session." : {
+
+    },
     "Accept + Auto" : {
       "localizations" : {
         "en" : {

@@ -21,6 +21,20 @@ struct ScreenShareFrameSizingTests {
         #expect(sizing.maxDimension == 1280)
     }
 
+    @Test func motionPresetsBoundAutomaticResolution() {
+        for mode in ScreenShareMotion.allCases {
+            var sizing = ScreenShareFrameSizing(request: .init(action: .setResolution,
+                adaptiveResolution: true, framesPerSecond: Double(mode.rawValue)))
+            #expect(sizing.framesPerSecond == mode.rawValue)
+            let expected = mode == .smooth ? 1920 : 1280
+            #expect(sizing.maxDimension == expected)
+            sizing.recordDelivery(.seconds(1))
+            #expect(sizing.maxDimension == 1280)
+            for _ in 0..<24 { sizing.recordDelivery(.milliseconds(50)) }
+            #expect(sizing.maxDimension == expected)
+        }
+    }
+
     @Test func fixedAndLegacyRequestsKeepTheirLimits() throws {
         for tier in ScreenShareResolution.allCases {
             var sizing = ScreenShareFrameSizing(request: .init(action: .setResolution, maxDimension: tier.rawValue))
