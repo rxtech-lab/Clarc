@@ -33,7 +33,7 @@ final class MobileAgentScreen {
         error = nil
     }
 
-    func start(state: MobileAppState, dimension: Int) {
+    func start(state: MobileAppState, dimension: Int, motion: ScreenShareMotion = .dataSaver) {
         guard !watching else { return }
         reset()
         watching = true
@@ -41,7 +41,8 @@ final class MobileAgentScreen {
         keepAliveTask = Task {
             do {
                 try await state.sendAgentPayload(.screenShareRequest(.init(
-                    action: .start, sessionID: nil, maxDimension: tier?.rawValue, adaptiveResolution: tier == nil
+                    action: .start, sessionID: nil, maxDimension: tier?.rawValue, adaptiveResolution: tier == nil,
+                    framesPerSecond: Double(motion.rawValue)
                 )))
                 while !Task.isCancelled {
                     try await Task.sleep(for: .seconds(5))
@@ -133,6 +134,7 @@ struct MobileAgentScreenView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("remoteScreenResolution") private var preferredDimension = 0
+    @AppStorage("remoteScreenMotion") private var preferredMotion = ScreenShareMotion.dataSaver
     @State private var showingResolution = false
     @State private var resolutionError: String?
     @State private var showingDisplays = false
@@ -152,7 +154,7 @@ struct MobileAgentScreenView: View {
             if screen.hasControl { controlActions }
         }
         .sheet(isPresented: $showingResolution) { resolutionSheet }
-        .alert("Couldn’t Change Resolution", isPresented: Binding(
+        .alert("Couldn’t Change Stream Quality", isPresented: Binding(
             get: { resolutionError != nil }, set: { if !$0 { resolutionError = nil } }
         )) {
             Button("OK") { resolutionError = nil }
@@ -217,7 +219,7 @@ struct MobileAgentScreenView: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .onChange(of: screen.hasControl) { _, granted in showingKeyboard = granted }
-        .onAppear { screen.start(state: state, dimension: preferredDimension) }
+        .onAppear { screen.start(state: state, dimension: preferredDimension, motion: preferredMotion) }
         .onChange(of: scenePhase) { _, phase in if phase == .background { dismiss() } }
     }
 
@@ -253,7 +255,7 @@ struct MobileAgentScreenView: View {
             .buttonBorderShape(.circle)
             Spacer()
             if screen.status?.status == .active, screen.status?.captureMaxDimension != nil {
-                Button("Stream Resolution", systemImage: "aspectratio") {
+                Button("Stream Quality", systemImage: "slider.horizontal.3") {
                     MobileHaptics.buttonTap()
                     showingResolution = true
                 }
@@ -283,6 +285,24 @@ struct MobileAgentScreenView: View {
     private var resolutionSheet: some View {
         NavigationStack {
             List {
+                if screen.status?.targetFramesPerSecond != nil {
+                    Section("Frame Rate") {
+                        ForEach(ScreenShareMotion.allCases, id: \.rawValue) { mode in
+                            Button {
+                                applySettings(dimension: 0, motion: mode)
+                            } label: {
+                                HStack {
+                                    Text(mode == .smooth ? "Smooth" : "Data Saver")
+                                    Spacer()
+                                    Text("\(mode.rawValue) FPS").foregroundStyle(.secondary)
+                                    if preferredMotion == mode { Image(systemName: "checkmark") }
+                                }
+                            }
+                            .accessibilityIdentifier("remote-frame-rate-\(mode.rawValue)")
+                            .accessibilityAddTraits(preferredMotion == mode ? .isSelected : [])
+                        }
+                    }
+                }
                 Section {
                     resolutionRow("Auto", dimension: 0)
                     ForEach(ScreenShareResolution.allCases, id: \.rawValue) { tier in
@@ -291,31 +311,25 @@ struct MobileAgentScreenView: View {
                     if let image = screen.image?.cgImage {
                         LabeledContent("Current Frame", value: "\(image.width) × \(image.height)")
                     }
+                } header: {
+                    Text("Resolution")
                 } footer: {
                     Text("Auto adjusts the stream resolution as your connection speed changes.")
                 }
             }
-            .navigationTitle("Stream Resolution")
+            .navigationTitle("Stream Quality")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { showingResolution = false }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
     }
 
     private func resolutionRow(_ title: LocalizedStringKey, dimension: Int) -> some View {
         Button {
-            guard let session = screen.status?.sessionID else { return }
-            MobileHaptics.buttonTap()
-            showingResolution = false
-            Task {
-                do {
-                    try await sendResolution(dimension, action: .setResolution, sessionID: session)
-                    preferredDimension = dimension
-                } catch { resolutionError = error.localizedDescription }
-            }
+            applySettings(dimension: dimension, motion: preferredMotion)
         } label: {
             HStack {
                 Text(title)
@@ -326,11 +340,21 @@ struct MobileAgentScreenView: View {
         .accessibilityAddTraits(preferredDimension == dimension ? .isSelected : [])
     }
 
-    private func sendResolution(_ dimension: Int, action: ScreenShareRequestPayload.Action, sessionID: UUID?) async throws {
+    private func applySettings(dimension: Int, motion: ScreenShareMotion) {
+        guard let session = screen.status?.sessionID else { return }
+        MobileHaptics.buttonTap()
+        showingResolution = false
         let tier = ScreenShareResolution(rawValue: dimension)
-        try await state.sendAgentPayload(.screenShareRequest(.init(
-            action: action, sessionID: sessionID, maxDimension: tier?.rawValue, adaptiveResolution: tier == nil
-        )))
+        Task {
+            do {
+                try await state.sendAgentPayload(.screenShareRequest(.init(
+                    action: .setResolution, sessionID: session, maxDimension: tier?.rawValue,
+                    adaptiveResolution: tier == nil, framesPerSecond: Double(motion.rawValue)
+                )))
+                preferredDimension = dimension
+                preferredMotion = motion
+            } catch { resolutionError = error.localizedDescription }
+        }
     }
 
     private var controlActions: some View {

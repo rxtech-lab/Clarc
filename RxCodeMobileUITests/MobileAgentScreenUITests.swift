@@ -36,7 +36,7 @@ final class MobileAgentScreenUITests: XCTestCase {
         ]
         let frame = makeFrame(sessionID: sessionID, seq: 1, displayID: 1)
         waitUntil { server.receivedScreenRequests.contains { $0.action == .start } }
-        server.sendScreenState(.init(sessionID: sessionID, status: .active, displays: displays, activeDisplayID: 1, captureMaxDimension: 1280), frame: frame)
+        server.sendScreenState(.init(sessionID: sessionID, status: .active, displays: displays, activeDisplayID: 1, captureMaxDimension: 1280, targetFramesPerSecond: 4), frame: frame)
         let viewer = app.descendants(matching: .any)["remote-mac-viewer"].firstMatch
         let display = viewer.images["Mac Screen"]
         XCTAssertTrue(display.waitForExistence(timeout: 5))
@@ -54,7 +54,7 @@ final class MobileAgentScreenUITests: XCTestCase {
         display.pinch(withScale: 4, velocity: 3)
         waitUntil { display.frame.height > fittedHeight * 1.25 }
 
-        app.buttons["Stream Resolution"].tap()
+        app.buttons["Stream Quality"].tap()
         let resolutionPicker = XCTAttachment(screenshot: app.screenshot())
         resolutionPicker.name = "Stream resolution choices"
         resolutionPicker.lifetime = .keepAlways
@@ -65,11 +65,18 @@ final class MobileAgentScreenUITests: XCTestCase {
                 $0.action == .setResolution && $0.sessionID == sessionID && $0.maxDimension == 3840 && $0.adaptiveResolution == false
             }
         }
-        app.buttons["Stream Resolution"].tap()
+        app.buttons["Stream Quality"].tap()
         app.buttons["Auto"].tap()
         waitUntil {
             server.receivedScreenRequests.contains {
                 $0.action == .setResolution && $0.sessionID == sessionID && $0.adaptiveResolution == true
+            }
+        }
+        for fps in [30, 4] {
+            app.buttons["Stream Quality"].tap()
+            app.buttons["remote-frame-rate-\(fps)"].tap()
+            waitUntil {
+                server.receivedScreenRequests.last(where: { $0.action == .setResolution })?.framesPerSecond == Double(fps)
             }
         }
         app.buttons["Choose Display"].tap()

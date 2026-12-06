@@ -404,6 +404,7 @@ public struct ScreenShareStatePayload: Codable, Sendable, Equatable {
     public let activeDisplayID: UInt32?
     /// Current longest-edge limit. Older hosts omit this field.
     public let captureMaxDimension: Int?
+    public let targetFramesPerSecond: Int?
     public let message: String?
 
     public init(
@@ -413,6 +414,7 @@ public struct ScreenShareStatePayload: Codable, Sendable, Equatable {
         displays: [ScreenShareDisplay] = [],
         activeDisplayID: UInt32? = nil,
         captureMaxDimension: Int? = nil,
+        targetFramesPerSecond: Int? = nil,
         message: String? = nil
     ) {
         self.sessionID = sessionID
@@ -421,6 +423,7 @@ public struct ScreenShareStatePayload: Codable, Sendable, Equatable {
         self.displays = displays
         self.activeDisplayID = activeDisplayID
         self.captureMaxDimension = captureMaxDimension
+        self.targetFramesPerSecond = targetFramesPerSecond
         self.message = message
     }
 }

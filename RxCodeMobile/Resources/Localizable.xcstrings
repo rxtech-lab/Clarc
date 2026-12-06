@@ -104,6 +104,16 @@
         }
       }
     },
+    "%@ · %@ / %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@ / %3$@"
+          }
+        }
+      }
+    },
     "%@ · %lld model%@" : {
       "localizations" : {
         "en" : {
@@ -372,6 +382,9 @@
           }
         }
       }
+    },
+    "%lld FPS" : {
+
     },
     "%lld inputs" : {
 
@@ -1654,6 +1667,9 @@
       }
     },
     "Attach File or Photo" : {
+
+    },
+    "Attach Photos" : {
 
     },
     "Attachment" : {
@@ -3239,7 +3255,7 @@
     "Could Not Update Assignment" : {
 
     },
-    "Couldn’t Change Resolution" : {
+    "Couldn’t Change Stream Quality" : {
 
     },
     "Couldn’t Complete" : {
@@ -3946,6 +3962,9 @@
     "Dark" : {
 
     },
+    "Data Saver" : {
+
+    },
     "Deadline" : {
       "localizations" : {
         "ko" : {
@@ -4449,6 +4468,9 @@
           }
         }
       }
+    },
+    "Design Studio" : {
+
     },
     "design/overview" : {
       "localizations" : {
@@ -6171,6 +6193,9 @@
           }
         }
       }
+    },
+    "Frame Rate" : {
+
     },
     "Frequency" : {
       "extractionState" : "stale",
@@ -9573,6 +9598,9 @@
     "Open System Notification Settings" : {
 
     },
+    "Open this plan on your Mac to see the mock UI." : {
+
+    },
     "Opened" : {
 
     },
@@ -10915,6 +10943,9 @@
         }
       }
     },
+    "Resolution" : {
+
+    },
     "Response in progress" : {
       "localizations" : {
         "ko" : {
@@ -11004,6 +11035,9 @@
       }
     },
     "Retry available at %@" : {
+
+    },
+    "Retry image" : {
 
     },
     "Retry Response" : {
@@ -12585,6 +12619,9 @@
         }
       }
     },
+    "Smooth" : {
+
+    },
     "Some workflows failing" : {
 
     },
@@ -12760,6 +12797,9 @@
     "Starting release…" : {
 
     },
+    "Starting thread…" : {
+
+    },
     "Starts after" : {
       "localizations" : {
         "zh-Hans" : {
@@ -12932,7 +12972,10 @@
         }
       }
     },
-    "Stream Resolution" : {
+    "Storyboard" : {
+
+    },
+    "Stream Quality" : {
 
     },
     "Subagents" : {
@@ -14616,6 +14659,9 @@
     "Uploading document…" : {
 
     },
+    "Uploading photos" : {
+
+    },
     "Uploading…" : {
       "localizations" : {
         "ko" : {
@@ -15287,6 +15333,9 @@
     "your Mac" : {
 
     },
+    "Your Mac couldn't start the thread." : {
+
+    },
     "Your Mac declined the pairing request." : {
       "localizations" : {
         "en" : {
@@ -15348,9 +15397,6 @@
       }
     },
     "Your Mac transcribes your speech, sends it to this agent’s chat model, and reads its reply aloud." : {
-
-    },
-    "Your message couldn't be sent to your Mac. Check that RxCode is running on your Mac and try again." : {
 
     },
     "Your project cards will appear here." : {
