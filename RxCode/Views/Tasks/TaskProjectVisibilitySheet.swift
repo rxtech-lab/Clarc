@@ -38,7 +38,7 @@ struct TaskProjectVisibilitySheet: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             List {
-                ForEach(appState.projects) { project in
+                ForEach(appState.taskBoardProjects) { project in
                     visibilityRow(
                         name: project.name,
                         icon: "folder",

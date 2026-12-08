@@ -44,6 +44,7 @@ extension CodingPlanTests {
         XCTAssertEqual(summary.threadLabel, ChatSession.codingPlanLabel)
         let retry = try await state.performMobileDebate(create)
         XCTAssertEqual(try decoder.decode(SessionSummary.self, from: retry).id, summary.id)
+        XCTAssertEqual(state.taskBoard(for: project.id).tasks.map(\.sessionKey), [summary.id])
         let room = try XCTUnwrap(state.codingPlanRoom(for: summary.id))
         await room.task?.value
         let read = try await state.performMobileDebate(.read(sessionID: summary.id, knownRevision: nil))

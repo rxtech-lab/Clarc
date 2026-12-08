@@ -2,7 +2,7 @@ import Foundation
 import RxCodeCore
 
 extension AppState {
-    /// Uses the existing session pipeline without adding a repository or task board.
+    /// Uses the existing session pipeline without registering a repository.
     /// Each workspace owns its own transcripts and agent working directory.
     var globalChatProject: Project {
         Project(

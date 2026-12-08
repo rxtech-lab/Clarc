@@ -63,9 +63,31 @@ final class CodingPlanTests: XCTestCase {
         await room.task?.value
         XCTAssertEqual(room.plan.configuration.reviewers.first?.prompt, "Check compatibility")
         XCTAssertEqual(room.plan.versions.last?.markdown, "Final plan")
+        XCTAssertEqual(state.taskBoard(for: project.id).tasks.map(\.id), [card.id])
         XCTAssertEqual(state.task(id: card.id)?.status, .pendingReview)
         XCTAssertEqual(state.allSessionSummaries.map(\.id), [id])
         XCTAssertNil(window.currentSessionId)
+    }
+
+    func testGlobalChatPlanAppearsOnBoardAlongsidePersistedCards() async throws {
+        let chat = Project(id: Project.globalChatID, name: "Chat", path: repo.path)
+        let existing = ProjectTask(projectId: chat.id, title: "Earlier plan")
+        try await persistence.saveTaskBoard(TaskBoard(tasks: [existing]), projectId: chat.id)
+        let writer = backend(.codex)
+        await answer("Draft", using: writer)
+        await answer("Final", using: writer)
+
+        let id = try await state.startCodingPlan(goal: "Plan backups", source: "",
+            configuration: .init(planner: planner, reviewers: []), project: chat,
+            worktreePath: nil, worktreeBranch: nil, in: nil)
+        let room = try XCTUnwrap(state.codingPlanRoom(for: id))
+        await room.task?.value
+        XCTAssertTrue(state.taskBoardProjects.contains { $0.id == chat.id })
+        let cards = state.taskBoard(for: chat.id).tasks
+        XCTAssertEqual(cards.count, 2)
+        XCTAssertEqual(cards.first?.id, existing.id)
+        XCTAssertEqual(cards.last?.sessionKey, id)
+        XCTAssertEqual(cards.last?.status, .pendingReview)
     }
 
     func waitForText(_ text: String, in room: CodingPlanRoom) async throws {

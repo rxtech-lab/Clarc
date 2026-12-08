@@ -17,12 +17,12 @@ struct TaskBoardView: View {
 
     private var detailProject: Project? {
         guard let id = windowState.taskDetailProjectId else { return nil }
-        return appState.projects.first { $0.id == id }
+        return appState.taskBoardProjects.first { $0.id == id }
     }
 
     var body: some View {
         Group {
-            if appState.projects.isEmpty {
+            if appState.taskBoardProjects.isEmpty {
                 emptyProjectsState
             } else if !isContentReady {
                 ProgressView(detailProject == nil ? "Loading projects…" : "Loading project…")
@@ -72,7 +72,7 @@ struct TaskBoardView: View {
     private var defaultProjectId: UUID {
         windowState.taskDetailProjectId
             ?? windowState.selectedProject?.id
-            ?? appState.projects.first?.id
+            ?? appState.taskBoardProjects.first?.id
             ?? UUID()
     }
 
@@ -151,7 +151,7 @@ struct TaskOverviewView: View {
     }
 
     private var newItemProjectId: UUID {
-        windowState.selectedProject?.id ?? appState.projects.first?.id ?? UUID()
+        windowState.selectedProject?.id ?? appState.taskBoardProjects.first?.id ?? UUID()
     }
 
     var body: some View {
@@ -283,7 +283,7 @@ struct TaskOverviewView: View {
         let start = DispatchTime.now().uptimeNanoseconds
         defer { performance.record("visible-projects", since: start) }
         let trimmed = keyword.trimmingCharacters(in: .whitespaces)
-        let projects = appState.projects.filter { !appState.hiddenTaskProjectIds.contains($0.id) }
+        let projects = appState.taskBoardProjects.filter { !appState.hiddenTaskProjectIds.contains($0.id) }
         guard !trimmed.isEmpty else { return projects }
         return projects.filter { !appState.recentStories(for: $0.id, keyword: trimmed).isEmpty }
     }

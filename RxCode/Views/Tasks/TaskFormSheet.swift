@@ -462,7 +462,7 @@ struct TaskFormSheet: View {
             }
 
             Picker("Project", selection: projectBinding) {
-                ForEach(appState.projects) { project in
+                ForEach(appState.taskBoardProjects) { project in
                     Text(project.name).tag(project.id)
                 }
             }

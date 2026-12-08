@@ -184,11 +184,20 @@ extension CodingPlanTests {
         let config = CodingPlan.Configuration(planner: planner, hostOverride: host, reviewers: [
             .init(model: reviewer, prompt: "Audit persistence"), .init(model: reviewer, prompt: "Audit reloads")
         ])
-        try await state.startCodingPlan(goal: "Persist settings", source: "Original chat marker", configuration: config,
+        try await state.startCodingPlan(goal: "Persist settings", source: "Original chat marker",
+                                        sourceSessionID: "original-chat", configuration: config,
                                         project: project, worktreePath: repo.path, worktreeBranch: "feature", in: window)
         let sourceID = try XCTUnwrap(window.currentSessionId)
         var room = try XCTUnwrap(state.codingPlanRoom(for: sourceID))
         await room.task?.value
+        let card = try XCTUnwrap(state.linkedTask(forSessionId: sourceID, projectId: project.id))
+        XCTAssertEqual(card.details, "Persist settings")
+        XCTAssertEqual(card.sessionKey, sourceID)
+        XCTAssertEqual(card.sourceSessionKey, "original-chat")
+        XCTAssertTrue(card.agent.planMode)
+        XCTAssertEqual(card.agent.planHost, host)
+        XCTAssertEqual(card.agent.planReviewers, config.reviewers)
+        XCTAssertEqual(card.status, .pendingReview)
         XCTAssertNil(room.plan.lastError)
         XCTAssertNil(room.plan.nextStep)
         XCTAssertEqual(room.plan.contributions.map(\.role), ["Planner", "Host", "Reviewer 1", "Reviewer 2", "Host"])
