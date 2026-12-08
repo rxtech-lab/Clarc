@@ -346,8 +346,12 @@ struct LocalRuntimesSheet: View {
         working = String(localized: "Removing the Auto review model…")
         Task {
             defer { working = nil }
-            await store.removeAutoReviewModel()
-            showStatus(String(localized: "The Auto review model was removed."))
+            do {
+                try await store.removeAutoReviewModel()
+                showStatus(String(localized: "The Auto review model was removed."))
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 

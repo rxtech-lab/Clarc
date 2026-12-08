@@ -46,8 +46,8 @@ extension LocalModelStore {
         if settings.defaultModelID != chatDefault { settings.defaultModelID = chatDefault }
     }
 
-    func removeAutoReviewModel() async {
+    func removeAutoReviewModel() async throws {
         guard let model = autoReviewModel else { return }
-        await delete(model)
+        try await delete(model)
     }
 }
