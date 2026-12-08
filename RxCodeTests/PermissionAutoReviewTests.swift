@@ -46,6 +46,9 @@ final class PermissionAutoReviewTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "PermissionAutoReviewTests-\(UUID().uuidString)"))
         XCTAssertEqual(PermissionReviewSettings.load(defaults).reviewer, .appleIntelligence)
         var settings = PermissionReviewSettings()
+        settings.reviewer = .threadModel
+        settings.save(defaults)
+        XCTAssertEqual(PermissionReviewSettings.load(defaults), settings)
         settings.reviewer = .decisionModel(id: PermissionReviewSettings.defaultDecisionModelID)
         settings.save(defaults)
         XCTAssertEqual(PermissionReviewSettings.load(defaults), settings)
@@ -54,6 +57,111 @@ final class PermissionAutoReviewTests: XCTestCase {
     }
 
     // MARK: - ACP flow
+
+    func testThreadModelReviewUsesTheActiveModelWithNativeAutoAvailable() async throws {
+        let (service, spec, cwd) = try fixture(modes: true)
+        let permissions = PermissionServer()
+        await service.setPermissionServer(permissions)
+        let subscription = await permissions.subscribe()
+        let answered = Task {
+            for await request in subscription.stream {
+                await permissions.respond(toolUseId: request.id, decision: .deny)
+                return request.reviewNote
+            }
+            return nil as String?
+        }
+        let output = await run(service, spec: spec, cwd: cwd, mode: .auto, model: "thread-model", useThreadModel: true)
+        let note = await answered.value
+        XCTAssertEqual(note, "Reviewed by thread-model.")
+        XCTAssertTrue(output.contains("selected:reject mode:default"), output)
+    }
+
+    func testThreadModelRequiresAValidVerdict() {
+        let reviewer = ThreadModelPermissionReviewer(displayName: "Model")
+        XCTAssertEqual(reviewer.verdict(from: #"{"risk":"low","reason":"Routine edit."}"#).risk, .low)
+        XCTAssertEqual(reviewer.verdict(from: #"{"risk":"low","reason":""}"#).risk, .high)
+        XCTAssertEqual(reviewer.verdict(from: "LOW").risk, .high)
+    }
+
+    func testBypassApprovesWithoutConsultingAReviewer() async throws {
+        let (service, spec, cwd) = try fixture(modes: false)
+        let permissions = PermissionServer()
+        await service.setPermissionServer(permissions)
+        let subscription = await permissions.subscribe()
+        let unexpectedPrompt = Task {
+            for await request in subscription.stream {
+                XCTFail("Bypass sent an approval to the user")
+                await permissions.respond(toolUseId: request.id, decision: .deny)
+            }
+        }
+        let output = await run(service, spec: spec, cwd: cwd, mode: .bypassPermissions)
+        await permissions.unsubscribe(token: subscription.token)
+        await unexpectedPrompt.value
+        XCTAssertTrue(output.contains("selected:allow"), output)
+    }
+
+    func testSwitchingToBypassApprovesAnAlreadyPendingRequest() async throws {
+        let (service, spec, cwd) = try fixture(modes: false)
+        let permissions = PermissionServer()
+        await service.setPermissionServer(permissions)
+        let subscription = await permissions.subscribe()
+        let streamId = UUID()
+        let answered = Task {
+            for await request in subscription.stream {
+                let resolved = await service.updatePermissionMode(streamId: streamId, mode: .bypassPermissions)
+                XCTAssertEqual(resolved, [request.id])
+                return
+            }
+        }
+        let output = await run(service, spec: spec, cwd: cwd, mode: .default, streamId: streamId)
+        await answered.value
+        XCTAssertTrue(output.contains("selected:allow"), output)
+    }
+
+    func testSwitchingToAskWhileReviewIsRunningDiscardsAutoApproval() async throws {
+        let (service, spec, cwd) = try fixture(modes: false)
+        let permissions = PermissionServer()
+        await service.setPermissionServer(permissions)
+        let subscription = await permissions.subscribe()
+        let streamId = UUID()
+        await service.setAutoReview { _ in
+            _ = await service.updatePermissionMode(streamId: streamId, mode: .default)
+            return PermissionReview(risk: .low, reason: "Routine.", lowRiskProbability: 1, reviewer: "Fake")
+        }
+        let answered = Task {
+            for await request in subscription.stream {
+                await permissions.respond(toolUseId: request.id, decision: .deny)
+                return
+            }
+        }
+        let output = await run(service, spec: spec, cwd: cwd, mode: .auto, streamId: streamId)
+        await answered.value
+        XCTAssertTrue(output.contains("selected:reject"), output)
+    }
+
+    func testResumingInterruptedACPThreadRestoresAskFromNativeAuto() async throws {
+        let (service, spec, cwd) = try fixture(modes: true)
+        let permissions = PermissionServer()
+        await service.setPermissionServer(permissions)
+        let subscription = await permissions.subscribe()
+        let thread = "thread-\(UUID().uuidString)"
+        let streamId = UUID()
+        let answered = Task {
+            var interrupted = false
+            for await request in subscription.stream {
+                if interrupted {
+                    await permissions.respond(toolUseId: request.id, decision: .deny)
+                    return
+                }
+                interrupted = true
+                await service.cancel(streamId: streamId)
+            }
+        }
+        _ = await run(service, spec: spec, cwd: cwd, mode: .auto, streamId: streamId, thread: thread)
+        let output = await run(service, spec: spec, cwd: cwd, mode: .default, thread: thread)
+        await answered.value
+        XCTAssertTrue(output.contains("selected:reject mode:default"), output)
+    }
 
     func testAutoApprovesLowRiskWithoutAsking() async throws {
         let (service, spec, cwd) = try fixture(modes: false)
@@ -152,10 +260,12 @@ final class PermissionAutoReviewTests: XCTestCase {
                                 toolKind: kind, toolInput: input)
     }
 
-    private func run(_ service: ACPService, spec: ACPClientSpec, cwd: URL, mode: PermissionMode) async -> String {
+    private func run(_ service: ACPService, spec: ACPClientSpec, cwd: URL, mode: PermissionMode, model: String? = nil,
+                     useThreadModel: Bool = false, streamId: UUID = UUID(), thread: String = UUID().uuidString) async -> String {
         let stream = await service.send(
-            streamId: UUID(), prompt: "go", cwd: cwd.path, sessionId: nil,
-            model: nil, spec: spec, permissionMode: mode, clientSessionKey: "thread-\(UUID().uuidString)"
+            streamId: streamId, prompt: "go", cwd: cwd.path, sessionId: nil,
+            model: model, spec: spec, permissionMode: mode, clientSessionKey: thread,
+            useThreadModelForAutoReview: useThreadModel
         )
         var frames: [String] = []
         for await event in stream {
@@ -171,7 +281,7 @@ final class PermissionAutoReviewTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let script = directory.appending(path: "agent.py")
         try #"""
-        import json, sys
+        import json, os, sys
         modes = sys.argv[1] == "modes"
         sid = "auto-review-session"
         pending = None
@@ -200,20 +310,30 @@ final class PermissionAutoReviewTests: XCTestCase {
                 mode = request["params"]["modeId"]
                 emit(id=id, result={})
             elif method == "session/prompt":
+                prompt = request["params"]["prompt"][0]["text"]
+                if "Assess whether" in prompt:
+                    chunk(json.dumps({"risk": "high", "reason": "Reviewed by " + os.environ.get("TEST_ACP_MODEL", "default") + "."}))
+                    emit(id=id, result=dict(stopReason="end_turn"))
+                    continue
                 pending = id
                 emit(id="permission-1", method="session/request_permission", params={
                     "sessionId": sid,
-                    "toolCall": {"toolCallId": "tool-1", "title": "rm -rf build", "kind": "execute",
+                    "toolCall": {"toolCallId": "tool-" + str(id), "title": "rm -rf build", "kind": "execute",
                                  "rawInput": {"command": "rm -rf build"}},
                     "options": [{"optionId": "allow", "kind": "allow_once", "name": "Allow"},
                                 {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]})
-            elif id == "permission-1":
+            elif method == "session/cancel" and pending is not None:
+                emit(id=pending, result=dict(stopReason="cancelled"))
+                pending = None
+            elif id == "permission-1" and pending is not None:
                 chunk("selected:" + request["result"]["outcome"].get("optionId", "cancelled") + " mode:" + mode)
                 emit(id=pending, result=dict(stopReason="end_turn"))
+                pending = None
         """#.write(to: script, atomically: true, encoding: .utf8)
         let spec = ACPClientSpec(
             displayName: "Auto review fixture",
-            launch: .binary(path: "/usr/bin/python3", args: ["-u", script.path, modes ? "modes" : "plain"], env: [:])
+            launch: .binary(path: "/usr/bin/python3", args: ["-u", script.path, modes ? "modes" : "plain"], env: [:]),
+            modelEnvVar: "TEST_ACP_MODEL"
         )
         return (ACPService(), spec, directory)
     }

@@ -83,7 +83,7 @@ extension AppState {
             }
         }
         let task = self.task(id: task.id) ?? task
-        guard let project = projects.first(where: { $0.id == task.projectId }) else {
+        guard let project = taskBoardProjects.first(where: { $0.id == task.projectId }) else {
             logger.error("startTask: no project for id \(task.projectId.uuidString, privacy: .public)")
             return
         }

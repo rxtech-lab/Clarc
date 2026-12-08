@@ -1,4 +1,5 @@
-SWIFTLINT ?= swiftlint
+# GUI-launched hooks can have a PATH that omits Homebrew.
+SWIFTLINT ?= $(or $(shell command -v swiftlint),$(firstword $(wildcard /opt/homebrew/bin/swiftlint /usr/local/bin/swiftlint)),swiftlint)
 
 .PHONY: lint lint-ci
 

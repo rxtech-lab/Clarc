@@ -43,6 +43,8 @@ final class NativeAutoModeTests: XCTestCase {
         XCTAssertEqual(selector.baselineModeId, "default")
         XCTAssertEqual(ACPService.targetModeId(for: .auto, selector: selector), "auto")
         XCTAssertEqual(ACPService.targetModeId(for: .default, selector: selector), "default")
+        XCTAssertEqual(ACPService.targetModeId(for: .auto, selector: selector, useThreadModel: true), "default")
+        XCTAssertEqual(ACPService.targetModeId(for: .bypassPermissions, selector: selector), "bypassPermissions")
     }
 
     func testACPConfigOptionModeSelector() throws {
@@ -57,6 +59,7 @@ final class NativeAutoModeTests: XCTestCase {
         XCTAssertEqual(selector.autoModeId, "auto")
         XCTAssertEqual(ACPService.targetModeId(for: .auto, selector: selector), "auto")
         XCTAssertEqual(ACPService.targetModeId(for: .acceptEdits, selector: selector), "read-only")
+        XCTAssertEqual(ACPService.targetModeId(for: .bypassPermissions, selector: selector), "full-access")
     }
 
     func testACPWithoutAutoModeStaysInBaseline() throws {

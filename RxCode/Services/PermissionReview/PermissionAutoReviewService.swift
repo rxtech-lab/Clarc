@@ -17,6 +17,8 @@ final class PermissionAutoReviewService {
     /// The reviewer the settings pick, or why there is none.
     func reviewer(settings: PermissionReviewSettings = .load()) -> Result<any PermissionReviewer, PermissionReviewError> {
         switch settings.reviewer {
+        case .threadModel:
+            return .failure(.unavailable(String(localized: "The thread model is unavailable for Auto Review.")))
         case .appleIntelligence:
             if let reason = FoundationModelSummarizationService.unavailabilityReason {
                 return .failure(.unavailable(reason))

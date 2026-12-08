@@ -60,14 +60,28 @@ extension AppState {
         return mode
     }
 
-    /// Sets the permission mode for the current session and persists it in the session state.
-    /// If there's a live CLI session for this window, re-register with the PermissionServer so
-    /// the new mode takes effect for the next tool call without restarting the stream.
+    /// Persists the selection and forwards it to any active permission handler.
     func setSessionPermissionMode(_ mode: PermissionMode, in window: WindowState) {
         let mode = conversationPermissionMode(mode, in: window)
         window.sessionPermissionMode = mode
-        let key = window.currentSessionId ?? window.newSessionKey
+        let key = window.currentSessionId.map(resolveCurrentSessionId) ?? window.newSessionKey
         updateState(key) { $0.permissionMode = mode }
+        if let index = allSessionSummaries.firstIndex(where: { $0.id == key }) {
+            allSessionSummaries[index].permissionMode = mode
+            threadStore.upsert(allSessionSummaries[index])
+        }
+        for otherWindow in registeredWindows() where otherWindow.currentSessionId.map(resolveCurrentSessionId) == key {
+            otherWindow.sessionPermissionMode = mode
+        }
+        if let streamId = sessionStates[key]?.activeStreamId {
+            Task {
+                let currentKey = resolveCurrentSessionId(key)
+                guard sessionStates[currentKey]?.activeStreamId == streamId,
+                      sessionStates[currentKey]?.permissionMode == mode else { return }
+                let resolved = await acp.updatePermissionMode(streamId: streamId, mode: mode)
+                clearAutoResolvedPermissions(resolved)
+            }
+        }
         reregisterPermissionMode(in: window)
     }
 
@@ -87,15 +101,21 @@ extension AppState {
     /// if any. This is what makes mid-conversation mode changes (Ask → Auto, plan toggle, etc.)
     /// affect the very next tool call without restarting the stream.
     func reregisterPermissionMode(in window: WindowState) {
-        guard let sid = window.currentSessionId,
+        guard let threadID = window.currentSessionId.map(resolveCurrentSessionId),
               let projectPath = window.selectedProject?.path else { return }
         // Use the dropdown value (ignore plan toggle) so an explicit Auto choice
         // continues to auto-approve hook-matched tools while plan mode is on.
         // The plan toggle only affects the CLI `--permission-mode` flag, not the
         // hook auto-approve policy. ExitPlanMode is always exempt from auto-approve
         // (see PermissionServer.autoApproveReason).
-        let hookSessionMode = conversationPermissionMode(window.sessionPermissionMode ?? permissionMode, in: window)
-        Task { [permission] in
+        let hookSessionMode = conversationPermissionMode(
+            sessionStates[threadID]?.permissionMode ?? window.sessionPermissionMode ?? permissionMode, in: window
+        )
+        let provider = sessionStates[threadID]?.agentProvider ?? effectiveModelSelection(in: window).provider
+        let sid = resumeSessionId(for: provider, threadId: threadID) ?? threadID
+        Task {
+            if let currentMode = sessionStates[resolveCurrentSessionId(threadID)]?.permissionMode,
+               currentMode != hookSessionMode { return }
             await permission.registerSession(sid: sid, projectKey: projectPath, mode: hookSessionMode)
         }
     }

@@ -355,11 +355,15 @@ struct PetVoiceModelsPane: View {
 
     private func deleteVoiceModel(_ model: LocalModelInfo) async {
         actionOverlayMessage = "Removing \(model.displayName)…"
-        if controller.configuration.localTTSModelID == model.id {
-            controller.configuration.localTTSModelID = PetConfiguration.systemTTSModelID
-        }
         await controller.localSynthesizer.cancelAll()
-        await store.delete(model)
+        do {
+            try await store.delete(model)
+            if controller.configuration.localTTSModelID == model.id {
+                controller.configuration.localTTSModelID = PetConfiguration.systemTTSModelID
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
         actionOverlayMessage = nil
     }
 }

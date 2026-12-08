@@ -28,7 +28,7 @@ extension AppState {
         // Mode used when registering a session with PermissionServer for hook auto-approve.
         // When plan toggle is on, `permissionMode` is `.plan` (for the CLI flag) but the
         // user's dropdown choice (e.g. `.auto`) should still drive the hook policy.
-        let registerMode = hookSessionMode ?? permissionMode
+        let registerMode = sessionStates[internalSessionKey]?.permissionMode ?? hookSessionMode ?? permissionMode
         let streamStart = Date()
         let debugLogPrefix = streamDebugLogPrefixes[streamId]
         logger.info("[Stream:UI] starting processStream provider=\(agentProvider.rawValue, privacy: .public) stream=\(streamId) cli=\(cliSessionId ?? "new", privacy: .public) key=\(internalSessionKey, privacy: .public)")
@@ -104,6 +104,10 @@ extension AppState {
             if let debugLogPrefix {
                 logger.info("\(debugLogPrefix, privacy: .public) phase=backendSendStart stream=\(streamId) after=\(String(format: "%.2f", preflightElapsed), privacy: .public)s provider=\(agentProvider.rawValue, privacy: .public) cwd=\(cwd, privacy: .public)")
             }
+            let liveMode = sessionStates[sessionKey]?.permissionMode
+            let sendMode = agentProvider == .claudeCode && permissionMode == .plan
+                ? preflight.resolvedSendMode
+                : liveMode ?? preflight.resolvedSendMode
             let request = BackendSendRequest(
                 streamId: streamId,
                 prompt: preflight.resolvedPrompt,
@@ -111,7 +115,7 @@ extension AppState {
                 sessionId: cliSessionId,
                 model: preflight.resolvedModel,
                 effort: preflight.resolvedEffort,
-                permissionMode: preflight.resolvedSendMode,
+                permissionMode: sendMode,
                 planMode: permissionMode == .plan,
                 hookSettingsPath: hookSettingsPath,
                 mcpClaudeConfigPath: preflight.mcpClaudeConfigPath,
@@ -130,6 +134,10 @@ extension AppState {
             guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else {
                 await backend(for: agentProvider).cancel(streamId: streamId)
                 return
+            }
+            if agentProvider == .acp, let latestMode = sessionStates[sessionKey]?.permissionMode, latestMode != sendMode {
+                let resolved = await acp.updatePermissionMode(streamId: streamId, mode: latestMode)
+                clearAutoResolvedPermissions(resolved)
             }
             let backendReturnedElapsed = Date().timeIntervalSince(streamStart)
             logger.info("[Stream:UI] backend send returned provider=\(agentProvider.rawValue, privacy: .public) stream=\(streamId) after=\(String(format: "%.2f", backendReturnedElapsed), privacy: .public)s")
@@ -262,7 +270,8 @@ extension AppState {
                     // triggers MessageListView's fade-out/in — visible as a blink.
                     let isHookEvent = systemEvent.subtype.hasPrefix("hook_")
                     if let sid = systemEvent.sessionId, !isHookEvent {
-                        await permission.registerSession(sid: sid, projectKey: cwd, mode: registerMode)
+                        await permission.registerSession(sid: sid, projectKey: cwd,
+                                                         mode: sessionStates[sessionKey]?.permissionMode ?? registerMode)
                         // Only the provider that owns the thread id may re-home the
                         // thread when its native `session_id` changes. A provider
                         // the user switched to mid-thread (e.g. Codex on a Claude

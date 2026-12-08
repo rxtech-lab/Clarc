@@ -99,7 +99,8 @@ struct CodingPlanSetupSheet: View {
         Task {
             defer { starting = false }
             do {
-                try await appState.startCodingPlan(goal: task, source: source.transcript, configuration: configuration,
+                try await appState.startCodingPlan(goal: task, source: source.transcript,
+                    sourceSessionID: source.summary?.id, configuration: configuration,
                     project: project, worktreePath: source.project.id == projectID ? source.worktreePath : nil,
                     worktreeBranch: source.project.id == projectID ? source.worktreeBranch : nil, in: window)
                 dismiss()

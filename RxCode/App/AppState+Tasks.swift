@@ -47,7 +47,8 @@ extension AppState {
     /// mirroring `ensureRunProfilesLoaded`.
     func ensureTaskBoardLoaded(for projectId: UUID) async {
         if taskBoards[projectId] != nil { return }
-        taskBoards[projectId] = await persistence.loadTaskBoard(projectId: projectId)
+        let board = await persistence.loadTaskBoard(projectId: projectId)
+        if taskBoards[projectId] == nil { taskBoards[projectId] = board }
     }
 
     /// Reads every known project's board. Called once from app lifecycle; the
@@ -71,8 +72,16 @@ extension AppState {
     /// Reads every known project's board without the launch-time release of
     /// interrupted runs, so it is safe to call while agents are running.
     func ensureAllTaskBoardsLoaded() async {
-        for project in projects {
+        for project in sessionProjects {
             await ensureTaskBoardLoaded(for: project.id)
+        }
+    }
+
+    /// Chat-only projects appear on the board once they have work to show.
+    var taskBoardProjects: [Project] {
+        projects + ([globalChatProject] + agentVirtualProjects).filter { project in
+            guard let board = taskBoards[project.id] else { return false }
+            return !board.tasks.isEmpty || !board.stories.isEmpty
         }
     }
 
@@ -506,7 +515,7 @@ extension AppState {
     /// Inserts or replaces a task. New tasks land at the end of their column.
     /// Creating a task in a chat column, or editing one into it, starts its
     /// assigned agent just as moving a card there does.
-    func upsertTask(_ task: ProjectTask, defaultAssignee: Bool = true) {
+    func upsertTask(_ task: ProjectTask, defaultAssignee: Bool = true, startRun: Bool = true) {
         guard self.task(id: task.id) == nil || canEditCard(task) else { return }
         var stamped = task
         stamped.updatedAt = Date()
@@ -526,7 +535,7 @@ extension AppState {
         if !currentBoard.column(for: stamped.status).triggersChat || !stamped.agent.isAssigned {
             stamped.isQueued = false
         }
-        let dispatches = shouldDispatchTask(stamped, from: previousStatus)
+        let dispatches = startRun && shouldDispatchTask(stamped, from: previousStatus)
         if dispatches {
             stamped.attentionReason = nil
             // Started here, so it runs here; a task assigned to another Mac

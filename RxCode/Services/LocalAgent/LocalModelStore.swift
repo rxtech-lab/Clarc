@@ -84,6 +84,8 @@ final class LocalModelStore {
     let appSupport: URL
     var modelsRoot: URL { appSupport.appending(path: "LocalModels") }
 
+    @ObservationIgnored private var deletingRepos: Set<String> = []
+    @ObservationIgnored private var companionTransfers: [String: Int] = [:]
     @ObservationIgnored private var downloadTasks: [String: Task<Void, Error>] = [:]
     @ObservationIgnored private var runtimeInstalls: [LocalModelWeightFormat: Task<Void, Error>] = [:]
     @ObservationIgnored private var stableDiffusionInstall: Task<Void, Error>?
@@ -509,6 +511,9 @@ final class LocalModelStore {
     /// Downloads every file of `variant`. Returns when finished; throws on
     /// failure or cancellation, retaining staged files for resumption.
     func download(summary: HFModelSummary, variant: HFModelVariant) async throws {
+        guard !deletingRepos.contains(summary.id) else {
+            throw StudioSetupError.unsupported("Wait for model deletion to finish before downloading.")
+        }
         let key = "\(summary.id)/\(variant.id)"
         guard downloads[key] == nil else { return }
         let title = summary.format == .mlx ? summary.name : "\(summary.name) · \(variant.displayName)"
@@ -597,31 +602,19 @@ final class LocalModelStore {
         downloadTasks[id]?.cancel()
     }
 
-    func delete(_ model: LocalModelInfo) async {
+    func delete(_ model: LocalModelInfo) async throws {
+        guard installed.contains(where: { $0.id == model.id }) else { return }
+        guard !downloads.keys.contains(where: { $0.hasPrefix(model.repoID + "/") }),
+              companionTransfers[model.repoID] == nil,
+              deletingRepos.insert(model.repoID).inserted else {
+            throw StudioSetupError.unsupported("A file operation is in progress for this repository. Try deleting the model again when it finishes.")
+        }
+        defer { deletingRepos.remove(model.repoID) }
         await manager.unload(modelID: model.id)
+        try await removeInstalledFiles(for: model)
         StudioModelConfig.remove(modelID: model.id)
-        if model.format == .mlx {
-            try? FileManager.default.removeItem(at: model.directory(in: modelsRoot))
-        }
-        for file in model.files where model.format == .gguf {
-            try? FileManager.default.removeItem(at: model.directory(in: modelsRoot).appending(path: file))
-        }
-        let directory = model.directory(in: modelsRoot)
-        // Quantizations of one repo share a folder, so a companion another
-        // installed quantization lists stays.
-        let shared = Set(installed.filter { $0.repoID == model.repoID && $0.id != model.id }
-            .flatMap { companionFiles(for: $0).map(\.localName) })
-        for companion in companionFiles(for: model) where !shared.contains(companion.localName) {
-            try? FileManager.default.removeItem(at: directory.appending(path: companion.localName))
-        }
         companions[model.id] = nil
         forgetRecipes(for: model)
-        if !installed.contains(where: { $0.repoID == model.repoID && $0.id != model.id }) {
-            try? FileManager.default.removeItem(at: directory.appending(path: "rxcode-huggingface-metadata.json"))
-        }
-        if (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?.isEmpty == true {
-            try? FileManager.default.removeItem(at: directory)
-        }
         installed.removeAll { $0.id == model.id }
         if settings.defaultModelID == model.id { settings.defaultModelID = installed.first?.id }
         persist()
@@ -637,6 +630,14 @@ final class LocalModelStore {
         _ files: [(repoID: String, file: String, role: String?)], beside model: LocalModelInfo,
         status: @escaping @Sendable (String) -> Void
     ) async throws {
+        guard installed.contains(where: { $0.id == model.id }), !deletingRepos.contains(model.repoID) else {
+            throw StudioSetupError.unsupported("The model is no longer available.")
+        }
+        companionTransfers[model.repoID, default: 0] += 1
+        defer {
+            companionTransfers[model.repoID, default: 1] -= 1
+            if companionTransfers[model.repoID] == 0 { companionTransfers[model.repoID] = nil }
+        }
         let directory = model.directory(in: modelsRoot)
         for (repoID, file, role) in files {
             let localName = (file as NSString).lastPathComponent

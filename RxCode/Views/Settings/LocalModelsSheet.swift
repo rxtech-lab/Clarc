@@ -494,8 +494,13 @@ struct LocalModelsSheet: View {
         pendingDeletion = nil
         status = "Deleting \(model.displayName)…"
         Task {
-            await store.delete(model)
-            showStatus("Deleted \(model.displayName).")
+            do {
+                try await store.delete(model)
+                showStatus("Deleted \(model.displayName).")
+            } catch {
+                status = nil
+                errorMessage = error.localizedDescription
+            }
         }
     }
 

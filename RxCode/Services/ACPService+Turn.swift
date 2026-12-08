@@ -18,7 +18,8 @@ extension ACPService {
         permissionMode: PermissionMode,
         clientSessionKey: String,
         mcpServers: [JSONValue] = [],
-        isEphemeral: Bool = false
+        isEphemeral: Bool = false,
+        useThreadModelForAutoReview: Bool = false
     ) -> AsyncStream<StreamEvent> {
         logger.info("[ACP] send streamId=\(streamId.uuidString, privacy: .public) client=\(spec.displayName, privacy: .public) launch=\(spec.launch.displayKind, privacy: .public) model=\(model ?? "<default>", privacy: .public) sessionId=\(sessionId ?? "<new>", privacy: .public) mode=\(String(describing: permissionMode), privacy: .public) cwd=\(cwd, privacy: .public) clientKey=\(clientSessionKey, privacy: .public) mcpServers=\(mcpServers.count) promptLen=\(prompt.count)")
         return AsyncStream<StreamEvent> { continuation in
@@ -34,6 +35,7 @@ extension ACPService {
                     clientSessionKey: clientSessionKey,
                     mcpServers: mcpServers,
                     isEphemeral: isEphemeral,
+                    useThreadModelForAutoReview: useThreadModelForAutoReview,
                     continuation: continuation
                 )
             }
@@ -42,65 +44,6 @@ extension ACPService {
                 guard case .cancelled = reason else { return }
                 Task { await self.cancel(streamId: streamId) }
             }
-        }
-    }
-
-    /// Runs a standalone text request without adding a chat thread or keeping
-    /// the ACP process in the session pool. Used for task board suggestions.
-    func generatePlainResponse(
-        prompt: String,
-        model: String?,
-        spec: ACPClientSpec,
-        cwd: String
-    ) async -> String? {
-        let streamId = UUID()
-        let timeout = Task {
-            try? await Task.sleep(for: .seconds(90))
-            if !Task.isCancelled { cancel(streamId: streamId) }
-        }
-        defer { timeout.cancel() }
-
-        return await withTaskCancellationHandler {
-            let stream = send(
-                streamId: streamId,
-                prompt: prompt,
-                cwd: cwd,
-                sessionId: nil,
-                model: model,
-                spec: spec,
-                permissionMode: .default,
-                clientSessionKey: "suggestion-\(streamId.uuidString)",
-                isEphemeral: true
-            )
-            var response = ""
-            var completed = false
-            for await event in stream {
-                switch event {
-                case .unknown(let raw):
-                    if let data = raw.data(using: .utf8),
-                       let frame = try? JSONDecoder().decode(JSONValue.self, from: data),
-                       frame.objectValue?["type"]?.stringValue == "content_block_delta",
-                       frame.objectValue?["delta"]?.objectValue?["type"]?.stringValue == "text_delta",
-                       let text = frame.objectValue?["delta"]?.objectValue?["text"]?.stringValue {
-                        response += text
-                    }
-                case .textDelta(let text):
-                    response += text
-                case .assistant(let message):
-                    for block in message.content {
-                        if case .text(let text) = block { response += text }
-                    }
-                case .result(let result):
-                    if result.isError { return nil }
-                    completed = true
-                default:
-                    break
-                }
-            }
-            let trimmed = response.trimmingCharacters(in: .whitespacesAndNewlines)
-            return completed && !trimmed.isEmpty ? trimmed : nil
-        } onCancel: {
-            Task { await self.cancel(streamId: streamId) }
         }
     }
 
@@ -242,6 +185,7 @@ extension ACPService {
         clientSessionKey: String,
         mcpServers: [JSONValue] = [],
         isEphemeral: Bool = false,
+        useThreadModelForAutoReview: Bool = false,
         continuation: AsyncStream<StreamEvent>.Continuation
     ) async {
         var resolvedKey = aliasToCanonical[clientSessionKey] ?? clientSessionKey
@@ -282,6 +226,7 @@ extension ACPService {
                     prompt: prompt,
                     model: model,
                     permissionMode: permissionMode,
+                    useThreadModelForAutoReview: useThreadModelForAutoReview,
                     continuation: continuation
                 )
                 return
@@ -304,6 +249,7 @@ extension ACPService {
                 permissionMode: permissionMode,
                 mcpServers: mcpServers,
                 isEphemeral: isEphemeral,
+                useThreadModelForAutoReview: useThreadModelForAutoReview,
                 continuation: continuation
             )
         } catch {
@@ -364,6 +310,7 @@ extension ACPService {
         permissionMode: PermissionMode,
         mcpServers: [JSONValue] = [],
         isEphemeral: Bool = false,
+        useThreadModelForAutoReview: Bool,
         continuation: AsyncStream<StreamEvent>.Continuation
     ) async throws {
         let (process, stdin, stdout, stderr) = try await spawn(spec: spec, model: model, cwd: cwd)
@@ -381,7 +328,9 @@ extension ACPService {
             isEphemeral: isEphemeral
         )
         entry.continuation = continuation
-        entry.permissionMode = permissionMode
+        entry.permissionMode = permissionModeOverrides[streamId] ?? permissionMode
+        entry.useThreadModelForAutoReview = useThreadModelForAutoReview
+        entry.model = model?.isEmpty == false ? model : nil
         entry.currentStreamId = streamId
         sessions[bootstrapKey] = entry
         streamToKey[streamId] = bootstrapKey
@@ -472,7 +421,9 @@ extension ACPService {
 
         // Re-key the pool entry to the agent's sessionId so subsequent turns
         // (where AppState's sessionKey is the agent sid) hit the cache.
-        let canonicalKey = agentSessionId
+        // Separate subprocesses can return the same native ID. Keep one-shot
+        // sessions under their own key so they never replace the thread.
+        let canonicalKey = isEphemeral ? bootstrapKey : agentSessionId
         if canonicalKey != bootstrapKey {
             if var moved = sessions.removeValue(forKey: bootstrapKey) {
                 moved.canonicalKey = canonicalKey
@@ -492,6 +443,7 @@ extension ACPService {
         }
 
         if let modelConfig {
+            mutateSession(canonicalKey) { $0.model = modelConfig.currentValue ?? $0.model }
             logger.info("[ACP] discovered model selector for \(spec.displayName, privacy: .public) configId=\(modelConfig.configId, privacy: .public) current=\(modelConfig.currentValue ?? "nil", privacy: .public) models=\(modelConfig.options.count) [\(Self.modelListDescription(modelConfig.options), privacy: .public)]")
             continuation.yield(.acpModelsDiscovered(ACPModelsDiscoveredEvent(
                 clientId: spec.id,
@@ -508,7 +460,7 @@ extension ACPService {
             model: model
         )
         if !isEphemeral {
-            await applyPermissionMode(key: canonicalKey, agentSessionId: agentSessionId, permissionMode: permissionMode)
+            await applyPermissionMode(key: canonicalKey, streamId: streamId)
         }
 
         continuation.yield(.system(SystemEvent(
@@ -534,6 +486,7 @@ extension ACPService {
         prompt: String,
         model: String?,
         permissionMode: PermissionMode,
+        useThreadModelForAutoReview: Bool,
         continuation: AsyncStream<StreamEvent>.Continuation
     ) async throws {
         guard let agentSessionId = sessions[poolKey]?.agentSessionId else {
@@ -548,7 +501,8 @@ extension ACPService {
         mutateSession(poolKey) { e in
             e.currentStreamId = streamId
             e.continuation = continuation
-            e.permissionMode = permissionMode
+            e.permissionMode = permissionModeOverrides[streamId] ?? permissionMode
+            e.useThreadModelForAutoReview = useThreadModelForAutoReview
             e.liveToolCalls.removeAll()
             e.planEmitted = false
             e.planSyntheticId = "acp-plan-\(UUID().uuidString)"
@@ -579,7 +533,7 @@ extension ACPService {
                 model: model
             )
         }
-        await applyPermissionMode(key: poolKey, agentSessionId: agentSessionId, permissionMode: permissionMode)
+        await applyPermissionMode(key: poolKey, streamId: streamId)
 
         continuation.yield(.system(SystemEvent(
             subtype: "session_started",
@@ -614,7 +568,7 @@ extension ACPService {
               modelConfig.currentValue != model
         else { return }
         do {
-            _ = try await sendRequest(
+            let response = try await sendRequest(
                 key: key,
                 method: "session/set_config_option",
                 params: [
@@ -623,6 +577,7 @@ extension ACPService {
                     "value": .string(model)
                 ]
             )
+            mutateSession(key) { $0.model = Self.parseModelConfig(from: response)?.currentValue ?? model }
         } catch {
             logger.warning("[ACP] session/set_config_option failed for model \(model, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }

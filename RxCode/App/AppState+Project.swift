@@ -170,7 +170,7 @@ extension AppState {
     func focusProject(id projectId: UUID, in window: WindowState) {
         guard !window.isProjectWindow,
               window.selectedProject?.id != projectId,
-              let project = projects.first(where: { $0.id == projectId })
+              let project = taskBoardProjects.first(where: { $0.id == projectId })
         else { return }
         // `selectProject` returns the window to chat; restore the route.
         let route = window.generalRoute

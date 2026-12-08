@@ -93,7 +93,8 @@ extension AppState {
 
     @discardableResult
     func startCodingPlan(
-        id: UUID = UUID(), goal: String, source: String, configuration: CodingPlan.Configuration,
+        id: UUID = UUID(), goal: String, source: String, sourceSessionID: String? = nil,
+        configuration: CodingPlan.Configuration,
         project: Project, worktreePath: String?, worktreeBranch: String?, in window: WindowState?
     ) async throws -> String {
         let plan = CodingPlan(id: id, goal: goal, source: source, configuration: configuration)
@@ -108,6 +109,7 @@ extension AppState {
                 try FileManager.default.createDirectory(atPath: project.path, withIntermediateDirectories: true)
             }.value
         }
+        await ensureTaskBoardLoaded(for: project.id)
         try await persistence.saveSession(session)
         // The chat transcript holds only the goal. The plan tracks its turns separately.
         var summary = session.summary
@@ -119,6 +121,16 @@ extension AppState {
             threadStore.delete(id: session.id)
             try await persistence.deleteSession(projectId: project.id, sessionId: session.id, origin: session.origin, cwd: project.path)
             throw error
+        }
+        if linkedTask(forSessionId: session.id, projectId: project.id) == nil {
+            let board = taskBoard(for: project.id)
+            var agent = TaskAgentConfig()
+            agent.configurePlan(configuration)
+            let card = ProjectTask(projectId: project.id, title: TaskTitleSuggestion.fallback(from: goal),
+                                   details: goal, status: (board.firstChatColumn ?? board.firstColumn).id,
+                                   agent: agent, sessionKey: session.id, sourceSessionKey: sourceSessionID)
+            // This session already owns the debate. A normal chat-column insert would launch another.
+            upsertTask(claimedForThisDevice(card), startRun: false)
         }
         let room = CodingPlanRoom(plan)
         codingPlanRooms[plan.id] = room
