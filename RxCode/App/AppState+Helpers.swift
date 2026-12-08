@@ -331,6 +331,7 @@ extension AppState {
         let isCurrentlyStreaming = sessionStates[sessionId]?.isStreaming ?? false
         if !isCurrentlyStreaming {
             var summary = session.summary
+            summary.permissionMode = sessionStates[sessionId]?.permissionMode ?? summary.permissionMode
             summary.hasUnfinishedTurn = allSessionSummaries.first(where: { $0.id == sessionId })?.hasUnfinishedTurn
             withAnimation(nil) {
                 while allSessionSummaries.filter({ $0.id == sessionId }).count > 1,

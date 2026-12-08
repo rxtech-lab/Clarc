@@ -14,12 +14,13 @@ struct AutoReviewSettingsSection: View {
             Text("Auto Review")
                 .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
 
-            Text("In Auto mode, this reviewer judges actions from ACP agents that have no auto mode of their own. Read-only and low-risk actions run; risky ones ask you first. Claude and Codex review Auto mode themselves.")
+            Text("Choose how RxCode reviews ACP actions in Auto mode. Thread Model reviews actions in RxCode. Apple Intelligence and decision models are used when the client has no native Auto mode.")
                 .font(.system(size: ClaudeTheme.size(11)))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             Picker("", selection: $settings.reviewer) {
+                Text("Thread Model").tag(PermissionReviewerChoice.threadModel)
                 Text("Apple Intelligence").tag(PermissionReviewerChoice.appleIntelligence)
                 ForEach(decisionChoices, id: \.id) { choice in
                     Text(choice.title).tag(PermissionReviewerChoice.decisionModel(id: choice.id))
@@ -53,6 +54,8 @@ struct AutoReviewSettingsSection: View {
     @ViewBuilder
     private var statusRow: some View {
         switch settings.reviewer {
+        case .threadModel:
+            ready(String(localized: "Uses the thread’s ACP client and model in a separate session. The client receives the action details."))
         case .appleIntelligence:
             if let reason = FoundationModelSummarizationService.unavailabilityReason {
                 warning(String(localized: "\(reason) Until then, Auto mode asks you about every action."))

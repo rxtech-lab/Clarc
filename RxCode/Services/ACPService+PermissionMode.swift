@@ -2,7 +2,7 @@ import Foundation
 import RxCodeCore
 import os
 
-// MARK: - Native Auto Mode
+// MARK: - Permission Modes
 
 extension ACPService {
 
@@ -20,7 +20,8 @@ extension ACPService {
         let transport: Transport
         /// The agent's own auto mode, if it has one.
         let autoModeId: String?
-        /// The mode the agent started in. Restored when RxCode leaves Auto.
+        let bypassModeId: String?
+        /// The mode restored when RxCode handles approvals itself.
         let baselineModeId: String?
         var currentModeId: String?
 
@@ -50,41 +51,85 @@ extension ACPService {
                     if let group = entryObj["options"]?.arrayValue { return group.compactMap(\.objectValue) }
                     return [entryObj]
                 }
-                let auto = flattened.first {
-                    isAutoMode(id: $0["value"]?.stringValue, name: $0["name"]?.stringValue)
-                }?["value"]?.stringValue
-                let current = obj["currentValue"]?.stringValue
-                return ModeSelector(transport: .configOption(id: configId), autoModeId: auto,
-                                    baselineModeId: current, currentModeId: current)
+                return modeSelector(transport: .configOption(id: configId), modes: flattened,
+                                    idKey: "value", current: obj["currentValue"]?.stringValue)
             }
         }
         if let modes = object["modes"]?.objectValue,
            let available = modes["availableModes"]?.arrayValue {
-            let auto = available.compactMap(\.objectValue).first {
-                isAutoMode(id: $0["id"]?.stringValue, name: $0["name"]?.stringValue)
-            }?["id"]?.stringValue
-            let current = modes["currentModeId"]?.stringValue
-            return ModeSelector(transport: .sessionMode, autoModeId: auto,
-                                baselineModeId: current, currentModeId: current)
+            return modeSelector(transport: .sessionMode, modes: available.compactMap(\.objectValue),
+                                idKey: "id", current: modes["currentModeId"]?.stringValue)
         }
         return nil
     }
 
-    /// The mode the agent should be in for `permissionMode`: its own auto mode when
-    /// RxCode is in Auto, otherwise the mode it started in.
-    nonisolated static func targetModeId(for permissionMode: PermissionMode, selector: ModeSelector) -> String? {
-        if permissionMode == .auto, let auto = selector.autoModeId { return auto }
+    private nonisolated static func modeSelector(transport: ModeSelector.Transport, modes: [[String: JSONValue]],
+                                                 idKey: String, current: String?) -> ModeSelector {
+        let auto = modes.first {
+            isAutoMode(id: $0[idKey]?.stringValue, name: $0["name"]?.stringValue)
+        }?[idKey]?.stringValue
+        func findMode(_ names: Set<String>) -> String? {
+            modes.first { mode in
+                [mode[idKey]?.stringValue, mode["name"]?.stringValue]
+                    .compactMap { $0?.lowercased() }
+                    .contains(where: names.contains)
+            }?[idKey]?.stringValue
+        }
+        let bypass = findMode(["bypasspermissions", "bypass", "full-access", "full access", "yolo"])
+        let ask = findMode(["default", "ask", "manual", "normal", "confirm"])
+        let baseline = ask ?? (current == auto || current == bypass ? findMode(["read-only", "read only"]) : current)
+        return ModeSelector(transport: transport, autoModeId: auto, bypassModeId: bypass,
+                            baselineModeId: baseline, currentModeId: current)
+    }
+
+    nonisolated static func targetModeId(for mode: PermissionMode, selector: ModeSelector,
+                                        useThreadModel: Bool = false) -> String? {
+        if mode == .auto, !useThreadModel, let auto = selector.autoModeId { return auto }
+        if mode == .bypassPermissions, selector.baselineModeId != nil, let bypass = selector.bypassModeId { return bypass }
         return selector.baselineModeId
     }
 
-    /// Switch the agent into (or out of) its native auto mode before a prompt.
-    /// Best-effort: a failure is logged and the turn continues in the current mode,
-    /// where RxCode prompts for any permission request.
-    func applyPermissionMode(key: String, agentSessionId: String, permissionMode: PermissionMode) async {
-        guard let selector = sessions[key]?.modeSelector,
-              let target = Self.targetModeId(for: permissionMode, selector: selector),
-              target != selector.currentModeId
-        else { return }
+    func updatePermissionMode(streamId: UUID, mode: PermissionMode) -> [String] {
+        guard turnTasks[streamId] != nil else { return [] }
+        permissionModeOverrides[streamId] = mode
+        guard let key = streamToKey[streamId], sessions[key]?.currentStreamId == streamId else { return [] }
+        mutateSession(key) { $0.permissionMode = mode }
+        if sessions[key]?.acceptingUpdates == true {
+            Task { await applyPermissionMode(key: key, streamId: streamId) }
+        }
+        return mode == .bypassPermissions ? bypassPendingPermissions(key: key) : []
+    }
+
+    /// Serialize native mode changes and re-read the desired mode after each
+    /// reply so a change during startup or an active prompt takes effect.
+    func applyPermissionMode(key: String, streamId: UUID) async {
+        guard let entry = sessions[key], entry.currentStreamId == streamId,
+              !entry.applyingPermissionMode, let agentSessionId = entry.agentSessionId else { return }
+        mutateSession(key) { $0.applyingPermissionMode = true }
+        defer {
+            if sessions[key]?.currentStreamId == streamId {
+                mutateSession(key) { $0.applyingPermissionMode = false }
+            }
+        }
+        while let current = sessions[key], current.currentStreamId == streamId, !current.cancellationRequested,
+              let selector = current.modeSelector {
+            guard let target = Self.targetModeId(for: current.permissionMode, selector: selector,
+                                                 useThreadModel: current.useThreadModelForAutoReview),
+                  target != selector.currentModeId else { return }
+            // If the turn stops before the acknowledgement, the next one sends
+            // its desired mode again instead of relying on the cached value.
+            mutateSession(key) { $0.modeSelector?.currentModeId = nil }
+            let applied = await setNativeMode(key: key, agentSessionId: agentSessionId, selector: selector, target: target)
+            guard sessions[key]?.currentStreamId == streamId else { return }
+            if applied {
+                mutateSession(key) { $0.modeSelector?.currentModeId = target }
+            } else if sessions[key]?.permissionMode == current.permissionMode {
+                return
+            }
+        }
+    }
+
+    private func setNativeMode(key: String, agentSessionId: String, selector: ModeSelector, target: String) async -> Bool {
         let method: String
         var params: [String: JSONValue] = ["sessionId": .string(agentSessionId)]
         switch selector.transport {
@@ -98,10 +143,11 @@ extension ACPService {
         }
         do {
             _ = try await sendRequest(key: key, method: method, params: params)
-            mutateSession(key) { $0.modeSelector?.currentModeId = target }
-            logger.info("[ACP] mode → \(target, privacy: .public) for permission \(permissionMode.rawValue, privacy: .public)")
+            logger.info("[ACP] mode → \(target, privacy: .public)")
+            return true
         } catch {
             logger.warning("[ACP] \(method, privacy: .public) failed for mode \(target, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
@@ -110,5 +156,20 @@ extension ACPService {
         let modeId = update["currentModeId"]?.stringValue ?? update["modeId"]?.stringValue
         guard let modeId else { return }
         mutateSession(key) { $0.modeSelector?.currentModeId = modeId }
+    }
+
+    func reviewWithThreadModel(_ request: PermissionReviewRequest, spec: ACPClientSpec, model: String?) async -> PermissionReview {
+        if let review = PermissionReviewRules.readOnlyReview(for: request) { return review }
+        let reviewer = ThreadModelPermissionReviewer(displayName: model ?? spec.displayName)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "rxcode-acp-review-\(UUID())")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let prompt = try reviewer.prompt(for: request)
+            let reply = await generatePlainResponse(prompt: prompt, model: model, spec: spec, cwd: directory.path, textOnly: true)
+            return reviewer.verdict(from: reply)
+        } catch {
+            return reviewer.verdict(from: nil)
+        }
     }
 }

@@ -37,10 +37,13 @@ actor ACPService {
         var canonicalKey: String
         var agentSessionId: String?
         var modelConfigId: String?
+        var model: String?
         /// The agent's session-mode control, used to enter its native auto mode.
         var modeSelector: ModeSelector?
-        /// RxCode's permission mode for the current turn.
+        /// RxCode's current permission selection, including changes during the turn.
         var permissionMode: PermissionMode = .default
+        var useThreadModelForAutoReview = false
+        var applyingPermissionMode = false
         var nextId: Int = 1
         var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
         var stderr: String = ""
@@ -53,7 +56,7 @@ actor ACPService {
         var continuation: AsyncStream<StreamEvent>.Continuation?
         var promptRequestId: Int?
         var cancellationRequested = false
-        var permissionRequests: [JSONValue: Task<Void, Never>] = [:]
+        var permissionRequests: [JSONValue: PendingPermission] = [:]
         var steering: SteeringRequest?
         var liveToolCalls: Set<String> = []
         var planSyntheticId: String = "acp-plan-\(UUID().uuidString)"
@@ -69,9 +72,17 @@ actor ACPService {
         var hasIDEBridge = false
     }
 
+    struct PendingPermission {
+        let toolUseId: String
+        let params: JSONValue
+        let task: Task<Void, Never>
+    }
+
     var sessions: [String: SessionEntry] = [:]
     var completedErrors: [UUID: String] = [:]
     var turnTasks: [UUID: Task<Void, Never>] = [:]
+    var permissionModeOverrides: [UUID: PermissionMode] = [:]
+    var textOnlyTurns: Set<UUID> = []
     var startingTurns: [String: UUID] = [:]
     var turnWaiters: [UUID: [UUID: CheckedContinuation<Bool, Never>]] = [:]
     /// Maps an externally-issued streamId to its canonical pool key.
@@ -123,6 +134,7 @@ actor ACPService {
             entry.continuation = nil
             entry.promptRequestId = nil
             entry.cancellationRequested = false
+            entry.applyingPermissionMode = false
             entry.acceptingUpdates = false
             entry.liveToolCalls.removeAll()
             entry.planEmitted = false
@@ -208,6 +220,7 @@ actor ACPService {
     }
 
     func finishTurn(streamId: UUID) {
+        permissionModeOverrides.removeValue(forKey: streamId)
         releaseStream(streamId: streamId)
         turnTasks.removeValue(forKey: streamId)
         if let waiters = turnWaiters.removeValue(forKey: streamId) {

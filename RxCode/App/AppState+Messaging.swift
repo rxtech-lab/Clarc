@@ -351,8 +351,10 @@ extension AppState {
             applyAgentConversationSettings(agent, to: window)
         }
         let selection = effectiveModelSelection(in: window)
-        let basePermissionMode = window.sessionPermissionMode ?? permissionMode
         let existingState = existingSessionId.flatMap { sessionStates[$0] }
+        let basePermissionMode = conversationPermissionMode(
+            existingState?.permissionMode ?? window.sessionPermissionMode ?? permissionMode, in: window
+        )
         // Capture the model and effort together before preparing the turn.
         let effectiveProvider = existingState?.agentProvider ?? selection.provider
         let effectiveModel = existingState?.model ?? selection.model
@@ -479,6 +481,7 @@ extension AppState {
                 agentProvider: effectiveProvider,
                 model: effectiveModel,
                 effort: sessionEffort,
+                permissionMode: sessionStates[sessionKey]?.permissionMode,
                 origin: effectiveProvider.defaultSessionOrigin,
                 worktreePath: sessionStates[sessionKey]?.worktreePath,
                 worktreeBranch: sessionStates[sessionKey]?.worktreeBranch,
@@ -556,7 +559,8 @@ extension AppState {
 
         // Resume already has the sid; new sessions register on first system event.
         if let sid = cliSessionId {
-            await permission.registerSession(sid: sid, projectKey: project.path, mode: hookSessionMode)
+            await permission.registerSession(sid: sid, projectKey: project.path,
+                                             mode: sessionStates[sessionKey]?.permissionMode ?? hookSessionMode)
         }
 
         guard sessionStates[sessionKey]?.activeStreamId == streamId else { return nil }

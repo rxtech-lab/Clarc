@@ -275,6 +275,15 @@ extension ACPService {
         case "current_mode_update":
             recordAgentModeUpdate(key: key, update: update)
 
+        case "config_option_update":
+            let result = JSONValue.object(update)
+            if let mode = Self.parseModeSelector(from: result)?.currentModeId {
+                recordAgentModeUpdate(key: key, update: ["currentModeId": .string(mode)])
+            }
+            if let model = Self.parseModelConfig(from: result)?.currentValue {
+                mutateSession(key) { $0.model = model }
+            }
+
         default:
             logger.warning("[ACP] ⟵ unhandled sessionUpdate kind: \(kind, privacy: .public)")
         }
@@ -388,6 +397,11 @@ extension ACPService {
 
     func handleAgentRequest(key: String, id: JSONValue, method: String, params: JSONValue) async {
         logger.info("[ACP] ⟵ agent-request \(method, privacy: .public) key=\(key, privacy: .public)")
+        if let streamId = sessions[key]?.currentStreamId, textOnlyTurns.contains(streamId) {
+            sendError(key: key, id: id, code: -32000, message: "Permission review only accepts a text response")
+            stopPlainResponse(streamId: streamId)
+            return
+        }
         switch method {
         case "fs/read_text_file":
             await handleFsReadTextFile(key: key, id: id, params: params)
@@ -443,7 +457,7 @@ extension ACPService {
         let toolCall = params.objectValue?["toolCall"]?.objectValue ?? [:]
         let labels = [toolCall["title"]?.stringValue, toolCall["kind"]?.stringValue]
             + (params.objectValue?["options"]?.arrayValue ?? []).map { $0.objectValue?["name"]?.stringValue }
-        if labels.contains(where: { $0?.contains(toolName) == true }) { return true }
+        if labels.contains(where: { $0 == "AskUserQuestion" || $0?.contains(toolName) == true }) { return true }
         // Fall back to the tool's distinctive argument shape.
         let input = toolCall["rawInput"]?.objectValue
             ?? toolCall["title"]?.stringValue.flatMap { try? JSONDecoder().decode([String: JSONValue].self, from: Data($0.utf8)) }
@@ -470,24 +484,26 @@ extension ACPService {
         }
         // Waiting for a UI decision must leave the stdout reader free to
         // receive steer and prompt responses, including after session/cancel.
+        let toolUseId = params["toolCall"]?["toolCallId"]?.stringValue ?? UUID().uuidString
         let task = Task {
-            await handleSessionRequestPermission(key: key, id: id, params: params,
+            await handleSessionRequestPermission(key: key, id: id, toolUseId: toolUseId, params: params,
                                                  streamId: entry.currentStreamId, generation: entry.generation)
         }
-        mutateSession(key) { $0.permissionRequests[id] = task }
+        mutateSession(key) { $0.permissionRequests[id] = PendingPermission(toolUseId: toolUseId, params: params, task: task) }
     }
 
-    /// Answers a permission request with the agent's first option of `kind`.
-    func sendSelectedOption(key: String, id: JSONValue, params: JSONValue, kind: String) {
-        let optionId = params.objectValue?["options"]?.arrayValue?
-            .first { $0.objectValue?["kind"]?.stringValue == kind }?
-            .objectValue?["optionId"]?.stringValue ?? kind
+    /// Answers a permission request with an option actually offered by the agent.
+    @discardableResult
+    func sendSelectedOption(key: String, id: JSONValue, params: JSONValue, kind: String) -> Bool {
+        guard let optionId = params["options"]?.arrayValue?
+            .first(where: { $0["kind"]?.stringValue == kind })?["optionId"]?.stringValue else { return false }
         sendResult(key: key, id: id, result: .object([
             "outcome": .object([
                 "outcome": .string("selected"),
                 "optionId": .string(optionId)
             ])
         ]))
+        return true
     }
 
     func sendCancelledPermission(key: String, id: JSONValue) {
@@ -496,16 +512,35 @@ extension ACPService {
         ]))
     }
 
-    func cancelPermissionRequests(key: String) {
-        guard let requests = sessions[key]?.permissionRequests, !requests.isEmpty else { return }
-        mutateSession(key) { $0.permissionRequests.removeAll() }
-        for (id, task) in requests {
+    private func sendBypassedPermission(key: String, id: JSONValue, params: JSONValue) {
+        if !sendSelectedOption(key: key, id: id, params: params, kind: "allow_once"),
+           !sendSelectedOption(key: key, id: id, params: params, kind: "allow_always") {
             sendCancelledPermission(key: key, id: id)
-            task.cancel()
         }
     }
 
-    private func handleSessionRequestPermission(key: String, id: JSONValue, params: JSONValue,
+    func bypassPendingPermissions(key: String) -> [String] {
+        guard let requests = sessions[key]?.permissionRequests else { return [] }
+        var resolved: [String] = []
+        for (id, request) in requests where !Self.isAskUserPermission(request.params) {
+            mutateSession(key) { $0.permissionRequests.removeValue(forKey: id) }
+            sendBypassedPermission(key: key, id: id, params: request.params)
+            request.task.cancel()
+            resolved.append(request.toolUseId)
+        }
+        return resolved
+    }
+
+    func cancelPermissionRequests(key: String) {
+        guard let requests = sessions[key]?.permissionRequests, !requests.isEmpty else { return }
+        mutateSession(key) { $0.permissionRequests.removeAll() }
+        for (id, request) in requests {
+            sendCancelledPermission(key: key, id: id)
+            request.task.cancel()
+        }
+    }
+
+    private func handleSessionRequestPermission(key: String, id: JSONValue, toolUseId: String, params: JSONValue,
                                                 streamId: UUID?, generation: UUID) async {
         func isCurrent() -> Bool {
             guard let entry = sessions[key], entry.currentStreamId == streamId,
@@ -539,14 +574,23 @@ extension ACPService {
             }
             return
         }
-        let toolCallId = toolCall["toolCallId"]?.stringValue ?? UUID().uuidString
         let toolName = toolCall["title"]?.stringValue ?? toolCall["kind"]?.stringValue ?? "tool"
         let toolInput = toolCall["rawInput"]?.objectValue ?? [:]
-        logger.info("[ACP] permission request tool=\(toolName, privacy: .public) id=\(toolCallId, privacy: .public)")
+        let toolKind = toolCall["kind"]?.stringValue
+        let isQuestion = Self.isAskUserPermission(params)
+        logger.info("[ACP] permission request tool=\(toolName, privacy: .public) id=\(toolUseId, privacy: .public)")
 
         if entry.hasIDEBridge, Self.isIDEPermissionExempt(toolCall),
-           params["options"]?.arrayValue?.contains(where: { $0["kind"]?.stringValue == "allow_once" && $0["optionId"]?.stringValue != nil }) == true {
-            sendSelectedOption(key: key, id: id, params: params, kind: "allow_once")
+           sendSelectedOption(key: key, id: id, params: params, kind: "allow_once") {
+            return
+        }
+        if !isQuestion, entry.permissionMode == .bypassPermissions {
+            sendBypassedPermission(key: key, id: id, params: params)
+            return
+        }
+        if !isQuestion, entry.permissionMode == .acceptEdits, toolKind?.lowercased() == "edit",
+           !ComputerUsePresentation.recognizes(toolName),
+           sendSelectedOption(key: key, id: id, params: params, kind: "allow_once") {
             return
         }
 
@@ -564,37 +608,39 @@ extension ACPService {
             return
         }
 
-        // Auto mode with no native auto mode on the agent: RxCode's reviewer
-        // approves low-risk actions. Questions and computer control always reach
-        // the user.
         var reviewNote: String?
         if entry.permissionMode == .auto,
-           entry.modeSelector?.isAutoActive != true,
-           let autoReview,
-           !Self.isAskUserPermission(params),
+           (entry.useThreadModelForAutoReview || entry.modeSelector?.isAutoActive != true),
+           !isQuestion,
            !ComputerUsePresentation.recognizes(toolName) {
-            let review = await autoReview(PermissionReviewRequest(
+            let request = PermissionReviewRequest(
                 agentName: entry.spec.displayName,
                 projectPath: entry.cwd,
                 toolTitle: toolName,
-                toolKind: toolCall["kind"]?.stringValue,
+                toolKind: toolKind,
                 toolInput: toolInput
-            ))
-            guard isCurrent() else { return }
-            if review.isLowRisk {
-                logger.info("[ACP] auto review approved tool=\(toolName, privacy: .public) reviewer=\(review.reviewer, privacy: .public)")
-                sendSelectedOption(key: key, id: id, params: params, kind: "allow_once")
-                return
+            )
+            let review: PermissionReview? = if entry.useThreadModelForAutoReview {
+                await reviewWithThreadModel(request, spec: entry.spec, model: entry.model)
+            } else {
+                await autoReview?(request)
             }
-            reviewNote = review.reason
+            guard isCurrent(), let current = sessions[key] else { return }
+            if current.permissionMode == .auto, let review {
+                if review.isLowRisk, sendSelectedOption(key: key, id: id, params: params, kind: "allow_once") {
+                    logger.info("[ACP] auto review approved tool=\(toolName, privacy: .public) reviewer=\(review.reviewer, privacy: .public)")
+                    return
+                }
+                reviewNote = review.reason
+            }
         }
 
         let decision = await server.requestDecision(
-            toolUseId: toolCallId,
+            toolUseId: toolUseId,
             sessionId: entry.agentSessionId,
             toolName: toolName,
             toolInput: toolInput,
-            mode: nil,
+            mode: sessions[key]?.permissionMode,
             // Auto runs through the agent's own auto mode or RxCode's reviewer
             // above. A request that still gets here goes to the user.
             agentReviewsAuto: true,
@@ -603,7 +649,6 @@ extension ACPService {
         guard isCurrent() else { return }
         logger.info("[ACP] permission decision tool=\(toolName, privacy: .public) decision=\(String(describing: decision), privacy: .public)")
 
-        let options = params.objectValue?["options"]?.arrayValue ?? []
         let wantKind: String
         switch decision {
         case .allowSessionTool, .allowAlwaysCommand:
@@ -614,19 +659,8 @@ extension ACPService {
         case .deny, .denyWithReason:
             wantKind = "reject_once"
         }
-        let chosen = options.first { $0.objectValue?["kind"]?.stringValue == wantKind }
-            ?? (wantKind == "allow_always"
-                ? options.first { $0.objectValue?["kind"]?.stringValue == "allow_once" }
-                : nil)
-            ?? options.first
-        let optionId = chosen?.objectValue?["optionId"]?.stringValue ?? wantKind
-        logger.info("[ACP] permission reply wantKind=\(wantKind, privacy: .public) optionId=\(optionId, privacy: .public)")
-
-        sendResult(key: key, id: id, result: .object([
-            "outcome": .object([
-                "outcome": .string("selected"),
-                "optionId": .string(optionId)
-            ])
-        ]))
+        if sendSelectedOption(key: key, id: id, params: params, kind: wantKind) { return }
+        if wantKind == "allow_always", sendSelectedOption(key: key, id: id, params: params, kind: "allow_once") { return }
+        sendCancelledPermission(key: key, id: id)
     }
 }

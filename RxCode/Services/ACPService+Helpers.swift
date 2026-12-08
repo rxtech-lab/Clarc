@@ -6,6 +6,87 @@ import os
 
 extension ACPService {
 
+    /// Runs a standalone text request without adding a chat thread or keeping
+    /// the ACP process in the session pool. Auto Review also rejects tool calls.
+    func generatePlainResponse(
+        prompt: String,
+        model: String?,
+        spec: ACPClientSpec,
+        cwd: String,
+        textOnly: Bool = false
+    ) async -> String? {
+        let streamId = UUID()
+        if textOnly { textOnlyTurns.insert(streamId) }
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(textOnly ? 30 : 90))
+            if !Task.isCancelled {
+                if textOnly { stopPlainResponse(streamId: streamId) } else { cancel(streamId: streamId) }
+            }
+        }
+        defer {
+            timeout.cancel()
+            textOnlyTurns.remove(streamId)
+        }
+
+        return await withTaskCancellationHandler {
+            let stream = send(
+                streamId: streamId,
+                prompt: prompt,
+                cwd: cwd,
+                sessionId: nil,
+                model: model,
+                spec: spec,
+                permissionMode: .default,
+                clientSessionKey: "suggestion-\(streamId.uuidString)",
+                isEphemeral: true
+            )
+            var response = ""
+            var completed = false
+            for await event in stream {
+                switch event {
+                case .unknown(let raw):
+                    if let data = raw.data(using: .utf8),
+                       let frame = try? JSONDecoder().decode(JSONValue.self, from: data),
+                       frame.objectValue?["type"]?.stringValue == "content_block_delta",
+                       frame.objectValue?["delta"]?.objectValue?["type"]?.stringValue == "text_delta",
+                       let text = frame.objectValue?["delta"]?.objectValue?["text"]?.stringValue {
+                        response += text
+                    }
+                case .textDelta(let text):
+                    response += text
+                case .assistant(let message):
+                    for block in message.content {
+                        if case .text(let text) = block { response += text }
+                        if textOnly, case .toolUse = block {
+                            stopPlainResponse(streamId: streamId)
+                            return nil
+                        }
+                    }
+                case .result(let result):
+                    if result.isError { return nil }
+                    completed = true
+                default:
+                    break
+                }
+            }
+            let trimmed = response.trimmingCharacters(in: .whitespacesAndNewlines)
+            return completed && !Task.isCancelled && !trimmed.isEmpty ? trimmed : nil
+        } onCancel: {
+            Task {
+                if textOnly { await self.stopPlainResponse(streamId: streamId) } else { await self.cancel(streamId: streamId) }
+            }
+        }
+    }
+
+    func stopPlainResponse(streamId: UUID) {
+        turnTasks[streamId]?.cancel()
+        if let key = streamToKey[streamId], sessions[key]?.isEphemeral == true {
+            killSession(key: key)
+        } else {
+            cancel(streamId: streamId)
+        }
+    }
+
     // MARK: - File Helpers
 
     static func readTextFile(path: String, line: Int?, limit: Int?) throws -> String {
@@ -290,7 +371,8 @@ extension ACPService: AgentBackend {
             permissionMode: request.permissionMode,
             clientSessionKey: request.clientSessionKey,
             mcpServers: request.acpMCPServers,
-            isEphemeral: request.isEphemeral
+            isEphemeral: request.isEphemeral,
+            useThreadModelForAutoReview: PermissionReviewSettings.load().reviewer == .threadModel
         )
     }
 }

@@ -6644,6 +6644,9 @@
     "Choose General Agent…" : {
 
     },
+    "Choose how RxCode reviews ACP actions in Auto mode. Thread Model reviews actions in RxCode. Apple Intelligence and decision models are used when the client has no native Auto mode." : {
+
+    },
     "Choose how this client should authenticate." : {
       "localizations" : {
         "zh-Hans" : {
@@ -15544,6 +15547,7 @@
       }
     },
     "In Auto mode, this reviewer judges actions from ACP agents that have no auto mode of their own. Read-only and low-risk actions run; risky ones ask you first. Claude and Codex review Auto mode themselves." : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -32178,6 +32182,12 @@
     "The task's project no longer exists." : {
 
     },
+    "The thread model couldn’t verify this action." : {
+
+    },
+    "The thread model is unavailable for Auto Review." : {
+
+    },
     "the thread to be free" : {
 
     },
@@ -34138,6 +34148,9 @@
       }
     },
     "Uses the planner model" : {
+
+    },
+    "Uses the thread’s ACP client and model in a separate session. The client receives the action details." : {
 
     },
     "v%@" : {

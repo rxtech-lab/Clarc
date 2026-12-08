@@ -392,8 +392,8 @@ actor PermissionServer {
 
     /// Idempotent.
     func registerSession(sid: String, projectKey: String, mode: PermissionMode) async {
-        await loadBashAllowlistIfNeeded()
         sessionRegistry[sid] = SessionContext(projectKey: projectKey, mode: mode)
+        await loadBashAllowlistIfNeeded()
     }
 
     /// Record the permission mode a Claude CLI process actually started in

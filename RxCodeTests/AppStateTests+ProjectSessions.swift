@@ -50,6 +50,23 @@ extension AppStateTests {
         XCTAssertTrue(appState.allSessionSummaries.isEmpty)
     }
 
+    func testPermissionModeChangePersistsOnAnExistingACPThread() {
+        let project = makeProject("ACP")
+        let session = ChatSession(id: UUID().uuidString, projectId: project.id, title: "ACP chat", messages: [],
+                                  agentProvider: .acp, permissionMode: .auto, origin: .acpAgent)
+        appState.projects = [project]
+        appState.allSessionSummaries = [session.summary]
+        appState.threadStore.upsert(session.summary)
+        window.selectedProject = project
+        window.currentSessionId = session.id
+
+        appState.setSessionPermissionMode(.bypassPermissions, in: window)
+
+        XCTAssertEqual(appState.stateForSession(session.id).permissionMode, .bypassPermissions)
+        XCTAssertEqual(appState.allSessionSummaries.first?.permissionMode, .bypassPermissions)
+        XCTAssertEqual(appState.threadStore.fetch(id: session.id)?.toSummary().permissionMode, .bypassPermissions)
+    }
+
     func testDeleteGenerationPreservesOtherTurnsAndPersistsEmptyTranscript() async throws {
         let project = makeProject("Studio")
         let first = ChatMessage(role: .user, content: "First image")
