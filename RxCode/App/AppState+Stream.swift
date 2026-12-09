@@ -32,9 +32,11 @@ extension AppState {
 
         let hasText = !state.textDeltaBuffer.isEmpty
         let hasToolResults = !state.pendingToolResults.isEmpty
+        let hasAgentParagraphBoundary = hasText && state.textDeltaBuffer.contains("\n")
+            && agentContext(forSession: key)?.role == .conversation
         let textGroup: String?
         if hasText {
-            if forceText || hasToolResults {
+            if forceText || hasToolResults || hasAgentParagraphBoundary {
                 textGroup = state.textDeltaBuffer
                 state.textDeltaBuffer = ""
             } else if let group = Self.nextStreamingTextGroup(from: state.textDeltaBuffer) {
@@ -126,6 +128,9 @@ extension AppState {
 
         sessionStates[key] = state
         broadcastMobileMessageDiff(sessionKey: key, prev: prevMessages, next: state.messages, isStreaming: state.isStreaming)
+        if hasAgentParagraphBoundary, let startedAt = state.streamingStartDate {
+            notifyCompletedAgentBubbles(sessionID: key, startedAt: startedAt)
+        }
     }
 
     private static let streamingTextGroupTokenCount = 10
@@ -247,6 +252,12 @@ extension AppState {
                 applyToolCallInput(id: pending.id, input: pending.input, for: sessionKey)
             }
 
+        case "message_stop":
+            if agentContext(forSession: sessionKey)?.role == .conversation {
+                flushPendingUpdates(for: sessionKey, forceText: true)
+                finishAgentReplySegment(for: sessionKey)
+            }
+
         default:
             break
         }
@@ -278,6 +289,7 @@ extension AppState {
     func beginToolCall(id: String, name: String, for sessionKey: String) {
         // Flush the text buffer first so text blocks are committed before tools
         flushPendingUpdates(for: sessionKey, forceText: true)
+        finishAgentReplySegment(for: sessionKey)
         updateState(sessionKey) { state in
             state.isThinking = false
             // needsNewMessage: new turn segment after tool result — create a new ChatMessage

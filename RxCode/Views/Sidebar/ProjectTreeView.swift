@@ -60,7 +60,7 @@ struct ProjectTreeView: View {
                 projectList
             }
 
-            if let project = windowState.selectedProject, !project.isGlobalChat {
+            if let project = windowState.selectedProject, appState.sourceControlPath(in: windowState) != nil {
                 ClaudeThemeDivider()
                 SidebarRepositoryView(project: project)
             }

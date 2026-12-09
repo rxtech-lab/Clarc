@@ -13,6 +13,7 @@ final class NotificationService: NSObject {
 
     private let logger = Logger(subsystem: "com.idealapp.RxCode", category: "Notification")
     private var didRequestAuthorization = false
+    private var agentReplyDelivery: Task<Void, Never>?
 
     /// Unit and UI test launches can drive real `AppState` streams. Suppress
     /// hook-driven banners and mobile fan-out for their fixture sessions.
@@ -326,7 +327,7 @@ final class NotificationService: NSObject {
     }
 
     /// Each bubble is a separate notification containing its original Markdown text.
-    func postAgentReplies(title: String, replies: [String], projectId: UUID, sessionId: String, postLocalBanner: Bool) async {
+    func postAgentReplies(title: String, replies: [String], projectId: UUID, sessionId: String, postLocalBanner: Bool) {
         guard !isRunningTests else { return }
         let payloads = replies.map { reply in
             NotificationPayload(
@@ -334,12 +335,16 @@ final class NotificationService: NSObject {
                 projectID: projectId, notificationID: UUID()
             )
         }
-        if routing[.agentResponseComplete].contains(.pairedDevices) {
-            MobileSyncService.shared.broadcastNotifications(payloads)
-        }
-        guard postLocalBanner, await canPostDesktopBanner(for: .agentResponseComplete) else { return }
-        for payload in payloads {
-            await postDesktopResponse(payload)
+        let previous = agentReplyDelivery
+        agentReplyDelivery = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            let postToDevices = routing[.agentResponseComplete].contains(.pairedDevices)
+            let postToDesktop = postLocalBanner ? await canPostDesktopBanner(for: .agentResponseComplete) : false
+            for payload in payloads {
+                if postToDesktop { await postDesktopResponse(payload) }
+                if postToDevices { await MobileSyncService.shared.deliverNotification(payload) }
+            }
         }
     }
 

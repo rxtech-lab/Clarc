@@ -2343,9 +2343,6 @@
     "A project thread finishes its last queued reply or reports an error." : {
 
     },
-    "A reply finishes in an agent’s conversation. Desktop banners only appear while RxCode is in the background." : {
-
-    },
     "A reply is interrupted before it finishes." : {
 
     },
@@ -12126,6 +12123,9 @@
           }
         }
       }
+    },
+    "Each reply bubble in an agent’s conversation sends a notification when it finishes. Desktop banners only appear while RxCode is in the background." : {
+
     },
     "Each run of this task and the agent's log will show here." : {
 

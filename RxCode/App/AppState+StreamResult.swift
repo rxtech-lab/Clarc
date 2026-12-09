@@ -34,8 +34,9 @@ extension AppState {
             logger.info("[Stream:UI] event #\(eventCount) .result yields with \(live) live background task(s), \(pendingSteers) pending steer(s); keeping turn in progress (origin=\(resultEvent.originKind ?? "none", privacy: .public))")
             // This turn is over; commit its text so the steered
             // turn's reply opens its own bubble after it.
-            if pendingSteers > 0 {
+            if pendingSteers > 0 || agentContext(forSession: sessionKey)?.role == .conversation {
                 flushPendingUpdates(for: sessionKey, forceText: true)
+                if !resultEvent.isError { finishAgentReplySegment(for: sessionKey) }
             }
             updateState(sessionKey) { state in
                 if pendingSteers > 0 { state.needsNewMessage = true }
@@ -117,6 +118,9 @@ extension AppState {
             }
         }
         let messages = stateForSession(sessionKey).messages
+        if stopProject == nil, !resultEvent.isError, let streamStartedAt {
+            notifyCompletedAgentBubbles(sessionID: sessionKey, startedAt: streamStartedAt, completedStreamID: streamId)
+        }
         let turnStart = messages.lastIndex(where: { $0.role == .user }).map { $0 + 1 } ?? 0
         let finalAssistantText = lastAssistantResponseText(in: Array(messages[turnStart...]))
         await awaitPendingShellDetections(for: sessionKey)
@@ -211,8 +215,6 @@ extension AppState {
                 hasQueuedFollowups: hasQueuedFollowups,
                 deliveryID: streamId.uuidString
             ))
-        } else if !resultEvent.isError, let streamStartedAt, assignment(forTurn: streamId) == nil {
-            notifyAgentReply(projectID: projectId, sessionID: sessionKey, messages: messages, startedAt: streamStartedAt)
         }
 
         // A failing before-stop hook auto-continues the agent so it

@@ -161,6 +161,7 @@ extension AppState {
             if tracksEdits { shellTrackerEndStream(streamId: streamId, sessionKey: sessionKey, cwd: cwd) }
         }
 
+        sessionStates[sessionKey]?.notifiedAgentBubbles.removeAll()
         startFlushTimer(for: sessionKey)
 
         // Resume keeps the previous assistant messages after the same user request.
@@ -344,6 +345,7 @@ extension AppState {
                     }
                     if hasToolUse {
                         flushPendingUpdates(for: sessionKey, forceText: true)
+                        finishAgentReplySegment(for: sessionKey)
                     }
 
                     var assistantToolUses: [(String, String, [String: JSONValue])] = []

@@ -539,23 +539,41 @@ extension AppState {
 
     // MARK: Notifications
 
-    func notifyAgentReply(projectID: UUID, sessionID: String, messages: [ChatMessage], startedAt: Date) {
+    /// A tool or provider message boundary closes the last text bubble even without a blank line.
+    func finishAgentReplySegment(for sessionID: String) {
+        guard let state = sessionStates[sessionID], let startedAt = state.streamingStartDate,
+              state.messages.last?.role == .assistant, state.messages.last?.isStreaming == true,
+              state.messages.last?.blocks.contains(where: \.isText) == true,
+              agentContext(forSession: sessionID)?.role == .conversation else { return }
+        sessionStates[sessionID]?.needsNewMessage = true
+        notifyCompletedAgentBubbles(sessionID: sessionID, startedAt: startedAt, finishesSegment: true)
+    }
+
+    func notifyCompletedAgentBubbles(
+        sessionID: String, startedAt: Date, completedStreamID: UUID? = nil, finishesSegment: Bool = false
+    ) {
         let channels = notificationRouting[.agentResponseComplete]
         let postLocalBanner = !hookController.isAppActive
         guard channels.contains(.pairedDevices) || (postLocalBanner && channels.contains(.desktop)),
-              let agent = agentProfile(id: projectID) else { return }
+              let state = sessionStates[sessionID],
+              let streamID = completedStreamID ?? state.activeStreamId,
+              assignment(forTurn: streamID) == nil,
+              let owner = agentContext(forSession: sessionID), owner.role == .conversation else { return }
 
-        let replies = ChatTranscriptListItem.agentReplyTexts(in: messages, since: startedAt)
-        guard !replies.isEmpty else { return }
-
-        Task { [weak self] in
-            guard let self else { return }
-            await NotificationService.shared.postAgentReplies(
-                title: agent.displayName, replies: replies,
-                projectId: projectID, sessionId: resolveCurrentSessionId(sessionID),
-                postLocalBanner: postLocalBanner
-            )
+        var messages = state.messages
+        if finishesSegment, let last = messages.indices.last { messages[last].isStreaming = false }
+        var replies: [String] = []
+        for (messageID, texts) in ChatTranscriptListItem.completedAgentReplies(in: messages, since: startedAt) {
+            let sent = state.notifiedAgentBubbles[messageID, default: 0]
+            guard sent < texts.count else { continue }
+            replies.append(contentsOf: texts.dropFirst(sent))
+            sessionStates[sessionID]?.notifiedAgentBubbles[messageID] = texts.count
         }
+        guard !replies.isEmpty else { return }
+        NotificationService.shared.postAgentReplies(
+            title: owner.agent.displayName, replies: replies,
+            projectId: owner.agent.id, sessionId: resolveCurrentSessionId(sessionID), postLocalBanner: postLocalBanner
+        )
     }
 
     /// Whether an agent's message can reach the user right now: agent messages

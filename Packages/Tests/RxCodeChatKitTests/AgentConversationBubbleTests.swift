@@ -75,6 +75,24 @@ struct AgentConversationBubbleTests {
         #expect(ChatTranscriptListItem.agentReplyTexts(in: messages, since: start) == [first, second, third])
     }
 
+    @Test("A streaming reply becomes eligible one completed bubble at a time")
+    func streamingReplyNotifications() {
+        let user = ChatMessage(role: .user, content: "Ship it")
+        var reply = ChatMessage(role: .assistant, content: AgentMessageMarkup.tapback(.like, on: user.content), isStreaming: true)
+        func completedTexts() -> [String] {
+            ChatTranscriptListItem.completedAgentReplies(in: [user, reply], since: user.timestamp).flatMap(\.texts)
+        }
+
+        reply.appendText("\n\n" + AgentMessageMarkup.reply(to: user.content, text: "**Done.**\n"))
+        #expect(completedTexts().isEmpty)
+        reply.appendText("\n```swift\nlet a = 1\n\n")
+        #expect(completedTexts() == ["**Done.**"])
+        reply.appendText("let b = 2\n```\n\nFinal bubble")
+        #expect(completedTexts() == ["**Done.**", "```swift\nlet a = 1\n\nlet b = 2\n```"])
+        reply.isStreaming = false
+        #expect(completedTexts() == ["**Done.**", "```swift\nlet a = 1\n\nlet b = 2\n```", "Final bubble"])
+    }
+
     @Test("runs from one sender stack, and a long pause shows the time again")
     func layout() throws {
         let start = Date(timeIntervalSince1970: 1_800_000_000)

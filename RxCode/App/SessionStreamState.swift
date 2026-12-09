@@ -42,6 +42,8 @@ struct SessionStreamState {
     var checkpointRevision = 0
     var checkpointTask: Task<Void, Never>?
     var streamingStartDate: Date?
+    /// Number of completed bubbles already handed to notification delivery for each reply.
+    var notifiedAgentBubbles: [UUID: Int] = [:]
     var streamTask: Task<Void, Never>?
     var hasUncheckedCompletion = false
     var computerUseWindows: [ComputerUseMonitorWindow] = []

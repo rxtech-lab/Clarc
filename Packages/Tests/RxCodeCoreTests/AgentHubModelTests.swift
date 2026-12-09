@@ -213,11 +213,13 @@ struct AgentHubModelTests {
         )
         #expect(chat.contains("# How you write"))
         #expect(chat.contains("its own chat bubble"))
+        #expect(chat.contains("Acknowledge the latest user message with a tapback"))
         let teammateReply = AgentPromptBuilder.context(
             agent: agent, role: .conversation, memory: [], jobs: [], schedules: [],
             provider: .codex, model: nil, hasIDETools: true, hasPairedPhone: false, chatsWithUser: false
         )
         #expect(!teammateReply.contains("# How you write"))
+        #expect(!teammateReply.contains("Acknowledge the latest user message with a tapback"))
         let subagent = AgentPromptBuilder.context(
             agent: agent, role: .subagent, memory: [], jobs: [], schedules: [],
             provider: .codex, model: nil, hasIDETools: true, hasPairedPhone: false

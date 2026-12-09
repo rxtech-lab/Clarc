@@ -459,16 +459,12 @@ final class MobileSyncService: ObservableObject {
     /// - a best-effort APNs push reaches devices that are backgrounded or
     ///   offline, so a finished thread still surfaces a banner.
     func broadcastNotification(_ payload: NotificationPayload) {
-        broadcastNotifications([payload])
+        Task { await deliverNotification(payload) }
     }
 
-    func broadcastNotifications(_ payloads: [NotificationPayload]) {
-        Task {
-            for payload in payloads {
-                await broadcastToAllClients(.notification(payload))
-                await fanoutPush(payload)
-            }
-        }
+    func deliverNotification(_ payload: NotificationPayload) async {
+        await broadcastToAllClients(.notification(payload))
+        await fanoutPush(payload)
     }
 
     // MARK: - Streaming hooks

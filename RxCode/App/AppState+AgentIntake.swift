@@ -220,7 +220,7 @@ extension AppState {
             }
             do {
                 let result = try await sendCrossProject(
-                    projectId: agentID, threadId: sessionID, prompt: batch.prompt,
+                    projectId: agentID, threadId: sessionID, prompt: agentBatchPrompt(batch),
                     streamID: batch.id, readMessageIDs: batch.messages.map(\.id),
                     waitForResponse: false, referencedProjectIDs: batch.referencedProjectIDs
                 )
@@ -257,7 +257,8 @@ extension AppState {
         guard let turnID = stateForSession(sessionID).activeStreamId else { return false }
         let provider = stateForSession(sessionID).agentProvider ?? summary.agentProvider
         let projectNote = Self.projectMentionContext(for: batch.referencedProjectIDs, projects: projects)
-        let steerPrompt = projectNote.isEmpty ? batch.prompt : batch.prompt + "\n\n" + projectNote
+        let prompt = agentBatchPrompt(batch)
+        let steerPrompt = projectNote.isEmpty ? prompt : prompt + "\n\n" + projectNote
         let pending = SessionStreamState.PendingSteer(id: batch.id, prompt: steerPrompt, messageIDs: batch.messages.map(\.id))
         if provider == .claudeCode || provider == .codex {
             updateState(sessionID) { $0.pendingSteers.append(pending) }
@@ -269,6 +270,18 @@ extension AppState {
         // The user is part of this turn now, so its reply is theirs.
         agentReportTurns.remove(turnID)
         return true
+    }
+
+    /// Gives the model the exact transcript quote, even when the visible message differs from its prompt.
+    private func agentBatchPrompt(_ batch: AgentMessageBatch) -> String {
+        guard let message = batch.messages.last,
+              AgentMessageMarkup.parseTapback(message.text) == nil else { return batch.prompt }
+        let displayed = ChatSession.extractDisplayedContent(from: message.text)
+        let text = AgentMessageMarkup.parseReply(displayed.text).text
+        let quote = AgentMessageMarkup.quote(text)
+        guard !quote.isEmpty else { return batch.prompt }
+        let example = AgentMessageMarkup.tapback(.like, on: quote)
+        return "[RxCode tapback target for the latest user message. Use this exact quote and choose the reaction verb: \(example)]\n\n" + batch.prompt
     }
 
     private func setAgentBatch(_ id: UUID, dispatched: Bool) {

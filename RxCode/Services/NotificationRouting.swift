@@ -42,7 +42,7 @@ enum NotificationEvent: String, CaseIterable, Identifiable, Sendable {
         case .permissionRequest: "A tool call is waiting for your approval."
         case .question: "The assistant needs your answer before it can continue."
         case .responseComplete: "A turn finishes. Desktop banners only appear while RxCode is in the background."
-        case .agentResponseComplete: "A reply finishes in an agent’s conversation. Desktop banners only appear while RxCode is in the background."
+        case .agentResponseComplete: "Each reply bubble in an agent’s conversation sends a notification when it finishes. Desktop banners only appear while RxCode is in the background."
         case .taskUpdate: "A task board card enters review or its work is rejected."
         case .ciFailure: "GitHub Actions fails on a project's current branch."
         case .mcpDisconnected: "A connected MCP server stops responding."

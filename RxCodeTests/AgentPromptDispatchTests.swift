@@ -5,6 +5,43 @@ import XCTest
 
 @MainActor
 final class AgentPromptDispatchTests: XCTestCase {
+    func testAgentBubblesAreQueuedBeforeTheTurnEndsAndOnlyOnce() throws {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let agent = AgentProfile(name: "Scout")
+        let sessionID = UUID().uuidString
+        let streamID = UUID()
+        let startedAt = Date.now
+        state.workspaceDefaults = WorkspaceDefaults(workspaceID: sessionID)
+        let previousRouting = NotificationService.shared.routing
+        defer {
+            NotificationService.shared.routing = previousRouting
+            UserDefaults.standard.removeObject(forKey: state.workspaceDefaults.key(NotificationRouting.defaultsKey))
+        }
+        state.agentProfiles = [agent]
+        state.registerAgentSession(sessionID, projectId: agent.id)
+        state.notificationRouting[.agentResponseComplete] = .pairedDevices
+        state.updateState(sessionID) {
+            $0.activeStreamId = streamID
+            $0.streamingStartDate = startedAt
+            $0.isStreaming = true
+        }
+
+        state.applyTextDelta("First bubble\n", for: sessionID)
+        state.flushPendingUpdates(for: sessionID)
+        let messageID = try XCTUnwrap(state.stateForSession(sessionID).messages.last?.id)
+        XCTAssertNil(state.stateForSession(sessionID).notifiedAgentBubbles[messageID])
+
+        state.applyTextDelta("\nSecond bubble", for: sessionID)
+        state.flushPendingUpdates(for: sessionID)
+        XCTAssertEqual(state.stateForSession(sessionID).notifiedAgentBubbles[messageID], 1)
+        XCTAssertTrue(state.stateForSession(sessionID).isStreaming)
+
+        state.finalizeStreamSession(for: sessionID)
+        state.notifyCompletedAgentBubbles(sessionID: sessionID, startedAt: startedAt, completedStreamID: streamID)
+        state.notifyCompletedAgentBubbles(sessionID: sessionID, startedAt: startedAt, completedStreamID: streamID)
+        XCTAssertEqual(state.stateForSession(sessionID).notifiedAgentBubbles, [messageID: 2])
+    }
+
     func testClearMessagesScopesDeletionAndProtectsNewMessagesFromRetries() async throws {
         let persistence = MockAppStatePersistence()
         let state = AppState(persistence: persistence, startBackgroundServices: false)
@@ -294,6 +331,7 @@ final class AgentPromptDispatchTests: XCTestCase {
         XCTAssertEqual(requests.first?.model, "sonnet")
         XCTAssertEqual(requests.first?.permissionMode, .auto)
         XCTAssertTrue(requests.first?.prompt.hasSuffix("Check next week") == true)
+        XCTAssertTrue(requests.first?.prompt.contains("[Tapback] Liked “Next week”") == true)
         XCTAssertEqual(state.sessionStates[session]?.messages.filter { $0.role == .user }.map(\.content), ["Next week"])
         XCTAssertTrue(state.threadStore.loadQueue(sessionKey: session).isEmpty)
     }

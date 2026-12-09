@@ -144,13 +144,27 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
 
     /// The original text of each assistant bubble from the completed turn, in transcript order.
     @MainActor public static func agentReplyTexts(in messages: [ChatMessage], since startedAt: Date) -> [String] {
+        completedAgentReplies(in: messages, since: startedAt, includingUnfinishedTail: true).flatMap(\.texts)
+    }
+
+    /// Assistant text bubbles, grouped by source message in transcript order.
+    @MainActor public static func completedAgentReplies(
+        in messages: [ChatMessage], since startedAt: Date, includingUnfinishedTail: Bool = false
+    ) -> [(messageID: UUID, texts: [String])] {
         // Keep earlier user messages so tapbacks can still find the bubbles they refer to.
-        let turn = messages.filter { message in
-            message.role == .user || (message.role == .assistant && !message.isError && message.timestamp >= startedAt)
+        let turn = messages.compactMap { message -> ChatMessage? in
+            if message.role == .user { return message }
+            guard message.role == .assistant, !message.isError, message.timestamp >= startedAt else { return nil }
+            guard !includingUnfinishedTail, message.isStreaming, let index = message.blocks.lastIndex(where: \.isText),
+                  let text = message.blocks[index].text else { return message }
+            var finished = message
+            finished.blocks[index].text = agentMessageParagraphs(text, includingUnfinishedTail: false).joined(separator: "\n\n")
+            return finished
         }
-        return items(for: turn, agentConversation: true).flatMap { row -> [String] in
-            guard case .message(let message) = row.kind, message.role == .assistant else { return [] }
-            return agentTextParagraphs(of: message).filter { AgentMessageMarkup.parseTapback($0) == nil }
+        return items(for: turn, agentConversation: true).compactMap { row in
+            guard case .message(let message) = row.kind, message.role == .assistant else { return nil }
+            let texts = agentTextParagraphs(of: message).filter { AgentMessageMarkup.parseTapback($0) == nil }
+            return texts.isEmpty ? nil : (message.id, texts)
         }
     }
 
