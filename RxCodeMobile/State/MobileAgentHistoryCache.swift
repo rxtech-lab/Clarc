@@ -18,7 +18,7 @@ nonisolated struct MobileAgentHistory: Codable, Sendable {
         } else {
             end = messages.endIndex
         }
-        guard let first = page.first else {
+        guard let first = page.first, let last = page.last else {
             if anchor != nil || messages.isEmpty { nextPageBefore = nil }
             return
         }
@@ -26,6 +26,10 @@ nonisolated struct MobileAgentHistory: Codable, Sendable {
         let ids = Set(page.map(\.id))
         let overlap = previous.firstIndex { ids.contains($0.id) }
         let prefix = hasMore ? previous[..<(overlap ?? end)] : previous[..<0]
+        // A snapshot can arrive after a live append for the same thread.
+        let liveSuffix = anchor == nil
+            ? previous.lastIndex(where: { $0.id == last.id }).map { previous[previous.index(after: $0)...] }
+            : nil
         // A refreshed tail can reuse the part of history already synchronized.
         // A disjoint tail stays visible alongside the cache while we fill the gap.
         if !hasMore {
@@ -34,18 +38,19 @@ nonisolated struct MobileAgentHistory: Codable, Sendable {
                     || (nextPageBefore != nil && !prefix.contains { $0.id == nextPageBefore }) {
             nextPageBefore = first.id
         }
-        // A snapshot captured before a live receipt can arrive after it.
-        let receipts = Dictionary(previous.lazy.filter { $0.agentHasRead == true }.map { ($0.id, $0.agentReadAt) },
-                                  uniquingKeysWith: { first, next in first ?? next })
+        let cachedByID = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let refreshed = page.map { message in
+            guard let cached = cachedByID[message.id] else { return message }
+            if !message.isResponseComplete, cached.isResponseComplete { return cached }
             var message = message
-            if let cachedReadAt = receipts[message.id] {
+            if cached.agentHasRead == true {
                 message.agentHasRead = true
-                message.agentReadAt = cachedReadAt ?? message.agentReadAt
+                message.agentReadAt = cached.agentReadAt ?? message.agentReadAt
             }
             return message
         }
-        messages = prefix + refreshed + messages[end...]
+        let suffix = liveSuffix ?? messages[end...]
+        messages = prefix + refreshed + suffix.filter { !ids.contains($0.id) }
     }
 }
 
@@ -115,11 +120,11 @@ extension MobileAppState {
         }
     }
 
-    func restoreAgentHistory(session: String, peer: String) async {
-        guard !restoredAgentSessions.contains(session) else { return }
+    func restoreThreadHistory(session: String, peer: String) async {
+        guard !restoredThreadHistories.contains(session) else { return }
         let saved = await agentHistoryCache.load(MobileAgentHistory.self, peer: peer, session: session)
-        guard !Task.isCancelled, pairedDesktopPubkey == peer, activeSessionID == session,
-              restoredAgentSessions.insert(session).inserted else { return }
+        guard pairedDesktopPubkey == peer, activeSessionID == session,
+              restoredThreadHistories.insert(session).inserted else { return }
         var history = saved ?? MobileAgentHistory()
         // Live events received during the read take precedence. Subscribing
         // next will establish which part of the transcript is complete.
@@ -128,50 +133,67 @@ extension MobileAppState {
         }
         if saved != nil || messagesBySession[session] != nil {
             messagesBySession[session] = history.messages
-            agentHistoryAnchors[session] = history.nextPageBefore
+            setThreadHistoryAnchor(history.nextPageBefore, session: session)
+            if saved?.messages != history.messages || saved?.nextPageBefore != history.nextPageBefore {
+                saveThreadHistory(session: session)
+            }
         }
     }
 
-    func applyAgentHistoryPage(_ messages: [ChatMessage], hasMore: Bool, session: String, before anchor: UUID? = nil) {
-        var history = MobileAgentHistory(messages: messagesBySession[session] ?? [], nextPageBefore: agentHistoryAnchors[session])
+    func applyThreadHistoryPage(_ messages: [ChatMessage], hasMore: Bool, session: String, before anchor: UUID? = nil) {
+        var history = MobileAgentHistory(messages: messagesBySession[session] ?? [], nextPageBefore: threadHistoryAnchors[session])
         history.apply(messages, hasMore: hasMore, before: anchor)
+        let changed = messagesBySession[session] != history.messages
+            || threadHistoryAnchors[session] != history.nextPageBefore
         if messagesBySession[session] != history.messages {
             messagesBySession[session] = history.messages
-            scheduleAgentHistorySave(session: session)
         }
-        if agentHistoryAnchors[session] != history.nextPageBefore {
-            agentHistoryAnchors[session] = history.nextPageBefore
-            scheduleAgentHistorySave(session: session)
+        setThreadHistoryAnchor(history.nextPageBefore, session: session)
+        if changed { saveThreadHistory(session: session) }
+        if history.nextPageBefore != nil, activeSessionID == session,
+           automaticHistorySessions.contains(session) {
+            Task { if activeSessionID == session { await loadMoreMessages(sessionID: session) } }
         }
-        if history.nextPageBefore != nil {
+    }
+
+    private func setThreadHistoryAnchor(_ anchor: UUID?, session: String) {
+        threadHistoryAnchors[session] = anchor
+        let hasMore = sessionsWithMoreMessages.contains(session)
+        if anchor != nil, !hasMore {
             sessionsWithMoreMessages.insert(session)
-            if activeSessionID == session {
-                Task { if activeSessionID == session { await loadMoreMessages(sessionID: session) } }
-            }
-        } else {
+        } else if anchor == nil, hasMore {
             sessionsWithMoreMessages.remove(session)
         }
     }
 
-    func scheduleAgentHistorySave(session: String) {
-        guard restoredAgentSessions.contains(session) else { return }
-        dirtyAgentSessions.insert(session)
-        guard agentHistorySaveTask == nil else { return }
-        agentHistorySaveTask = Task {
+    func saveThreadHistory(session: String) {
+        guard restoredThreadHistories.contains(session), !pairedDesktopPubkey.isEmpty,
+              let messages = messagesBySession[session] else { return }
+        dirtyThreadHistories.remove(session)
+        let history = MobileAgentHistory(messages: messages, nextPageBefore: threadHistoryAnchors[session])
+        agentHistoryCache.save(history, peer: pairedDesktopPubkey, session: session)
+    }
+
+    func saveThreadHistoryAfterMessageUpdate(session: String, isStreaming: Bool) {
+        guard restoredThreadHistories.contains(session) else { return }
+        guard isStreaming else {
+            saveThreadHistory(session: session)
+            return
+        }
+        dirtyThreadHistories.insert(session)
+        guard threadHistorySaveTask == nil else { return }
+        threadHistorySaveTask = Task {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
-            flushAgentHistorySaves()
+            flushThreadHistorySaves()
         }
     }
 
-    func flushAgentHistorySaves() {
-        agentHistorySaveTask?.cancel()
-        agentHistorySaveTask = nil
-        for session in dirtyAgentSessions {
-            guard !pairedDesktopPubkey.isEmpty, let messages = messagesBySession[session] else { continue }
-            let history = MobileAgentHistory(messages: messages, nextPageBefore: agentHistoryAnchors[session])
-            agentHistoryCache.save(history, peer: pairedDesktopPubkey, session: session)
-        }
-        dirtyAgentSessions.removeAll()
+    func flushThreadHistorySaves() {
+        threadHistorySaveTask?.cancel()
+        threadHistorySaveTask = nil
+        let sessions = dirtyThreadHistories
+        dirtyThreadHistories.removeAll()
+        for session in sessions { saveThreadHistory(session: session) }
     }
 }

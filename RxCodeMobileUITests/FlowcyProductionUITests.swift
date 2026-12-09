@@ -127,7 +127,7 @@ final class FlowcyProductionUITests: XCTestCase {
         let agentTab = app.buttons["Agent"].firstMatch
         XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
         agentTab.tap()
-        XCTAssertTrue(app.textFields["flowcy-agent-composer"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textViews["flowcy-agent-composer"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Flowcy Tools"].exists)
         capture("Flowcy Agent")
         app.buttons["flowcy-remote-menu"].firstMatch.tap()

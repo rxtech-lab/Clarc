@@ -82,6 +82,18 @@ extension MobileAppState {
 
     // MARK: - Message paging
 
+    /// Request the latest messages for a specific thread (for example, inside a
+    /// detail sheet) without changing the active conversation selection.
+    func requestThreadMessages(sessionID: String) async {
+        guard isPaired else { return }
+        let resolved = resolveSessionID(sessionID)
+        let payload = RequestSnapshotPayload(
+            activeSessionID: resolved,
+            voiceCalls: voicePush.capabilities(for: activePairedDesktop)
+        )
+        try? await client.send(.requestSnapshot(payload), toHex: pairedDesktopPubkey)
+    }
+
     /// Ask the desktop for the page of messages immediately older than the
     /// oldest one currently loaded for `sessionID`. No-op when there's nothing
     /// older, a request is already in flight, or the thread has no messages yet.
@@ -94,7 +106,7 @@ extension MobileAppState {
         guard isPaired,
               sessionsWithMoreMessages.contains(sessionID),
               !loadingMoreSessions.contains(sessionID),
-              let anchor = agentHistoryAnchors[sessionID] ?? messagesBySession[sessionID]?.first?.id
+              let anchor = threadHistoryAnchors[sessionID] ?? messagesBySession[sessionID]?.first?.id
         else { return false }
 
         let requestID = UUID()
@@ -125,10 +137,10 @@ extension MobileAppState {
     func applyMoreMessages(_ page: MoreMessagesPayload) {
         guard let request = pendingLoadMoreRequests[page.clientRequestID], request.sessionID == page.sessionID else { return }
         let sessionID = request.sessionID
-        if restoredAgentSessions.contains(sessionID) {
+        if restoredThreadHistories.contains(sessionID) {
             pendingLoadMoreRequests.removeValue(forKey: page.clientRequestID)
             loadingMoreSessions.remove(sessionID)
-            applyAgentHistoryPage(page.messages, hasMore: page.hasMore, session: sessionID, before: request.beforeMessageID)
+            applyThreadHistoryPage(page.messages, hasMore: page.hasMore, session: sessionID, before: request.beforeMessageID)
             return
         }
         Task { @MainActor [weak self] in
@@ -573,9 +585,10 @@ extension MobileAppState {
     }
 
     func clearDesktopMirror() {
-        flushAgentHistorySaves()
-        restoredAgentSessions.removeAll()
-        agentHistoryAnchors.removeAll()
+        flushThreadHistorySaves()
+        restoredThreadHistories.removeAll()
+        automaticHistorySessions.removeAll()
+        threadHistoryAnchors.removeAll()
         receivedLiveAgentHub = false
         sessionIDRedirects.removeAll()
         logger.info("[MobileSync] clearing desktop mirror desktopKey=\(String(self.pairedDesktopPubkey.prefix(12)), privacy: .public)")

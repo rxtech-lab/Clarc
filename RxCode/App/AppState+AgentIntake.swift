@@ -16,6 +16,7 @@ extension AppState {
     @discardableResult
     func receiveAgentMessage(
         _ agentID: UUID, text: String, displayText: String? = nil, messageID: UUID = UUID(),
+        referencedProjectIDs: [UUID]? = nil,
         attachments: @escaping @MainActor () async throws -> [Attachment] = { [] }
     ) async throws -> String {
         guard !agentsClearingMessages.contains(agentID) else { throw AgentHubError.clearingMessages }
@@ -36,7 +37,8 @@ extension AppState {
                 scheduleAgentBatchCutoff(agentID)
             }
             return try await takeAgentMessage(
-                agentID, text: text, displayText: displayText, messageID: messageID, receivedAt: receivedAt, attachments: attachments
+                agentID, text: text, displayText: displayText, messageID: messageID, receivedAt: receivedAt,
+                referencedProjectIDs: referencedProjectIDs, attachments: attachments
             )
         }
         agentIntakeTail[agentID] = task
@@ -45,6 +47,7 @@ extension AppState {
 
     private func takeAgentMessage(
         _ agentID: UUID, text: String, displayText: String?, messageID: UUID, receivedAt: Date,
+        referencedProjectIDs: [UUID]? = nil,
         attachments: @MainActor () async throws -> [Attachment]
     ) async throws -> String {
         guard let agent = agentProfile(id: agentID), !agentsBeingDeleted.contains(agentID) else { throw AgentHubError.unknownAgent }
@@ -70,7 +73,8 @@ extension AppState {
         guard let agent = agentProfile(id: agentID), !agentsBeingDeleted.contains(agentID) else { throw AgentHubError.unknownAgent }
         let sessionID = agentConversationSummary(agent).map { resolveCurrentSessionId($0.id) } ?? openAgentConversationThread(agent, messageID: messageID)
         let message = AgentMessageBatch.Message(
-            id: messageID, prompt: prompt, text: displayText ?? trimmed, attachments: files, receivedAt: receivedAt
+            id: messageID, prompt: prompt, text: displayText ?? trimmed, attachments: files, receivedAt: receivedAt,
+            referencedProjectIDs: referencedProjectIDs
         )
         if let index = agentMessageBatches.lastIndex(where: { $0.agentId == agentID && !$0.isClosed }) {
             // At or after the cutoff the message starts the next batch.
@@ -131,7 +135,7 @@ extension AppState {
                 }
                 state.needsNewMessage = true
             }
-            var shown = ChatMessage(id: message.id, role: .user, content: message.text, attachments: message.attachments.map(Attachment.init(dto:)))
+            var shown = ChatMessage(id: message.id, role: .user, content: message.text, attachments: message.attachments.map(Attachment.init(dto:)), referencedProjectIDs: message.referencedProjectIDs)
             shown.agentHasRead = false
             state.messages.append(shown)
         }
@@ -217,7 +221,8 @@ extension AppState {
             do {
                 let result = try await sendCrossProject(
                     projectId: agentID, threadId: sessionID, prompt: batch.prompt,
-                    streamID: batch.id, readMessageIDs: batch.messages.map(\.id), waitForResponse: false
+                    streamID: batch.id, readMessageIDs: batch.messages.map(\.id),
+                    waitForResponse: false, referencedProjectIDs: batch.referencedProjectIDs
                 )
                 if let error = result.error { throw AgentHubError.sendFailed(error) }
             } catch {
@@ -251,11 +256,13 @@ extension AppState {
     private func steerAgentBatch(_ batch: AgentMessageBatch, sessionID: String, agent: AgentProfile, summary: ChatSession.Summary) async -> Bool {
         guard let turnID = stateForSession(sessionID).activeStreamId else { return false }
         let provider = stateForSession(sessionID).agentProvider ?? summary.agentProvider
-        let pending = SessionStreamState.PendingSteer(id: batch.id, prompt: batch.prompt, messageIDs: batch.messages.map(\.id))
+        let projectNote = Self.projectMentionContext(for: batch.referencedProjectIDs, projects: projects)
+        let steerPrompt = projectNote.isEmpty ? batch.prompt : batch.prompt + "\n\n" + projectNote
+        let pending = SessionStreamState.PendingSteer(id: batch.id, prompt: steerPrompt, messageIDs: batch.messages.map(\.id))
         if provider == .claudeCode || provider == .codex {
             updateState(sessionID) { $0.pendingSteers.append(pending) }
         }
-        guard await backend(for: provider).steer(streamId: turnID, prompt: batch.prompt) else {
+        guard await backend(for: provider).steer(streamId: turnID, prompt: steerPrompt) else {
             updateState(resolveCurrentSessionId(sessionID)) { $0.pendingSteers.removeAll { $0 === pending } }
             return false
         }
@@ -289,6 +296,7 @@ extension AppState {
     func agentTurnEnded(_ turnID: UUID, sessionKey: String) {
         // A turn that failed before reading shows its error; the user sends again.
         removeAgentBatch(turnID)
+        settleReportTurn(turnID, sessionKey: sessionKey)
         agentReportTurns.remove(turnID)
         agentContactedTurns.remove(turnID)
         assignmentTurnEnded(turnID)

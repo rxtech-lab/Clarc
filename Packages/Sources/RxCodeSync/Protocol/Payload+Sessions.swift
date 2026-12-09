@@ -204,11 +204,19 @@ public struct UserMessagePayload: Codable, Sendable {
     public let sessionID: String
     public let text: String
     public let resumeInterruptedTurn: Bool?
-    public init(clientMessageID: UUID = UUID(), sessionID: String, text: String, resumeInterruptedTurn: Bool? = nil) {
+    public let referencedProjectIDs: [UUID]?
+    public init(
+        clientMessageID: UUID = UUID(),
+        sessionID: String,
+        text: String,
+        resumeInterruptedTurn: Bool? = nil,
+        referencedProjectIDs: [UUID]? = nil
+    ) {
         self.clientMessageID = clientMessageID
         self.sessionID = sessionID
         self.text = text
         self.resumeInterruptedTurn = resumeInterruptedTurn
+        self.referencedProjectIDs = referencedProjectIDs?.isEmpty == false ? referencedProjectIDs : nil
     }
 }
 

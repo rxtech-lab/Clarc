@@ -456,8 +456,27 @@ final class AppState: IDEToolHandling {
 
     // MARK: - Notifications
 
+    /// Whether "response complete" notifications are on. Mirrors
+    /// `notificationRouting[.responseComplete]` being non-empty, also gates the
+    /// pet companion's proactive alerts, and is synced to mobile as
+    /// "Response notifications".
     var notificationsEnabled: Bool = true {
-        didSet { workspaceDefaults.set(notificationsEnabled, for: "notificationsEnabled") }
+        didSet {
+            workspaceDefaults.set(notificationsEnabled, for: "notificationsEnabled")
+            if notificationsEnabled != notificationRouting.isEnabled(.responseComplete) {
+                notificationRouting[.responseComplete] = notificationsEnabled ? .all : []
+            }
+        }
+    }
+
+    /// Which platforms (this Mac, paired devices) each notification goes to.
+    var notificationRouting = NotificationRouting() {
+        didSet {
+            workspaceDefaults.set(notificationRouting.storageValue, for: NotificationRouting.defaultsKey)
+            NotificationService.shared.routing = notificationRouting
+            let responseEnabled = notificationRouting.isEnabled(.responseComplete)
+            if notificationsEnabled != responseEnabled { notificationsEnabled = responseEnabled }
+        }
     }
 
     // MARK: - GitHub Actions CI

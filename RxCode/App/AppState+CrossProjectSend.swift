@@ -56,6 +56,8 @@ extension AppState {
         skipHooks: Bool = false,
         setupKind: String? = nil,
         includeIDEMCP: Bool = true,
+        referencedProjectIDs: [UUID] = [],
+        assistantMessageID: UUID? = nil,
         onAccepted: (() -> Void)? = nil
     ) async throws -> CrossProjectSendResult {
         // An agent has one endless conversation: a "new thread" sent to it
@@ -177,6 +179,8 @@ extension AppState {
             includeIDEMCP: includeIDEMCP,
             streamId: streamID,
             newThreadSkipsHooks: skipHooks,
+            referencedProjectIDs: referencedProjectIDs,
+            assistantMessageID: assistantMessageID,
             in: window
         ) else {
             logger.error("[IDE_SEND_THREAD] sendPrompt failed project=\(resolvedProject.id.uuidString, privacy: .public) requestedThread=\(resolvedThreadId ?? "<new>", privacy: .public)")

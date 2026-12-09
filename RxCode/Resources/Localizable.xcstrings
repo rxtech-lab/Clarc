@@ -2309,6 +2309,9 @@
         }
       }
     },
+    "A connected MCP server stops responding." : {
+
+    },
     "A forecast needs two completed days of activity and at least three isolated cost measurements for each active model. Partial days and overlapping task costs are excluded." : {
 
     },
@@ -2340,13 +2343,31 @@
     "A project thread finishes its last queued reply or reports an error." : {
 
     },
+    "A reply finishes in an agent’s conversation. Desktop banners only appear while RxCode is in the background." : {
+
+    },
     "A reply is interrupted before it finishes." : {
+
+    },
+    "A response completes" : {
+
+    },
+    "A task board card enters review or its work is rejected." : {
+
+    },
+    "A task needs review" : {
 
     },
     "A task on any project's board moves to Done." : {
 
     },
     "a teammate" : {
+
+    },
+    "A tool call is waiting for your approval." : {
+
+    },
+    "A turn finishes. Desktop banners only appear while RxCode is in the background." : {
 
     },
     "A workflow failed" : {
@@ -4090,6 +4111,9 @@
     "Allow computer use" : {
 
     },
+    "Allow Notifications…" : {
+
+    },
     "Allow paired phones to control this Mac" : {
 
     },
@@ -4221,6 +4245,9 @@
         }
       }
     },
+    "An agent messages you directly, passes on a helper's approval, or can't place a call." : {
+
+    },
     "An agent proposed this scheduled task from chat. Review it, then add it or cancel." : {
       "localizations" : {
         "ko" : {
@@ -4237,7 +4264,16 @@
         }
       }
     },
+    "An agent replies in the Agents tab" : {
+
+    },
+    "An agent sends a message" : {
+
+    },
     "An extension" : {
+
+    },
+    "An MCP server disconnects" : {
 
     },
     "An SF Symbol name shown beside the title, e.g. \"bolt\"." : {
@@ -4469,6 +4505,9 @@
           }
         }
       }
+    },
+    "Apply to All" : {
+
     },
     "Applying stash…" : {
 
@@ -5825,7 +5864,11 @@
         }
       }
     },
+    "Briefing emails" : {
+
+    },
     "Briefing notifications" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -6816,6 +6859,9 @@
         }
       }
     },
+    "Choose which platforms each notification goes to: macOS banners on this Mac, push notifications on paired devices, both, or neither." : {
+
+    },
     "Choose which project cards appear on the Tasks page. Hiding a card does not delete its project or tasks." : {
 
     },
@@ -6949,6 +6995,9 @@
           }
         }
       }
+    },
+    "CI fails" : {
+
     },
     "CI Status" : {
       "localizations" : {
@@ -7813,6 +7862,7 @@
       }
     },
     "Commands" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -11075,7 +11125,16 @@
         }
       }
     },
+    "Desktop" : {
+
+    },
     "Desktop action: %@" : {
+
+    },
+    "Desktop and Paired Devices" : {
+
+    },
+    "Desktop Only" : {
 
     },
     "Desktop Pet" : {
@@ -11163,9 +11222,6 @@
           }
         }
       }
-    },
-    "Developer" : {
-
     },
     "Development" : {
 
@@ -12948,6 +13004,9 @@
     "Estimates use recent daily activity and measured limit costs for each model. Cache reads are excluded. Session time is used when token measurements are unavailable. Work outside RxCode and provider accounting changes can affect the result." : {
 
     },
+    "Event" : {
+
+    },
     "Events" : {
 
     },
@@ -14668,6 +14727,9 @@
           }
         }
       }
+    },
+    "GitHub Actions fails on a project's current branch." : {
+
     },
     "GitHub Repository" : {
       "localizations" : {
@@ -17652,6 +17714,9 @@
     "macOS doesn't list Siri voices for apps. To use a Siri voice, select it as the System Voice in System Settings → Accessibility → Read & Speak, then choose Spoken Content System Voice here. Speech speed may not apply to every Siri voice." : {
 
     },
+    "macOS notifications are turned off for RxCode. Allow them in System Settings to see desktop banners." : {
+
+    },
     "macOS refused to create the input event." : {
 
     },
@@ -18291,6 +18356,7 @@
 
     },
     "MCP" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -18370,9 +18436,6 @@
           }
         }
       }
-    },
-    "Media" : {
-
     },
     "median %@ tokens" : {
       "localizations" : {
@@ -18628,6 +18691,7 @@
 
     },
     "Mobile" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -19983,6 +20047,9 @@
           }
         }
       }
+    },
+    "No device is paired with this Mac, so notifications routed to paired devices have nowhere to go." : {
+
     },
     "No devices" : {
       "localizations" : {
@@ -21546,10 +21613,14 @@
         }
       }
     },
+    "Notify me when" : {
+
+    },
     "Notify paired phones" : {
 
     },
     "Notify when response completes" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -22225,6 +22296,9 @@
     "Open System Settings" : {
 
     },
+    "Open System Settings…" : {
+
+    },
     "Open tasks that run on a cron schedule" : {
       "localizations" : {
         "ko" : {
@@ -22636,6 +22710,9 @@
     "Pages" : {
 
     },
+    "Pair a Device…" : {
+
+    },
     "Pair a new device" : {
       "localizations" : {
         "ko" : {
@@ -22747,6 +22824,9 @@
           }
         }
       }
+    },
+    "Paired Devices Only" : {
+
     },
     "Panel" : {
 
@@ -22906,6 +22986,9 @@
       }
     },
     "Permission" : {
+
+    },
+    "Permission is requested" : {
 
     },
     "Permission Mode" : {
@@ -26657,6 +26740,9 @@
     "RxCode couldn’t save the agent’s work. Check the workspace storage and try again." : {
 
     },
+    "RxCode hasn't been allowed to show macOS notifications yet." : {
+
+    },
     "RxCode needs Accessibility permission to control the mouse and keyboard. Allow it in System Settings → Privacy & Security → Accessibility." : {
 
     },
@@ -28144,6 +28230,7 @@
       }
     },
     "Send briefings to your email through Flowcy notifications, and manage the trusted emails notifications can be sent to." : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -28282,6 +28369,7 @@
 
     },
     "Sends a system notification while RxCode is in the background." : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -30016,6 +30104,7 @@
       }
     },
     "Skills" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -31638,6 +31727,12 @@
           }
         }
       }
+    },
+    "The assistant asks a question" : {
+
+    },
+    "The assistant needs your answer before it can continue." : {
+
     },
     "The audio connection to the iPhone ended." : {
 
@@ -33434,6 +33529,9 @@
     "Try Another Seed" : {
 
     },
+    "Turn All Off" : {
+
+    },
     "Turning recording off keeps existing data. Exported files contain your prompt text." : {
 
     },
@@ -35111,7 +35209,11 @@
     "When Background Works Finish or Need Input" : {
 
     },
+    "When CI fails on a project's current branch, automatically start a thread so an agent can fix it. CI failure notifications are set in Notifications; this only controls the automatic fix." : {
+
+    },
     "When CI fails on a project's current branch, automatically start a thread so an agent can fix it. CI failures are always notified; this only controls the automatic fix." : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {

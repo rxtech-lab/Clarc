@@ -7,13 +7,11 @@ import TipKit
 
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
-
-    private enum Pane: Hashable {
-        case general, agent, media, message, commands, skills, extensions, mcp, mobile, flowcy, tasks, developer
-    }
+    @Environment(SettingsNavigation.self) private var navigation
 
     @AppStorage("showExtensionsSettings") private var showExtensionsSettings = false
-    @State private var selectedPane = Pane.general
+    @State private var selectedPane = SettingsPane.general
+    @State private var scrollRequest: SettingsNavigation.Request?
     @State private var showUserManual = false
     @State private var showOnboarding = false
     @State private var showWhatsNew = false
@@ -21,18 +19,14 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: Binding($selectedPane)) {
-                row(.general, "General", "slider.horizontal.3")
-                row(.agent, "Agent", "person.crop.rectangle.stack")
-                row(.media, "Media", "photo.on.rectangle")
-                row(.message, "Message", "bubble.left.and.bubble.right")
-                row(.commands, "Commands", "command")
-                row(.skills, "Skills", "brain.head.profile")
-                row(.extensions, "Extensions", "puzzlepiece")
-                row(.mcp, "MCP", "puzzlepiece.extension")
-                row(.mobile, "Mobile", "iphone.gen3")
-                row(.flowcy, "Flowcy", "paperplane.circle")
-                row(.tasks, "Tasks", "checklist")
-                row(.developer, "Developer", "hammer")
+                ForEach(SettingsPane.allCases) { pane in
+                    Label {
+                        Text(pane.label.title)
+                    } icon: {
+                        Image(systemName: pane.label.icon)
+                    }
+                    .themedListRow(pane, selected: pane == selectedPane, usesAccent: false)
+                }
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
@@ -50,9 +44,16 @@ struct SettingsView: View {
         .onAppear {
             selectedPane = showExtensionsSettings ? .extensions : .general
             showExtensionsSettings = false
+            openRequestedDestination()
+        }
+        .onChange(of: navigation.request) {
+            openRequestedDestination()
         }
         .onChange(of: showExtensionsSettings) { _, open in
             if open { selectedPane = .extensions; showExtensionsSettings = false }
+        }
+        .onChange(of: selectedPane) {
+            if scrollRequest?.pane != selectedPane { scrollRequest = nil }
         }
         .sheet(isPresented: $showUserManual) {
             UserManualView()
@@ -71,9 +72,11 @@ struct SettingsView: View {
         }
     }
 
-    private func row(_ pane: Pane, _ title: LocalizedStringKey, _ symbol: String) -> some View {
-        Label(title, systemImage: symbol)
-            .themedListRow(pane, selection: selectedPane)
+    private func openRequestedDestination() {
+        guard let request = navigation.request else { return }
+        selectedPane = request.pane
+        scrollRequest = request
+        navigation.request = nil
     }
 
     @ViewBuilder private var detail: some View {
@@ -82,11 +85,14 @@ struct SettingsView: View {
             GeneralSettingsTab(
                 showUserManual: $showUserManual,
                 showOnboarding: $showOnboarding,
-                showWhatsNew: $showWhatsNew
+                showWhatsNew: $showWhatsNew,
+                scrollRequest: scrollRequest
             )
+        case .notifications:
+            NotificationsSettingsTab(onOpenMobileSettings: { selectedPane = .mobile })
         case .agent: AgentSettingsTab()
         case .media: MediaGenerationSettingsTab()
-        case .message: ChatSettingsTab()
+        case .message: ChatSettingsTab(scrollRequest: scrollRequest)
         case .commands: CommandsSettingsTab()
         case .skills: SkillMarketView(isEmbedded: true)
         case .extensions: ExtensionsSettingsTab()
@@ -107,6 +113,7 @@ struct GeneralSettingsTab: View {
     @Binding var showUserManual: Bool
     @Binding var showOnboarding: Bool
     @Binding var showWhatsNew: Bool
+    var scrollRequest: SettingsNavigation.Request?
     @State private var showThemePicker = false
     @State private var showCacheStorage = false
     @State private var showBrowserEngine = false
@@ -117,33 +124,31 @@ struct GeneralSettingsTab: View {
 
     var body: some View {
         @Bindable var appState = appState
-        ScrollView {
+        SettingsScrollView(request: scrollRequest, firstSection: .theme) {
             VStack(alignment: .leading, spacing: 24) {
-                themeSection
+                themeSection.id(SettingsSection.theme)
                 ClaudeThemeDivider()
-                fontSizeSection
+                fontSizeSection.id(SettingsSection.fontSize)
                 ClaudeThemeDivider()
-                inAppBrowserSection
+                inAppBrowserSection.id(SettingsSection.browser)
                 ClaudeThemeDivider()
-                PetSettingsSection()
+                PetSettingsSection().id(SettingsSection.pet)
                 ClaudeThemeDivider()
-                notificationsSection(appState: $appState.notificationsEnabled)
+                githubActionsSection(isOn: $appState.enableAutoCIFix).id(SettingsSection.githubActions)
                 ClaudeThemeDivider()
-                githubActionsSection(isOn: $appState.enableAutoCIFix)
+                menuBarSection.id(SettingsSection.menuBar)
                 ClaudeThemeDivider()
-                menuBarSection
+                searchIndexSection.id(SettingsSection.searchIndex)
                 ClaudeThemeDivider()
-                searchIndexSection
+                cacheSection.id(SettingsSection.storage)
                 ClaudeThemeDivider()
-                cacheSection
+                AgentPromptsSettingsSection().id(SettingsSection.prompts)
                 ClaudeThemeDivider()
-                AgentPromptsSettingsSection()
+                MemorySettingsSection().id(SettingsSection.memory)
                 ClaudeThemeDivider()
-                MemorySettingsSection()
+                HooksSettingsSection().id(SettingsSection.hooks)
                 ClaudeThemeDivider()
-                HooksSettingsSection()
-                ClaudeThemeDivider()
-                CustomMenusSettingsSection()
+                CustomMenusSettingsSection().id(SettingsSection.contextMenus)
                 ClaudeThemeDivider()
                 VStack(alignment: .leading, spacing: 8) {
                     onboardingSection
@@ -341,24 +346,13 @@ struct GeneralSettingsTab: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Notifications Section
-
-    private func notificationsSection(appState: Binding<Bool>) -> some View {
-        toggleSection(
-            title: "Notifications",
-            label: "Notify when response completes",
-            detail: "Sends a system notification while RxCode is in the background.",
-            isOn: appState
-        )
-    }
-
     // MARK: - GitHub Actions Section
 
     private func githubActionsSection(isOn: Binding<Bool>) -> some View {
         toggleSection(
             title: "GitHub Actions",
             label: "Auto-fix CI failures",
-            detail: "When CI fails on a project's current branch, automatically start a thread so an agent can fix it. CI failures are always notified; this only controls the automatic fix.",
+            detail: "When CI fails on a project's current branch, automatically start a thread so an agent can fix it. CI failure notifications are set in Notifications; this only controls the automatic fix.",
             isOn: isOn
         )
     }
@@ -550,5 +544,6 @@ struct GeneralSettingsTab: View {
     SettingsView()
         .environment(AppState())
         .environment(WorkspaceManager())
+        .environment(SettingsNavigation())
         .environment(WindowState())
 }

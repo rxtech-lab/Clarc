@@ -236,6 +236,7 @@ enum ToolActivityPresentation {
 
     /// One-line hint of what the call targeted, taken from its most descriptive argument.
     static func preview(for tool: ToolCall) -> String? {
+        if tool.activityShellCommand != nil { return nil }
         // A computer-use title is already the row's label, and its script is not a useful hint.
         if ComputerUsePresentation.actionLabel(name: tool.name, input: tool.input) != nil { return nil }
         let input = tool.displayInput
@@ -305,7 +306,7 @@ private struct ToolActivityStepRow: View {
     var body: some View {
         let detected = tool.detectedShellFileChanges
         HStack(alignment: .top, spacing: 12) {
-            ToolActivityBadge(status: status, systemImage: ToolActivityPresentation.systemImage(for: tool.name))
+            ToolActivityBadge(status: status, systemImage: tool.isACPExecution ? "terminal" : ToolActivityPresentation.systemImage(for: tool.name))
                 .padding(.top, 10)
                 .frame(width: 32)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -380,7 +381,7 @@ private struct ToolActivityStepRow: View {
     }
 }
 
-/// Parameters of a single call. Results are intentionally not shown in the chat UI.
+/// Details of a single tool call, including the invocation and output for shell commands.
 struct ToolActivityDetailView: View {
     let tool: ToolCall
     let isStreaming: Bool
@@ -389,11 +390,27 @@ struct ToolActivityDetailView: View {
 
     private var status: ToolActivityStatus { ToolActivityStatus(tool: tool, isStreaming: isStreaming) }
 
-    var body: some View {
+    private var detailPages: [(title: LocalizedStringKey, markdown: String)] {
+        var sections: [(title: LocalizedStringKey, markdown: String)] = []
+        if tool.activityShellCommand != nil, let command = tool.shellCommandInvocation {
+            sections.append(("Command", ToolActivityFormatting.codeMarkdown(command)))
+            if let result = tool.result, !result.isEmpty {
+                sections.append(("Output", ToolActivityFormatting.codeMarkdown(result)))
+            }
+        }
         let displayInput = tool.displayInput
+        if !displayInput.isEmpty {
+            sections.append(("Parameters", ToolActivityFormatting.jsonMarkdown(.object(displayInput))))
+        }
+        return sections.flatMap { section in
+            ToolActivityFormatting.pages(section.markdown).map { (title: section.title, markdown: $0.markdown) }
+        }
+    }
+
+    var body: some View {
         let detectedChanges = tool.detectedShellFileChanges
-        let pages = ToolActivityFormatting.pages(ToolActivityFormatting.jsonMarkdown(.object(displayInput)))
-        let currentPage = min(pageIndex, pages.count - 1)
+        let pages = detailPages
+        let currentPage = min(pageIndex, max(0, pages.count - 1))
         NavigationStack {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
@@ -417,7 +434,7 @@ struct ToolActivityDetailView: View {
                 }
                 .padding()
 
-                if displayInput.isEmpty && detectedChanges.isEmpty {
+                if pages.isEmpty && detectedChanges.isEmpty {
                     ContentUnavailableView("No Parameters", systemImage: "curlybraces", description: Text("This tool was called without arguments."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -432,13 +449,14 @@ struct ToolActivityDetailView: View {
                                     ShellDetectedChangesView(changes: detectedChanges)
                                 }
                             }
-                            if !displayInput.isEmpty {
+                            if !pages.isEmpty {
+                                let page = pages[currentPage]
                                 VStack(alignment: .leading, spacing: 8) {
-                                    Text("Parameters")
+                                    Text(page.title)
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.secondary)
                                         .textCase(.uppercase)
-                                    MarkdownContentView(text: pages[currentPage].markdown)
+                                    MarkdownContentView(text: page.markdown)
                                         .textSelection(.enabled)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
@@ -454,7 +472,7 @@ struct ToolActivityDetailView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                if pages.count > 1 && !displayInput.isEmpty {
+                if pages.count > 1 {
                     ClaudeThemeDivider()
                     HStack {
                         Button { pageIndex = max(0, currentPage - 1) } label: {
@@ -468,7 +486,9 @@ struct ToolActivityDetailView: View {
                             Button("Last Page") { pageIndex = pages.count - 1 }
                             Divider()
                             ForEach(pages.indices, id: \.self) { index in
-                                Button("Page \(index + 1)") { pageIndex = index }
+                                    Button { pageIndex = index } label: {
+                                        Text("\(Text(pages[index].title)) · \(index + 1)")
+                                    }
                             }
                         } label: {
                             Text("Page \(currentPage + 1) of \(pages.count)")
@@ -572,9 +592,13 @@ enum ToolActivityFormatting {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let text = String(decoding: (try? encoder.encode(value)) ?? Data(), as: UTF8.self)
+        return codeMarkdown(text, language: "json")
+    }
+
+    static func codeMarkdown(_ text: String, language: String = "") -> String {
         // Results and arguments can themselves contain Markdown code fences.
         let fence = String(repeating: "`", count: max(3, longestBacktickRun(text) + 1))
-        return "\(fence)json\n\(text)\n\(fence)"
+        return "\(fence)\(language)\n\(text)\n\(fence)"
     }
 
     static func resultMarkdown(_ result: String) -> String {

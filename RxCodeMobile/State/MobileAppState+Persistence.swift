@@ -66,7 +66,9 @@ extension MobileAppState {
             defaults.set(identity.publicKeyHex, forKey: Self.mobilePubkeyKey)
         }
         pruneTaskCache()
-        agentOutbox.prune(keeping: Set(pairedDesktops.map(\.pubkeyHex)))
+        let pairedKeys = Set(pairedDesktops.map(\.pubkeyHex))
+        agentHistoryCache.prune(keeping: pairedKeys)
+        agentOutbox.prune(keeping: pairedKeys)
     }
 
     func setActiveDesktop(pubkeyHex: String?, resetMirror: Bool = false) {

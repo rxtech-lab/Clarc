@@ -8,30 +8,31 @@ import TipKit
 struct ChatSettingsTab: View {
     @Environment(AppState.self) private var appState
     @State private var generalAIModel: GeneralAIModel = .taskAgent
+    var scrollRequest: SettingsNavigation.Request?
 
     var body: some View {
         @Bindable var appState = appState
-        ScrollView {
+        SettingsScrollView(request: scrollRequest, firstSection: .defaultModel) {
             VStack(alignment: .leading, spacing: 24) {
-                modelSection
+                modelSection.id(SettingsSection.defaultModel)
                 ClaudeThemeDivider()
-                summarizationSection
+                summarizationSection.id(SettingsSection.summarization)
                 ClaudeThemeDivider()
-                generalAISection
+                generalAISection.id(SettingsSection.generalAI)
                 ClaudeThemeDivider()
-                permissionModeSection
+                permissionModeSection.id(SettingsSection.permissionMode)
                 ClaudeThemeDivider()
-                AutoReviewSettingsSection()
+                AutoReviewSettingsSection().id(SettingsSection.autoReview)
                 ClaudeThemeDivider()
-                effortSection
+                effortSection.id(SettingsSection.effort)
                 ClaudeThemeDivider()
-                focusModeSection
+                focusModeSection.id(SettingsSection.focusMode)
                 ClaudeThemeDivider()
-                autoPreviewSection
+                autoPreviewSection.id(SettingsSection.autoPreview)
                 ClaudeThemeDivider()
-                archiveSection
+                archiveSection.id(SettingsSection.archive)
                 ClaudeThemeDivider()
-                autoDeleteSection
+                autoDeleteSection.id(SettingsSection.autoDelete)
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -7,6 +7,8 @@ import RxCodeCore
 /// approved, risky ones reach the permission sheet with the reviewer's reason.
 @MainActor
 final class PermissionAutoReviewTests: XCTestCase {
+    private static let quotedSearch = #"rg -n "JSONUITool|JSONUISpec|JSONUIInteraction|JSONUIInteractiveHost|JSONUIControl|show_ui|openJSONUIDialog" Packages/Sources/RxCodeChatKit/JSONUIView.swift /tmp/project/Packages/RxCode/RxCodeMobile/ 2>/dev/null"#
+    private static let mobileViewsSearch = #"rg -n "MobileSettingsView|mobileVoiceCallPresentation|overlay|allowsHitTesting|disabled\(" RxCodeMobile/Views/Flowcy RxCodeMobile/Views/MobileAgentHubView.swift RxCodeMobile/Views/MobileChatView.swift RxCodeMobile/Views/MobileVoiceCallView.swift"#
 
     // MARK: - Rules and reviewers
 
@@ -39,6 +41,29 @@ final class PermissionAutoReviewTests: XCTestCase {
         ])
         XCTAssertNil(AppleIntelligencePermissionReviewer.preflight(action))
         XCTAssertNil(PermissionReviewRules.readOnlyReview(for: action))
+    }
+
+    func testAutoReviewRecognizesLiteralRipgrepSearches() {
+        for command in [
+            Self.quotedSearch, Self.mobileViewsSearch, #"rg --files -g '*.swift' 2> /dev/null || true"#,
+            #"rg 'pattern|rm' "path with spaces""#, #"rg "say \"hi\"|disabled\(" Sources"#,
+        ] {
+            let action = request(kind: "execute", input: ["CommandLine": .string(command), "Cwd": .string("/tmp/project")])
+            XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(action)?.risk, .low, command)
+            XCTAssertEqual(PermissionReviewRules.readOnlyReview(for: action)?.risk, .low, command)
+        }
+
+        for command in [
+            "rg pattern > /tmp/results", "rg pattern 2>/dev/null.backup", "rg pattern >> /dev/null",
+            "rg pattern 2>/dev/null && touch marker", "rg pattern\ntouch marker", "rg pattern | tee results",
+            #"rg "$(touch marker)" . 2>/dev/null"#, #"rg "`touch marker`" . 2>/dev/null"#,
+            #"rg "disabled\(|\\$(touch marker)" Sources"#, #"rg "disabled\(" Sources > results"#,
+            #"rg "--pre=sort" pattern"#, "rg --hostname-bin=ls pattern", "rg -z pattern",
+        ] {
+            let action = request(kind: "execute", input: ["CommandLine": .string(command)])
+            XCTAssertNotEqual(AppleIntelligencePermissionReviewer.preflight(action)?.risk, .low, command)
+            XCTAssertNil(PermissionReviewRules.readOnlyReview(for: action), command)
+        }
     }
 
     func testAppleIntelligenceSendsLongACPCommandOnce() throws {
@@ -286,6 +311,27 @@ final class PermissionAutoReviewTests: XCTestCase {
         XCTAssertEqual(count, 1)
     }
 
+    func testAutoApprovesEscapedRipgrepSearchWithoutShowingPermissionSheet() async throws {
+        let (service, spec, cwd) = try fixture(modes: false, command: Self.mobileViewsSearch, commandKey: "CommandLine")
+        await service.setAutoReview { request in
+            AppleIntelligencePermissionReviewer.preflight(request)
+                ?? PermissionReview(risk: .high, reason: "The search reached the reviewer.", lowRiskProbability: nil, reviewer: "Fixture")
+        }
+        let permissions = PermissionServer()
+        await service.setPermissionServer(permissions)
+        let subscription = await permissions.subscribe()
+        let unexpectedPrompt = Task {
+            for await request in subscription.stream {
+                XCTFail("Auto asked for approval for a read-only search")
+                await permissions.respond(toolUseId: request.id, decision: .deny)
+            }
+        }
+        let output = await run(service, spec: spec, cwd: cwd, mode: .auto)
+        await permissions.unsubscribe(token: subscription.token)
+        await unexpectedPrompt.value
+        XCTAssertTrue(output.contains("selected:allow"), output)
+    }
+
     func testAutoSendsRiskyActionToTheUserWithTheReason() async throws {
         let (service, spec, cwd) = try fixture(modes: false)
         await service.setAutoReview { _ in
@@ -407,14 +453,15 @@ final class PermissionAutoReviewTests: XCTestCase {
 
     /// A fake ACP agent that requests a shell command, then reports the option
     /// RxCode picked and the mode it is in as a message chunk.
-    private func fixture(modes: Bool, command: String = "rm -rf build", title: String? = nil) throws -> (ACPService, ACPClientSpec, URL) {
+    private func fixture(modes: Bool, command: String = "rm -rf build", title: String? = nil,
+                         commandKey: String = "command") throws -> (ACPService, ACPClientSpec, URL) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "acp-auto-review-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let script = directory.appending(path: "agent.py")
         try #"""
         import json, os, sys
         modes = sys.argv[1] == "modes"
-        command, title = sys.argv[2:4]
+        command, title, command_key = sys.argv[2:5]
         sid = "auto-review-session"
         pending = None
         mode = "default"
@@ -451,7 +498,7 @@ final class PermissionAutoReviewTests: XCTestCase {
                 emit(id="permission-1", method="session/request_permission", params={
                     "sessionId": sid,
                     "toolCall": {"toolCallId": "tool-" + str(id), "title": title, "kind": "execute",
-                                 "rawInput": {"command": command}},
+                                 "rawInput": {command_key: command, "Cwd": os.getcwd(), "WaitMsBeforeAsync": 5000}},
                     "options": [{"optionId": "allow", "kind": "allow_once", "name": "Allow"},
                                 {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]})
             elif method == "session/cancel" and pending is not None:
@@ -464,7 +511,8 @@ final class PermissionAutoReviewTests: XCTestCase {
         """#.write(to: script, atomically: true, encoding: .utf8)
         let spec = ACPClientSpec(
             displayName: "Auto review fixture",
-            launch: .binary(path: "/usr/bin/python3", args: ["-u", script.path, modes ? "modes" : "plain", command, title ?? command], env: [:]),
+            launch: .binary(path: "/usr/bin/python3",
+                            args: ["-u", script.path, modes ? "modes" : "plain", command, title ?? command, commandKey], env: [:]),
             modelEnvVar: "TEST_ACP_MODEL"
         )
         return (ACPService(), spec, directory)

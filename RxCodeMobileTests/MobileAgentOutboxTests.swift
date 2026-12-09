@@ -78,6 +78,18 @@ final class MobileAgentOutboxTests: XCTestCase {
         XCTAssertEqual(mac.delivered, ["Hello"])
     }
 
+    func testReferencedProjectIDsArePreservedAcrossRetries() async throws {
+        let mac = Mac()
+        mac.errors = [URLError(.networkConnectionLost)]
+        let projectID = UUID()
+        let outbox = mac.outbox(store)
+        outbox.send("Status of @Alpha?", to: agent, referencedProjectIDs: [projectID])
+        try await wait { outbox.messages.isEmpty }
+        XCTAssertEqual(mac.attempts.count, 2)
+        XCTAssertEqual(mac.attempts[0].referencedProjectIDs, [projectID])
+        XCTAssertEqual(mac.attempts[1].referencedProjectIDs, [projectID])
+    }
+
     func testOlderMacNeverReceivesAnUnconfirmedMessageTwiceUnasked() async throws {
         let mac = Mac()
         mac.recognizesRepeats = false

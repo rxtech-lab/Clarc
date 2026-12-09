@@ -483,7 +483,7 @@ extension AppState {
             UserDefaults.standard.set(data, forKey: Self.ciEventsDefaultsKey)
         }
 
-        if notificationsEnabled, !newFailures.isEmpty {
+        if notificationRouting.isEnabled(.ciFailure), !newFailures.isEmpty {
             await hookManager.dispatchCIFailed(CIFailedPayload(
                 projectId: project.id,
                 projectName: project.name,

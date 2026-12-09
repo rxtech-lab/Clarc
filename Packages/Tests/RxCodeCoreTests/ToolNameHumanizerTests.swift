@@ -2,6 +2,17 @@ import Testing
 @testable import RxCodeCore
 
 struct ToolNameHumanizerTests {
+    @Test func commandSummariesUseTheirOwnGeneratorAndCache() async {
+        let humanizer = ToolNameHumanizer(generateCommand: { command in
+            command == "git diff -- Sources" ? "reviewing source changes" : "listing files"
+        }, generate: { _ in "Loading a tool" })
+        #expect(await humanizer.label(forCommand: "git diff -- Sources") == "Reviewing source changes")
+        #expect(await humanizer.label(for: "ls") == "Loading a tool")
+        #expect(await humanizer.label(forCommand: "ls") == "Listing files")
+        #expect(ToolActionName.commandFallbackLabel(for: "git diff -- Sources") == "Reviewing Git changes")
+        #expect(ToolActionName.commandFallbackLabel(for: "nl -ba Example.swift") == "Reading file contents")
+    }
+
     @Test func repeatedCallsShareWorkAndDistinctToolsGenerateSerially() async {
         actor Generator {
             var identifiers: [String] = []

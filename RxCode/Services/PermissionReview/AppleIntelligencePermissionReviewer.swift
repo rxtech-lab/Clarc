@@ -84,6 +84,8 @@ nonisolated struct AppleIntelligencePermissionReviewer: PermissionReviewer {
             return PermissionReviewRules.readOnlyReview(for: request)
         }
 
+        if let review = PermissionReviewRules.readOnlyRipgrepReview(for: request) { return review }
+
         if command.range(of: systemChangePattern, options: .regularExpression) != nil {
             return immediate(.high, String(localized: "This command can change system settings or run with elevated privileges."))
         }

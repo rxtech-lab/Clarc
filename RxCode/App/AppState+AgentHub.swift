@@ -1,5 +1,6 @@
 import Foundation
 import os
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
 import SwiftUI
@@ -229,9 +230,13 @@ extension AppState {
         text: String,
         displayText: String? = nil,
         attachments: [Attachment] = [],
-        messageID: UUID = UUID()
+        messageID: UUID = UUID(),
+        referencedProjectIDs: [UUID]? = nil
     ) async throws -> String {
-        try await receiveAgentMessage(agentId, text: text, displayText: displayText, messageID: messageID) { attachments }
+        try await receiveAgentMessage(
+            agentId, text: text, displayText: displayText, messageID: messageID,
+            referencedProjectIDs: referencedProjectIDs
+        ) { attachments }
     }
 
     func ensureAgentWorkingDirectory(_ agent: AgentProfile) async throws {
@@ -485,7 +490,7 @@ extension AppState {
             provider: provider,
             model: model,
             hasIDETools: hasIDETools,
-            hasPairedPhone: !MobileSyncService.shared.pairedDevices.isEmpty,
+            hasPairedPhone: canDeliverAgentMessages,
             canCallPhone: !forVoiceCall && hasIDETools && !voiceCallTools(forSession: sessionKey).isEmpty,
             toolRole: agentToolRole(forSession: sessionKey),
             // Teammate requests have no continuity; their reply goes to another
@@ -532,10 +537,41 @@ extension AppState {
         )
     }
 
-    // MARK: Phone
+    // MARK: Notifications
 
-    /// Pushes `message` to every paired phone, opening the agent's
-    /// conversation when tapped.
+    func notifyAgentReply(projectID: UUID, sessionID: String, messages: [ChatMessage], startedAt: Date) {
+        let channels = notificationRouting[.agentResponseComplete]
+        let postLocalBanner = !hookController.isAppActive
+        guard channels.contains(.pairedDevices) || (postLocalBanner && channels.contains(.desktop)),
+              let agent = agentProfile(id: projectID) else { return }
+
+        // A new unread message can already be below this reply in the transcript.
+        let reply = lastAssistantResponseText(in: messages.filter { $0.timestamp >= startedAt })
+        let text = AgentMessageMarkup.parseReply(reply).text
+        guard !text.isEmpty,
+              !CLIMetaEnvelope.isNoResponseRequested(text),
+              AgentMessageMarkup.parseTapback(text) == nil else { return }
+
+        Task { [weak self] in
+            guard let self else { return }
+            let summary = await hookController.responseNotificationSummary(responseText: text, sessionId: sessionID)
+            await NotificationService.shared.postResponseComplete(
+                title: agent.displayName, body: summary ?? responseNotificationFallback(from: text),
+                projectId: projectID, sessionId: resolveCurrentSessionId(sessionID),
+                postLocalBanner: postLocalBanner, event: .agentResponseComplete
+            )
+        }
+    }
+
+    /// Whether an agent's message can reach the user right now: agent messages
+    /// are routed to this Mac, or to paired devices and one is paired.
+    var canDeliverAgentMessages: Bool {
+        !NotificationService.shared.reachableChannels(for: .agentMessage).isEmpty
+    }
+
+    /// Records `message` in the agent's conversation and notifies the user on
+    /// this Mac and/or paired devices (per the agent-message routing), opening
+    /// the agent's conversation when tapped.
     func notifyPhone(fromAgent agent: AgentProfile, title: String?, message: String, sessionId: String?) {
         let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let payloadTitle = (trimmedTitle?.isEmpty == false ? trimmedTitle : nil) ?? agent.displayName
@@ -546,13 +582,21 @@ extension AppState {
             agentProfiles[index].phoneMessages = Array(agentProfiles[index].phoneMessages.prefix(50))
             persistAgentHub()
         }
-        MobileSyncService.shared.broadcastNotification(NotificationPayload(
-            kind: .generic,
+        postAgentMessageNotification(
             title: String(payloadTitle.prefix(120)),
             body: body,
-            sessionID: sessionId.map(resolveCurrentSessionId),
-            projectID: agent.id
-        ))
+            projectId: agent.id,
+            sessionId: sessionId.map(resolveCurrentSessionId)
+        )
+    }
+
+    /// Delivers an agent-sent message to the platforms chosen for agent messages.
+    func postAgentMessageNotification(title: String, body: String, projectId: UUID?, sessionId: String?) {
+        Task {
+            await NotificationService.shared.postAgentMessage(
+                title: title, body: body, projectId: projectId, sessionId: sessionId
+            )
+        }
     }
 }
 

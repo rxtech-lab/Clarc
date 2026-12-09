@@ -18,13 +18,23 @@ public struct AgentMessageBatch: Identifiable, Codable, Sendable {
         public let text: String
         public let attachments: [Attachment.DTO]
         public let receivedAt: Date
+        /// Projects explicitly referenced by `@` mention in this message.
+        public let referencedProjectIDs: [UUID]?
 
-        public init(id: UUID, prompt: String, text: String, attachments: [Attachment] = [], receivedAt: Date) {
+        public init(
+            id: UUID,
+            prompt: String,
+            text: String,
+            attachments: [Attachment] = [],
+            receivedAt: Date,
+            referencedProjectIDs: [UUID]? = nil
+        ) {
             self.id = id
             self.prompt = prompt
             self.text = text
             self.attachments = attachments.map(\.dto)
             self.receivedAt = receivedAt
+            self.referencedProjectIDs = referencedProjectIDs?.isEmpty == false ? referencedProjectIDs : nil
         }
     }
 
@@ -71,6 +81,18 @@ public struct AgentMessageBatch: Identifiable, Codable, Sendable {
     }
 
     public func contains(_ messageID: UUID) -> Bool { messages.contains { $0.id == messageID } }
+
+    /// All distinct project IDs referenced across the batch's messages, preserving order.
+    public var referencedProjectIDs: [UUID] {
+        var seen: Set<UUID> = []
+        var result: [UUID] = []
+        for message in messages {
+            for id in message.referencedProjectIDs ?? [] where seen.insert(id).inserted {
+                result.append(id)
+            }
+        }
+        return result
+    }
 
     /// The batch as one request, each message kept whole and in order.
     public var prompt: String {

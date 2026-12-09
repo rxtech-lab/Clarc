@@ -18,6 +18,9 @@ final class NotificationService: NSObject {
     /// hook-driven banners and mobile fan-out for their fixture sessions.
     private let isRunningTests = AppSupport.isTestProcess
 
+    /// Which platforms each notification goes to. Mirrors `AppState.notificationRouting`.
+    var routing = NotificationRouting()
+
     /// Invoked on the main actor when the user clicks a notification.
     /// Parameters: projectId, sessionId
     var onNotificationTapped: ((UUID, String) -> Void)?
@@ -44,20 +47,14 @@ final class NotificationService: NSObject {
     func postPermissionNeeded(toolName: String, projectName: String?, projectId: UUID?, sessionId: String?) async {
         guard !isRunningTests else { return }
         let projectSuffixForMirror: String = projectName.map { " — \($0)" } ?? ""
-        await fanoutToMobile(.init(
+        await fanoutToMobile(for: .permissionRequest, .init(
             kind: .permissionNeeded,
             title: "Permission needed\(projectSuffixForMirror)",
             body: "Approve to run \(toolName)",
             sessionID: sessionId,
             projectID: projectId
         ))
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        switch settings.authorizationStatus {
-        case .authorized, .provisional:
-            break
-        default:
-            return
-        }
+        guard await canPostDesktopBanner(for: .permissionRequest) else { return }
 
         let content = UNMutableNotificationContent()
         let titleFormat = NSLocalizedString(
@@ -95,20 +92,14 @@ final class NotificationService: NSObject {
     func postQuestionNeeded(projectName: String?, projectId: UUID?, sessionId: String?) async {
         guard !isRunningTests else { return }
         let projectSuffixForMirror: String = projectName.map { " — \($0)" } ?? ""
-        await fanoutToMobile(.init(
+        await fanoutToMobile(for: .question, .init(
             kind: .questionNeeded,
             title: "Assistant has a question\(projectSuffixForMirror)",
             body: "Tap to answer",
             sessionID: sessionId,
             projectID: projectId
         ))
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        switch settings.authorizationStatus {
-        case .authorized, .provisional:
-            break
-        default:
-            return
-        }
+        guard await canPostDesktopBanner(for: .question) else { return }
 
         let content = UNMutableNotificationContent()
         let titleFormat = NSLocalizedString(
@@ -148,20 +139,14 @@ final class NotificationService: NSObject {
         guard !isRunningTests else { return }
         let detailForMirror = (error?.trimmingCharacters(in: .whitespacesAndNewlines))
             .flatMap { $0.isEmpty ? nil : $0 } ?? "connection lost"
-        await fanoutToMobile(.init(
+        await fanoutToMobile(for: .mcpDisconnected, .init(
             kind: .mcpDisconnected,
             title: "MCP server disconnected",
             body: "\(name) — \(detailForMirror)",
             sessionID: nil,
             projectID: nil
         ))
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        switch settings.authorizationStatus {
-        case .authorized, .provisional:
-            break
-        default:
-            return
-        }
+        guard await canPostDesktopBanner(for: .mcpDisconnected) else { return }
 
         let content = UNMutableNotificationContent()
         content.title = NSLocalizedString(
@@ -199,20 +184,14 @@ final class NotificationService: NSObject {
         guard !isRunningTests else { return }
         let body = Self.ciFailureBody(failingWorkflowNames)
         let projectSuffix: String = projectName.map { " — \($0)" } ?? ""
-        await fanoutToMobile(.init(
+        await fanoutToMobile(for: .ciFailure, .init(
             kind: .generic,
             title: "CI failed\(projectSuffix)",
             body: runURL.map { "\(body)\n\($0.absoluteString)" } ?? body,
             sessionID: nil,
             projectID: projectId
         ))
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        switch settings.authorizationStatus {
-        case .authorized, .provisional:
-            break
-        default:
-            return
-        }
+        guard await canPostDesktopBanner(for: .ciFailure) else { return }
 
         let content = UNMutableNotificationContent()
         let titleFormat = NSLocalizedString(
@@ -259,20 +238,14 @@ final class NotificationService: NSObject {
         routeToActiveVoice(title: title, body: body)
         guard !isRunningTests else { return }
         let cleanBody = stripMarkdown(body)
-        await fanoutToMobile(.init(
+        await fanoutToMobile(for: .taskUpdate, .init(
             kind: .generic,
             title: title,
             body: cleanBody,
             sessionID: sessionId,
             projectID: projectId
         ))
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        switch settings.authorizationStatus {
-        case .authorized, .provisional:
-            break
-        default:
-            return
-        }
+        guard await canPostDesktopBanner(for: .taskUpdate) else { return }
 
         let content = UNMutableNotificationContent()
         content.title = title
@@ -301,13 +274,7 @@ final class NotificationService: NSObject {
     func postRemoteConfigChanged(title: String, body: String) async {
         routeToActiveVoice(title: title, body: body)
         guard !isRunningTests else { return }
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        switch settings.authorizationStatus {
-        case .authorized, .provisional:
-            break
-        default:
-            return
-        }
+        guard await canPostDesktopBanner(for: nil) else { return }
 
         let content = UNMutableNotificationContent()
         content.title = title
@@ -330,7 +297,10 @@ final class NotificationService: NSObject {
     /// Post a "response complete" notification. Silently no-ops if unauthorized.
     /// Mobile fan-out always runs; the local macOS banner is skipped when
     /// `postLocalBanner` is false (e.g. the desktop app is foregrounded).
-    func postResponseComplete(title: String, body: String, projectId: UUID, sessionId: String, postLocalBanner: Bool = true) async {
+    func postResponseComplete(
+        title: String, body: String, projectId: UUID, sessionId: String,
+        postLocalBanner: Bool = true, event: NotificationEvent = .responseComplete
+    ) async {
         guard !isRunningTests else { return }
         // Notification banners (the APNs alert and the macOS local banner) render
         // Markdown syntax literally, so strip it from the assistant-summary body.
@@ -340,7 +310,7 @@ final class NotificationService: NSObject {
         } else {
             logger.info("[Notification] response-complete cleanBodyLen=\(cleanBody.count, privacy: .public) session=\(sessionId, privacy: .public)")
         }
-        await fanoutToMobile(.init(
+        await fanoutToMobile(for: event, .init(
             kind: .responseComplete,
             title: title,
             body: cleanBody.isEmpty ? "Response complete" : cleanBody,
@@ -348,13 +318,7 @@ final class NotificationService: NSObject {
             projectID: projectId
         ))
         guard postLocalBanner else { return }
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        switch settings.authorizationStatus {
-        case .authorized, .provisional:
-            break
-        default:
-            return
-        }
+        guard await canPostDesktopBanner(for: event) else { return }
 
         let content = UNMutableNotificationContent()
         content.title = title
@@ -377,6 +341,43 @@ final class NotificationService: NSObject {
         }
     }
 
+    /// Post a message an agent sent to the user. Goes to paired devices and/or
+    /// this Mac per its routing; the banner shows even while RxCode is active
+    /// because the agent explicitly asked for the user's attention.
+    func postAgentMessage(title: String, body: String, projectId: UUID?, sessionId: String?) async {
+        guard !isRunningTests else { return }
+        let cleanBody = stripMarkdown(body)
+        await fanoutToMobile(for: .agentMessage, .init(
+            kind: .generic,
+            title: title,
+            body: cleanBody,
+            sessionID: sessionId,
+            projectID: projectId
+        ))
+        guard await canPostDesktopBanner(for: .agentMessage) else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = cleanBody
+        content.sound = .default
+        var userInfo: [String: Any] = [:]
+        if let projectId { userInfo["projectId"] = projectId.uuidString }
+        if let sessionId { userInfo["sessionId"] = sessionId }
+        content.userInfo = userInfo
+
+        let request = UNNotificationRequest(
+            identifier: "agent-message-\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+        } catch {
+            logger.error("Failed to post agent message notification: \(error.localizedDescription)")
+        }
+    }
+
     /// Completion, permission, question and CI events are delivered by PetCompanionHook.
     /// Forward the remaining notification kinds here without duplicating those hooks.
     private func routeToActiveVoice(title: String, body: String) {
@@ -385,10 +386,32 @@ final class NotificationService: NSObject {
         pet.notifyProactiveEvent(title: title, spokenText: body, mood: .curious, status: .listening, action: nil)
     }
 
+    /// The platforms `event` can actually reach right now: paired devices only
+    /// count when at least one device is paired.
+    func reachableChannels(for event: NotificationEvent) -> NotificationChannels {
+        var channels = routing[event]
+        if MobileSyncService.shared.pairedDevices.isEmpty { channels.remove(.pairedDevices) }
+        return channels
+    }
+
+    /// Whether to show a macOS banner: `event` is routed to this Mac (a nil
+    /// event is a desktop-only system notice) and the user has granted permission.
+    private func canPostDesktopBanner(for event: NotificationEvent?) async -> Bool {
+        if let event, !routing[event].contains(.desktop) { return false }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Forward the notification to every paired mobile device. Best-effort —
     /// devices that are offline simply miss the live channel and fall back to
-    /// the APNs path (when configured).
-    private func fanoutToMobile(_ payload: NotificationPayload) async {
+    /// the APNs path (when configured). Skipped unless `event` is routed to paired devices.
+    private func fanoutToMobile(for event: NotificationEvent, _ payload: NotificationPayload) async {
+        guard routing[event].contains(.pairedDevices) else { return }
         MobileSyncService.shared.broadcastNotification(payload)
     }
 }

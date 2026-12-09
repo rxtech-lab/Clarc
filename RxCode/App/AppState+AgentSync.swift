@@ -11,6 +11,8 @@ extension AppState {
                 primarySessionId: conversation?.id, lastActivityAt: conversation?.updatedAt,
                 isStreaming: conversation.flatMap { sessionStates[$0.id]?.isStreaming } ?? false,
                 avatarPNG: PetController.shared.looks.thumbnail(for: profile.petLookId),
+                petSpritePNG: PetController.shared.looks.mobileSprite(for: profile.petLookId),
+                petActivity: profile.petLookId == nil ? nil : agentActivitySnapshot(profile.id),
                 isUsingComputer: agentComputerUseActivity[profile.id] != nil)
         }
         let hub = AgentHubSnapshot(workspaceID: activeWorkspace.id, agents: agents, memory: agentMemoryNotes,
@@ -93,7 +95,7 @@ extension AppState {
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id)
         case .sendMessage:
             guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
-            let session = try await sendMessageToAgent(id, text: request.text ?? "", messageID: request.clientRequestID)
+            let session = try await sendMessageToAgent(id, text: request.text ?? "", messageID: request.clientRequestID, referencedProjectIDs: request.referencedProjectIDs)
             var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id, sessionID: session)
             result.messageID = request.clientRequestID
             return result
@@ -128,7 +130,7 @@ extension AppState {
             let refs = request.attachments ?? request.attachment.map { [$0] } ?? []
             guard !refs.isEmpty else { throw AgentAttachmentTransfer.TransferError.invalid }
             defer { Task { for ref in refs { await AgentAttachmentTransfer.discard(ref) } } }
-            let session = try await receiveAgentMessage(id, text: request.text ?? "", messageID: request.clientRequestID) {
+            let session = try await receiveAgentMessage(id, text: request.text ?? "", messageID: request.clientRequestID, referencedProjectIDs: request.referencedProjectIDs) {
                 try await Self.downloadAgentAttachments(refs)
             }
             var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id, sessionID: session)

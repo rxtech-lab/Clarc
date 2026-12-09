@@ -12,11 +12,12 @@ import UIKit
 /// captured stdout/stderr to show.
 struct BashTerminalSheet: View {
     let toolCall: ToolCall
+    var isStreaming = false
 
     @Environment(\.dismiss) private var dismiss
 
     private var command: String {
-        toolCall.input["command"]?.stringValue ?? toolCall.shellCommandString ?? ""
+        toolCall.shellCommandInvocation ?? ""
     }
 
     private var description: String? {
@@ -37,13 +38,19 @@ struct BashTerminalSheet: View {
         toolCall.result ?? ""
     }
 
+    private var status: ToolActivityStatus { ToolActivityStatus(tool: toolCall, isStreaming: isStreaming) }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             ClaudeThemeDivider()
             terminalBody
         }
+        #if os(macOS)
         .frame(minWidth: 800, idealWidth: 900, minHeight: 500, idealHeight: 600)
+        #else
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #endif
         .background(ClaudeTheme.surfaceElevated)
     }
 
@@ -54,22 +61,22 @@ struct BashTerminalSheet: View {
         HStack(spacing: 8) {
             Image(systemName: "terminal")
                 .foregroundStyle(ClaudeTheme.accent)
-            Text(headerTitle)
-                .font(.system(size: ClaudeTheme.size(13), weight: .medium, design: .monospaced))
-                .foregroundStyle(ClaudeTheme.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            Group {
+                if toolCall.activityShellCommand != nil {
+                    ToolActionLabel(toolCall)
+                } else {
+                    Text(headerTitle)
+                }
+            }
+            .font(.system(size: ClaudeTheme.size(13), weight: .medium))
+            .foregroundStyle(ClaudeTheme.textPrimary)
+            .lineLimit(1)
 
             Spacer()
 
-            HStack(spacing: 4) {
-                Image(systemName: toolCall.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    .font(.system(size: ClaudeTheme.size(11)))
-                    .foregroundStyle(toolCall.isError ? ClaudeTheme.statusError : ClaudeTheme.statusSuccess)
-                Text(toolCall.isError ? "error" : "ok")
-                    .font(.system(size: ClaudeTheme.size(12), design: .monospaced))
-                    .foregroundStyle(ClaudeTheme.textTertiary)
-            }
+            Text(status.label)
+                .font(.system(size: ClaudeTheme.size(12), design: .monospaced))
+                .foregroundStyle(status.tint)
 
             Button {
                 copyResult()
@@ -79,6 +86,7 @@ struct BashTerminalSheet: View {
                     .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
+            .disabled(resultText.isEmpty)
             .help(String(localized: "Copy output", bundle: .module))
 
             Button {

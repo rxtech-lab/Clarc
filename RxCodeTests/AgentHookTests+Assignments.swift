@@ -127,4 +127,150 @@ extension AgentHookTests {
         let next = CalendarBusyEntry(start: event.end, end: event.end.addingTimeInterval(60))
         XCTAssertEqual(CalendarBusyEntry.availability(of: [next, event], at: now), .busy(until: next.end))
     }
+
+    func testUnchangedStatusUpdatesAreSuppressed() {
+        var job = AgentJob(agentId: UUID(), kind: .subagent, title: "CI", prompt: "Watch CI")
+        let first = AgentJob.Report(kind: .update, text: "Still building...")
+        let duplicate = AgentJob.Report(kind: .update, text: "  Still building...  ")
+        let changed = AgentJob.Report(kind: .update, text: "Tests running...")
+
+        XCTAssertTrue(job.record(first))
+        XCTAssertFalse(job.record(duplicate))
+        XCTAssertTrue(job.record(changed))
+        XCTAssertEqual(job.reports.count, 2)
+    }
+
+    func testReportReusesSavedIDAndDeduplicatesSavedVisibleReply() async throws {
+        let agent = try addAgent("Bello", busy: false)
+        var job = AgentJob(
+            agentId: agent.id,
+            kind: .subagent,
+            title: "Build",
+            prompt: "Run build",
+            status: .succeeded,
+            parentSessionId: agent.session,
+            resultSummary: "All 42 tests passed."
+        )
+        let report = AgentJob.Report(kind: .result, text: "All 42 tests passed.")
+        job.record(report)
+        state.agentJobs.append(job)
+
+        // Simulate a crash after the visible reply was already saved with the deterministic reply ID.
+        state.updateState(agent.session) {
+            $0.messages.append(ChatMessage(id: report.replyMessageID, role: .assistant, content: "Build passed!"))
+        }
+
+        await state.reportAgentJob(job)
+
+        let updated = try XCTUnwrap(state.agentJob(id: job.id))
+        let updatedReport = try XCTUnwrap(updated.reports.first { $0.id == report.id })
+        XCTAssertTrue(updatedReport.isAccepted)
+        XCTAssertTrue(updatedReport.isReplySaved)
+        XCTAssertTrue(updatedReport.isDelivered)
+        XCTAssertEqual(updated.reports.count, 1, "Must reuse the saved report instead of creating a new one")
+        let sentCount = await backend.receivedRequests.count
+        XCTAssertEqual(sentCount, 0, "Must not resend once visible reply with deterministic ID exists")
+    }
+
+    func testAcceptedReportStaysPendingUntilReplyIsSaved() async throws {
+        let agent = try addAgent("Bello", busy: true)
+        var job = AgentJob(
+            agentId: agent.id,
+            kind: .subagent,
+            title: "Build",
+            prompt: "Run build",
+            status: .succeeded,
+            parentSessionId: agent.session,
+            resultSummary: "Passed"
+        )
+        let report = AgentJob.Report(kind: .result, text: "Passed")
+        job.record(report)
+        state.agentJobs.append(job)
+
+        // Busy thread queues the report: accepted == true, replySaved == false.
+        await state.deliverReport(report.id, jobID: job.id)
+        let afterQueue = try XCTUnwrap(state.agentJob(id: job.id)?.reports.first { $0.id == report.id })
+        XCTAssertTrue(afterQueue.isAccepted)
+        XCTAssertFalse(afterQueue.isReplySaved)
+        XCTAssertTrue(afterQueue.isPendingDelivery)
+
+        // When the turn later completes and saves the visible reply, settleReportTurn marks replySaved == true.
+        state.updateState(agent.session) {
+            $0.isStreaming = false
+            $0.lastTurnError = nil
+            $0.messages.append(ChatMessage(id: report.replyMessageID, role: .assistant, content: "Build passed."))
+        }
+        state.settleReportTurn(report.id, sessionKey: agent.session)
+        let afterSave = try XCTUnwrap(state.agentJob(id: job.id)?.reports.first { $0.id == report.id })
+        XCTAssertTrue(afterSave.isReplySaved)
+        XCTAssertFalse(afterSave.isPendingDelivery)
+    }
+
+    func testDeletedOriginatingThreadClosesDeliveryWithoutLeakingToAnotherConversation() async throws {
+        let agent = try addAgent("Bello", busy: false)
+        let otherSession = addConversation(to: agent.id, busy: false)
+
+        // Delete the originating thread from summaries, store, and state.
+        state.allSessionSummaries.removeAll { $0.id == agent.session }
+        state.threadStore.delete(id: agent.session)
+        state.sessionStates.removeValue(forKey: agent.session)
+
+        var job = AgentJob(
+            agentId: agent.id,
+            kind: .subagent,
+            title: "Audit",
+            prompt: "Audit repo",
+            status: .succeeded,
+            parentSessionId: agent.session,
+            resultSummary: "Audit complete"
+        )
+        let report = AgentJob.Report(kind: .result, text: "Audit complete")
+        job.record(report)
+        state.agentJobs.append(job)
+
+        XCTAssertEqual(
+            state.resolveAgentNoticeDestination(agent.id, preferred: agent.session),
+            .deletedOrigin
+        )
+
+        await state.deliverReport(report.id, jobID: job.id)
+
+        let updated = try XCTUnwrap(state.agentJob(id: job.id))
+        let updatedReport = try XCTUnwrap(updated.reports.first { $0.id == report.id })
+        XCTAssertTrue(updatedReport.isClosed)
+        XCTAssertFalse(updatedReport.isPendingDelivery)
+        XCTAssertTrue(updated.parentNotified)
+        let sentCount = await backend.receivedRequests.count
+        XCTAssertEqual(sentCount, 0, "Must never leak reply into a different conversation")
+        XCTAssertEqual(state.threadStore.loadQueue(sessionKey: otherSession).count, 0)
+    }
+
+    func testCancellationClosesPendingReportsAndIgnoresLateResults() async throws {
+        let agent = try addAgent("Bello", busy: false)
+        let job = AgentJob(
+            agentId: agent.id,
+            kind: .subagent,
+            title: "Long run",
+            prompt: "Run tests",
+            status: .running,
+            parentSessionId: agent.session
+        )
+        state.agentJobs.append(job)
+
+        await state.cancelAgentJob(job.id, reason: "User cancelled")
+        let cancelled = try XCTUnwrap(state.agentJob(id: job.id))
+        XCTAssertEqual(cancelled.status, .cancelled)
+        XCTAssertTrue(cancelled.parentNotified)
+
+        // Late result arrives after cancellation — must not reopen or deliver.
+        let lateReport = AgentJob.Report(kind: .result, text: "Late completion")
+        await state.report(lateReport, jobID: job.id)
+        await state.reportAgentJob(cancelled)
+
+        let afterLate = try XCTUnwrap(state.agentJob(id: job.id))
+        XCTAssertEqual(afterLate.status, .cancelled)
+        XCTAssertTrue(afterLate.reports.isEmpty)
+        let sentCount = await backend.receivedRequests.count
+        XCTAssertEqual(sentCount, 0)
+    }
 }

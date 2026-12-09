@@ -75,14 +75,16 @@ final class MobileAgentAttachmentDraft {
         /// What the agent receives, including any reply markup.
         let caption: String
         let agent: AgentHubAgent
+        let referencedProjectIDs: [UUID]?
         var progress: Double = 0
         var phase: Phase = .uploading
         var sentAt = Date()
 
-        init(files: [File], caption: String, agent: AgentHubAgent) {
+        init(files: [File], caption: String, agent: AgentHubAgent, referencedProjectIDs: [UUID] = []) {
             self.files = files
             self.caption = caption
             self.agent = agent
+            self.referencedProjectIDs = referencedProjectIDs.isEmpty ? nil : referencedProjectIDs
         }
     }
 
@@ -120,10 +122,15 @@ final class MobileAgentAttachmentDraft {
         }
     }
 
-    func send(caption: String, to agent: AgentHubAgent, in state: MobileAppState) async throws -> String? {
+    func send(
+        caption: String,
+        to agent: AgentHubAgent,
+        referencedProjectIDs: [UUID] = [],
+        in state: MobileAppState
+    ) async throws -> String? {
         if pending?.phase == .delivered { pending = nil }
         guard !files.isEmpty, !isPreparing, pending == nil else { throw AgentAttachmentTransfer.TransferError.invalid }
-        pending = PendingSend(files: files, caption: caption, agent: agent)
+        pending = PendingSend(files: files, caption: caption, agent: agent, referencedProjectIDs: referencedProjectIDs)
         files.removeAll()
         return try await deliver(in: state)
     }
@@ -180,7 +187,8 @@ final class MobileAgentAttachmentDraft {
             }
             // Keep single-file sends compatible with earlier paired desktops.
             let request = AgentRequestPayload(clientRequestID: id, operation: .sendAttachment, agentID: message.agent.id, text: message.caption,
-                attachment: refs.count == 1 ? refs[0] : nil, attachments: refs.count > 1 ? refs : nil)
+                attachment: refs.count == 1 ? refs[0] : nil, attachments: refs.count > 1 ? refs : nil,
+                referencedProjectIDs: message.referencedProjectIDs)
             let result = try await state.performAgentRequest(request, timeout: .seconds(150))
             MobileHaptics.connected()
             if pending?.id == id {

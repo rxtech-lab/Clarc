@@ -100,6 +100,11 @@ public struct JSONUIToolCard: View {
                     .font(.callout)
                     .foregroundStyle(ClaudeTheme.textSecondary)
             }
+        } else if let fallback = payload.summary ?? payload.spec?.plainTextSummary(title: payload.title), !fallback.isEmpty {
+            MarkdownContentView(text: fallback)
+                .font(.callout)
+                .foregroundStyle(ClaudeTheme.textPrimary)
+                .textSelection(.enabled)
         } else {
             Label {
                 Text("This view could not be displayed.", bundle: .module)

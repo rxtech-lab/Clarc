@@ -23,6 +23,8 @@ extension AppState {
         includeIDEMCP: Bool = true,
         includePriorContext: Bool = true,
         history: [ChatMessage] = [],
+        referencedProjectIDs: [UUID] = [],
+        assistantMessageID: UUID? = nil,
         window: WindowState
     ) async {
         // Mode used when registering a session with PermissionServer for hook auto-approve.
@@ -38,7 +40,11 @@ extension AppState {
 
         var sessionKey = internalSessionKey
         guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else { return }
-        updateState(sessionKey) { $0.lastStreamEventDate = streamStart }
+        updateState(sessionKey) {
+            $0.lastStreamEventDate = streamStart
+            $0.pendingAssistantMessageID = assistantMessageID
+            $0.lastTurnError = nil
+        }
         var promptAccepted = false
         /// The provider took the prompt, so it must not be sent again.
         func markPromptRead() {
@@ -81,6 +87,7 @@ extension AppState {
             projectId: projectId,
             includeIDEMCP: includeIDEMCP,
             includePriorContext: includePriorContext,
+            referencedProjectIDs: referencedProjectIDs,
             streamStart: streamStart
         )
 
@@ -394,11 +401,11 @@ extension AppState {
                                             state.messages[idx].finalizeToolCalls(dropIncomplete: false)
                                             Self.stripNoOpText(at: idx, in: &state.messages)
                                         }
-                                        state.messages.append(ChatMessage(role: .assistant, isStreaming: true))
+                                        state.messages.append(state.makeStreamingAssistantMessage())
                                         state.needsNewMessage = false
                                     } else if state.messages.last?.role != .assistant
                                                 || !(state.messages.last?.isStreaming ?? false) {
-                                        state.messages.append(ChatMessage(role: .assistant, isStreaming: true))
+                                        state.messages.append(state.makeStreamingAssistantMessage())
                                     }
                                     if let lastIndex = state.messages.indices.last,
                                        state.messages[lastIndex].role == .assistant {
@@ -582,6 +589,9 @@ extension AppState {
                 let errorMsg: String? = interrupted ? (stderrOutput ?? "Response was interrupted") : eventCount == 0
                     ? (stderrOutput ?? "Stream ended with no events.")
                     : (Task.isCancelled ? "Stream was cancelled." : nil)
+                if let errorMsg {
+                    updateState(sessionKey) { $0.lastTurnError = errorMsg }
+                }
                 recordStreamCompletion(
                     streamId: streamId,
                     sessionId: sessionKey,

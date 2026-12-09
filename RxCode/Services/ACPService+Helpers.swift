@@ -270,10 +270,21 @@ extension ACPService {
         if normalizedKind == "execute" {
             var input = rawInput
             input[ToolCall.acpKindInputKey] = .string("execute")
-            if input["command"] == nil, !title.isEmpty {
+            if input["command"] == nil, !title.isEmpty,
+               ToolCall(id: "", name: title, input: rawInput).shellCommandString == nil {
                 input["command"] = .string(title)
             }
             return NormalizedToolCall(name: title.isEmpty ? "Bash" : title, input: input)
+        }
+
+        if normalizedKind == "read" {
+            var input = rawInput
+            input[ToolCall.acpKindInputKey] = .string("read")
+            if input["file_path"] == nil, input["path"] == nil,
+               let path = update["locations"]?.arrayValue?.first?["path"]?.stringValue {
+                input["file_path"] = .string(path)
+            }
+            return NormalizedToolCall(name: title, input: input)
         }
 
         return NormalizedToolCall(name: title, input: rawInput)

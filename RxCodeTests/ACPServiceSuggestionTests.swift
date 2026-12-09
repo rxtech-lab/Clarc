@@ -6,6 +6,32 @@ import RxCodeCore
 @testable import RxCode
 
 final class ACPServiceSuggestionTests: XCTestCase {
+    func testACPExecutePrefersCommandInputToDisplayTitle() {
+        let title = "Running Git diff"
+        let command = "git diff -- 'Some File.swift'"
+        let input: [JSONValue] = [.string("/bin/zsh"), .string("-lc"), .string(command)]
+        let normalized = ACPService.normalizeToolCall(kind: "execute", title: title, update: [:], rawInput: ["cmd": .array(input)])
+        let tool = ToolCall(id: "execute", name: normalized.name, input: normalized.input)
+        XCTAssertEqual(tool.name, title)
+        XCTAssertEqual(tool.shellCommandString, command)
+        XCTAssertEqual(ToolActionName.systemLabel(for: tool), "Running a command")
+
+        let fallback = ACPService.normalizeToolCall(kind: "execute", title: command, update: [:], rawInput: [:])
+        XCTAssertEqual(fallback.input["command"], .string(command))
+    }
+
+    func testACPReadUsesFileLocationForItsPreview() {
+        let title = "Running view file"
+        let path = "/Sources/Some File.swift"
+        let normalized = ACPService.normalizeToolCall(kind: "read", title: title, update: [
+            "locations": .array([.object(["path": .string(path)])]),
+        ], rawInput: [:])
+        let tool = ToolCall(id: "read", name: normalized.name, input: normalized.input)
+        XCTAssertEqual(tool.name, title)
+        XCTAssertEqual(tool.displayInput["file_path"], .string(path))
+        XCTAssertEqual(ToolActionName.systemLabel(for: tool), "Reading a file")
+    }
+
     func testAntigravityUsesNativeReadsAndPreservesOtherCapabilities() {
         let antigravity = ACPClientSpec(registryId: "antigravity-acp", displayName: "Google Antigravity",
                                        launch: .binary(path: "/mock/agy_acp_server.par", args: [], env: [:]))

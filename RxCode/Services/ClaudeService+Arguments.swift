@@ -57,10 +57,9 @@ extension ClaudeCodeServer {
     - `mcp__rxcode-ide__ide__get_usage` — current rate-limit / token usage.
     - `mcp__rxcode-ide__ide__show_ui` — show the user an interactive native UI \
     inline in the chat (json-render style spec: cards, tables, tabs, steps, \
-    stats, charts, code). Use it when a visual explanation — a comparison, an \
-    architecture or flow walkthrough, a plan, a test or build summary — is \
-    clearer than prose, then don't repeat its content in text. Keep it inline \
-    (the default); pass `presentation: "dialog"` only when the user explicitly asks for a dialog.
+    stats, charts, code). This is the preferred way to present structured \
+    answers; see "Visual answers first" below. Keep it inline (the default); \
+    pass `presentation: "dialog"` only when the user explicitly asks for a dialog.
     - `mcp__rxcode-ide__ide__ask_user` — ask a question in the IDE sheet and \
     wait for the user's answer. Available in every mode, including when native questions are unavailable.
     - `mcp__rxcode-ide__ide__show_confirmation` — ask the user to confirm or \
@@ -71,6 +70,20 @@ extension ClaudeCodeServer {
     project already did, or delegating a subtask to its agent — rather than \
     guessing. Prefer reading threads first; only use `ide__send_to_thread` when \
     you actually need another agent to act, since it costs tokens.
+
+    ## Visual answers first
+
+    Prioritize `mcp__rxcode-ide__ide__show_ui` over Markdown whenever an answer \
+    has structure the user benefits from seeing: comparisons or option \
+    trade-offs, architecture and flow walkthroughs, plans and step lists, \
+    status or progress of tasks, threads, and projects, metrics and usage, \
+    test, build, or review results, and summaries of changes you made. Reach \
+    for it before writing a Markdown table, a long bulleted list, or a \
+    multi-section summary. After the view is shown, reply with only a short \
+    plain-text takeaway; do not repeat the view's content in text. Use plain \
+    text alone for short conversational replies, single facts, quick \
+    confirmations, and code the user will copy. Build views from real data \
+    only — never invent numbers, totals, or statuses to fill a layout.
 
     RxCode also persists durable memories across sessions. Use these tools to \
     recall saved preferences and to store only explicit user-requested memory:

@@ -1811,6 +1811,9 @@
         }
       }
     },
+    "Avatar" : {
+
+    },
     "Awaiting the Draft" : {
 
     },
@@ -2201,6 +2204,9 @@
     "Capabilities" : {
 
     },
+    "Cat" : {
+
+    },
     "Change the summarization provider from mobile; API keys and endpoint secrets stay on the Mac." : {
       "localizations" : {
         "en" : {
@@ -2251,6 +2257,9 @@
     "Channel" : {
 
     },
+    "Chats" : {
+
+    },
     "Chats and review feedback appear here after this task runs on your Mac." : {
 
     },
@@ -2273,6 +2282,9 @@
         }
       }
     },
+    "Checking task records…" : {
+
+    },
     "Checks %@'s GitHub Actions for outdated versions and opens a pull request when updates are needed." : {
 
     },
@@ -2289,6 +2301,9 @@
 
     },
     "Choose assistant" : {
+
+    },
+    "Choose Assistant" : {
 
     },
     "Choose Display" : {
@@ -3833,6 +3848,9 @@
         }
       }
     },
+    "Custom Pet" : {
+
+    },
     "Custom Scheme" : {
       "localizations" : {
         "en" : {
@@ -4854,6 +4872,9 @@
         }
       }
     },
+    "Dog" : {
+
+    },
     "Don't Wrap Lines" : {
 
     },
@@ -5311,9 +5332,6 @@
 
     },
     "Events this agent can follow appear here." : {
-
-    },
-    "Events…" : {
 
     },
     "Explicit Node.js choices must match the committed lockfile. Python supports requirements, pipenv, Poetry and uv. Swift supports Package.swift." : {
@@ -7142,6 +7160,9 @@
         }
       }
     },
+    "Loading messages from Mac…" : {
+
+    },
     "Loading models from %@…" : {
 
     },
@@ -7213,6 +7234,9 @@
           }
         }
       }
+    },
+    "Loading thread…" : {
+
     },
     "Loading usage…" : {
 
@@ -8303,6 +8327,9 @@
         }
       }
     },
+    "No Chats" : {
+
+    },
     "No CI Activity" : {
 
     },
@@ -9060,6 +9087,9 @@
           }
         }
       }
+    },
+    "No threads in this project yet." : {
+
     },
     "No threads yet" : {
       "localizations" : {
@@ -10268,6 +10298,9 @@
         }
       }
     },
+    "Puff" : {
+
+    },
     "Pull Request" : {
 
     },
@@ -10381,6 +10414,9 @@
           }
         }
       }
+    },
+    "Recent Messages" : {
+
     },
     "Recent Releases" : {
 
@@ -11152,6 +11188,9 @@
 
     },
     "Revise Request" : {
+
+    },
+    "Robot" : {
 
     },
     "Role and standing instructions" : {
@@ -12341,9 +12380,6 @@
     "Show All" : {
 
     },
-    "Show as Pet on Mac" : {
-
-    },
     "Show call with %@" : {
 
     },
@@ -12738,6 +12774,9 @@
         }
       }
     },
+    "Start a new conversation with Flowcy." : {
+
+    },
     "Start Debate" : {
 
     },
@@ -13125,6 +13164,9 @@
       }
     },
     "Switches to this Mac" : {
+
+    },
+    "Symbol" : {
 
     },
     "Syncing settings…" : {
@@ -13791,6 +13833,12 @@
         }
       }
     },
+    "This project belongs to another paired Mac workspace or your Mac is currently disconnected." : {
+
+    },
+    "This project could not be found on your paired Mac. It may have been removed from the workspace." : {
+
+    },
     "This project is not linked to a GitHub repo." : {
       "localizations" : {
         "ko" : {
@@ -13975,6 +14023,18 @@
     "This task wasn't run from this device." : {
 
     },
+    "This thread belongs to a different Flowcy account. Switch back to the originating account to view it." : {
+
+    },
+    "This thread belongs to another paired Mac workspace or your Mac is currently disconnected." : {
+
+    },
+    "This thread does not have any saved messages yet." : {
+
+    },
+    "This thread is no longer available on your paired Mac. It may have been deleted." : {
+
+    },
     "This Turn" : {
       "localizations" : {
         "en" : {
@@ -14060,6 +14120,12 @@
           }
         }
       }
+    },
+    "Thread tasks" : {
+
+    },
+    "Thread Unavailable" : {
+
     },
     "Threads" : {
       "localizations" : {
@@ -15325,6 +15391,9 @@
       }
     },
     "Yesterday" : {
+
+    },
+    "You" : {
 
     },
     "Your draft is saved in the composer. Reconnect to your Mac to send it." : {

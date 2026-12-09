@@ -22,6 +22,8 @@ final class MobileAgentOutbox {
         var failure: String?
         /// It may have reached the Mac without the confirmation coming back.
         var isUnconfirmed = false
+        /// Projects explicitly referenced by `@` mention, preserved through retries.
+        var referencedProjectIDs: [UUID]? = nil
     }
 
     /// The outbox's view of the paired Mac.
@@ -61,10 +63,15 @@ final class MobileAgentOutbox {
         return messages.filter { $0.agentID == agentID && $0.peer == peer }
     }
 
-    func send(_ text: String, to agentID: UUID) {
+    func send(_ text: String, to agentID: UUID, referencedProjectIDs: [UUID] = []) {
         let peer = transport.peer()
         guard !peer.isEmpty else { return }
-        messages.append(Message(peer: peer, agentID: agentID, text: text))
+        messages.append(Message(
+            peer: peer,
+            agentID: agentID,
+            text: text,
+            referencedProjectIDs: referencedProjectIDs.isEmpty ? nil : referencedProjectIDs
+        ))
         save(peer)
         deliver(agentID)
     }
@@ -203,14 +210,23 @@ extension MobileAppState {
                 if latestAgentResult?.clientRequestID == message.id, latestAgentResult?.ok == false { latestAgentResult = nil }
                 let repeats = agentHub.recognizesRepeatedMessages == true
                 return try await performAgentRequest(
-                    .init(clientRequestID: message.id, operation: .sendMessage, agentID: message.agentID, text: message.text),
+                    .init(
+                        clientRequestID: message.id,
+                        operation: .sendMessage,
+                        agentID: message.agentID,
+                        text: message.text,
+                        referencedProjectIDs: message.referencedProjectIDs
+                    ),
                     timeout: .seconds(repeats ? 10 : 30)
                 )
             },
             onDelivered: { [weak self] message, result in
                 // An older Mac gives its copy another ID and sends that itself.
                 guard let self, let session = result.sessionID, result.messageID == message.id else { return }
-                var delivered = ChatMessage(id: message.id, role: .user, content: message.text, timestamp: message.sentAt)
+                var delivered = ChatMessage(
+                    id: message.id, role: .user, content: message.text, timestamp: message.sentAt,
+                    referencedProjectIDs: message.referencedProjectIDs
+                )
                 delivered.agentHasRead = false
                 applySessionUpdate(.init(sessionID: resolveSessionID(session), kind: .messageAppended, message: delivered))
             },

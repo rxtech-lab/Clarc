@@ -7,6 +7,9 @@ import RxCodeCore
 public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
     public static let maximumAvatarBytes = 48 * 1024
     public private(set) var avatarPNG: Data?
+    /// Custom pet animation, three frames across each of the eight desktop motion rows.
+    public private(set) var petSpritePNG: Data?
+    public let petActivity: AgentActivitySnapshot?
     public var profile: AgentProfile
     /// "Opus · high" style label of the agent's model.
     public var modelLabel: String
@@ -32,9 +35,13 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
         isStreaming: Bool = false,
         hasUnread: Bool = false,
         avatarPNG: Data? = nil,
+        petSpritePNG: Data? = nil,
+        petActivity: AgentActivitySnapshot? = nil,
         isUsingComputer: Bool = false
     ) {
         self.avatarPNG = avatarPNG.flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
+        self.petActivity = petActivity
+        self.petSpritePNG = petSpritePNG.flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
         self.profile = profile
         self.modelLabel = modelLabel
         self.primarySessionId = primarySessionId
@@ -46,12 +53,14 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case avatarPNG, profile, modelLabel, primarySessionId, lastMessagePreview, lastActivityAt, isStreaming, hasUnread, isUsingComputer
+        case avatarPNG, petSpritePNG, petActivity, profile, modelLabel, primarySessionId, lastMessagePreview, lastActivityAt, isStreaming, hasUnread, isUsingComputer
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         avatarPNG = (try? c.decode(Data.self, forKey: .avatarPNG)).flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
+        petActivity = try? c.decode(AgentActivitySnapshot.self, forKey: .petActivity)
+        petSpritePNG = (try? c.decode(Data.self, forKey: .petSpritePNG)).flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
         profile = try c.decode(AgentProfile.self, forKey: .profile)
         modelLabel = (try? c.decodeIfPresent(String.self, forKey: .modelLabel)) ?? ""
         primarySessionId = try? c.decodeIfPresent(String.self, forKey: .primarySessionId)
@@ -251,6 +260,7 @@ public struct AgentRequestPayload: Codable, Sendable {
     public var enabled: Bool?
     public var jobID: UUID?
     public var hookName: String?
+    public var referencedProjectIDs: [UUID]?
 
     public init(
         clientRequestID: UUID = UUID(),
@@ -268,7 +278,8 @@ public struct AgentRequestPayload: Codable, Sendable {
         scheduleID: UUID? = nil,
         enabled: Bool? = nil,
         jobID: UUID? = nil,
-        hookName: String? = nil
+        hookName: String? = nil,
+        referencedProjectIDs: [UUID]? = nil
     ) {
         self.clientRequestID = clientRequestID
         self.operation = operation
@@ -286,6 +297,7 @@ public struct AgentRequestPayload: Codable, Sendable {
         self.enabled = enabled
         self.jobID = jobID
         self.hookName = hookName
+        self.referencedProjectIDs = referencedProjectIDs?.isEmpty == false ? referencedProjectIDs : nil
     }
 }
 

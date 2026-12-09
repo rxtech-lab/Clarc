@@ -361,6 +361,48 @@ struct ToolActivityTests {
         #expect(ToolActivityPresentation.preview(for: wrapped) == nil)
     }
 
+    @Test func acpToolLabelsKeepCommandsAndFilePathsOutOfActionNames() {
+        let command = "git diff -- 'Sources/Some Long File.swift'"
+        let execution = ToolCall(id: "shell", name: command, input: [
+            ToolCall.acpKindInputKey: "execute",
+            "command": .string(command),
+        ])
+        #expect(ToolActionName.systemLabel(for: execution) == "Running a command")
+        #expect(ToolActivityPresentation.preview(for: execution) == nil)
+        #expect(execution.activityShellCommand == command)
+        #expect(execution.displayInput["command"]?.stringValue == command)
+        #expect(execution.shellCommandInvocation == command)
+
+        let legacy = ToolCall(id: "legacy-command", name: "Executing shell command", input: [
+            ToolCall.acpKindInputKey: "execute",
+            "command": "Executing shell command",
+            "cmd": ["/bin/sh", "-c", .string(command)],
+        ])
+        #expect(legacy.activityShellCommand == command)
+        #expect(legacy.shellCommandInvocation == #"'/bin/sh' '-c' 'git diff -- '\''Sources/Some Long File.swift'\'''"#)
+
+        let read = ToolCall(id: "read", name: "Reading /Sources/Example.swift", input: [
+            ToolCall.acpKindInputKey: "read",
+            "path": "/Sources/Example.swift",
+        ])
+        #expect(ToolActionName.systemLabel(for: read) == "Reading a file")
+        #expect(ToolActivityPresentation.preview(for: read) == "/Sources/Example.swift")
+        #expect(ToolActionName.systemLabel(for: ToolCall(id: "legacy", name: "Running view file")) == "Reading a file")
+    }
+
+    @Test func shellDetailsShowTheExactInvocation() throws {
+        let command = #"/bin/zsh -lc 'git diff -- "Sources/Some File.swift"'"#
+        let tool = ToolCall(id: "shell", name: "exec_command", input: ["command": .string(command)], result: "Example diff")
+        let terminal = BashTerminalSheet(toolCall: tool)
+        let text = try terminal.inspect().findAll(ViewType.Text.self).compactMap { try? $0.string() }
+        #expect(text.contains(command))
+        #expect(text.contains("Example diff"))
+
+        let detail = ToolActivityDetailView(tool: tool, isStreaming: false)
+        let titles = try detail.inspect().findAll(ViewType.Text.self).compactMap { try? $0.string() }
+        #expect(titles.contains("Command"))
+    }
+
     @Test func interactiveViewsRenderInlineOutsideTheGroup() throws {
         let view = ToolActivityGroupView(tools: [
             ToolCall(id: "a", name: "Read", result: "ok"),

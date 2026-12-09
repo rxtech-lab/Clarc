@@ -115,12 +115,12 @@ extension AppState {
                     state.messages[idx].finalizeToolCalls(dropIncomplete: false)
                     Self.stripNoOpText(at: idx, in: &state.messages)
                     state.needsNewMessage = false
-                    state.messages.append(ChatMessage(role: .assistant, content: buffered, isStreaming: true))
+                    state.messages.append(state.makeStreamingAssistantMessage(content: buffered))
                 } else {
                     state.messages[idx].appendText(buffered)
                 }
             } else {
-                state.messages.append(ChatMessage(role: .assistant, content: buffered, isStreaming: true))
+                state.messages.append(state.makeStreamingAssistantMessage(content: buffered))
             }
         }
 
@@ -288,10 +288,10 @@ extension AppState {
                     state.messages[idx].finalizeToolCalls(dropIncomplete: false)
                     Self.stripNoOpText(at: idx, in: &state.messages)
                 }
-                state.messages.append(ChatMessage(role: .assistant, isStreaming: true))
+                state.messages.append(state.makeStreamingAssistantMessage())
                 state.needsNewMessage = false
             } else if state.messages.last?.role != .assistant || !(state.messages.last?.isStreaming ?? false) {
-                state.messages.append(ChatMessage(role: .assistant, isStreaming: true))
+                state.messages.append(state.makeStreamingAssistantMessage())
             }
             if let lastIndex = state.messages.indices.last,
                state.messages[lastIndex].role == .assistant

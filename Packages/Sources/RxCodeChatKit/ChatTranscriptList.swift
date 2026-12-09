@@ -63,6 +63,11 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
         return accessory.pendingUserMessageID != nil && accessory.kind != .outgoingText
     }
 
+    fileprivate var isAgentTypingAccessory: Bool {
+        guard case .accessory(let accessory) = kind else { return false }
+        return accessory.kind == .streamingIndicator && accessory.id == Self.agentTypingAccessoryID
+    }
+
     public var isMessageListAccessory: Bool {
         guard case .accessory(let accessory) = kind else { return false }
         return accessory.pendingUserMessageID == nil
@@ -210,12 +215,14 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         let readingPosition = navigation.readingPosition(for: latestUserID)
         let readingHistory = readingPosition != nil
         #if os(macOS)
+        let bottomInset: CGFloat = isAgentConversation ? 32 : (readingPosition?.reservedTailHeight ?? 0)
         let sliderPinned = !isAgentConversation && !readingHistory
             && (isStreaming || items.last(where: { !$0.isMessageListAccessory })?.isUserMessage == true)
             && navigation.surface.hasReservedTail
         let placingAttachment = false
         let placingInitialRows = isAgentConversation && !hasAppeared
         #else
+        let bottomInset = readingPosition?.reservedTailHeight ?? 0
         let sliderPinned = false
         // Keep initial placement unanimated while UIKit replaces estimated
         // heights with measured heights, before enabling animated inserts.
@@ -240,7 +247,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
             // A conversation with an agent reads like a messaging app: new
             // messages land at the bottom instead of pinning the user's to the top.
             userMessagePinning: readingHistory || isAgentConversation ? .never : .whileStreaming,
-            bottomInset: readingPosition?.reservedTailHeight ?? 0,
+            bottomInset: bottomInset,
             isAtBottom: Binding(
                 get: { placingInitialRows || (!readingHistory && isAtBottom) },
                 set: { value in
@@ -255,7 +262,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
                 #if os(iOS)
                 .environment(\.presentTapbackPicker, { tapbackSelection = $0 })
                 #endif
-                .padding(item.agentLayout == nil ? rowPadding : agentRowPadding)
+                .padding(item.agentLayout != nil || (isAgentConversation && item.isAgentTypingAccessory) ? agentRowPadding : rowPadding)
                 #if os(macOS)
                 .modifier(TranscriptRowMeasurement(id: item.id))
                 #endif

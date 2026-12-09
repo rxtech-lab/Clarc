@@ -73,8 +73,27 @@ public extension JSONUISpec {
                 }
                 guard let action = raw.objectValue, let type = action["type"]?.stringValue,
                       JSONUICatalog.actionTypes.contains(type) else {
-                    issues.append("\(path).\(key): use an action type present, dismiss, set, reset, or submit.")
+                    issues.append("\(path).\(key): use an action type present, dismiss, set, reset, submit, view_project, or view_thread.")
                     continue
+                }
+                if type == "view_project" {
+                    guard let projectID = action["projectId"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !projectID.isEmpty else {
+                        issues.append("\(path).\(key): view_project requires a non-empty projectId string.")
+                        continue
+                    }
+                }
+                if type == "view_thread" {
+                    guard let threadID = action["threadId"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !threadID.isEmpty else {
+                        issues.append("\(path).\(key): view_thread requires a non-empty threadId string.")
+                        continue
+                    }
+                    if let rawProjectID = action["projectId"],
+                       rawProjectID.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                        issues.append("\(path).\(key): view_thread projectId must be a non-empty string when provided.")
+                        continue
+                    }
                 }
                 if type == "present" {
                     guard let target = action["target"]?.stringValue, let destination = elements[target],

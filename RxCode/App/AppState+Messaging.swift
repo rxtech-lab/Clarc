@@ -50,10 +50,16 @@ extension AppState {
 
         snapshot.removeSubrange((index + 1)...)
         snapshot[index].content = trimmed
+        let priorSelections: [ProjectMentionSelection] = (snapshot[index].referencedProjectIDs ?? []).compactMap { id in
+            guard let project = projects.first(where: { $0.id == id }) else { return nil }
+            return ProjectMentionSelection(id: project.id.uuidString, name: project.name, scope: .macWorkspace, detail: project.path)
+        }
+        let reconciledIDs = ProjectMentionMatcher.reconcileSelections(priorSelections, in: trimmed).compactMap(\.uuid)
+        snapshot[index].referencedProjectIDs = reconciledIDs.isEmpty ? nil : reconciledIDs
 
         window.currentSessionId = nil
         sessionStates.removeValue(forKey: window.newSessionKey)
-        await sendPrompt(trimmed, skipAppendingUserMessage: true, initialMessages: snapshot, in: window)
+        await sendPrompt(trimmed, skipAppendingUserMessage: true, initialMessages: snapshot, referencedProjectIDs: reconciledIDs, in: window)
     }
 
     // MARK: - Send Message
@@ -79,8 +85,12 @@ extension AppState {
             return
         }
 
+        let reconciledMentions = ProjectMentionMatcher.reconcileSelections(window.selectedProjectMentions, in: prompt)
+        let referencedProjectIDs = reconciledMentions.compactMap(\.uuid)
         window.inputText = ""
         window.draftTexts.removeValue(forKey: draftKey(for: window))
+        window.selectedProjectMentions = []
+        window.draftProjectMentions.removeValue(forKey: draftKey(for: window))
         window.attachments = []
 
         // The ongoing conversation has one intake for this Mac and every phone.
@@ -89,7 +99,7 @@ extension AppState {
             do {
                 // Pasted images stay on disk until the agent has read them.
                 let files = currentAttachments
-                let session = try await receiveAgentMessage(agent.id, text: prompt) {
+                let session = try await receiveAgentMessage(agent.id, text: prompt, referencedProjectIDs: referencedProjectIDs) {
                     AttachmentFactory.resolvingClipboardImages(files).resolved
                 }
                 if window.selectedProject?.id == agent.id, window.currentSessionId == nil { window.currentSessionId = session }
@@ -104,7 +114,8 @@ extension AppState {
 
         await sendPrompt(fullPrompt, displayText: prompt, attachments: resolvedAttachments,
                          tempFilePaths: tempFilePaths, useProjectEffortForNewChat: true,
-                         deliverToActiveTurn: window.generalRoute == .agents, in: window)
+                         deliverToActiveTurn: window.generalRoute == .agents,
+                         referencedProjectIDs: referencedProjectIDs, in: window)
     }
 
     /// Slash commands handled natively. Returns true if handled.
@@ -288,6 +299,8 @@ extension AppState {
         streamId: UUID = UUID(),
         deliverToActiveTurn: Bool = false,
         newThreadSkipsHooks: Bool = false,
+        referencedProjectIDs: [UUID] = [],
+        assistantMessageID: UUID? = nil,
         in sourceWindow: WindowState
     ) async -> UUID? {
         let resumeKey = sourceWindow.currentSessionId ?? sourceWindow.newSessionKey
@@ -453,7 +466,8 @@ extension AppState {
                 var message = ChatMessage(
                     id: messageID, role: .user,
                     content: displayText ?? prompt,
-                    attachments: attachments
+                    attachments: attachments,
+                    referencedProjectIDs: referencedProjectIDs
                 )
                 if isAgentProject(project.id) { message.agentHasRead = false }
                 state.messages.append(message)
@@ -607,6 +621,8 @@ extension AppState {
                 includeIDEMCP: includeIDEMCP,
                 includePriorContext: includePriorContext,
                 history: history,
+                referencedProjectIDs: referencedProjectIDs,
+                assistantMessageID: assistantMessageID,
                 window: window
             )
             for path in tempFilePaths {

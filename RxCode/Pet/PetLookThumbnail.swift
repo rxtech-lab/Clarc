@@ -7,24 +7,52 @@ extension Notification.Name {
     static let agentArtworkChanged = Notification.Name("RxCode.agentArtworkChanged")
 }
 
-/// Only the first idle frame is needed on the phone. Avoid decoding the full animation.
+/// Compact artwork for paired phones. Decode the source sheet once per look revision.
 enum PetLookThumbnail {
-    nonisolated static func idleFrame(_ character: PetCharacter) -> CGImage? {
+    nonisolated static func frames(_ character: PetCharacter, animated: Bool) -> [CGImage]? {
         guard let url = character.spriteSheetURL,
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let sheet = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         let width = sheet.width / character.frameColumns
         let height = sheet.height / character.frameRows
-        let row = PetMotion.idle.rowIndex
-        var rect = CGRect(x: 0, y: row * height, width: width, height: height)
-        if let manifestURL = character.animationManifestURL,
-           let data = try? Data(contentsOf: manifestURL),
-           let manifest = try? JSONDecoder().decode(PetAnimationManifest.self, from: data),
-           manifest.frames.indices.contains(row * character.frameColumns) {
-            let spec = manifest.frames[row * character.frameColumns]
-            rect = CGRect(x: spec.x, y: spec.y, width: spec.width, height: spec.height)
+        let manifest = character.animationManifestURL.flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode(PetAnimationManifest.self, from: $0) }
+        var frames: [CGImage] = []
+        for index in 0..<(animated ? 24 : 1) {
+            let row = index / 3
+            let column = (index % 3) * character.frameColumns / 3
+            var rect = CGRect(x: column * width, y: row * height, width: width, height: height)
+            let sourceIndex = row * character.frameColumns + column
+            if let manifest, manifest.frames.indices.contains(sourceIndex) {
+                let spec = manifest.frames[sourceIndex]
+                rect = CGRect(x: spec.x, y: spec.y, width: spec.width, height: spec.height)
+            }
+            guard let frame = sheet.cropping(to: rect) else { return nil }
+            frames.append(frame)
         }
-        return sheet.cropping(to: rect)
+        return frames
+    }
+
+    static func spritePNG(frames: [CGImage], character: PetCharacter) -> Data? {
+        guard frames.count == 24 else { return nil }
+        for size: CGFloat in [32, 20] {
+            let sprite = VStack(spacing: 0) {
+                ForEach(0..<8) { row in
+                    HStack(spacing: 0) {
+                        ForEach(0..<3) { column in
+                            Image(decorative: frames[row * 3 + column], scale: 1)
+                                .resizable().scaledToFit().frame(width: size, height: size)
+                                .petLookAppearance(character, size: size)
+                                .clipped()
+                        }
+                    }
+                }
+            }
+            if let image = ImageRenderer(content: sprite).cgImage,
+               let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
+               data.count <= AgentHubAgent.maximumAvatarBytes { return data }
+        }
+        return nil
     }
 
     static func png(frame: CGImage, character: PetCharacter) -> Data? {

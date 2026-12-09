@@ -1,6 +1,17 @@
 import SwiftUI
 import RxCodeCore
 
+private struct JSONUIActionHandlerKey: EnvironmentKey {
+    static var defaultValue: ((JSONUIHostAction) -> Void)? { nil }
+}
+
+public extension EnvironmentValues {
+    var onJSONUIAction: ((JSONUIHostAction) -> Void)? {
+        get { self[JSONUIActionHandlerKey.self] }
+        set { self[JSONUIActionHandlerKey.self] = newValue }
+    }
+}
+
 extension EnvironmentValues {
     @Entry var jsonUIInteraction: JSONUIInteraction? = nil
     @Entry var jsonUIFormID: String? = nil
@@ -15,6 +26,7 @@ public final class JSONUIInteraction {
     var notice: String?
     var feedback = 0
     let onSubmit: (([String: JSONValue]) -> Void)?
+    var onHostAction: ((JSONUIHostAction) -> Void)?
     private let nativeApp: (document: MCPJSONUIResource, submit: MCPJSONUISubmit)?
     private var operations: [String: Task<Void, Never>] = [:]
     private(set) var submissions: [String: SubmissionStatus] = [:]
@@ -27,10 +39,15 @@ public final class JSONUIInteraction {
 
     var usesInlineRoot: Bool { nativeApp != nil }
 
-    public init(spec: JSONUISpec, onSubmit: (([String: JSONValue]) -> Void)? = nil) {
+    public init(
+        spec: JSONUISpec,
+        onSubmit: (([String: JSONValue]) -> Void)? = nil,
+        onHostAction: ((JSONUIHostAction) -> Void)? = nil
+    ) {
         self.spec = spec
         values = spec.initialValues
         self.onSubmit = onSubmit
+        self.onHostAction = onHostAction
         nativeApp = nil
         if let root = spec.elements[spec.root], JSONUICatalog.presentationTypes.contains(root.type) {
             presented = spec.root
@@ -89,6 +106,10 @@ public final class JSONUIInteraction {
             }
             onSubmit?(submittedValues)
             notice = onSubmit == nil ? "Form captured locally. No data was sent." : "Form submitted to the host."
+        case "view_project", "view_thread":
+            if let hostAction = JSONUIHostAction(action: action) {
+                onHostAction?(hostAction)
+            }
         default: break
         }
     }
@@ -130,6 +151,7 @@ public final class JSONUIInteraction {
 struct JSONUIInteractiveHost<Content: View>: View {
     let spec: JSONUISpec
     let content: (String) -> Content
+    @Environment(\.onJSONUIAction) private var onHostAction
     @State private(set) var interaction: JSONUIInteraction
 
     init(spec: JSONUISpec, onSubmit: (([String: JSONValue]) -> Void)?, interaction: JSONUIInteraction? = nil, @ViewBuilder content: @escaping (String) -> Content) {
@@ -180,6 +202,8 @@ struct JSONUIInteractiveHost<Content: View>: View {
                 Text(dialog.string("message") ?? "")
             }
             .environment(\.jsonUIInteraction, interaction)
+            .onAppear { interaction.onHostAction = onHostAction }
+            .onChange(of: onHostAction != nil) { _, _ in interaction.onHostAction = onHostAction }
             #if os(iOS)
             .sensoryFeedback(.selection, trigger: interaction.feedback)
             #endif

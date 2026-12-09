@@ -10,6 +10,11 @@ private enum MobileRootTab: Hashable {
     case search
 }
 
+private enum MobileProjectDestination: Hashable {
+    case project(UUID)
+    case chat(String)
+}
+
 /// Mobile app root. iPad / wide screens use NavigationSplitView; iPhone uses
 /// bottom navigation with independent NavigationStack tabs. An open iPhone Duo
 /// keeps the tabs and shows threads and the chat side by side in Projects.
@@ -31,9 +36,8 @@ struct RemoteWorkspaceView: View {
     @State private var showSettings = false
     @State private var showingTasks = true
     @State private var selectedTab: MobileRootTab = .briefing
-    /// [project, chat] on a compact iPhone. On an open Duo only the project,
-    /// since the chat is `selectedSession` in the detail column.
-    @State private var projectsPath = NavigationPath()
+    @State private var projectsPath: [MobileProjectDestination] = []
+    @State private var duoProjectsPath: [UUID] = []
     @State private var isDuoSidebarVisible = true
     /// Owned here (not by the stack) so the Tasks navigation survives layout
     /// changes, and so chats opened from a task push onto it.
@@ -219,7 +223,11 @@ struct RemoteWorkspaceView: View {
             showsBriefingItem: false,
             onOpenProject: { projectID in
                 selectedProject = projectID
-                projectsPath.append(projectID)
+                if usesDuoColumns {
+                    duoProjectsPath.append(projectID)
+                } else {
+                    projectsPath.append(.project(projectID))
+                }
             }
         )
     }
@@ -228,20 +236,22 @@ struct RemoteWorkspaceView: View {
         NavigationStack(path: $projectsPath) {
             phoneProjects
                 .toolbar { RemoteWorkspaceCloseToolbar() }
-                .navigationDestination(for: UUID.self) { projectID in
-                    SessionsList(
-                        projectID: projectID,
-                        selected: $selectedSession,
-                        usesSelection: false,
-                        onOpenThread: { sessionID in
-                            selectedSession = sessionID
-                            projectsPath.append(sessionID)
-                        }
-                    )
-                    .toolbar { RemoteWorkspaceCloseToolbar(regularWidthOnly: true) }
-                }
-                .navigationDestination(for: String.self) { sessionID in
-                    chatDestination(sessionID)
+                .navigationDestination(for: MobileProjectDestination.self) { destination in
+                    switch destination {
+                    case .project(let projectID):
+                        SessionsList(
+                            projectID: projectID,
+                            selected: $selectedSession,
+                            usesSelection: false,
+                            onOpenThread: { sessionID in
+                                selectedSession = sessionID
+                                projectsPath.append(.chat(sessionID))
+                            }
+                        )
+                        .toolbar { RemoteWorkspaceCloseToolbar(regularWidthOnly: true) }
+                    case .chat(let sessionID):
+                        chatDestination(sessionID)
+                    }
                 }
         }
     }
@@ -253,17 +263,13 @@ struct RemoteWorkspaceView: View {
     private var duoProjectsSplitView: some View {
         HStack(spacing: 0) {
             if isDuoSidebarVisible {
-                NavigationStack(path: $projectsPath) {
+                NavigationStack(path: $duoProjectsPath) {
                     // The tab rail's inset belongs to the far edge of the chat column.
                     phoneProjects
                         .ignoresSafeArea(.container, edges: .trailing)
                         .navigationDestination(for: UUID.self) { projectID in
                             SessionsList(projectID: projectID, selected: $selectedSession)
                                 .ignoresSafeArea(.container, edges: .trailing)
-                        }
-                        // Thread search results push instead of selecting.
-                        .navigationDestination(for: String.self) { sessionID in
-                            chatDestination(sessionID)
                         }
                 }
                 .containerRelativeFrame(.horizontal) { width, _ in min(280, width * 0.45) }
@@ -308,24 +314,30 @@ struct RemoteWorkspaceView: View {
     /// Carries the open project and chat across folding and unfolding a Duo.
     private func moveProjectsNavigation(toDuoColumns usesColumns: Bool) {
         if usesColumns {
-            if projectsPath.count > 1 {
-                projectsPath.removeLast(projectsPath.count - 1)
+            duoProjectsPath = projectsPath.compactMap { destination in
+                guard case .project(let projectID) = destination else { return nil }
+                return projectID
+            }
+            if case .chat(let sessionID) = projectsPath.last {
+                selectedSession = sessionID
             } else {
-                // The stack popped back past the chat, so nothing is open.
                 selectedSession = nil
             }
         } else if let selectedSession {
-            projectsPath = phoneProjectsPath(toSession: selectedSession, projectID: nil)
+            let project = resolvedProjectID(forSession: selectedSession, projectID: nil) ?? duoProjectsPath.last
+            projectsPath = phoneProjectsPath(toSession: selectedSession, projectID: project)
+        } else {
+            projectsPath = duoProjectsPath.map(MobileProjectDestination.project)
         }
     }
 
     /// Projects → Threads → Chat, so back returns to the thread list.
-    private func phoneProjectsPath(toSession sessionID: String, projectID: UUID?) -> NavigationPath {
-        var path = NavigationPath()
+    private func phoneProjectsPath(toSession sessionID: String, projectID: UUID?) -> [MobileProjectDestination] {
+        var path: [MobileProjectDestination] = []
         if let projectID = resolvedProjectID(forSession: sessionID, projectID: projectID) {
-            path.append(projectID)
+            path.append(.project(projectID))
         }
-        path.append(sessionID)
+        path.append(.chat(sessionID))
         return path
     }
 
@@ -573,10 +585,8 @@ struct RemoteWorkspaceView: View {
             selectedSession = sessionID
             guard let resolvedProjectID else { return }
             selectedProject = resolvedProjectID
-            var path = NavigationPath()
-            path.append(resolvedProjectID)
-            if projectsPath != path {
-                projectsPath = path
+            if duoProjectsPath != [resolvedProjectID] {
+                duoProjectsPath = [resolvedProjectID]
             }
         } else if usesPhoneLayout {
             selectedSession = sessionID

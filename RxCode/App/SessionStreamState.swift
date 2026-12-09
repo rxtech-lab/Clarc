@@ -82,6 +82,20 @@ struct SessionStreamState {
     /// leaving `isStreaming`/`activeStreamId` stuck — which would block every
     /// subsequent send into the thread.
     var lastStreamEventDate: Date?
+    /// Stable ID reserved for the first assistant message of this stream (used by
+    /// idempotent agent report delivery so retries cannot save duplicate replies).
+    var pendingAssistantMessageID: UUID?
+    /// Non-nil when the most recent turn ended with an error or interruption.
+    var lastTurnError: String?
+
+    mutating func makeStreamingAssistantMessage(content: String = "") -> ChatMessage {
+        let id = pendingAssistantMessageID ?? UUID()
+        pendingAssistantMessageID = nil
+        if content.isEmpty {
+            return ChatMessage(id: id, role: .assistant, isStreaming: true)
+        }
+        return ChatMessage(id: id, role: .assistant, content: content, isStreaming: true)
+    }
 
     // Text delta buffer (10-token grouped flush)
     var textDeltaBuffer = ""

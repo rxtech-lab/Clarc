@@ -164,6 +164,7 @@ final class AgentHookTests: XCTestCase {
         let events = state.agentHookCenter.waitingEvents(for: agent.id)
         XCTAssertEqual(events.map { $0.hook.name }, observed)
         XCTAssertTrue(events.allSatisfy { $0.projectID == project.id && $0.fields["branch"] == "feature" })
+        XCTAssertEqual(events.map(\.isTimeSensitive), [true, true, false, false, false, false])
     }
 
     func testThreadCompletionSharesOneOccurrenceWithThePetAndAgent() async throws {
@@ -286,7 +287,7 @@ final class AgentHookTests: XCTestCase {
         move(task, to: .done)
         await state.finishAgentJob(boardsJob, status: .succeeded, summary: "ok", error: nil)
         await state.finishAgentJob(jobsJob, status: .succeeded, summary: "ok", error: nil)
-        clock.advance(by: .seconds(1))
+        clock.advance(by: AgentHookCenter.quietPeriod)
         try await waitUntil("both delivered") { self.queued(boards.session).count == 2 && self.queued(jobs.session).count == 1 }
 
         let board = queued(boards.session)
@@ -297,14 +298,15 @@ final class AgentHookTests: XCTestCase {
         XCTAssertFalse(queued(jobs.session)[0].contains(task.id.uuidString))
     }
 
-    func testRapidCompletionsArriveOnceInOrderAndOnlyGenuineTransitionsCount() async throws {
+    func testSpacedCompletionsArriveOnceInOrderAndOnlyGenuineTransitionsCount() async throws {
         let agent = try addAgent("A", hooks: [taskHook])
         let tasks = ["One", "Two", "Three"].map { addTask($0) }
-        for task in tasks {
+        for (index, task) in tasks.enumerated() {
             move(task, to: .done)
-            clock.advance(by: .milliseconds(300))
+            clock.advance(by: .seconds(5))
+            XCTAssertEqual(state.agentHookCenter.waitingEvents(for: agent.id).count, index + 1)
         }
-        clock.advance(by: .seconds(1))
+        clock.advance(by: .seconds(10))
         try await waitUntil("batch") { self.queued(agent.session).count == 1 }
         let text = queued(agent.session)[0]
         let positions = try tasks.map { try XCTUnwrap(text.range(of: $0.id.uuidString)).lowerBound }
@@ -318,13 +320,13 @@ final class AgentHookTests: XCTestCase {
 
         move(tasks[0], to: .pending)
         move(tasks[0], to: .done)
-        clock.advance(by: .seconds(1))
+        clock.advance(by: AgentHookCenter.quietPeriod)
         try await waitUntil("second batch") { self.queued(agent.session).count == 2 }
         XCTAssertTrue(queued(agent.session)[1].contains(tasks[0].id.uuidString))
         XCTAssertFalse(queued(agent.session)[1].contains(tasks[1].id.uuidString))
     }
 
-    func testContinuousActivityIsReadyByFiveSeconds() throws {
+    func testContinuousRoutineActivityIsReadyByOneMinute() throws {
         let center = AgentHookCenter(clock: clock)
         var batches: [(at: Duration, count: Int)] = []
         center.onBatchReady = { [clock] in batches.append((clock!.now, $1.count)) }
@@ -332,12 +334,31 @@ final class AgentHookTests: XCTestCase {
         let agent = UUID()
         for index in 0 ..< 12 {
             center.enqueue(AgentHookEvent(occurrenceID: "\(index)", registrationID: id, hook: .taskCompleted, occurredAt: .now), for: agent)
+            clock.advance(by: .seconds(6))
+        }
+        XCTAssertEqual(batches.first?.at, .seconds(60))
+        XCTAssertEqual(batches.first?.count, 10)
+        clock.advance(by: AgentHookCenter.quietPeriod)
+        XCTAssertEqual(batches.reduce(0) { $0 + $1.count }, 12)
+    }
+
+    func testTimeSensitiveEventsExpediteAWaitingRoutineBatch() throws {
+        let center = AgentHookCenter(clock: clock)
+        let agent = UUID()
+        var batches: [[String]] = []
+        center.onBatchReady = { _, events in batches.append(events.map(\.occurrenceID)) }
+        let tasks = try center.register(.taskCompleted)
+        let approvals = try center.register(.approvalRequested)
+        center.enqueue(AgentHookEvent(occurrenceID: "task", registrationID: tasks, hook: .taskCompleted, occurredAt: .now), for: agent)
+        clock.advance(by: .seconds(10))
+        XCTAssertTrue(batches.isEmpty)
+        center.enqueue(AgentHookEvent(occurrenceID: "approval", registrationID: approvals, hook: .approvalRequested, occurredAt: .now), for: agent)
+        for index in 0 ..< 10 {
+            center.enqueue(AgentHookEvent(occurrenceID: "task-\(index)", registrationID: tasks, hook: .taskCompleted, occurredAt: .now), for: agent)
             clock.advance(by: .milliseconds(500))
         }
-        XCTAssertEqual(batches.first?.at, .seconds(5))
-        XCTAssertEqual(batches.first?.count, 10)
-        clock.advance(by: .seconds(1))
-        XCTAssertEqual(batches.reduce(0) { $0 + $1.count }, 12)
+        XCTAssertEqual(batches.count, 1)
+        XCTAssertEqual(batches.first, ["task", "approval"] + (0 ..< 10).map { "task-\($0)" })
     }
 
     // MARK: Threads
@@ -361,7 +382,7 @@ final class AgentHookTests: XCTestCase {
         await state.stopAgentThread(native)
         XCTAssertEqual(state.agentHookCenter.waitingEvents(for: agent.id).map(\.hook.name), hooks)
 
-        clock.advance(by: .seconds(1))
+        clock.advance(by: AgentHookCenter.quietPeriod)
         try await waitUntil("delivered") { self.queued(agent.session).count == 1 }
         XCTAssertEqual(count("thread_id: \(native)", in: queued(agent.session)), 2, "Both events carry the thread's real id")
     }
@@ -396,7 +417,7 @@ final class AgentHookTests: XCTestCase {
         try state.subscribeAgent(profile.id, to: taskHook)
         try state.subscribeAgent(profile.id, to: AgentHookDefinition.threadCreated.name)
         move(addTask("Checkout"), to: .done)
-        clock.advance(by: .seconds(1))
+        clock.advance(by: AgentHookCenter.quietPeriod)
         try await waitUntil("sent") { await self.backend.receivedRequests.count == 1 }
         try await settle()
         XCTAssertEqual(state.agentConversationSummaries(profile).count, 1)
@@ -635,7 +656,7 @@ final class AgentHookTests: XCTestCase {
         XCTAssertEqual(clock.pendingTimers, 1)
         await state.deleteAgent(id: agent.id)
         XCTAssertEqual(clock.pendingTimers, 0)
-        clock.advance(by: .seconds(6))
+        clock.advance(by: AgentHookCenter.maximumDelay)
         try await settle()
         XCTAssertEqual(queued(agent.session), [])
         let requests = await backend.receivedRequests

@@ -9,8 +9,14 @@ struct MobileAgentFirstMessageView: View {
     let onStarted: (String) -> Void
     @State private var attachment = MobileAgentAttachmentDraft()
     @State private var text = ""
+    @State private var textSelection: TextSelection?
+    @State private var selectedProjectMentions: [ProjectMentionSelection] = []
     @State private var sending = false
-    @FocusState private var focused: Bool
+    @State private var focused = false
+
+    private var projectCandidates: [ProjectMentionCandidate] {
+        ProjectMentionCandidate.from(projects: state.projects, scopeID: state.pairedDesktopPubkey)
+    }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -48,7 +54,7 @@ struct MobileAgentFirstMessageView: View {
 
     private var introduction: some View {
         VStack(spacing: 14) {
-            MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: state.pairedDesktopPubkey), size: 72)
+            MobileAgentAvatar(profile: agent.profile, agent: agent, state: state, size: 72)
             Text(agent.profile.displayName).font(.title2.bold())
             Text(agent.profile.roleSummary.isEmpty
                  ? String(localized: "Say hello to start the conversation. It carries on between your Mac and this phone.")
@@ -72,12 +78,15 @@ struct MobileAgentFirstMessageView: View {
                 .disabled(sending)
             MobileAttachmentComposerContent(draft: attachment) {
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField(attachment.hasAttachments ? String(localized: "Add a caption or send") : String(localized: "Message \(agent.profile.displayName)…"), text: $text, axis: .vertical)
-                        .lineLimit(1...6)
-                        .textFieldStyle(.plain)
-                        .padding(.vertical, 7)
-                        .focused($focused)
-                        .accessibilityIdentifier("agent-first-message-composer")
+                    MobileMentionTextField(
+                        placeholder: attachment.hasAttachments ? String(localized: "Add a caption or send") : String(localized: "Message \(agent.profile.displayName)…"),
+                        text: $text,
+                        selection: $textSelection,
+                        mentions: selectedProjectMentions,
+                        isFocused: $focused,
+                        accessibilityIdentifier: "agent-first-message-composer"
+                    )
+                    .padding(.vertical, 7)
                     if !trimmed.isEmpty || attachment.hasAttachments {
                         MobileComposerButton("Send", systemImage: "arrow.up", style: .accent) { send() }
                             .disabled(sending || attachment.isPreparing)
@@ -95,22 +104,37 @@ struct MobileAgentFirstMessageView: View {
         .frame(maxWidth: 820)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .floatingProjectMentions(
+            text: $text,
+            selection: $textSelection,
+            selectedMentions: $selectedProjectMentions,
+            candidates: projectCandidates,
+            isEnabled: !sending && !projectCandidates.isEmpty
+        )
+        .mobileKeyboardAvoidanceFallback(isActive: focused)
     }
 
     private func send() {
         let message = trimmed
         guard !sending, !attachment.isPreparing, !message.isEmpty || !attachment.files.isEmpty else { return }
         MobileHaptics.buttonTap()
+        let reconciled = ProjectMentionMatcher.reconcileSelections(selectedProjectMentions, in: message)
+        let projectIDs = reconciled.compactMap(\.uuid)
         focused = false
         text = ""
+        selectedProjectMentions = []
         guard !attachment.files.isEmpty else {
-            withAnimation(.spring(duration: 0.3, bounce: 0.1)) { state.agentOutbox.send(message, to: agent.id) }
+            withAnimation(.spring(duration: 0.3, bounce: 0.1)) {
+                state.agentOutbox.send(message, to: agent.id, referencedProjectIDs: projectIDs)
+            }
             return
         }
         sending = true
         Task {
             // A failure stays on the pending bubble, which offers a retry.
-            if let session = try? await attachment.send(caption: message, to: agent, in: state) { onStarted(session) }
+            if let session = try? await attachment.send(caption: message, to: agent, referencedProjectIDs: projectIDs, in: state) {
+                onStarted(session)
+            }
             sending = false
         }
     }

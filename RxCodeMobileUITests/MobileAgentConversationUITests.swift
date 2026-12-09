@@ -70,7 +70,7 @@ final class MobileAgentConversationUITests: XCTestCase {
         try checkBothAttachmentComposers { app, hasThread in
             let attach = app.buttons["agent-composer-attachment"]
             XCTAssertTrue(attach.waitForExistence(timeout: 12))
-            let input = app.textFields[hasThread ? "chat-input" : "agent-first-message-composer"]
+            let input = app.textViews[hasThread ? "chat-input" : "agent-first-message-composer"]
             XCTAssertTrue(input.exists)
             XCTAssertEqual(attach.frame.width, 48, accuracy: 2)
             XCTAssertEqual(attach.frame.height, attach.frame.width, accuracy: 2)
@@ -94,7 +94,7 @@ final class MobileAgentConversationUITests: XCTestCase {
     @MainActor
     func testRemovingImagePreviewPreservesCaption() throws {
         try checkBothAttachmentComposers { app, hasThread in
-            let input = app.textFields[hasThread ? "chat-input" : "agent-first-message-composer"]
+            let input = app.textViews[hasThread ? "chat-input" : "agent-first-message-composer"]
             XCTAssertTrue(input.waitForExistence(timeout: 10))
             input.tap()
             input.typeText("Keep my caption")
@@ -217,7 +217,7 @@ final class MobileAgentConversationUITests: XCTestCase {
         let actions = app.buttons["agent-actions-menu"]
         XCTAssertTrue(actions.waitForExistence(timeout: 10))
         actions.tap()
-        app.buttons["Events…"].tap()
+        app.buttons["Events"].firstMatch.tap()
         let toggle = app.switches["agent-event-\(hooks[0].name)"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "0")
@@ -386,7 +386,7 @@ final class MobileAgentConversationUITests: XCTestCase {
         tab.tap()
         XCTAssertTrue(app.staticTexts[reply.content].firstMatch.waitForExistence(timeout: 10))
 
-        let input = app.textFields["chat-input"]
+        let input = app.textViews["chat-input"]
         input.tap()
         input.typeText("Check Friday")
         app.buttons["send-button"].tap()
@@ -460,7 +460,7 @@ final class MobileAgentConversationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Delivered"].exists)
         XCTAssertEqual(bubble.frame.size, deliveredSize)
 
-        let input = app.textFields["chat-input"]
+        let input = app.textViews["chat-input"]
         input.tap()
         input.typeText("And check Friday")
         let typingVisible = XCTNSPredicateExpectation(

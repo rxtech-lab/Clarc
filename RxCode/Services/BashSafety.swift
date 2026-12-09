@@ -53,6 +53,35 @@ enum BashSafety {
 
     private nonisolated static let allowedRedirectTokens = [">/dev/null", "2>/dev/null", "2>&1"]
 
+    /// Recognize a standalone search with literal arguments and optional output suppression.
+    nonisolated static func isReadOnlyRipgrep(command: String) -> Bool {
+        // Double quotes can contain escapes such as \( in a search pattern.
+        // Consume each backslash with its next character so an even number
+        // of backslashes cannot hide an unescaped shell expansion.
+        let search = #/(?:/(?:usr/(?:local/)?bin|opt/homebrew/bin)/)?rg(?<arguments>(?:[ \t]+(?:[A-Za-z0-9_./+@%=:,\-]+|'[^'\r\n]*'|"(?:\\[^\r\n]|[^"\\$`\r\n])*"))*)(?:[ \t]+(?:[12]|&)?>[ \t]*/dev/null)*(?:[ \t]+\|\|[ \t]+true)?[ \t]*/#
+            .matchingSemantics(.unicodeScalar)
+        guard let arguments = command.wholeMatch(of: search)?.arguments else { return false }
+
+        let longOptions: Set<Substring> = [
+            "--files", "--line-number", "--no-heading", "--heading", "--with-filename", "--no-filename",
+            "--ignore-case", "--smart-case", "--fixed-strings", "--glob", "--iglob", "--hidden", "--no-ignore",
+            "--regexp", "--type", "--type-not", "--context", "--after-context", "--before-context", "--max-count",
+            "--count", "--files-with-matches", "--files-without-match", "--color", "--no-config",
+        ]
+        let wordPattern = #/'[^']*'|"(?:\\[^\r\n]|[^"\\$`\r\n])*"|[^ \t]+/#.matchingSemantics(.unicodeScalar)
+        return arguments.matches(of: wordPattern).allSatisfy { match in
+            let word = match.output
+            let argument = word.first == "'" || word.first == "\"" ? word.dropFirst().dropLast() : word
+            if argument.hasPrefix("--") {
+                let option = argument.prefix { $0 != "=" }
+                // A bare `--` ends options. `--=...` is not an option we recognize.
+                return option == "--" ? argument == "--" : longOptions.contains(option)
+            }
+            return !argument.hasPrefix("-") || argument == "-"
+                || argument.wholeMatch(of: #/-[nNHhSiFsuvwoqjclgeftTABCm]+[0-9]*/#) != nil
+        }
+    }
+
     nonisolated static func isSafeReadOnly(command: String) -> Bool {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }

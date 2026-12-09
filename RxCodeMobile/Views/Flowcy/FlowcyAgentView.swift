@@ -7,14 +7,47 @@ struct FlowcyAgentView: View {
     @Environment(FlowcyToolsState.self) private var tools
     @Environment(MobileCloudState.self) private var cloud
     @State private var prompt = ""
+    @State private var promptSelection: TextSelection?
+    @State private var selectedProjectMentions: [ProjectMentionSelection] = []
     @State private var showingModels = false
+    @State private var showingConversations = false
+    @State private var presentedCardDetail: MobileCardDetailTarget?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var voiceSession = MobileVoiceInputSession()
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
     @State private var confirmingNewChat = false
-    @State private var pinnedUserMessageID: UUID?
+    /// One-shot scroll request set when the user sends a prompt or chooses to
+    /// follow a brand-new turn; cleared immediately after scrolling so sheet
+    /// dismissals and unrelated updates preserve the reader's scroll position.
+    @State private var pendingScrollTurnID: UUID?
+    @State private var isFollowingLatestTurn = true
+
+    private static let transcriptTopPadding: CGFloat = 16
+    private static let transcriptBottomClearance: CGFloat = 40
+
+    private var visibleMessages: [FlowcyChatMessage] {
+        agent.messages.filter { message in
+            if message.role == "user" { return true }
+            guard message.role != "tool" else { return false }
+            return !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !(message.toolCalls ?? []).isEmpty
+        }
+    }
 
     private var latestUserMessageID: UUID? {
-        agent.messages.last(where: { $0.role == "user" })?.id
+        visibleMessages.last(where: { $0.role == "user" })?.id
+    }
+
+    private var waitingForVisibleOutput: Bool {
+        guard agent.isStreaming, agent.pendingTool == nil else { return false }
+        guard let last = agent.messages.last else { return true }
+        if last.role == "user" { return true }
+        return last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (last.toolCalls ?? []).isEmpty
+    }
+
+    private var projectCandidates: [ProjectMentionCandidate] {
+        ProjectMentionCandidate.from(cloudProjects: cloud.projects, scopeID: agent.activeAccountID)
     }
 
     var body: some View {
@@ -27,8 +60,87 @@ struct FlowcyAgentView: View {
                 transcript
             }
         }
-        .onChange(of: latestUserMessageID) { _, id in
-            pinnedUserMessageID = id
+        .environment(\.onJSONUIAction) { action in
+            MobileHaptics.buttonTap()
+            presentedCardDetail = MobileCardDetailTarget(
+                action: action,
+                scope: .flowcyAccount,
+                scopeID: agent.activeAccountID
+            )
+        }
+        .sheet(item: $presentedCardDetail) { target in
+            MobileCardDetailSheet(target: target, currentAccountID: agent.activeAccountID) {
+                presentedCardDetail = nil
+            }
+        }
+        .sheet(isPresented: $showingConversations) {
+            NavigationStack {
+                Group {
+                    if agent.conversations.isEmpty {
+                        ContentUnavailableView("No Chats", systemImage: "bubble.left.and.bubble.right", description: Text("Start a new conversation with Flowcy."))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List {
+                            ForEach(agent.conversations) { conversation in
+                                Button {
+                                    MobileHaptics.buttonTap()
+                                    pendingScrollTurnID = nil
+                                    agent.selectConversation(conversation.id)
+                                    showingConversations = false
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(conversation.displayTitle)
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            Text(conversation.updatedAt.formatted(date: .abbreviated, time: .shortened))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if conversation.id == agent.activeConversationID {
+                                            Image(systemName: "checkmark")
+                                                .foregroundStyle(.tint)
+                                        }
+                                    }
+                                }
+                                .swipeActions(edge: .trailing) {
+                                    if agent.conversations.count > 1 {
+                                        Button("Delete", role: .destructive) {
+                                            MobileHaptics.buttonTap()
+                                            agent.deleteConversation(conversation.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle("Chats")
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("New Chat", systemImage: "square.and.pencil") {
+                            pendingScrollTurnID = nil
+                            isFollowingLatestTurn = true
+                            agent.newChat()
+                            showingConversations = false
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showingConversations = false }
+                    }
+                }
+            }
+            .mobileSheetPresentation([.medium, .large])
+        }
+        .task(id: agent.activeAccountID) {
+            await agent.syncPendingOutcomes()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await agent.syncPendingOutcomes() }
+            }
         }
         .navigationTitle("Agent")
         .sheet(isPresented: $showingModels) {
@@ -68,12 +180,22 @@ struct FlowcyAgentView: View {
                 Button("Cloud Model", systemImage: "cloud") { showingModels = true; MobileHaptics.buttonTap() }
                     .disabled(agent.isStreaming)
             }
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItemGroup(placement: .topBarLeading) {
+                Button("Chats", systemImage: "clock.arrow.circlepath") {
+                    MobileHaptics.buttonTap()
+                    showingConversations = true
+                }
+                .accessibilityIdentifier("flowcy-agent-chats")
                 Button("New Chat", systemImage: "square.and.pencil") { confirmingNewChat = true }
+                    .accessibilityIdentifier("flowcy-agent-new-chat")
             }
         }
         .confirmationDialog("Start a new chat?", isPresented: $confirmingNewChat, titleVisibility: .visible) {
-            Button("New Chat") { agent.newChat() }
+            Button("New Chat") {
+                pendingScrollTurnID = nil
+                isFollowingLatestTurn = true
+                agent.newChat()
+            }
         }
         .safeAreaBar(edge: .bottom) {
             HStack(alignment: .bottom, spacing: 8) {
@@ -101,6 +223,14 @@ struct FlowcyAgentView: View {
             .frame(maxWidth: 820)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            .floatingProjectMentions(
+                text: $prompt,
+                selection: $promptSelection,
+                selectedMentions: $selectedProjectMentions,
+                candidates: projectCandidates,
+                isEnabled: voiceSession.mode == .idle && !projectCandidates.isEmpty
+            )
+            .mobileKeyboardAvoidanceFallback(isActive: composerFocused)
         }
         .alert("Could Not Complete Chat", isPresented: Binding(get: { agent.error != nil }, set: { if !$0 { agent.error = nil } })) {
             Button("OK", role: .cancel) { agent.error = nil }
@@ -155,11 +285,15 @@ struct FlowcyAgentView: View {
                 switch voiceSession.mode {
                 case .idle:
                     HStack(alignment: .bottom, spacing: 8) {
-                        TextField("Message Flowcy…", text: $prompt, axis: .vertical)
-                            .lineLimit(1...6).textFieldStyle(.plain)
-                            .padding(.vertical, 7)
-                            .focused($composerFocused)
-                            .accessibilityIdentifier("flowcy-agent-composer")
+                        MobileMentionTextField(
+                            placeholder: String(localized: "Message Flowcy…"),
+                            text: $prompt,
+                            selection: $promptSelection,
+                            mentions: selectedProjectMentions,
+                            isFocused: $composerFocused,
+                            accessibilityIdentifier: "flowcy-agent-composer"
+                        )
+                        .padding(.vertical, 7)
                         if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             MobileVoiceMicButton(text: $prompt, session: voiceSession)
                                 .transition(.scale.combined(with: .opacity))
@@ -204,27 +338,36 @@ struct FlowcyAgentView: View {
     private func sendPrompt() {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !agent.isStreaming, agent.canSubmit() else { return }
+        let reconciled = ProjectMentionMatcher.reconcileSelections(selectedProjectMentions, in: text)
         prompt = ""
-        agent.send(text, tools: tools, cloud: cloud)
+        selectedProjectMentions = []
+        agent.send(text, referencedProjects: reconciled, tools: tools, cloud: cloud)
+        isFollowingLatestTurn = true
+        pendingScrollTurnID = latestUserMessageID
     }
 
     private var transcript: some View {
         GeometryReader { geometry in
             ScrollViewReader { proxy in
                 ScrollView {
-                    let turnStart = agent.messages.lastIndex(where: { $0.role == "user" }) ?? agent.messages.startIndex
+                    let visible = visibleMessages
+                    let turnStart = visible.lastIndex(where: { $0.role == "user" }) ?? visible.startIndex
+                    let reservedTurnHeight = max(
+                        0,
+                        geometry.size.height - Self.transcriptTopPadding - Self.transcriptBottomClearance
+                    )
                     LazyVStack(alignment: .leading, spacing: 20) {
-                        ForEach(agent.messages[..<turnStart]) { message in
+                        ForEach(visible[..<turnStart]) { message in
                             messageRow(message)
                         }
-                        // Reserve the remaining viewport for this turn, as the
-                        // existing chat does with its dynamic tail spacer. The
-                        // reply grows into this space without moving the prompt.
+                        // Reserve the remaining viewport for this turn, while keeping
+                        // bottom clearance outside the minHeight frame so short and
+                        // screen-filling replies both sit comfortably above the composer.
                         VStack(alignment: .leading, spacing: 20) {
-                            ForEach(agent.messages[turnStart...]) { message in
+                            ForEach(visible[turnStart...]) { message in
                                 messageRow(message)
                             }
-                            if agent.isStreaming && agent.pendingTool == nil {
+                            if waitingForVisibleOutput {
                                 MobileStreamingIndicator()
                                     .fixedSize(horizontal: true, vertical: true)
                                     .padding(.horizontal, 14)
@@ -233,27 +376,35 @@ struct FlowcyAgentView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        // Reserved for restored history too, so reopening a chat keeps
-                        // the same bottom spacing as when the turn was live.
-                        .frame(minHeight: latestUserMessageID != nil ? max(0, geometry.size.height - 32) : 0, alignment: .top)
+                        .frame(minHeight: latestUserMessageID != nil ? reservedTurnHeight : 0, alignment: .top)
                         .id("latest-turn")
                     }
-                    .padding(16)
+                    .padding(.top, Self.transcriptTopPadding)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, Self.transcriptBottomClearance)
                     .frame(maxWidth: 820)
                     .frame(maxWidth: .infinity)
                 }
                 .scrollIndicators(.never, axes: .vertical)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 .scrollDismissesKeyboard(.interactively)
-                .task(id: pinnedUserMessageID) {
-                    guard pinnedUserMessageID != nil else { return }
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    let maxOffset = max(0, geo.contentSize.height - geo.containerSize.height)
+                    let distanceFromBottom = maxOffset - (geo.contentOffset.y + geo.contentInsets.top)
+                    return distanceFromBottom <= 80
+                } action: { _, nearBottom in
+                    isFollowingLatestTurn = nearBottom
+                }
+                .task(id: pendingScrollTurnID) {
+                    guard let targetID = pendingScrollTurnID else { return }
                     // Let the new turn and its reserved space enter layout
                     // before requesting a top anchor for a short message.
                     try? await Task.sleep(for: .milliseconds(50))
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, pendingScrollTurnID == targetID else { return }
                     withAnimation(.easeInOut(duration: 0.25)) {
                         proxy.scrollTo("latest-turn", anchor: .top)
                     }
+                    pendingScrollTurnID = nil
                 }
                 .accessibilityIdentifier("flowcy-agent-transcript")
             }

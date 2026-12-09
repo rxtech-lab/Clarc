@@ -276,6 +276,13 @@ extension AppState {
             let job = agentJob(id: snapshot.id) ?? snapshot
             guard !job.parentNotified else { continue }
             if job.status == .succeeded || job.status == .failed || job.status == .interrupted {
+                updateAgentJob(job.id, immediately: true) { current in
+                    if let index = current.reports.lastIndex(where: { $0.kind == .result || $0.kind == .failure }),
+                       !current.reports[index].isReplySaved {
+                        current.reports[index].isClosed = false
+                        current.reports[index].isDelivered = false
+                    }
+                }
                 Task { await reportAgentJob(job) }
             } else {
                 markAgentJobsReported([job.id])
@@ -323,27 +330,67 @@ struct AgentNotice {
     var jobIDs: [UUID] = []
     /// Also the id of the queued message and of the turn that reads it.
     var id = UUID()
-    /// Told once whether the conversation took the message.
+    /// Deterministic assistant reply message ID so retries never duplicate visible replies.
+    var replyMessageID: UUID? = nil
+    /// Told once whether the conversation accepted or queued the message.
     var onFinished: ((Bool) -> Void)?
 }
 
+enum AgentNoticeDestinationResult: Equatable {
+    case resolved(String)
+    case createPrimary
+    case deletedOrigin
+    case unavailable
+}
+
 extension AppState {
+    /// Resolves the target conversation for a notice on every attempt.
+    /// When an explicit `preferred` originating thread was deleted, returns
+    /// `.deletedOrigin` instead of silently leaking the reply into another chat.
+    func resolveAgentNoticeDestination(_ agentID: UUID, preferred: String?) -> AgentNoticeDestinationResult {
+        guard let agent = agentProfile(id: agentID), !agentsBeingDeleted.contains(agentID) else {
+            return .unavailable
+        }
+        if let preferred {
+            let id = resolveCurrentSessionId(preferred)
+            if allSessionSummaries.contains(where: { $0.id == id && $0.projectId == agentID }) {
+                return .resolved(id)
+            }
+            if sessionStates[id] != nil {
+                return .resolved(id)
+            }
+            if let record = threadStore.fetch(id: id), record.projectId == agentID {
+                return .resolved(id)
+            }
+            return .deletedOrigin
+        }
+        if let summary = agentConversationSummary(agent) {
+            return .resolved(summary.id)
+        }
+        return .createPrimary
+    }
+
     /// The conversation `preferred` when it still exists, else the agent's
-    /// current one. `nil` before the agent's first conversation.
+    /// current one when no originating thread was specified. `nil` when the
+    /// originating thread was deleted or before the agent's first conversation.
     func agentNoticeDestination(_ agentID: UUID, preferred: String?) -> String? {
-        guard let agent = agentProfile(id: agentID) else { return nil }
-        let parent = preferred.map(resolveCurrentSessionId)
-        return parent.flatMap { id in allSessionSummaries.first { $0.id == id && $0.projectId == agentID } }?.id
-            ?? agentConversationSummary(agent)?.id
+        switch resolveAgentNoticeDestination(agentID, preferred: preferred) {
+        case .resolved(let id): id
+        case .createPrimary, .deletedOrigin, .unavailable: nil
+        }
     }
 
     /// Sends a message to the agent, or queues it behind the running turn.
     ///
     /// `prepare` runs immediately before the handoff, with nothing suspended in
     /// between, and receives the conversation the message goes to. Returning
-    /// `nil` cancels the delivery.
+    /// `nil` cancels the delivery. `onDeletedOrigin` runs when an explicit
+    /// `preferredSession` was deleted so the caller can close delivery cleanly.
     func deliverAgentNotice(
-        to agentID: UUID, preferredSession: String?, prepare: (String?) -> AgentNotice?
+        to agentID: UUID,
+        preferredSession: String?,
+        onDeletedOrigin: (() -> Void)? = nil,
+        prepare: (String?) -> AgentNotice?
     ) async {
         guard let agent = agentProfile(id: agentID), !agentsBeingDeleted.contains(agentID) else { return }
         var accepted = false
@@ -357,11 +404,23 @@ extension AppState {
             try await ensureAgentWorkingDirectory(agent)
             // Load the transcript first, so sending doesn't suspend between the
             // busy check and the start of the turn, where another turn could begin.
-            var target = agentNoticeDestination(agentID, preferred: preferredSession)
+            func resolvedTarget() -> String?? {
+                switch resolveAgentNoticeDestination(agentID, preferred: preferredSession) {
+                case .resolved(let id): return .some(id)
+                case .createPrimary: return .some(nil)
+                case .deletedOrigin:
+                    onDeletedOrigin?()
+                    return nil
+                case .unavailable:
+                    return nil
+                }
+            }
+            guard var target = resolvedTarget() else { return }
             while let id = target, sessionStates[id]?.isStreaming != true,
                   let summary = allSessionSummaries.first(where: { $0.id == id }) {
                 await hydrateSessionIfNeeded(summary: summary, project: agentConversationProject(agent))
-                target = agentNoticeDestination(agentID, preferred: preferredSession)
+                guard let refreshed = resolvedTarget() else { return }
+                target = refreshed
                 if target == id { break }
             }
             guard let agent = agentProfile(id: agentID), !agentsBeingDeleted.contains(agentID),
@@ -390,6 +449,7 @@ extension AppState {
                 messageID: notice.id, streamID: notice.id,
                 agentProvider: config.provider, model: config.model, effort: config.effort,
                 permissionMode: config.permissionMode, waitForResponse: false,
+                assistantMessageID: notice.replyMessageID,
                 onAccepted: { [weak self] in
                     accepted = true
                     self?.markAgentJobsReported(notice.jobIDs)
@@ -444,5 +504,6 @@ extension AppState {
             .filter { !$0.parentNotified && ($0.status == .succeeded || $0.status == .failed || ($0.status == .interrupted && $0.isAssignment)) }
             .sorted { ($0.finishedAt ?? $0.createdAt) < ($1.finishedAt ?? $1.createdAt) }
         for job in unreported { await reportAgentJob(job) }
+        await deliverPendingReports()
     }
 }

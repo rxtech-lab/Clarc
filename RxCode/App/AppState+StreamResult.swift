@@ -94,12 +94,16 @@ extension AppState {
             backendError = errText
             flushPendingUpdates(for: sessionKey, forceText: true)
             failureText = stateForSession(sessionKey).messages.suffix(2).map(\.content).joined(separator: "\n") + "\n" + errText
-            updateState(sessionKey) { $0.messages.append(ChatMessage(role: .assistant, content: errText, isError: true)) }
+            updateState(sessionKey) {
+                $0.lastTurnError = errText
+                $0.messages.append(ChatMessage(role: .assistant, content: errText, isError: true))
+            }
             await checkpointTurn(sessionID: sessionKey, streamID: streamId)
             guard stateForSession(sessionKey).activeStreamId == streamId else { return sessionKey }
         }
 
         let reviewedUserMessage = stateForSession(sessionKey).messages.last(where: { $0.role == .user })?.id
+        let streamStartedAt = stateForSession(sessionKey).streamingStartDate
         finalizeStreamSession(for: sessionKey, trackUnreadCompletion: !resultEvent.isError, interrupted: resultEvent.isError) { state in
             state.todoContinuationSource = streamId
             if let cost = resultEvent.totalCostUsd { state.costUsd = cost }
@@ -207,6 +211,8 @@ extension AppState {
                 hasQueuedFollowups: hasQueuedFollowups,
                 deliveryID: streamId.uuidString
             ))
+        } else if !resultEvent.isError, let streamStartedAt, assignment(forTurn: streamId) == nil {
+            notifyAgentReply(projectID: projectId, sessionID: sessionKey, messages: messages, startedAt: streamStartedAt)
         }
 
         // A failing before-stop hook auto-continues the agent so it

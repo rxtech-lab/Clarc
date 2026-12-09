@@ -43,6 +43,8 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
     }
 
     public var isCompactBoundary: Bool
+    /// Projects explicitly referenced by `@` mention in this message.
+    public var referencedProjectIDs: [UUID]?
 
     public init(
         id: UUID = UUID(),
@@ -55,7 +57,8 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         attachments: [Attachment] = [],
         duration: TimeInterval? = nil,
         isError: Bool = false,
-        isCompactBoundary: Bool = false
+        isCompactBoundary: Bool = false,
+        referencedProjectIDs: [UUID]? = nil
     ) {
         self.id = id
         self.role = role
@@ -75,13 +78,14 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         self.duration = duration
         self.isError = isError
         self.isCompactBoundary = isCompactBoundary
+        self.referencedProjectIDs = referencedProjectIDs?.isEmpty == false ? referencedProjectIDs : nil
     }
 
     // MARK: - Codable
 
     private enum CodingKeys: String, CodingKey {
         case id, role, blocks, isStreaming, isResponseComplete, timestamp, attachmentPaths, duration, isError, isCompactBoundary
-        case agentHasRead, agentReadAt
+        case agentHasRead, agentReadAt, referencedProjectIDs
         case content, toolCalls
     }
 
@@ -89,6 +93,7 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         agentHasRead = try container.decodeIfPresent(Bool.self, forKey: .agentHasRead)
         agentReadAt = try container.decodeIfPresent(Date.self, forKey: .agentReadAt)
+        referencedProjectIDs = try container.decodeIfPresent([UUID].self, forKey: .referencedProjectIDs)
         id = try container.decode(UUID.self, forKey: .id)
         role = try container.decode(Role.self, forKey: .role)
         isStreaming = try container.decodeIfPresent(Bool.self, forKey: .isStreaming) ?? false
@@ -120,6 +125,7 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(agentHasRead, forKey: .agentHasRead)
         try container.encodeIfPresent(agentReadAt, forKey: .agentReadAt)
+        try container.encodeIfPresent(referencedProjectIDs, forKey: .referencedProjectIDs)
         try container.encode(id, forKey: .id)
         try container.encode(role, forKey: .role)
         try container.encode(blocks, forKey: .blocks)

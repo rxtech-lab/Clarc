@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // MARK: - Deliveries, reports and approvals of an assigned job
@@ -95,12 +96,45 @@ extension AgentJob {
         public var deliveryID: UUID?
         /// The approval an `.approval` or `.question` report is about.
         public var approvalID: String?
-        /// Whether the main agent has it.
+        /// Legacy combined flag kept in sync with `isReplySaved || isClosed`.
         public var isDelivered: Bool
+        /// Whether the main agent accepted or queued this report notice.
+        public var isAccepted: Bool
+        /// Whether the visible reply for this report was saved in the originating chat.
+        public var isReplySaved: Bool
+        /// Whether delivery was permanently closed (e.g. deleted thread, cancelled job, resolved approval).
+        public var isClosed: Bool
+
+        /// Stable visible assistant message ID derived from this report's ID so
+        /// retries never save a duplicate reply in the originating chat.
+        public var replyMessageID: UUID {
+            Self.deterministicReplyMessageID(for: id)
+        }
+
+        /// Whether this report still needs delivery/reply saving.
+        public var isPendingDelivery: Bool {
+            !isReplySaved && !isClosed
+        }
+
+        public static func deterministicReplyMessageID(for reportID: UUID) -> UUID {
+            var input = Data("rxcode.agent.report.reply:".utf8)
+            input.append(Data(reportID.uuidString.utf8))
+            var bytes = Array(SHA256.hash(data: input).prefix(16))
+            bytes[6] = (bytes[6] & 0x0F) | 0x50
+            bytes[8] = (bytes[8] & 0x3F) | 0x80
+            return UUID(uuid: (
+                bytes[0], bytes[1], bytes[2], bytes[3],
+                bytes[4], bytes[5], bytes[6], bytes[7],
+                bytes[8], bytes[9], bytes[10], bytes[11],
+                bytes[12], bytes[13], bytes[14], bytes[15]
+            ))
+        }
 
         public init(
             id: UUID = UUID(), kind: Kind, text: String, createdAt: Date = .now,
-            deliveryID: UUID? = nil, approvalID: String? = nil, isDelivered: Bool = false
+            deliveryID: UUID? = nil, approvalID: String? = nil,
+            isDelivered: Bool = false, isAccepted: Bool? = nil,
+            isReplySaved: Bool? = nil, isClosed: Bool = false
         ) {
             self.id = id
             self.kind = kind
@@ -108,7 +142,31 @@ extension AgentJob {
             self.createdAt = createdAt
             self.deliveryID = deliveryID
             self.approvalID = approvalID
-            self.isDelivered = isDelivered
+            let saved = isReplySaved ?? isDelivered
+            self.isReplySaved = saved
+            self.isAccepted = isAccepted ?? (saved || isDelivered)
+            self.isClosed = isClosed
+            self.isDelivered = saved || isClosed
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, kind, text, createdAt, deliveryID, approvalID
+            case isDelivered, isAccepted, isReplySaved, isClosed
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(UUID.self, forKey: .id)
+            kind = try c.decode(Kind.self, forKey: .kind)
+            text = try c.decode(String.self, forKey: .text)
+            createdAt = try c.decode(Date.self, forKey: .createdAt)
+            deliveryID = try c.decodeIfPresent(UUID.self, forKey: .deliveryID)
+            approvalID = try c.decodeIfPresent(String.self, forKey: .approvalID)
+            let legacyDelivered = try c.decodeIfPresent(Bool.self, forKey: .isDelivered) ?? false
+            isAccepted = try c.decodeIfPresent(Bool.self, forKey: .isAccepted) ?? legacyDelivered
+            isReplySaved = try c.decodeIfPresent(Bool.self, forKey: .isReplySaved) ?? legacyDelivered
+            isClosed = try c.decodeIfPresent(Bool.self, forKey: .isClosed) ?? false
+            isDelivered = isReplySaved || isClosed
         }
     }
 
@@ -244,7 +302,12 @@ extension AgentJob {
 
     public var pendingApproval: Approval? { approvals.first }
 
-    public var undeliveredReports: [Report] { reports.filter { !$0.isDelivered } }
+    public var undeliveredReports: [Report] { reports.filter(\.isPendingDelivery) }
+
+    /// The saved closing report (`.result` or `.failure`), reused across retries.
+    public var closingReport: Report? {
+        reports.last { $0.kind == .result || $0.kind == .failure }
+    }
 
     /// The delivery a turn is working on, if this job owns the turn.
     public func delivery(forTurn turnID: UUID) -> Delivery? {
@@ -269,16 +332,23 @@ extension AgentJob {
         return true
     }
 
-    /// Adds a report. A delivery has at most one closing report, so a repeat of
-    /// the same turn ending is ignored.
+    /// Adds a report. Ignores duplicate IDs, duplicate approval reports, and
+    /// repeated unchanged `.update` status reports.
     @discardableResult
     public mutating func record(_ report: Report) -> Bool {
         if reports.contains(where: { $0.id == report.id }) { return false }
         if let approvalID = report.approvalID, reports.contains(where: { $0.approvalID == approvalID }) { return false }
+        if report.kind == .update {
+            let normalized = report.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let previous = reports.last(where: { $0.kind == .update }),
+               previous.text.trimmingCharacters(in: .whitespacesAndNewlines) == normalized {
+                return false
+            }
+        }
         reports.append(report)
         let extra = reports.count - Self.reportHistoryLimit
         if extra > 0 {
-            let dropped = Set(reports.filter(\.isDelivered).prefix(extra).map(\.id))
+            let dropped = Set(reports.filter { !$0.isPendingDelivery }.prefix(extra).map(\.id))
             reports.removeAll { dropped.contains($0.id) }
         }
         return true

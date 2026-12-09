@@ -81,17 +81,24 @@ final class PetLookStore {
     @ObservationIgnored private var thumbnails: [String: Data] = [:]
     @ObservationIgnored private var thumbnailRequests: [String: UUID] = [:]
 
+    @ObservationIgnored private var spriteSheets: [String: Data] = [:]
+
+    func mobileSprite(for id: String?) -> Data? { id.flatMap { spriteSheets[$0] } }
+
     func thumbnail(for id: String?) -> Data? {
         guard let id, let look = looks.first(where: { $0.id == id }) else { return nil }
         if thumbnailRequests[id] == nil {
             let token = UUID()
             thumbnailRequests[id] = token
             let character = look.character
+            let animated = !isBuiltin(id)
             Task {
-                let frame = await Task.detached(priority: .utility) { PetLookThumbnail.idleFrame(character) }.value
-                guard thumbnailRequests[id] == token, let frame,
-                      let png = PetLookThumbnail.png(frame: frame, character: character) else { return }
-                thumbnails[id] = png
+                let frames = await Task.detached(priority: .utility) {
+                    PetLookThumbnail.frames(character, animated: animated)
+                }.value
+                guard thumbnailRequests[id] == token, let frames, let idle = frames.first else { return }
+                thumbnails[id] = PetLookThumbnail.png(frame: idle, character: character)
+                spriteSheets[id] = PetLookThumbnail.spritePNG(frames: frames, character: character)
                 NotificationCenter.default.post(name: .agentArtworkChanged, object: self)
             }
         }
@@ -100,6 +107,7 @@ final class PetLookStore {
 
     private func invalidateThumbnail(_ id: String) {
         thumbnails[id] = nil
+        spriteSheets[id] = nil
         thumbnailRequests[id] = nil
         NotificationCenter.default.post(name: .agentArtworkChanged, object: self)
     }

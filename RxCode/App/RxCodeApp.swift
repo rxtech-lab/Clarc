@@ -30,6 +30,13 @@ extension FocusedValues {
 @MainActor
 final class ChatTerminationDelegate: NSObject, NSApplicationDelegate {
     weak var workspaces: WorkspaceManager?
+    var settingsHelpSearch: SettingsHelpSearch?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let settingsHelpSearch {
+            NSApp.registerUserInterfaceItemSearchHandler(settingsHelpSearch)
+        }
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let active = workspaces?.loadedAppStates.filter {
@@ -51,6 +58,7 @@ final class ChatTerminationDelegate: NSObject, NSApplicationDelegate {
 struct RxCodeApp: App {
     @NSApplicationDelegateAdaptor(ChatTerminationDelegate.self) private var terminationDelegate
     @State private var workspaceManager: WorkspaceManager
+    @State private var settingsNavigation: SettingsNavigation
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra: Bool = true
 
     private let updateService = UpdateService.shared
@@ -61,8 +69,11 @@ struct RxCodeApp: App {
             AppSupport.migrateSigningPreferencesIfNeeded()
         }
         let manager = WorkspaceManager()
+        let navigation = SettingsNavigation()
         _workspaceManager = State(initialValue: manager)
+        _settingsNavigation = State(initialValue: navigation)
         terminationDelegate.workspaces = manager
+        terminationDelegate.settingsHelpSearch = SettingsHelpSearch(navigation: navigation)
         #if DEBUG
         if ReminderRecording.enabled {
             UserDefaults.standard.set(true, forKey: "onboardingCompleted")
@@ -93,6 +104,7 @@ struct RxCodeApp: App {
                 workspaceID: value.workspaceID
             )
             .focusable(false)
+            .modifier(SettingsOpeningAction(navigation: settingsNavigation))
             .modifier(CacheStoragePresenter(workspaceManager: workspaceManager))
             .modifier(DownloadWindowPresenter())
             .modifier(PetWindowPresenter(workspaceManager: workspaceManager))
@@ -230,6 +242,7 @@ struct RxCodeApp: App {
         Settings {
             SettingsWindowRoot(appState: appState)
                 .environment(workspaceManager)
+                .environment(settingsNavigation)
                 .modifier(CacheStoragePresenter(workspaceManager: workspaceManager))
                 .modifier(DownloadWindowPresenter())
                 .modifier(PetWindowPresenter(workspaceManager: workspaceManager))

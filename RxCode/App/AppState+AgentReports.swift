@@ -12,37 +12,73 @@ extension AppState {
     // MARK: Reports
 
     /// Saves a helper's report against its assignment, then delivers it to the
-    /// conversation that assigned the work. Nothing reaches the user from here.
+    /// conversation that assigned the work. Late reports for cancelled jobs are ignored.
     func report(_ report: AgentJob.Report, jobID: UUID) async {
+        guard let existing = agentJob(id: jobID), existing.status != .cancelled else { return }
         var isNew = false
         updateAgentJob(jobID, immediately: true) { isNew = $0.record(report) }
         guard isNew else { return }
         await deliverReport(report.id, jobID: jobID)
     }
 
-    private func deliverReport(_ reportID: UUID, jobID: UUID) async {
+    func deliverReport(_ reportID: UUID, jobID: UUID) async {
         guard let job = agentJob(id: jobID) else { return }
-        await deliverAgentNotice(to: job.agentId, preferredSession: job.parentSessionId) { [weak self] target in
-            guard let self, let job = agentJob(id: jobID), let report = job.reports.first(where: { $0.id == reportID }),
-                  !report.isDelivered, agentReportsInFlight.insert(reportID).inserted else { return nil }
-            // Queued or sent before a quit could record it.
-            if let target, threadStore.loadQueue(sessionKey: target).contains(where: { $0.id == reportID })
-                || stateForSession(target).messages.contains(where: { $0.id == reportID }) {
-                markReportDelivered(reportID, jobID: jobID)
+        if job.status == .cancelled {
+            markReportClosed(reportID, jobID: jobID)
+            return
+        }
+        await deliverAgentNotice(
+            to: job.agentId,
+            preferredSession: job.parentSessionId,
+            onDeletedOrigin: { [weak self] in
+                self?.markReportClosed(reportID, jobID: jobID)
+            }
+        ) { [weak self] target in
+            guard let self, let job = agentJob(id: jobID),
+                  job.status != .cancelled,
+                  let report = job.reports.first(where: { $0.id == reportID }),
+                  report.isPendingDelivery,
+                  agentReportsInFlight.insert(reportID).inserted else { return nil }
+            let isClosingReport = report.kind == .result || report.kind == .failure
+            // Already saved a visible reply for this report (e.g. crash after save, before ack).
+            if let target, stateForSession(target).messages.contains(where: {
+                $0.id == report.replyMessageID && !$0.isError
+            }) {
+                markReportReplySaved(reportID, jobID: jobID)
+                return nil
+            }
+            // Still waiting in the thread's queue; mark accepted (not reply-saved) and let the queue run it.
+            if let target, threadStore.loadQueue(sessionKey: target).contains(where: {
+                $0.id == reportID || (isClosingReport && $0.reportedJobIDs?.contains(jobID) == true)
+            }) {
+                markReportAccepted(reportID, jobID: jobID)
                 return nil
             }
             // Decided while it was waiting to go out.
             if let approvalID = report.approvalID, !job.approvals.contains(where: { $0.id == approvalID }) {
-                markReportDelivered(reportID, jobID: jobID)
+                markReportClosed(reportID, jobID: jobID)
                 return nil
             }
+            let noticeText: String
+            let displayText: String
+            if isClosingReport && !job.isAssignment {
+                noticeText = job.completionReport
+                displayText = job.kind == .collaboration
+                    ? String(localized: "↩︎ \(job.targetAgentName ?? "Teammate") replied to “\(job.displayTitle)” (\(job.status.rawValue))")
+                    : String(localized: "↩︎ \(job.kind == .shell ? "Background task" : "Subagent") “\(job.displayTitle)” \(job.status.rawValue)")
+            } else {
+                noticeText = job.reportText(report) + "\n" + Self.reportGuidance(report)
+                displayText = String(localized: "↩︎ “\(job.displayTitle)”: \(Self.reportLabel(report.kind))")
+            }
             return AgentNotice(
-                text: job.reportText(report) + "\n" + Self.reportGuidance(report),
-                displayText: String(localized: "↩︎ “\(job.displayTitle)”: \(Self.reportLabel(report.kind))"),
+                text: noticeText,
+                displayText: displayText,
+                jobIDs: isClosingReport ? [jobID] : [],
                 id: reportID,
+                replyMessageID: report.replyMessageID,
                 onFinished: { [weak self] accepted in
                     self?.agentReportsInFlight.remove(reportID)
-                    if accepted { self?.markReportDelivered(reportID, jobID: jobID) }
+                    if accepted { self?.markReportAccepted(reportID, jobID: jobID) }
                 }
             )
         }
@@ -64,16 +100,85 @@ extension AppState {
             "Answer it yourself with job_id when you can. Ask the user only for what you don't know."
         case .approval, .question:
             approvalGuidance
-        case .update, .result, .failure:
-            "Decide whether the user needs to know. Routine news needs no contact: reply with exactly \"\(AgentPromptBuilder.noReply)\". Otherwise send one message, or call if it is urgent."
+        case .update:
+            "Avoid repeating unchanged status updates. If there is no meaningful change, reply with exactly \"\(AgentPromptBuilder.noReply)\". Otherwise give one concise update."
+        case .result:
+            "Follow through in this originating chat with the result if it answers the user's request. For purely routine background work that needs no contact, reply with exactly \"\(AgentPromptBuilder.noReply)\"."
+        case .failure:
+            "Explain the specific blocker and what the user needs to do next in this originating chat. Only reply with \"\(AgentPromptBuilder.noReply)\" if the failure is already resolved or superseded."
         }
     }
 
-    private func markReportDelivered(_ reportID: UUID, jobID: UUID) {
+    /// Looks up the owning job and report for a turn whose `streamId == report.id`.
+    func agentReport(id reportID: UUID) -> (jobID: UUID, report: AgentJob.Report)? {
+        for job in agentJobs {
+            if let report = job.reports.first(where: { $0.id == reportID }) {
+                return (job.id, report)
+            }
+        }
+        return nil
+    }
+
+    /// Marks that the agent accepted/queued the report notice, while keeping
+    /// `isReplySaved == false` until the visible reply is saved in the chat.
+    func markReportAccepted(_ reportID: UUID, jobID: UUID) {
         agentReportsInFlight.remove(reportID)
         updateAgentJob(jobID, immediately: true) { job in
             guard let index = job.reports.firstIndex(where: { $0.id == reportID }) else { return }
+            job.reports[index].isAccepted = true
+            if job.reports[index].kind == .result || job.reports[index].kind == .failure {
+                job.parentNotified = true
+            }
+        }
+    }
+
+    /// Marks that the visible reply for this report was saved (or cleanly completed with noReply).
+    func markReportReplySaved(_ reportID: UUID, jobID: UUID) {
+        agentReportsInFlight.remove(reportID)
+        updateAgentJob(jobID, immediately: true) { job in
+            guard let index = job.reports.firstIndex(where: { $0.id == reportID }) else { return }
+            job.reports[index].isAccepted = true
+            job.reports[index].isReplySaved = true
             job.reports[index].isDelivered = true
+            if job.reports[index].kind == .result || job.reports[index].kind == .failure {
+                job.parentNotified = true
+            }
+        }
+    }
+
+    /// Closes delivery permanently (originating thread deleted, job cancelled, or approval resolved).
+    func markReportClosed(_ reportID: UUID, jobID: UUID) {
+        agentReportsInFlight.remove(reportID)
+        updateAgentJob(jobID, immediately: true) { job in
+            guard let index = job.reports.firstIndex(where: { $0.id == reportID }) else { return }
+            job.reports[index].isClosed = true
+            job.reports[index].isDelivered = true
+            if job.reports[index].kind == .result || job.reports[index].kind == .failure {
+                job.parentNotified = true
+            }
+        }
+    }
+
+    /// Called when a report turn completes in `sessionKey`. Marks `isReplySaved`
+    /// only after the visible reply is saved (or the turn succeeded cleanly with `noReply`).
+    func settleReportTurn(_ turnID: UUID, sessionKey: String) {
+        guard let (jobID, report) = agentReport(id: turnID), report.isPendingDelivery else { return }
+        let resolved = resolveCurrentSessionId(sessionKey)
+        let state = stateForSession(resolved)
+        let savedVisibleReply = state.messages.contains { $0.id == report.replyMessageID && !$0.isError }
+        if savedVisibleReply || state.lastTurnError == nil {
+            markReportReplySaved(report.id, jobID: jobID)
+        } else {
+            // Turn errored/interrupted before saving a visible reply; keep delivery pending.
+            agentReportsInFlight.remove(report.id)
+            updateAgentJob(jobID, immediately: true) { job in
+                if let index = job.reports.firstIndex(where: { $0.id == report.id }) {
+                    job.reports[index].isAccepted = false
+                }
+                if report.kind == .result || report.kind == .failure {
+                    job.parentNotified = false
+                }
+            }
         }
     }
 
@@ -267,10 +372,12 @@ extension AppState {
             return
         }
         let summary = allSessionSummaries.first { $0.id == sessionID }
-        MobileSyncService.shared.broadcastNotification(NotificationPayload(
-            kind: .generic, title: String((summary?.title ?? String(localized: "Message")).prefix(120)), body: String(message.prefix(600)),
-            sessionID: summary?.id, projectID: summary?.projectId
-        ))
+        postAgentMessageNotification(
+            title: String((summary?.title ?? String(localized: "Message")).prefix(120)),
+            body: String(message.prefix(600)),
+            projectId: summary?.projectId,
+            sessionId: summary?.id
+        )
     }
 
     /// Whether a finished turn may post its usual completion alert. Assigned turns

@@ -126,7 +126,7 @@ extension IDEToolRegistry {
 
     public static let agentNotifyUserTool = IDETool(
         name: "ide__agent_notify_user",
-        description: "Send a short message to the user's paired phone as a push notification that opens your conversation in the Chat tab. Use it when something needs their attention while they may be away from the Mac. The message also appears in your conversation. When you are answering a helper's report, at most one message is sent.",
+        description: "Send the user a short message as a notification on their Mac and/or paired phone (whichever they chose in RxCode's notification settings). Opening it shows your conversation. Use it when something needs their attention while they may be away from the Mac. The message also appears in your conversation. When you are answering a helper's report, at most one message is sent.",
         visibility: .alwaysIDEOnly,
         inputSchema: object([
             "approval_id": string("The approval this message tells the user about, when a helper's report named one."),
