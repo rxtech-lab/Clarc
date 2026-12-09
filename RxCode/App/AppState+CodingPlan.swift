@@ -8,6 +8,7 @@ final class CodingPlanRoom {
     var plan: CodingPlan { didSet { if !keepsRevision { revision = UUID() } } }
     var designRunID: UUID?
     var designProgress: String?
+    var designToolCalls: [ToolCall] = []
     var designError: String?
     struct DesignReworkRequest {
         let baseVersionID: UUID?

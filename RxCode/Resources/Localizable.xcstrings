@@ -26148,9 +26148,6 @@
     "Right-click an element or a screen to comment on it, or describe a change here." : {
 
     },
-    "Right-click an element or switch to Comment mode to leave feedback, or describe a change here." : {
-
-    },
     "Ringing iPhone…" : {
 
     },
@@ -28021,6 +28018,9 @@
           }
         }
       }
+    },
+    "Select text and choose Refine from its context menu, or describe a change here." : {
+
     },
     "Select Text in Preview" : {
 

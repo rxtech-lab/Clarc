@@ -21,6 +21,13 @@ nonisolated struct WebDesignCandidatePayload: Codable, Equatable, Sendable {
     static let fence = "```rxwebdesign"
     static let endFence = "```"
 
+    struct ImageAsset: Codable, Equatable, Sendable {
+        let path: String
+        var projectPath: String?
+        var prompt: String?
+    }
+
+    var images: [ImageAsset]?
     var title: String
     var entryRoute: String
     var routes: [WebDesignRoute]
@@ -50,6 +57,17 @@ nonisolated struct WebDesignCandidatePayload: Codable, Equatable, Sendable {
         }
         for file in files {
             _ = try WebDesignFingerprints.sanitizeEditableRelativePath(file.path)
+        }
+        var occupied = Set(files.map(\.path) + (deletedFiles ?? []))
+        for image in images ?? [] {
+            let path = try WebDesignFingerprints.sanitizeEditableRelativePath(image.path)
+            let hasPrompt = !(image.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let ext = (path as NSString).pathExtension.lowercased()
+            guard path == image.path, path.hasPrefix("public/"), occupied.insert(path).inserted,
+                  (image.projectPath != nil) != hasPrompt,
+                  image.projectPath.map({ ($0 as NSString).pathExtension.lowercased() == ext }) ?? (ext == "png") else {
+                throw DesignFormatError("Provide a unique public image path and either a matching project image or a generation prompt for a PNG.")
+            }
         }
         for deleted in deletedFiles ?? [] {
             _ = try WebDesignFingerprints.sanitizeEditableRelativePath(deleted)

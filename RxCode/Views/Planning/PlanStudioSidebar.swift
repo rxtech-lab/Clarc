@@ -6,6 +6,7 @@ import SwiftUI
 /// composer and go to the agent with the next message.
 struct PlanStudioSidebar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var designActivity: [ToolCall]? = nil
     let messages: [PlanStudioMessage]
     let queued: [PlanStudioMessage.Item]
     let progress: String?
@@ -46,6 +47,7 @@ struct PlanStudioSidebar: View {
                 sent = ""
             }
             .onChange(of: messages.last?.id) {
+                guard designActivity == nil else { return }
                 withAnimation(reduceMotion ? nil : .easeOut) { position.scrollTo(edge: .bottom) }
             }
     }
@@ -55,6 +57,8 @@ struct PlanStudioSidebar: View {
             ContentUnavailableView("Refine with the Agent", systemImage: "bubble.left.and.text.bubble.right", description: Text(hint))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.bottom, composerHeight)
+        } else if let designActivity {
+            designTranscript(activity: designActivity)
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -75,6 +79,55 @@ struct PlanStudioSidebar: View {
             .defaultScrollAnchor(.bottom)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func designTranscript(activity: [ToolCall]) -> some View {
+        let latest = messages.lastIndex(where: \.isUser) ?? messages.startIndex
+        let anchorID = messages.indices.contains(latest) ? messages[latest].id : nil
+        return GeometryReader { geometry in
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(messages[..<latest]) { designRow($0) }
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(messages[latest...]) { designRow($0) }
+                            if !activity.isEmpty {
+                                ChatTransientToolSummaryView(tools: activity, isStreaming: progress != nil)
+                            }
+                            if let progress {
+                                HStack {
+                                    AnimatedDotsView()
+                                    Text(progress).font(.callout).foregroundStyle(.secondary)
+                                }
+                                .accessibilityIdentifier("studio-chat-progress")
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minHeight: max(0, geometry.size.height - composerHeight - 24), alignment: .topLeading)
+                        .id(anchorID)
+                    }
+                    .padding(12)
+                    .padding(.bottom, composerHeight)
+                }
+                .onChange(of: anchorID, initial: true) {
+                    if anchorID != nil { reader.scrollTo(anchorID, anchor: .top) }
+                }
+            }
+        }
+    }
+
+    private func designRow(_ message: PlanStudioMessage) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let tools = message.toolCalls, !tools.isEmpty {
+                ChatTransientToolSummaryView(tools: tools)
+            }
+            let content = ([message.text] + message.items.map(\.instruction)).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            if !content.isEmpty {
+                ChatMessageBubble(message: ChatMessage(id: message.id, role: message.isUser ? .user : .assistant, content: content))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(message.isUser ? "studio-chat-user" : "studio-chat-agent")
     }
 
     private func row(_ message: PlanStudioMessage) -> some View {

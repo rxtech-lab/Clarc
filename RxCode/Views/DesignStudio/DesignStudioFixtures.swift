@@ -58,6 +58,12 @@ extension AppState {
             let model = AgentModel(provider: .codex, id: "fixture", displayName: "Fixture")
             var plan = CodingPlan(id: id, goal: "Web Studio Fixture", source: "", configuration: .init(planner: model, reviewers: []))
             plan.designPlatform = .web
+            plan.designChat = [
+                .init(isUser: true, text: "Use the existing website as the starting point."),
+                .init(isUser: false, text: "The home page is ready for feedback.", toolCalls: [
+                    ToolCall(id: "fixture-read", name: "Read", input: ["file_path": .string("website/app/page.tsx")], result: "Home page")
+                ])
+            ]
             let markdown = "## Web Fixture\n\n" + PlanVisualBlock.Kind.designStudio.fenced("Two-page website preview.")
             plan.finish(.draft, text: markdown)
             plan.finish(.reconcile, text: markdown)

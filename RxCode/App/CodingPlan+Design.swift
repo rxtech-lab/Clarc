@@ -89,9 +89,15 @@ nonisolated extension CodingPlan {
 
     private var webDesignReplyFormat: String {
         """
-        Reply only with one \(WebDesignCandidatePayload.fence) fenced JSON block. Do not edit files or use tools.
+        Inspect the existing website in the project working directory using read-only file tools. Follow imports from its
+        entry page to find its real layout, styles, navigation and imagery. Use the existing site as the design baseline.
+        Return changes only through one \(WebDesignCandidatePayload.fence) fenced JSON block. Leave the project files untouched.
+        For imagery, reuse actual project assets by listing {"path":"public/hero.webp","projectPath":"website/public/hero.webp"}
+        in images. For every missing visual or placeholder, request a generated image with {"path":"public/hero.png","prompt":"..."}.
+        RxCode runs the image tool before building. Reference these files from the page or CSS using /hero.webp or /hero.png.
+        Replace empty frames and broken image references. Preserve existing version images when appropriate.
         JSON schema:
-        {"title":"Site Title","entryRoute":"/","routes":[{"name":"Home","path":"/"},{"name":"Pricing","path":"/pricing"}],"files":[{"path":"src/app/page.tsx","content":"..."}],"deletedFiles":[],"reply":"Short summary of what changed."}
+        {"title":"Site Title","entryRoute":"/","routes":[{"name":"Home","path":"/"},{"name":"Pricing","path":"/pricing"}],"files":[{"path":"src/app/page.tsx","content":"..."}],"images":[],"deletedFiles":[],"reply":"Short summary of what changed."}
         """
     }
 

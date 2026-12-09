@@ -47,6 +47,7 @@ nonisolated enum WebDesignBuilder {
         baseURL: URL,
         baseSourceFolder: URL?,
         payload: WebDesignCandidatePayload,
+        imageData: [String: Data] = [:],
         onStage: @Sendable (String) async -> Void = { _ in }
     ) async throws -> WebDesignBuiltCandidate {
         try payload.validate()
@@ -61,6 +62,14 @@ nonisolated enum WebDesignBuilder {
             let sourceToCopy = baseSourceFolder ?? templateDir
             try WebDesignFingerprints.copyCleanSource(from: sourceToCopy, to: candidateDir)
             try apply(payload: payload, to: candidateDir)
+            for image in payload.images ?? [] {
+                guard let data = imageData[image.path], !data.isEmpty else {
+                    throw DesignFormatError("Missing image for \(image.path).")
+                }
+                let target = try WebDesignFingerprints.resolveFileURL(relativePath: image.path, inside: candidateDir)
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: target, options: .atomic)
+            }
             return try await installBuildAndVerify(
                 workingDirectory: candidateDir,
                 toolchain: toolchain,

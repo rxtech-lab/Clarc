@@ -43,6 +43,7 @@ extension DesignStudioView {
 
     private var chat: some View {
         PlanStudioSidebar(
+            designActivity: room.designToolCalls,
             messages: room.plan.designChat ?? [],
             queued: queuedComments.map {
                 let title = isWebDesign
@@ -54,7 +55,7 @@ extension DesignStudioView {
             hint: room.designVersions.isEmpty
                 ? "Create the first version, then describe changes here."
                 : (isWebDesign
-                    ? "Right-click an element or switch to Comment mode to leave feedback, or describe a change here."
+                    ? "Select text and choose Refine from its context menu, or describe a change here."
                     : "Right-click an element or a screen to comment on it, or describe a change here."),
             placeholder: "Ask for a change…",
             isEnabled: room.canRunDesign && !room.designVersions.isEmpty,

@@ -225,6 +225,21 @@ import XCTest
 
         // Wait for the live Next.js preview WKWebView to finish building and mount.
         XCTAssertTrue(item("design-web-view").waitForExistence(timeout: 75), "Web preview WKWebView did not appear.")
+        XCTAssertTrue(item("tool-calls-toggle").exists)
+        item("tool-calls-toggle").click()
+        XCTAssertEqual(item("tool-calls-toggle").value as? String, "Expanded")
+        let preview = item("design-web-view")
+        let title = preview.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR value == %@", "Untitled Web Design", "Untitled Web Design")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.doubleClick()
+        title.rightClick()
+        app.menuItems["Refine…"].click()
+        XCTAssertTrue(item("design-comment-text").waitForExistence(timeout: 4))
+        let screenshot = XCTAttachment(screenshot: app.windows.containing(.any, identifier: "design-web-bar").firstMatch.screenshot())
+        screenshot.name = "Design Studio refinement"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        saveComment("Keep this heading")
         XCTAssertEqual(item("design-approve").label, "Approve v1")
         item("design-approve").click()
         XCTAssertEqual(item("design-approve").label, "Approved")

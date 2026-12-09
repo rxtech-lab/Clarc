@@ -31,6 +31,27 @@ final class PermissionAutoReviewTests: XCTestCase {
         }
     }
 
+    func testAppleIntelligenceReviewsACPCommandLine() {
+        let action = request(kind: "execute", input: [
+            "CommandLine": .string(#"find Lyrics Tests -maxdepth 3 -type f -name "*.swift" | sort"#),
+            "Cwd": .string("/tmp/project"),
+            "WaitMsBeforeAsync": .number(5000),
+        ])
+        XCTAssertNil(AppleIntelligencePermissionReviewer.preflight(action))
+        XCTAssertNil(PermissionReviewRules.readOnlyReview(for: action))
+    }
+
+    func testAppleIntelligenceChecksACPCommandLineWorkingDirectory() {
+        var action = request(kind: "execute", input: [
+            "CommandLine": .string("rm -rf build"),
+            "Cwd": .string("/tmp/project"),
+        ])
+        XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(action)?.risk, .low)
+
+        action.toolInput["Cwd"] = .string("/tmp")
+        XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(action)?.risk, .high)
+    }
+
     func testAppleIntelligenceRequiresApprovalForUnsafeOrUnclearCommands() {
         for command in [
             "rm -rf /tmp/project-other/build", "rm -rf ../build", "rm -rf .", "rm -rf .git", "rm -rf build/*",

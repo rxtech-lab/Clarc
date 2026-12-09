@@ -16,6 +16,7 @@ nonisolated struct PlanStudioMessage: Codable, Identifiable, Sendable {
     let isUser: Bool
     let text: String
     var items: [Item] = []
+    var toolCalls: [ToolCall]?
 
     /// The message as the agent reads it in later turns.
     var context: String {

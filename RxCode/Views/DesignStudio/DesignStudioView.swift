@@ -1,3 +1,4 @@
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeDesignKit
 import SwiftUI
@@ -5,11 +6,12 @@ import SwiftUI
 struct DesignStudioRoot: View {
     let app: AppState
     let planID: UUID
+    @State private var chatBridge = ChatBridge()
 
     var body: some View {
         if !app.isInitialized { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         else if let room = app.codingPlanRoom(for: planID.uuidString) {
-            DesignStudioView(room: room).environment(app)
+            DesignStudioView(room: room).environment(app).environment(chatBridge)
         } else {
             ContentUnavailableView("Planning thread unavailable", systemImage: "doc.questionmark")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -232,7 +234,7 @@ struct DesignStudioView: View {
                                     screenID: picked.pagePath,
                                     nodeID: picked.elementID,
                                     nodeLabel: picked.elementLabel,
-                                    text: text,
+                                    text: picked.selectedText.map { "“\($0)”\n\n" + text } ?? text,
                                     source: .web,
                                     originVersionNumber: current.number,
                                     originPagePath: picked.pagePath,

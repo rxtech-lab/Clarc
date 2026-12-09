@@ -39,7 +39,7 @@ nonisolated struct AppleIntelligencePermissionReviewer: PermissionReviewer {
     private static let readOnlyCommands: Set<String> = ["cat", "file", "head", "ls", "pwd", "stat", "tail", "wc"]
     private static let fileMutationKinds: Set<String> = ["edit", "delete", "move"]
     private static let pathKeys = ["path", "filePath", "file_path", "source", "destination", "old_path", "new_path", "paths"]
-    private static let workingDirectoryKeys = ["cwd", "workdir", "workingDirectory", "working_directory"]
+    private static let workingDirectoryKeys = ["Cwd", "cwd", "workdir", "workingDirectory", "working_directory"]
 
     /// Handle clear cases before calling the model. Shell commands here do not use
     /// the general read-only allowlist, which also includes interpreters and utilities
@@ -62,7 +62,7 @@ nonisolated struct AppleIntelligencePermissionReviewer: PermissionReviewer {
             }
         }
 
-        guard let command = PermissionReviewRules.command(in: request.toolInput) else {
+        guard let command = command(in: request.toolInput) else {
             if kind == "execute" {
                 return immediate(.high, String(localized: "Auto review could not see the command to run."))
             }
@@ -150,13 +150,18 @@ nonisolated struct AppleIntelligencePermissionReviewer: PermissionReviewer {
         PermissionReview(risk: risk, reason: reason, lowRiskProbability: nil, reviewer: "RxCode")
     }
 
+    private static func command(in input: [String: JSONValue]) -> String? {
+        // Some ACP clients send CommandLine. Use the same value for preflight and model review.
+        input["CommandLine"]?.stringValue ?? PermissionReviewRules.command(in: input)
+    }
+
     func review(_ request: PermissionReviewRequest) async throws -> PermissionReview {
         if let reason = FoundationModelSummarizationService.unavailabilityReason {
             throw PermissionReviewError.unavailable(reason)
         }
         let session = LanguageModelSession(instructions: Self.instructions)
         var context = request.stateText
-        if let command = PermissionReviewRules.command(in: request.toolInput) {
+        if let command = Self.command(in: request.toolInput) {
             context += "\nFull command: \(command)"
         }
         if !request.toolPaths.isEmpty {

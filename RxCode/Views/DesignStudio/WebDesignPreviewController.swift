@@ -10,6 +10,7 @@ struct WebPickedElement: Identifiable, Equatable {
     let pageName: String
     let elementID: String
     let elementLabel: String
+    var selectedText: String? = nil
 }
 
 /// Verified offscreen render result ready to be promoted into a live Design Studio window.
@@ -106,7 +107,8 @@ final class WebDesignPreparedRegistry {
 enum WebDesignRenderVerifier {
     static func verify(
         candidate: WebDesignBuiltCandidate,
-        captureSnapshot: Bool = true
+        captureSnapshot: Bool = true,
+        verifyImages: Bool = false
     ) async throws -> WebDesignVerifiedPreview {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -179,6 +181,22 @@ enum WebDesignRenderVerifier {
             webView.navigationDelegate = nil
             webView.stopLoading()
             throw WebDesignBuildError(stage: .renderVerification, message: "Entry page \(candidate.entryRoute) rendered an empty document.")
+        }
+
+        if verifyImages {
+            let check = """
+            const images = Array.from(document.images);
+            await Promise.race([
+              Promise.allSettled(images.map(image => { image.loading = 'eager'; return image.decode(); })),
+              new Promise(resolve => setTimeout(resolve, 8000))
+            ]);
+            return images.filter(image => !image.naturalWidth).slice(0, 5)
+              .map(image => image.getAttribute('src') || image.alt || '(empty image)');
+            """
+            let missing = try await webView.callAsyncJavaScript(check, arguments: [:], in: nil, contentWorld: .defaultClient) as? [String] ?? []
+            if !missing.isEmpty {
+                throw WebDesignBuildError(stage: .renderVerification, message: "Preview images failed to load: " + missing.joined(separator: ", "))
+            }
         }
 
         // Collect element IDs & labels from entry DOM + SSR HTML across all listed routes + source fallback.
@@ -481,7 +499,7 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
     }
 
     /// Inspect the DOM element under a view point in `activeWebView` for Web element commenting.
-    func pickElement(at viewPoint: CGPoint, in webView: WKWebView) {
+    func pickElement(at viewPoint: CGPoint, in webView: WKWebView, refineSelection: Bool = false) {
         guard let version = displayedVersion, let web = version.web else { return }
         let y = webView.isFlipped ? viewPoint.y - webView.bounds.minY : webView.bounds.maxY - viewPoint.y
         let x = viewPoint.x - webView.bounds.minX
@@ -491,20 +509,26 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
             const scale = window.innerWidth / Math.max(1, width);
             const cx = pointerX * scale;
             const cy = pointerY * scale;
-            const hit = document.elementFromPoint(cx, cy);
+            const selection = refineSelection ? window.getSelection() : null;
+            const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+            const selectedText = range ? selection.toString().trim().slice(0, 2000) : '';
+            const node = selectedText ? range.startContainer : null;
+            const hit = (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)
+              || document.elementFromPoint(cx, cy);
             if (!hit) return null;
             const tagged = hit.closest('[data-rxcode-id]');
             const target = tagged || hit;
             const id = tagged ? tagged.getAttribute('data-rxcode-id') : ('page:' + (window.location.pathname || '/'));
             const label = (target.getAttribute?.('aria-label') || target.getAttribute?.('title') || target.innerText || target.tagName || id).trim().replace(/\\s+/g, ' ').slice(0, 80);
-            return { id, label, path: window.location.pathname || '/' };
+            return { id, label, selectedText, path: window.location.pathname || '/' };
             """
             guard let result = try? await webView.callAsyncJavaScript(
                 script,
-                arguments: ["width": webView.bounds.width, "pointerX": x, "pointerY": y],
+                arguments: ["width": webView.bounds.width, "pointerX": x, "pointerY": y, "refineSelection": refineSelection],
                 in: nil,
                 contentWorld: .defaultClient
             ) as? [String: Any],
+                  self.activeWebView === webView, self.displayedVersion?.id == version.id,
                   let elementID = result["id"] as? String else { return }
             let rawPath = result["path"] as? String ?? self.currentPath
             let pagePath = WebDesignRoute.normalizePath(rawPath)
@@ -516,7 +540,8 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
                 pagePath: pagePath,
                 pageName: pageName,
                 elementID: elementID,
-                elementLabel: label
+                elementLabel: label,
+                selectedText: (result["selectedText"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             )
         }
     }

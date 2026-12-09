@@ -1,9 +1,112 @@
 import XCTest
+import SwiftUI
+import WebKit
+import RxCodeChatKit
 import RxCodeCore
 @testable import RxCode
 
 extension CodingPlanTests {
     // MARK: - Web Design Pipeline, Reproducibility, Comments & Verified Handoff
+
+    func testWebWorkspaceAndImageContract() throws {
+        let site = repo.appending(path: "website")
+        try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
+        try "<h1>Existing site</h1>".write(to: site.appending(path: "index.html"), atomically: true, encoding: .utf8)
+        let logo = site.appending(path: "logo.svg")
+        try "<svg/>".write(to: logo, atomically: true, encoding: .utf8)
+        XCTAssertTrue(WebDesignWorkspace.websiteContext(cwd: repo.path).contains("<h1>Existing site</h1>"))
+        XCTAssertEqual(try WebDesignWorkspace.projectImage("website/logo.svg", cwd: repo.path), logo.resolvingSymlinksInPath())
+        XCTAssertThrowsError(try WebDesignWorkspace.projectImage("../logo.svg", cwd: repo.path))
+        var payload = makeWebPayload(title: "Site", routes: [.init(name: "Home", path: "/")], files: [:])
+        payload.images = [.init(path: "public/logo.svg", projectPath: "website/logo.svg"),
+                          .init(path: "public/hero.png", prompt: "A mountain at dawn")]
+        XCTAssertNoThrow(try payload.validate())
+        payload.images?.append(.init(path: "public/hero.png", prompt: "Duplicate"))
+        XCTAssertThrowsError(try payload.validate())
+        payload.images = [.init(path: "src/hero.png", prompt: "Outside public")]
+        XCTAssertThrowsError(try payload.validate())
+    }
+
+    func testWebSelectionOpensRefinementForExactPhrase() async throws {
+        _ = isolatedWebStoreRoot()
+        let room = try savedDesignRoom(designPlatform: .web)
+        try state.startDesignFromScratch(room: room, cwd: repo.path)
+        await room.designTask?.value
+        XCTAssertNil(room.designError)
+        try state.appendStudioMessage(.init(isUser: true, text: "Keep the home page heading and refine its wording."), to: \.designChat, room: room)
+        try state.appendStudioMessage(.init(isUser: false, text: "Select the phrase you want to refine.", toolCalls: [
+            ToolCall(id: "read-home", name: "Read", input: ["file_path": .string("src/app/page.tsx")], result: "Untitled Web Design")
+        ]), to: \.designChat, room: room)
+
+        let studio = DesignStudioView(room: room)
+        let controller = studio.webPreview
+        let host = NSHostingController(rootView: studio.environment(state).environment(ChatBridge()))
+        let window = NSWindow(contentViewController: host)
+        window.title = "Design Studio"
+        window.setContentSize(.init(width: 1240, height: 700))
+        window.center()
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        for _ in 0..<100 where controller.activeWebView?.window == nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let web = try XCTUnwrap(controller.activeWebView)
+        let point = try await web.callAsyncJavaScript("""
+            const node = document.querySelector('h1').firstChild;
+            const start = node.textContent.indexOf('Web Design');
+            const range = document.createRange();
+            range.setStart(node, start);
+            range.setEnd(node, start + 'Web Design'.length);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            const rect = range.getBoundingClientRect();
+            return [rect.x + rect.width/2, rect.y + rect.height/2];
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        let coordinates = try XCTUnwrap(point as? [Double])
+        let y = web.isFlipped ? coordinates[1] : web.bounds.height - coordinates[1]
+        let location = web.convert(NSPoint(x: coordinates[0], y: y), to: nil)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let overlay = try XCTUnwrap(web.superview?.subviews.last)
+        let menu = try XCTUnwrap(overlay.menu(for: event))
+        let index = menu.indexOfItem(withTitle: "Refine…")
+        XCTAssertGreaterThanOrEqual(index, 0)
+        guard index >= 0 else { return }
+        menu.performActionForItem(at: index)
+        for _ in 0..<30 where controller.pickedElement == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(controller.pickedElement?.elementID, "home-title")
+        XCTAssertEqual(controller.pickedElement?.selectedText, "Web Design")
+        let content = host.view
+        content.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        // WebKit composites the page in a separate process. Include its rendered layer in the window attachment.
+        let pageImage = try await web.takeSnapshot(configuration: nil)
+        var pageFrame = web.convert(web.bounds, to: content)
+        if content.isFlipped { pageFrame.origin.y = content.bounds.height - pageFrame.maxY }
+        var background = NSColor.windowBackgroundColor
+        content.effectiveAppearance.performAsCurrentDrawingAppearance {
+            background = background.usingColorSpace(.sRGB) ?? background
+        }
+        let snapshot = NSImage(size: content.bounds.size, flipped: false) { bounds in
+            background.setFill()
+            bounds.fill()
+            bitmap.draw(in: bounds)
+            pageImage.draw(in: pageFrame)
+            return true
+        }
+        let tiff = try XCTUnwrap(snapshot.tiffRepresentation)
+        let pixels = try XCTUnwrap(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+        if let path = ProcessInfo.processInfo.environment["RXCODE_STUDIO_REVIEW_PNG"] {
+            try pixels.write(to: URL(fileURLWithPath: path), options: .atomic)
+        }
+        let screenshot = XCTAttachment(data: pixels,
+                                      uniformTypeIdentifier: "public.png")
+        screenshot.name = "Design Studio"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
 
     func testWebMissingNodeFailsDistinctlyAndRetryPreservesMode() async throws {
         executionTimeAllowance = 240
@@ -56,7 +159,12 @@ extension CodingPlanTests {
         XCTAssertEqual(requestsWhileMissing.count, 0, "Missing Node should fail before calling the agent.")
 
         WebDesignToolchain.testOverridePath = nil
-        let payload = makeWebPayload(
+        let website = repo.appending(path: "website")
+        try FileManager.default.createDirectory(at: website, withIntermediateDirectories: true)
+        try "<h1>Local project heading</h1>".write(to: website.appending(path: "index.html"), atomically: true, encoding: .utf8)
+        let logo = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\"><circle cx=\"20\" cy=\"20\" r=\"20\"/></svg>"
+        try logo.write(to: website.appending(path: "logo.svg"), atomically: true, encoding: .utf8)
+        var payload = makeWebPayload(
             title: "Retry Site",
             routes: [WebDesignRoute(name: "Home", path: "/")],
             files: [
@@ -64,6 +172,7 @@ extension CodingPlanTests {
                 export default function HomePage() {
                   return (
                     <main className="min-h-screen p-8 bg-slate-950 text-white">
+                      <img src="/logo.svg" alt="Brand" />
                       <h1 data-rxcode-id="retry-heading" className="text-3xl font-bold">Retry Succeeded</h1>
                     </main>
                   );
@@ -72,6 +181,7 @@ extension CodingPlanTests {
             ],
             reply: "Created retry site."
         )
+        payload.images = [.init(path: "public/logo.svg", projectPath: "website/logo.svg")]
         await answer(try fencedWeb(payload), using: speaker)
         state.retryDesign(room: agentRoom, cwd: repo.path)
         await agentRoom.designTask?.value
@@ -80,6 +190,11 @@ extension CodingPlanTests {
         XCTAssertEqual(agentRoom.designVersions.first?.web?.title, "Retry Site")
         let requestsAfterAgent = await speaker.receivedRequests
         XCTAssertEqual(requestsAfterAgent.count, 1)
+        XCTAssertTrue(try XCTUnwrap(requestsAfterAgent.first).prompt.contains("Local project heading"))
+        let saved = try XCTUnwrap(agentRoom.designVersions.first?.web)
+        XCTAssertNotNil(saved.fileFingerprints["public/logo.svg"])
+        let publishedLogo = URL(fileURLWithPath: saved.sourceFolderPath).appending(path: "public/logo.svg")
+        XCTAssertEqual(try String(contentsOf: publishedLogo, encoding: .utf8), logo)
     }
 
     func testWebMultiPageDraftBuildReproducibilityFailureIsolationAndRetry() async throws {

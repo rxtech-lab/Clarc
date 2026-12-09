@@ -116,6 +116,7 @@ extension AppState {
         room.designRunID = nil
         room.designTask = nil
         room.designProgress = nil
+        room.designToolCalls = []
         room.isDraftingDesign = false
     }
 
@@ -301,7 +302,7 @@ extension AppState {
                 let affected = old?.screens.filter { redraw.contains($0.id) } ?? []
                 let prompt = old.map { plan.designReworkPrompt(outline: .init($0), feedback: history + notes + "\n" + DesignReply.json(affected)) }
                     ?? plan.designOutlinePrompt
-                var outline: DesignOutline = try await designReply(prompt, plan: plan, cwd: cwd) { text in
+                var outline: DesignOutline = try await designReply(prompt, plan: plan, cwd: cwd, room: room, run: run) { text in
                     let outline = try DesignReply.decode(DesignOutline.self, from: text)
                     try outline.check()
                     return outline
@@ -327,7 +328,7 @@ extension AppState {
                     let prior = old?.screen(entry.id).map(DesignReply.json) ?? ""
                     let prompt = plan.designScreenPrompt(entry, outline: outline, feedback: notes + "\n" + prior)
                     let existingIDs = used
-                    let screen: DesignMock.Screen = try await designReply(prompt, plan: plan, cwd: cwd) { text in
+                    let screen: DesignMock.Screen = try await designReply(prompt, plan: plan, cwd: cwd, room: room, run: run) { text in
                         let screen = try DesignReply.decode(DesignMock.Screen.self, from: text)
                         guard screen.id == entry.id, screen.name == entry.name else { throw DesignFormatError("Expected screen \(entry.id) named \(entry.name).") }
                         var ids = existingIDs
@@ -347,10 +348,10 @@ extension AppState {
                 room.lastDesignReworkRequest = nil
                 room.didPublishDesign(version)
                 room.designComments = try threadStore.designComments(planID: plan.id)
-                if reworking {
+                if reworking || !room.designToolCalls.isEmpty {
                     let published = String(localized: "Published v\(version.number).")
                     let text = [reply, published].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                    try appendStudioMessage(.init(isUser: false, text: text), to: \.designChat, room: room)
+                    try appendStudioMessage(.init(isUser: false, text: text, toolCalls: room.designToolCalls), to: \.designChat, room: room)
                 }
             } catch {
                 if room.designRunID == run && !Task.isCancelled { room.designError = error.localizedDescription }
@@ -484,7 +485,7 @@ extension AppState {
                     feedbackLines += issues.map { "Page \($0.screenID ?? "/"): \($0.message)" }
                     if !message.isEmpty { feedbackLines.append("Request: " + message) }
                     let summary = await Task.detached(priority: .userInitiated) {
-                        Self.summarizeWebSourceFiles(in: sourceURL)
+                        Self.summarizeWebSourceFiles(in: sourceURL, paths: baseWeb.fileFingerprints.keys.sorted())
                     }.value
                     prompt = plan.webDesignReworkPrompt(
                         baseMetadata: baseWeb,
@@ -496,14 +497,27 @@ extension AppState {
                     prompt = plan.webDesignDraftPrompt
                 }
 
-                let payload: WebDesignCandidatePayload = try await webDesignReply(prompt, plan: plan, cwd: cwd)
+                let site = await Task.detached(priority: .userInitiated) {
+                    WebDesignWorkspace.websiteContext(cwd: cwd)
+                }.value
+                try Task.checkCancellation()
+                if !site.isEmpty {
+                    room.designToolCalls.append(ToolCall(id: UUID().uuidString, name: "Read",
+                        input: ["file_path": .string(cwd)], result: site))
+                }
+                let context = site.isEmpty ? prompt : prompt + "\n\nLocal website source excerpts:\n" + site
+                let payload = try await designReply(context, plan: plan, cwd: cwd, room: room, run: run,
+                                                    validateText: WebDesignCandidatePayload.checkStreamingSize,
+                                                    parse: WebDesignCandidatePayload.decode)
+                let images = try await resolveWebImages(payload.images ?? [], cwd: cwd, room: room, run: run)
                 try Task.checkCancellation()
                 guard room.designRunID == run else { return }
 
                 let candidate = try await WebDesignBuilder.buildAgentCandidate(
                     baseURL: storageRoot,
                     baseSourceFolder: baseSourceURL,
-                    payload: payload
+                    payload: payload,
+                    imageData: images
                 ) { stage in
                     await MainActor.run {
                         guard room.designRunID == run else { return }
@@ -518,7 +532,7 @@ extension AppState {
                 }
 
                 room.designProgress = String(localized: "Verifying rendered preview…")
-                let verified = try await WebDesignRenderVerifier.verify(candidate: candidate, captureSnapshot: true)
+                let verified = try await WebDesignRenderVerifier.verify(candidate: candidate, verifyImages: true)
                 verifiedPreview = verified
                 candidateServer = nil
                 try Task.checkCancellation()
@@ -554,11 +568,11 @@ extension AppState {
                 room.lastDesignReworkRequest = nil
                 room.didPublishDesign(saved)
                 room.designComments = try threadStore.designComments(planID: plan.id)
-                if reworking {
+                if reworking || !room.designToolCalls.isEmpty {
                     let reply = payload.reply?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     let published = String(localized: "Published v\(saved.number).")
                     let text = [reply, published].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                    try appendStudioMessage(.init(isUser: false, text: text), to: \.designChat, room: room)
+                    try appendStudioMessage(.init(isUser: false, text: text, toolCalls: room.designToolCalls), to: \.designChat, room: room)
                 }
             } catch {
                 verifiedPreview?.release()
@@ -570,46 +584,65 @@ extension AppState {
         }
     }
 
-    private nonisolated static func summarizeWebSourceFiles(in sourceURL: URL) -> String {
-        let fm = FileManager.default
-        guard let fingerprints = try? WebDesignFingerprints.compute(in: sourceURL) else { return "" }
-        var sections: [String] = []
-        var totalBytes = 0
-        for rel in fingerprints.keys.sorted() where rel.hasPrefix("src/") || rel.hasPrefix("public/") {
-            let fileURL = sourceURL.appending(path: rel)
-            guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
-            guard totalBytes + text.utf8.count < 120_000 else { break }
-            totalBytes += text.utf8.count
-            sections.append("--- \(rel) ---\n\(text)")
+    private nonisolated static func summarizeWebSourceFiles(in sourceURL: URL, paths: [String]) -> String {
+        let assets = paths.filter { $0.hasPrefix("public/") }
+        var sections = ["Existing public assets:\n" + assets.joined(separator: "\n")]
+        var remaining = 120_000
+        for rel in paths where rel.hasPrefix("src/") && remaining > 0 {
+            guard let fileURL = try? WebDesignFingerprints.resolveFileURL(relativePath: rel, inside: sourceURL),
+                  let handle = try? FileHandle(forReadingFrom: fileURL) else { continue }
+            defer { try? handle.close() }
+            guard let bytes = try? handle.read(upToCount: min(remaining, 40_000)) else { continue }
+            remaining -= bytes.count
+            sections.append("--- \(rel) ---\n" + String(decoding: bytes, as: UTF8.self))
         }
         return sections.joined(separator: "\n\n")
     }
 
-    private func designReply<T>(_ original: String, plan: CodingPlan, cwd: String, parse: (String) throws -> T) async throws -> T {
-        var prompt = original
-        for attempt in 0...1 {
+    private func resolveWebImages(_ images: [WebDesignCandidatePayload.ImageAsset], cwd: String,
+                                  room: CodingPlanRoom, run: UUID) async throws -> [String: Data] {
+        var resolved: [String: Data] = [:]
+        for image in images {
             try Task.checkCancellation()
-            do {
-                let reply = try await planningTurn(model: plan.configuration.host, prompt: prompt, cwd: cwd,
-                                                   validateText: DesignReply.checkStreamingSize)
-                return try parse(reply.text)
-            } catch {
+            if let source = image.projectPath {
+                resolved[image.path] = try await Task.detached {
+                    try Data(contentsOf: WebDesignWorkspace.projectImage(source, cwd: cwd))
+                }.value
+            } else if let prompt = image.prompt {
+                room.designProgress = "Generating \(image.path)…"
+                let arguments: JSONValue = .object(["kind": .string("image"), "prompt": .string(prompt)])
+                let id = UUID().uuidString
+                room.designToolCalls.append(ToolCall(id: id, name: "ide__generate_media", input: arguments.objectValue ?? [:]))
+                let output = try await handleMediaTool(name: "ide__generate_media", arguments: arguments, sessionKey: run.uuidString)
                 try Task.checkCancellation()
-                guard attempt == 0 else { throw error }
-                prompt = CodingPlan.designRetryPrompt(original, error: error)
+                guard let path = output["savedPath"]?.stringValue else { throw DesignFormatError("Image generation returned no file.") }
+                resolved[image.path] = try await Task.detached {
+                    try WebDesignWorkspace.generatedPNG(at: URL(fileURLWithPath: path))
+                }.value
+                if let index = room.designToolCalls.firstIndex(where: { $0.id == id }) {
+                    room.designToolCalls[index].result = image.path
+                }
             }
         }
-        throw CancellationError()
+        return resolved
     }
 
-    private func webDesignReply(_ original: String, plan: CodingPlan, cwd: String) async throws -> WebDesignCandidatePayload {
+    private func designReply<T>(_ original: String, plan: CodingPlan, cwd: String, room: CodingPlanRoom, run: UUID,
+                                validateText: @escaping @Sendable (String) throws -> Void = DesignReply.checkStreamingSize,
+                                parse: (String) throws -> T) async throws -> T {
         var prompt = original
         for attempt in 0...1 {
             try Task.checkCancellation()
             do {
+                let earlier = room.designToolCalls
                 let reply = try await planningTurn(model: plan.configuration.host, prompt: prompt, cwd: cwd,
-                                                   validateText: WebDesignCandidatePayload.checkStreamingSize)
-                return try WebDesignCandidatePayload.decode(from: reply.text)
+                                                   validateText: validateText) { turn in
+                    guard room.designRunID == run else { return }
+                    room.designToolCalls = earlier + turn.toolCalls
+                }
+                try Task.checkCancellation()
+                room.designToolCalls = earlier + reply.toolCalls
+                return try parse(reply.text)
             } catch {
                 try Task.checkCancellation()
                 guard attempt == 0 else { throw error }

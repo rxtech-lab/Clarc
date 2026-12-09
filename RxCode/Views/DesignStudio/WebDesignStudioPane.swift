@@ -136,8 +136,8 @@ struct WebDesignBrowserPane: View {
                     WebDesignWebViewHost(
                         webView: webView,
                         selectOnPrimaryClick: interaction == .select,
-                        onPickPoint: { point in
-                            controller.pickElement(at: point, in: webView)
+                        onPickPoint: { point, refineSelection in
+                            controller.pickElement(at: point, in: webView, refineSelection: refineSelection)
                         }
                     )
                     .id(ObjectIdentifier(webView))
@@ -235,7 +235,7 @@ struct WebDesignBrowserPane: View {
 private struct WebDesignWebViewHost: NSViewRepresentable {
     let webView: WKWebView
     let selectOnPrimaryClick: Bool
-    let onPickPoint: (CGPoint) -> Void
+    let onPickPoint: (CGPoint, Bool) -> Void
 
     func makeNSView(context: Context) -> ContainerView {
         let container = ContainerView()
@@ -260,7 +260,7 @@ private struct WebDesignWebViewHost: NSViewRepresentable {
             set { overlay.selectOnPrimaryClick = newValue }
         }
 
-        var onPickPoint: ((CGPoint) -> Void)? {
+        var onPickPoint: ((CGPoint, Bool) -> Void)? {
             get { overlay.onPickPoint }
             set { overlay.onPickPoint = newValue }
         }
@@ -289,7 +289,7 @@ private struct WebDesignWebViewHost: NSViewRepresentable {
     final class InteractionOverlayView: NSView {
         weak var targetWebView: WKWebView?
         var selectOnPrimaryClick = false
-        var onPickPoint: ((CGPoint) -> Void)?
+        var onPickPoint: ((CGPoint, Bool) -> Void)?
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             guard let event = NSApp.currentEvent, event.window === window else { return nil }
@@ -302,17 +302,36 @@ private struct WebDesignWebViewHost: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
-            forwardPick(for: event)
+            if event.modifierFlags.contains(.control) {
+                rightMouseDown(with: event)
+            } else {
+                forwardPick(for: event)
+            }
         }
 
+        private var contextPoint: CGPoint?
+
         override func rightMouseDown(with event: NSEvent) {
-            forwardPick(for: event)
+            if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            guard let webView = targetWebView else { return nil }
+            contextPoint = webView.convert(event.locationInWindow, from: nil)
+            let menu = NSMenu()
+            let refine = menu.addItem(withTitle: String(localized: "Refine…"), action: #selector(refineSelection), keyEquivalent: "")
+            refine.target = self
+            return menu
+        }
+
+        @objc private func refineSelection() {
+            if let contextPoint { onPickPoint?(contextPoint, true) }
         }
 
         private func forwardPick(for event: NSEvent) {
             guard let webView = targetWebView else { return }
             let pointInWebView = webView.convert(event.locationInWindow, from: nil)
-            onPickPoint?(pointInWebView)
+            onPickPoint?(pointInWebView, false)
         }
 
         override func isAccessibilityElement() -> Bool { false }
@@ -331,7 +350,7 @@ struct WebDesignCommentPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(picked.elementLabel)
+                Text(picked.selectedText ?? picked.elementLabel)
                     .font(.headline)
                     .lineLimit(2)
                 Text("v\(versionNumber) · \(picked.pageName) (\(picked.pagePath))")

@@ -117,14 +117,20 @@ struct ChatTransientGroupSummaryView: View {
     }
 }
 
-struct ChatTransientToolSummaryView: View {
+public struct ChatTransientToolSummaryView: View {
     let tools: [ToolCall]
     var isStreaming = false
     /// The outcome the agent reported when it finished this activity.
     var completionTitle: String?
     @State private var isExpanded = false
 
-    var body: some View {
+    public init(tools: [ToolCall], isStreaming: Bool = false, completionTitle: String? = nil) {
+        self.tools = tools
+        self.isStreaming = isStreaming
+        self.completionTitle = completionTitle
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
