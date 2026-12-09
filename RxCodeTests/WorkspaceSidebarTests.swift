@@ -21,7 +21,7 @@ final class WorkspaceSidebarTests: XCTestCase {
         XCTAssertEqual(window.sidebarTreeSelection, .project(project.id))
         window.taskDetailProjectId = nil
         XCTAssertNil(window.sidebarTreeSelection)
-        for route in [GeneralRoute.scheduled, .briefing, .chat] {
+        for route in [GeneralRoute.scheduled, .briefing, .agents] {
             window.generalRoute = route
             XCTAssertNil(window.sidebarTreeSelection)
         }
@@ -145,6 +145,7 @@ final class WorkspaceSidebarTests: XCTestCase {
 
         app.selectProject(b, in: window)
         XCTAssertEqual(app.sidebarRuns(in: window).map(\.id), [covered.id, background.id])
+        window.isInitialized = true
         app.selectSession(id: background.id, in: window)
         XCTAssertEqual(app.sidebarRuns(in: window).map(\.id), [covered.id])
         window.currentSessionId = covered.id

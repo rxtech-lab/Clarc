@@ -253,9 +253,21 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
         chatBridge.hasPendingPlanDecision && chatBridge.interruptedSessionID == nil
     }
 
+    private var needsVideoStartImage: Bool {
+        chatBridge.isVideoModel && chatBridge.videoRequiresStartImage
+            && !windowState.attachments.contains(where: { $0.type == .image })
+    }
+
     @ViewBuilder
     private var inputComposer: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if needsVideoStartImage {
+                Button { showFilePicker = true } label: {
+                    Label("Attach a required start image", systemImage: "photo.badge.plus")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("video-start-image-required")
+            }
             inputTextField
             composerActionRow
         }
@@ -318,10 +330,11 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
             if isAgentConversation || (!chatBridge.isStreaming && chatBridge.interruptedSessionID == nil) || hasComposerContent {
                 if !showSlashPopup {
                     ClaudeSendButton(
-                        isEnabled: hasComposerContent,
+                        isEnabled: hasComposerContent && !needsVideoStartImage,
                         action: sendMessage
                     )
                     .keyboardShortcut(.return, modifiers: .command)
+                    .accessibilityLabel(chatBridge.isVideoModel ? "Generate Video" : "Send Message")
                 } else {
                     ClaudeSendButton(isEnabled: false, action: {}).disabled(true)
                 }
@@ -415,7 +428,6 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
         switch chatBridge.studioKind {
         case .video:
             VideoQualityPicker()
-            StudioModelConfigControl(kind: .video)
         case .image:
             ImageQualityPicker()
             StudioModelConfigControl(kind: .image)
@@ -698,7 +710,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     // MARK: - Send / Return
 
     private func sendMessage() {
-        guard !awaitingPlanDecision else { return }
+        guard !awaitingPlanDecision, !needsVideoStartImage else { return }
         guard !windowState.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !windowState.attachments.isEmpty else { return }
         messageHistory = ComposerMessageHistory()

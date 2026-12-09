@@ -165,6 +165,10 @@ public protocol AgentBackend: Actor {
     /// fall back to queueing or to interrupting and starting a new turn.
     func steer(streamId: UUID, prompt: String) async -> Bool
 
+    /// Apply the latest host permission mode to a running turn. Returns IDs
+    /// of tool approvals resolved by the mode change.
+    func updatePermissionMode(streamId: UUID, mode: PermissionMode) async -> [String]
+
     /// Drain whatever the agent wrote to stderr during this stream. The UI
     /// renders it as the error bubble when a turn ends with `isError`, so a
     /// backend that has no stderr to offer should return `nil` rather than an
@@ -193,6 +197,8 @@ public extension AgentBackend {
     /// Steering is opt-in: a backend whose transport has no way to reach a
     /// running turn declines, and the caller falls back.
     func steer(streamId: UUID, prompt: String) async -> Bool { false }
+
+    func updatePermissionMode(streamId: UUID, mode: PermissionMode) async -> [String] { [] }
 
     nonisolated var supportsSteering: Bool { false }
 }

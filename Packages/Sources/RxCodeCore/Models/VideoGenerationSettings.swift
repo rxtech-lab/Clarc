@@ -10,14 +10,30 @@ public struct VideoGenerationSettings: Codable, Equatable, Sendable {
     }
 
     public var quality: Quality = .low
-    public var width = 640
-    public var height = 384
-    public var steps = 4
-    public var frames = 25
-    public var fps = 24
-    public var seed = -1
+    public var width = 640 { didSet { explicitControls?.insert(.width) } }
+    public var height = 384 { didSet { explicitControls?.insert(.height) } }
+    public var steps = 4 { didSet { explicitControls?.insert(.steps) } }
+    public var frames = 25 { didSet { explicitControls?.insert(.frames) } }
+    public var fps = 24 { didSet { explicitControls?.insert(.fps) } }
+    public var seed = -1 { didSet { explicitControls?.insert(.seed) } }
+
+    /// Missing in legacy records, where all stored values were explicit.
+    private var explicitControls: Set<StudioParameterKey>? = []
 
     public init() {}
+
+    public func explicitValue(for key: StudioParameterKey) -> Int? {
+        guard explicitControls?.contains(key) ?? true else { return nil }
+        switch key {
+        case .width: return width
+        case .height: return height
+        case .frames: return frames
+        case .fps: return fps
+        case .steps: return steps
+        case .seed: return seed
+        default: return nil
+        }
+    }
 
     public mutating func select(_ quality: Quality) {
         self.quality = quality
@@ -43,12 +59,12 @@ public struct VideoGenerationSettings: Codable, Equatable, Sendable {
     }
 
     public var encoded: String {
-        guard let data = try? JSONEncoder().encode(validated) else { return "" }
+        guard let data = try? JSONEncoder().encode(self) else { return "" }
         return String(decoding: data, as: UTF8.self)
     }
 
     public static func decode(_ string: String) -> Self {
-        ((try? JSONDecoder().decode(Self.self, from: Data(string.utf8))) ?? Self()).validated
+        ((try? JSONDecoder().decode(Self.self, from: Data(string.utf8))) ?? Self())
     }
 
     public static func load() -> Self {

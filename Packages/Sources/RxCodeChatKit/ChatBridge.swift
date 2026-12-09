@@ -42,6 +42,10 @@ public final class ChatBridge {
     public var studioKind: LocalStudioKind = .chat
     /// The selected local studio model's id; nil for chat models.
     public var studioModelID: String?
+    public var videoModelDownloadedAt: Date?
+    public var videoRequiresStartImage = false
+    @ObservationIgnored public var resolveVideoRules: ((VideoGenerationSettings, StudioModelConfig?) async throws -> VideoModelRules?)?
+    @ObservationIgnored public var readVideoCheckpointFrameRate: (() async -> Int?)?
     /// The selected model generates video instead of chatting.
     public var isVideoModel: Bool { studioKind == .video }
     /// Shared with the menu bar and every chat window. The active chat selects the provider.

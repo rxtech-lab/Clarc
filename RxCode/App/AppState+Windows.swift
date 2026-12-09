@@ -39,19 +39,10 @@ extension AppState {
     /// Hands off to an existing project window if one is open for that project;
     /// otherwise navigates the supplied main window in place.
     func handleNotificationTap(projectId: UUID, sessionId: String, mainWindow: WindowState) {
-        if isAgentProject(projectId) {
-            openAgentThread(resolveCurrentSessionId(sessionId), in: mainWindow)
-            return
-        }
         if hasOpenProjectWindow(for: projectId) {
             pendingNotificationSession[projectId] = sessionId
             return
         }
-        if mainWindow.selectedProject?.id == projectId {
-            guard mainWindow.currentSessionId != sessionId else { return }
-            mainWindow.currentSessionId = sessionId
-        } else {
-            selectSession(id: sessionId, in: mainWindow)
-        }
+        openConversation(.thread(id: sessionId, projectID: projectId), in: mainWindow)
     }
 }

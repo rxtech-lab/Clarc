@@ -263,7 +263,7 @@ extension AppState {
         if provider == .claudeCode || provider == .codex {
             updateState(sessionID) { $0.pendingSteers.append(pending) }
         }
-        guard await backend(for: provider).steer(streamId: turnID, prompt: steerPrompt) else {
+        guard await backend(for: provider, streamID: turnID).steer(streamId: turnID, prompt: steerPrompt) else {
             updateState(resolveCurrentSessionId(sessionID)) { $0.pendingSteers.removeAll { $0 === pending } }
             return false
         }

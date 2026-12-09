@@ -66,7 +66,7 @@ extension AppState {
         guard !trimmed.isEmpty else { return ([], [], []) }
 
         let cappedLimit = max(limit, 1)
-        let knownProjectIDs = Set(projects.map(\.id))
+        let knownProjectIDs = Set(projects.map(\.id)).union([Project.globalChatID])
         let summaries = allSessionSummaries.filter { knownProjectIDs.contains($0.projectId) }
         let summaryByID = Dictionary(uniqueKeysWithValues: summaries.map { ($0.id, $0) })
 
@@ -210,7 +210,7 @@ extension AppState {
     func mobileSessionSummaries() async -> [RxCodeSync.SessionSummary] {
         let persisted = await threadStoreReader.loadMobileSessionData()
         // Agent conversations and subagent threads show in the phone's Chat tab.
-        let knownProjectIds = Set(projects.map(\.id)).union(agentVirtualProjects.map(\.id))
+        let knownProjectIds = Set(sessionProjects.map(\.id))
         return allSessionSummaries
             .filter { knownProjectIds.contains($0.projectId) }
             .sorted { lhs, rhs in

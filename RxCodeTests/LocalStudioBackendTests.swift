@@ -2,6 +2,8 @@ import XCTest
 import RxAgentCore
 import RxAgentHarness
 import struct RxCodeCore.VideoGenerationSettings
+import struct RxCodeCore.VideoModelRules
+import enum RxCodeCore.VideoEngineTarget
 import struct RxCodeCore.ImageGenerationSettings
 import struct RxCodeCore.AudioGenerationSettings
 import struct RxCodeCore.DecisionRequest
@@ -192,17 +194,53 @@ final class LocalStudioBackendTests: XCTestCase {
     }
 
     func testMLXVideoFrameGridAndImageRequirement() throws {
-        let item = model("test/Wan2.2-I2V", "model.safetensors", task: "image-to-video")
+        let rules = VideoModelRules.builtIn(.wan, requiresStartImage: true)
         var settings = VideoGenerationSettings()
         settings.frames = 42
         let directory = URL(filePath: "/tmp/local-model")
-        XCTAssertThrowsError(try MLXStudioMedia.videoArguments(family: .wan, model: item, directory: directory,
-            prompt: LocalStudioPrompt("move"), output: URL(filePath: "/tmp/take.mp4"), settings: settings))
-        let args = try MLXStudioMedia.videoArguments(family: .wan, model: item, directory: directory,
-            prompt: LocalStudioPrompt("[Attached image: /tmp/source.png]\nmove"), output: URL(filePath: "/tmp/take.mp4"), settings: settings)
+        XCTAssertThrowsError(try rules.resolve(settings, hasStartImage: false))
+        let args = try MLXStudioMedia.videoArguments(target: .wan, directory: directory,
+            prompt: LocalStudioPrompt("[Attached image: /tmp/source.png]\nmove"), output: URL(filePath: "/tmp/take.mp4"), settings: rules.resolve(settings, hasStartImage: true))
         XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--num-frames")) + 1], "41")
         XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--model-dir")) + 1], directory.path)
         XCTAssertFalse(args.contains("--fps"))
+    }
+
+    func testMLXLTXDevAndDistilledArgumentsUseTheResolvedFrameCount() throws {
+        let directory = URL(filePath: "/tmp/local-model")
+        let output = URL(filePath: "/tmp/take.mp4")
+        var settings = VideoGenerationSettings()
+        settings.frames = 21
+        settings.fps = 30
+        settings.steps = 16
+        settings.seed = 1
+        for (target, pipeline) in [(VideoEngineTarget.ltxDev, "dev"), (.ltxDistilled, "distilled")] {
+            let resolved = try VideoModelRules.builtIn(target).resolve(settings, hasStartImage: false)
+            let args = try MLXStudioMedia.videoArguments(target: target, directory: directory,
+                                                        prompt: LocalStudioPrompt("move"), output: output, settings: resolved)
+            var expected = ["-m", "mlx_video.models.ltx_2.generate", "--model-repo", directory.path,
+                            "--prompt", "move", "--output-path", output.path, "--width", "640", "--height", "384",
+                            "--num-frames", "17", "--seed", "1", "--pipeline", pipeline, "--fps", "30"]
+            if target == .ltxDev { expected += ["--steps", "16"] }
+            XCTAssertEqual(args, expected)
+        }
+    }
+
+    func testCheckpointRejectsMissingShards() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = ["model.safetensors", "model-00001-of-00002.safetensors", "t5_encoder.safetensors", "vae.safetensors"]
+        let item = LocalModelInfo(repoID: "test/Wan2.2", author: "test", files: files, sizeBytes: 4,
+                                  parameterCount: nil, contextLength: nil, architecture: nil, quantization: nil,
+                                  downloadedAt: .now, format: .mlx,
+                                  expectedFileSizes: Dictionary(uniqueKeysWithValues: files.map { ($0, 1) }))
+        let directory = item.directory(in: root)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for name in files { try Data([1]).write(to: directory.appending(path: name)) }
+        let rules = VideoModelRules.builtIn(.wan, requiredFiles: ["t5_encoder.safetensors", "vae.safetensors"])
+        XCTAssertThrowsError(try VideoCheckpoint.verify(item, root: root, rules: rules)) {
+            XCTAssertEqual(($0 as? VideoCheckpoint.MissingFiles)?.files, ["model-00002-of-00002.safetensors"])
+        }
     }
 
     func testMLXAudioRuntimeIncludesKokoroTextProcessing() {

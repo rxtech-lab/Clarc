@@ -78,7 +78,8 @@ extension AppState {
                 let currentKey = resolveCurrentSessionId(key)
                 guard sessionStates[currentKey]?.activeStreamId == streamId,
                       sessionStates[currentKey]?.permissionMode == mode else { return }
-                let resolved = await acp.updatePermissionMode(streamId: streamId, mode: mode)
+                let provider = sessionStates[currentKey]?.agentProvider ?? effectiveModelSelection(in: window).provider
+                let resolved = await backend(for: provider, streamID: streamId).updatePermissionMode(streamId: streamId, mode: mode)
                 clearAutoResolvedPermissions(resolved)
             }
         }

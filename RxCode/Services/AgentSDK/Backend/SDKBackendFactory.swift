@@ -20,6 +20,8 @@ enum SDKBackendFactory {
     /// surface — so translating them is a follow-up, not a freebie.
     static func makeBackends(
         permissionServer: PermissionServer,
+        claudeBinary: @escaping @Sendable () async -> String?,
+        codexBinary: @escaping @Sendable () async -> String?,
         acpClients: @escaping @Sendable () async -> [ACPClientSpec]
     ) -> [RxCodeCore.AgentProvider: any AgentBackend] {
         [
@@ -27,13 +29,13 @@ enum SDKBackendFactory {
                 provider: .claudeCode,
                 capabilities: RxCodeCore.AgentProvider.claudeCode.staticCapabilities,
                 permissionServer: permissionServer,
-                resolveClient: { _ in .init(ClaudeCodeClient()) }
+                resolveClient: { _ in .init(ClaudeCodeClient(binaryPath: await claudeBinary())) }
             ),
             .codex: SDKAgentBackend(
                 provider: .codex,
                 capabilities: RxCodeCore.AgentProvider.codex.staticCapabilities,
                 permissionServer: permissionServer,
-                resolveClient: { _ in .init(CodexClient()) }
+                resolveClient: { _ in .init(CodexClient(binaryPath: await codexBinary())) }
             ),
             .acp: SDKAgentBackend(
                 provider: .acp,

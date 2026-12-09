@@ -446,12 +446,16 @@ struct LocalModelDetailView: View {
                 .foregroundStyle(.secondary)
             }
             Spacer()
-            if installed {
+            if store.downloads[key] != nil {
+                ProgressView().controlSize(.small)
+            } else if installed {
                 Label("Installed", systemImage: "checkmark")
                     .font(.system(size: ClaudeTheme.size(11)))
                     .foregroundStyle(.secondary)
-            } else if store.downloads[key] != nil {
-                ProgressView().controlSize(.small)
+                if summary.format == .mlx, LocalStudioKind.kind(forPipelineTag: summary.pipelineTag) == .video {
+                    Button("Repair Download…") { onDownload(summary, variant) }
+                        .controlSize(.small)
+                }
             } else {
                 Button("Download") { onDownload(summary, variant) }
                     .controlSize(.small)

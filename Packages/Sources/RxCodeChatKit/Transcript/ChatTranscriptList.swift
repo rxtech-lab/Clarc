@@ -198,6 +198,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
     private let isStreaming: Bool
     private let shouldScrollToBottom: Bool
     private let scrollToBottomAnimated: Bool
+    private let scrollToItemID: String?
     @Binding private var isAtBottom: Bool
     private let hasMorePrevious: () -> Bool
     private let loadMorePrevious: (() async throws -> Void)?
@@ -212,6 +213,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         isStreaming: Bool = false,
         shouldScrollToBottom: Bool = false,
         scrollToBottomAnimated: Bool = true,
+        scrollToItemID: String? = nil,
         isAtBottom: Binding<Bool> = .constant(true),
         hasMorePrevious: @escaping () -> Bool = { false },
         loadMorePrevious: (() async throws -> Void)? = nil,
@@ -225,6 +227,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         self.isStreaming = isStreaming
         self.shouldScrollToBottom = shouldScrollToBottom
         self.scrollToBottomAnimated = scrollToBottomAnimated
+        self.scrollToItemID = scrollToItemID
         self._isAtBottom = isAtBottom
         self.hasMorePrevious = hasMorePrevious
         self.loadMorePrevious = loadMorePrevious
@@ -306,6 +309,12 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
                     isAtBottom = navigation.select(row: row, latestUserID: latestUserID)
                 }
             }
+        }
+        .task(id: scrollToItemID) {
+            guard let scrollToItemID, let row = items.firstIndex(where: { $0.id == scrollToItemID }) else { return }
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled else { return }
+            isAtBottom = navigation.surface.scroll(toRow: row)
         }
         #if os(iOS)
         .task(id: latestContentID) {

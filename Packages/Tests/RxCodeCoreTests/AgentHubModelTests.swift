@@ -402,9 +402,10 @@ struct AgentHubModelTests {
     }
 
     @Test("the agents route hosts a chat; the legacy scheduled route does not")
-    func routeHostsChat() {
+    func routeHostsChat() throws {
         #expect(GeneralRoute.agents.hostsChat)
-        #expect(GeneralRoute.chat.hostsChat)
+        let legacy = try JSONDecoder().decode(GeneralRoute.self, from: Data(#""chat""#.utf8))
+        #expect(legacy == .agents)
         #expect(!GeneralRoute.scheduled.hostsChat)
         #expect(!GeneralRoute.tasks.hostsChat)
     }

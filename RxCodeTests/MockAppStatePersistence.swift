@@ -14,6 +14,8 @@ actor MockAppStatePersistence: AppStatePersistenceService {
     private var scheduledTasks: [ScheduledTask] = []
     private var scheduledTaskRuns: [ScheduledTaskRun] = []
     private var fullSessions: [String: ChatSession] = [:]
+    private var fullSessionDelays: [String: Duration] = [:]
+    private var startedSessionLoads: Set<String> = []
     private var legacySessions: [String: ChatSession] = [:]
 
     func savedProjectsSnapshots() -> [[Project]] {
@@ -28,9 +30,12 @@ actor MockAppStatePersistence: AppStatePersistenceService {
         deletedSessions
     }
 
-    func stubFullSession(_ session: ChatSession) {
+    func stubFullSession(_ session: ChatSession, delay: Duration? = nil) {
         fullSessions[session.id] = session
+        fullSessionDelays[session.id] = delay
     }
+
+    func beganLoadingSession(_ id: String) -> Bool { startedSessionLoads.contains(id) }
 
     func stubLegacySession(_ session: ChatSession) {
         legacySessions[session.id] = session
@@ -66,7 +71,9 @@ actor MockAppStatePersistence: AppStatePersistenceService {
     }
 
     func loadFullSession(summary: ChatSession.Summary, cwd: String) async -> ChatSession? {
-        fullSessions[summary.id]
+        startedSessionLoads.insert(summary.id)
+        if let delay = fullSessionDelays[summary.id] { try? await Task.sleep(for: delay) }
+        return fullSessions[summary.id]
     }
 
     nonisolated func legacySessionURL(projectId: UUID, sessionId: String) -> URL {

@@ -529,14 +529,21 @@ final class LocalModelStore {
             architecture: summary.architecture, quantization: variant.quantization, downloadedAt: Date(),
             format: summary.format
         )
+        info.expectedFileSizes = variant.fileSizes
         let directory = info.directory(in: modelsRoot)
-        let staging = directory.appending(path: ".downloads").appending(path: SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
+        let downloadKey = variant.revision.map { key + "@" + $0 } ?? key
+        let reuseInstalledFiles = variant.revision != nil && model(id: info.id)?.huggingFaceMetadata?.revision == variant.revision
+        let staging = directory.appending(path: ".downloads").appending(path: SHA256.hash(data: Data(downloadKey.utf8)).map { String(format: "%02x", $0) }.joined())
         let recovery = DownloadCenter.Recovery(summary: summary, variant: variant, directory: directory, stagingDirectory: staging)
         let item = DownloadCenter.shared.begin(title, kind: .localModel, recovery: recovery) { [weak self] in self?.cancelDownload(id: key) }
         DownloadCenter.shared.update(item, phase: .downloading, receivedBytes: 0, totalBytes: variant.sizeBytes)
 
+        var reusableFiles = Set<String>()
         let work = Task { @MainActor [weak self] in
-            let metadata = try await HuggingFaceClient.model(summary.id, format: summary.format)
+            var metadata = try await HuggingFaceClient.model(summary.id, format: summary.format)
+            // Bind the installed inventory to the tree used for this download,
+            // which may precede the current model card.
+            metadata.revision = variant.revision
             try Task.checkCancellation()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var completedBytes: Int64 = 0
@@ -546,9 +553,23 @@ final class LocalModelStore {
                 let base = completedBytes
                 // Fetched per file: a multi-part download can outlive a token.
                 let token = try await HuggingFaceCredentials.shared.accessToken()
+                let expected = variant.fileSizes?[file]
+                let stagedSize = (try? destination.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+                if let expected, expected > 0, let stagedSize, stagedSize != expected {
+                    try FileManager.default.removeItem(at: destination)
+                }
                 if !FileManager.default.fileExists(atPath: destination.path) {
+                    let installedFile = directory.appending(path: localPath(file))
+                    let installedSize = (try? installedFile.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+                    if reuseInstalledFiles, let expected, expected > 0, installedSize == expected {
+                        reusableFiles.insert(localPath(file))
+                        completedBytes += expected
+                        DownloadCenter.shared.update(item, phase: .downloading, receivedBytes: completedBytes, totalBytes: variant.sizeBytes)
+                        continue
+                    }
                     _ = try await LocalModelDownloader().download(
-                        HuggingFaceClient.downloadURL(repoID: summary.id, file: file), to: destination, bearerToken: token,
+                        HuggingFaceClient.downloadURL(repoID: summary.id, file: file, revision: variant.revision),
+                        to: destination, bearerToken: token,
                         onTransferProgress: { received, _, transferred in
                             DownloadCenter.update(item, phase: .downloading, receivedBytes: base + received, transferredBytes: transferred)
                         }
@@ -556,7 +577,11 @@ final class LocalModelStore {
                         Task { @MainActor [weak self] in self?.downloads[key]?.receivedBytes = base + received }
                     }
                 }
-                completedBytes += (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int64) ?? 0
+                let bytes = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int64) ?? 0
+                if let expected, expected > 0, bytes != expected {
+                    throw StudioSetupError.unsupported("The download for \(file) is incomplete. Retry to download the required file.")
+                }
+                completedBytes += bytes
             }
             try Task.checkCancellation()
             try JSONEncoder().encode(metadata).write(to: directory.appending(path: "rxcode-huggingface-metadata.json"), options: .atomic)
@@ -572,7 +597,7 @@ final class LocalModelStore {
         }
 
         do {
-            let files = info.files
+            let files = info.files.filter { !reusableFiles.contains($0) }
             try await Task.detached {
                 for file in files {
                     let source = staging.appending(path: file)
@@ -581,7 +606,7 @@ final class LocalModelStore {
                     if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
                     try FileManager.default.copyItem(at: source, to: target)
                 }
-                try FileManager.default.removeItem(at: staging)
+                if FileManager.default.fileExists(atPath: staging.path) { try FileManager.default.removeItem(at: staging) }
             }.value
         } catch {
             DownloadCenter.shared.fail(item, error: error)

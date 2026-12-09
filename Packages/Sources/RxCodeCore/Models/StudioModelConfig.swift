@@ -168,6 +168,7 @@ public struct StudioModelConfig: Codable, Equatable, Sendable {
     /// "Claude · Haiku" — the agent that generated the form.
     public var generatedBy: String?
     public var generatedAt: Date
+    public var setupKey: String?
 
     public init(modelID: String, kind: LocalStudioKind, parameters: [StudioParameter],
                 values: [StudioParameterKey: StudioValue] = [:], mode: Mode = .manual,
@@ -398,7 +399,7 @@ extension VideoGenerationSettings {
             default: break
             }
         }
-        return settings.validated
+        return settings
     }
 }
 

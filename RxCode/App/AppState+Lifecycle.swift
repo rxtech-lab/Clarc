@@ -88,6 +88,18 @@ extension AppState {
     /// model round trip and a network token refresh before it began reading
     /// the sidebar's own data.
     func initialize() async {
+        if let workspaceInitializationTask {
+            await workspaceInitializationTask.value
+            return
+        }
+        guard !isInitialized else { return }
+        let task = Task { await loadWorkspace() }
+        workspaceInitializationTask = task
+        await task.value
+        workspaceInitializationTask = nil
+    }
+
+    private func loadWorkspace() async {
         #if DEBUG
         if AppSupport.isScreenshotCapture {
             await initializeScreenshotWorkspace()
@@ -126,6 +138,12 @@ extension AppState {
         }
         do { try await seedDesignStudioUITestIfRequested() }
         catch { logger.error("Cannot load the Design Studio test fixture: \(error.localizedDescription)") }
+        let testEnvironment = ProcessInfo.processInfo.environment
+        if AppSupport.isUnitTesting, testEnvironment["RXCODE_UI_TESTING"] == "1",
+           testEnvironment["RXCODE_UI_TEST_AGENTS_HISTORY"] == "1" {
+            do { try await seedAgentsHistoryUITest() }
+            catch { logger.error("Cannot load the Agents history test fixture: \(error.localizedDescription)") }
+        }
         if AppSupport.isUnitTesting, ProcessInfo.processInfo.environment["RXCODE_UI_TESTING"] == "1",
            let title = ProcessInfo.processInfo.environment["RXCODE_UI_TEST_SAVED_THREAD"] {
             let session = ChatSession(id: UUID().uuidString, projectId: Project.globalChatID, title: title,
@@ -421,6 +439,7 @@ extension AppState {
 
     /// Per-window initialization — restore selected project and load session history
     func initializeWindow(_ window: WindowState, selectingProjectId: UUID? = nil) async {
+        guard !window.isInitialized else { return }
         let inspectorKey = selectingProjectId.map { "\(AppStorageKeys.rightInspectorLayout).project.\($0.uuidString)" }
             ?? AppStorageKeys.rightInspectorLayout
         window.restoreInspectorLayout(forKey: workspaceDefaults.key(inspectorKey))
@@ -478,6 +497,10 @@ extension AppState {
         window.generalRoute = .tasks
 
         window.isInitialized = true
+        if let request = window.pendingConversationRequest {
+            window.pendingConversationRequest = nil
+            openConversation(request, in: window)
+        }
     }
 
     /// Starts the Autopilot-backed reads that power repo import, hook banners,
@@ -526,12 +549,56 @@ extension AppState {
         branchBriefingRevision &+= 1
     }
 
+    #if DEBUG
+    private func seedAgentsHistoryUITest() async throws {
+        UserDefaults.standard.set(false, forKey: "historyShowAllProjects")
+        UserDefaults.standard.set(false, forKey: "historyShowArchived")
+        let root = AppSupport.workspaceScopedURL(id: activeWorkspace.id)
+        let repository = root.appending(path: "Repository")
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+        let project = Project(name: "History Repository", path: repository.path)
+        try await persistence.saveProjects([project])
+        let rows = [
+            ("project-chat", project.id, "Saved repository chat", "Repository transcript content", false),
+            ("global-chat", Project.globalChatID, "Saved global chat", "Global transcript content", false),
+            ("archived-chat", Project.globalChatID, "Archived conversation", "Archived transcript content", true),
+        ]
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        for (id, owner, title, content, archived) in rows {
+            // Write the old per-project layout so history exercises the upgrade path.
+            let directory = root.appending(path: "sessions/\(owner.uuidString)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let session = ChatSession(id: id, projectId: owner, title: title,
+                                      messages: [ChatMessage(role: .user, content: content)],
+                                      origin: .legacyRxCode, isArchived: archived)
+            try encoder.encode(session).write(to: directory.appending(path: "\(id).json"), options: .atomic)
+        }
+        for summary in await persistence.loadAllLegacySessionSummaries() { threadStore.upsert(summary) }
+    }
+    #endif
+
     // MARK: - ChatBridge Setup
 
     /// Configures a `ChatBridge`'s action handlers and starts an observation loop that keeps
     /// the bridge's state properties in sync with the underlying `sessionStates`.
     func setupChatBridge(_ bridge: ChatBridge, for window: WindowState) {
         registerLiveWindow(window)
+        bridge.resolveVideoRules = { [weak self, weak window] settings, config in
+            guard let self, let window,
+                  let model = self.localModels.model(id: self.effectiveModelSelection(in: window).model),
+                  model.isVideoModel else { return nil }
+            return try await VideoModelAdapterHost.rules(for: model, settings: settings, modelConfig: config)
+        }
+        bridge.readVideoCheckpointFrameRate = { [weak self, weak window] in
+            guard let self, let window,
+                  let model = self.localModels.model(id: self.effectiveModelSelection(in: window).model),
+                  model.isVideoModel else { return nil }
+            let root = self.localModels.modelsRoot
+            return await Task.detached(priority: .utility) {
+                VideoModelAdapterHost.checkpointFrameRate(for: model, modelsRoot: root)
+            }.value
+        }
         bridge.mcpMentionNamesHandler = { [mcp] cwd in
             await mcp.mentionNames(projectPath: cwd)
         }
@@ -702,6 +769,12 @@ extension AppState {
                 if bridge.studioKind != studioKind { bridge.studioKind = studioKind }
                 let studioModelID = studioKind.isStudio ? currentModel : nil
                 if bridge.studioModelID != studioModelID { bridge.studioModelID = studioModelID }
+                let videoModel = studioKind == .video ? self.localModels.model(id: currentModel) : nil
+                if bridge.videoModelDownloadedAt != videoModel?.downloadedAt {
+                    bridge.videoModelDownloadedAt = videoModel?.downloadedAt
+                }
+                let requiresImage = videoModel?.huggingFaceMetadata?.pipelineTag == "image-to-video"
+                if bridge.videoRequiresStartImage != requiresImage { bridge.videoRequiresStartImage = requiresImage }
                 let advice = rateLimitAdvice(for: provider, model: currentModel)
                 if bridge.rateLimitAdvice != advice {
                     bridge.rateLimitAdvice = advice

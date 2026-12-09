@@ -1,45 +1,86 @@
 import SwiftUI
 import RxCodeCore
+import RxCodeExtensionSDK
 
 /// Video-only controls; editing happens in a dedicated sheet with a cancellable draft.
 struct VideoQualityPicker: View {
+    @Environment(ChatBridge.self) private var bridge
     @AppStorage(VideoGenerationSettings.storageKey) private var saved = ""
-    @State private var showingAdvanced = false
-    @State private var draft = VideoGenerationSettings()
+    @AppStorage(StudioModelConfig.storageKey) private var configurations = ""
+    @State private var rules: VideoModelRules?
+    @State private var checkpointFrameRate: Int?
+    @State private var error: String?
+    @State private var showError = false
+    @State private var editor: Editor?
 
-    private var settings: VideoGenerationSettings { .decode(saved) }
+    private struct Request: Equatable {
+        let modelID: String?
+        let installedAt: Date?
+        let settings: VideoGenerationSettings
+        let config: StudioModelConfig?
+    }
+
+    private struct Editor: Identifiable {
+        let id: String
+        let rules: VideoModelRules
+        let settings: VideoGenerationSettings
+        let config: StudioModelConfig
+        let checkpointFrameRate: Int?
+    }
 
     var body: some View {
+        let modelID = bridge.studioModelID
+        let settings = VideoGenerationSettings.decode(saved)
+        let config = modelID.flatMap { StudioModelConfig.decodeAll(configurations)[$0] }
+        let request = Request(modelID: modelID, installedAt: bridge.videoModelDownloadedAt, settings: settings, config: config)
+        let frames = try? rules?.effectiveValue(.frames, settings: settings, modelValues: config?.values ?? [:])
         Menu {
-            Picker("Quality", selection: Binding(get: { settings.quality }, set: { quality in
-                if quality == .custom {
-                    draft = settings
-                    draft.select(.custom)
-                    showingAdvanced = true
-                } else {
-                    var updated = settings
-                    updated.select(quality)
-                    saved = updated.encoded
-                }
-            })) {
-                ForEach(VideoGenerationSettings.Quality.allCases, id: \.self) { quality in
-                    Text(quality.title).tag(quality)
+            Button("Video Settings…") {
+                if let modelID, let rules {
+                    editor = Editor(id: modelID, rules: rules, settings: settings,
+                                    config: rules.studioConfig(modelID: modelID, previous: config),
+                                    checkpointFrameRate: checkpointFrameRate)
+                } else if error != nil {
+                    showError = true
                 }
             }
-            Divider()
-            Button("Advanced Settings…") {
-                draft = settings
-                showingAdvanced = true
-            }
+            .disabled(rules == nil && error == nil)
         } label: {
-            Label(settings.quality.title, systemImage: "slider.horizontal.3")
+            if let frames {
+                Label("\(frames) frames", systemImage: "slider.horizontal.3")
+            } else {
+                Label("Video Settings", systemImage: error == nil ? "slider.horizontal.3" : "exclamationmark.triangle")
+            }
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Video quality and advanced settings")
+        .help("Video quality and generation settings")
         .accessibilityIdentifier("video-quality-picker")
-        .sheet(isPresented: $showingAdvanced) {
-            VideoQualitySettingsSheet(settings: draft) { saved = $0.encoded }
+        .task(id: request) {
+            if editor?.id != modelID { editor = nil }
+            rules = nil
+            error = nil
+            do {
+                let resolved = try await bridge.resolveVideoRules?(settings, config)
+                let frameRate = resolved?.target == .wan ? await bridge.readVideoCheckpointFrameRate?() : nil
+                guard !Task.isCancelled else { return }
+                rules = resolved
+                checkpointFrameRate = frameRate
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+        .sheet(item: $editor) { editor in
+            VideoQualitySettingsSheet(settings: editor.settings, config: editor.config, rules: editor.rules,
+                                      checkpointFrameRate: editor.checkpointFrameRate) { settings, config in
+                saved = settings.encoded
+                StudioModelConfig.save(config)
+            }
+        }
+        .alert("Video Settings Unavailable", isPresented: $showError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(error ?? "")
         }
     }
 }
@@ -47,7 +88,22 @@ struct VideoQualityPicker: View {
 private struct VideoQualitySettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State var settings: VideoGenerationSettings
-    let save: (VideoGenerationSettings) -> Void
+    @State var config: StudioModelConfig
+    let rules: VideoModelRules
+    let checkpointFrameRate: Int?
+    let save: (VideoGenerationSettings, StudioModelConfig) -> Void
+
+    private let orderedKeys: [StudioParameterKey] = [.width, .height, .frames, .fps, .steps, .seed]
+    private var effectiveFrames: Int? { try? rules.effectiveValue(.frames, settings: settings, modelValues: config.values) }
+
+    private var frameRateError: String? {
+        do {
+            _ = try rules.effectiveValue(.fps, settings: settings, modelValues: config.values)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -58,18 +114,30 @@ private struct VideoQualitySettingsSheet: View {
                             Text(quality.title).tag(quality)
                         }
                     }
-                    Text("Higher presets increase resolution and sampling work, using more memory and time. Results depend on the model; these presets do not add an upscaling pass.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Picker("Settings Mode", selection: $config.mode) {
+                        ForEach(StudioModelConfig.Mode.allCases, id: \.self) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    if config.mode == .auto {
+                        Text("Auto can choose values for unset controls when you generate.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                Section("Advanced") {
-                    Stepper("Width: \(settings.width) px", value: custom(\.width), in: 256...1920, step: 32)
-                    Stepper("Height: \(settings.height) px", value: custom(\.height), in: 256...1920, step: 32)
-                    Stepper("Sampling steps: \(settings.steps)", value: custom(\.steps), in: 1...100)
-                    Stepper("Frames: \(settings.frames)", value: custom(\.frames), in: 9...241, step: 8)
-                    Stepper("Frame rate: \(settings.fps) fps", value: custom(\.fps), in: 1...60)
-                    TextField("Seed (−1 for random)", value: custom(\.seed), format: .number)
-                    Text("H3 guidance is fixed at 1.0. A fixed seed helps compare settings. Quality settings apply to future local video generations across windows.")
-                        .font(.caption).foregroundStyle(.secondary)
+                Section("Generation") {
+                    ForEach(orderedKeys, id: \.self) { key in
+                        if let control = rules.control(key) { controlRow(key, rule: control) }
+                    }
+                    if let effectiveFrames {
+                        LabeledContent("Effective Frame Count", value: effectiveFrames.formatted())
+                            .accessibilityIdentifier("video-effective-frames")
+                    }
+                    if rules.requiresStartImage {
+                        Label("Start image required", systemImage: "photo")
+                    }
+                    if let frameRateError {
+                        Text(frameRateError).foregroundStyle(.orange)
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -80,18 +148,65 @@ private struct VideoQualitySettingsSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save(settings.validated); dismiss() }
+                    Button("Save") { save(settings, config); dismiss() }
                         .keyboardShortcut(.defaultAction)
+                        .disabled(frameRateError != nil)
                 }
             }
         }
-        .frame(width: 540, height: 540)
+        .frame(minWidth: 540, idealWidth: 570, maxWidth: .infinity,
+               minHeight: 480, idealHeight: 590, maxHeight: .infinity)
     }
 
-    private func custom(_ keyPath: WritableKeyPath<VideoGenerationSettings, Int>) -> Binding<Int> {
-        Binding(get: { settings[keyPath: keyPath] }, set: {
-            settings[keyPath: keyPath] = $0
-            settings.quality = .custom
-        })
+    @ViewBuilder
+    private func controlRow(_ key: StudioParameterKey, rule: ModelAdapterControl) -> some View {
+        let title: LocalizedStringKey = switch key {
+        case .width: "Width (px)"
+        case .height: "Height (px)"
+        case .frames: "Frames"
+        case .fps: "Frame Rate (fps)"
+        case .steps: "Sampling Steps"
+        case .seed: "Seed (−1 for random)"
+        default: LocalizedStringKey(key.rawValue)
+        }
+        let savedValue = config.values[key]?.number.flatMap { Int(exactly: $0) } ?? settings.explicitValue(for: key)
+        if rule.availability == .adjustable, let minimum = rule.minimum, let maximum = rule.maximum,
+           let step = rule.increment, let defaultValue = rule.defaultValue {
+            let effective = (try? rules.effectiveValue(key, settings: settings, modelValues: config.values)) ?? defaultValue
+            let value = Binding(get: { key == .fps || key == .seed ? savedValue ?? effective : effective }, set: { value in
+                config.values[key] = .number(Double(value))
+                settings.select(.custom)
+            })
+            if key == .fps || key == .seed {
+                TextField(title, value: value, format: .number)
+                    .accessibilityIdentifier("video-setting-\(key.rawValue)")
+            } else {
+                Stepper(value: value, in: minimum...maximum, step: step) {
+                    LabeledContent(title, value: effective.formatted())
+                }
+                .accessibilityIdentifier("video-setting-\(key.rawValue)")
+            }
+            if key == .frames, let savedValue, savedValue != effective {
+                Text("The saved value of \(savedValue) frames resolves to \(effective) for this model.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } else {
+            LabeledContent(title) {
+                if key == .fps, let checkpointFrameRate {
+                    Text("\(checkpointFrameRate) fps (checkpoint)")
+                } else {
+                    Text(rule.availability == .fixed ? "Set by the checkpoint" : "Unsupported")
+                }
+            }
+            .accessibilityIdentifier("video-fixed-\(key.rawValue)")
+            if let reason = rule.reason {
+                Text(reason)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let savedValue {
+                Text("The saved value of \(savedValue) is ignored for this model.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }

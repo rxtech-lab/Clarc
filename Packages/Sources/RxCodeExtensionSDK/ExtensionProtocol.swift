@@ -4,6 +4,7 @@ import Foundation
 public struct ExtensionRequest: Codable, Sendable {
     public enum Operation: String, Codable, Sendable {
         case hello, fetchUsage, test
+        case modelAdapter = "model.adapter"
         case filesRead = "files.read", filesList = "files.list"
         case netFetch = "net.fetch", storageGet = "storage.get", storageSet = "storage.set"
         case contactsQuery = "contacts.query", vaultRead = "vault.read", vaultCreate = "vault.create"

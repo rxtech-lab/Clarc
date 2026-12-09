@@ -1,4 +1,5 @@
 import Foundation
+import RxCodeExtensionSDK
 
 /// The manifest embedded in both the contributor application and its extension.
 public struct ExtensionManifest: Codable, Hashable, Sendable {
@@ -19,6 +20,7 @@ public struct ExtensionManifest: Codable, Hashable, Sendable {
         public let usageDetail: Bool?
         public let inspectorPanel: Panel?
         public let settings: Bool?
+        public let modelAdapters: [ModelAdapterDeclaration]?
 
         enum CodingKeys: String, CodingKey {
             case usageProviders = "usage.provider"
@@ -26,6 +28,7 @@ public struct ExtensionManifest: Codable, Hashable, Sendable {
             case usageDetail = "usage.detail"
             case inspectorPanel = "inspector.panel"
             case settings
+            case modelAdapters = "model.adapter"
         }
 
         public var sceneIDs: Set<String> {
@@ -85,6 +88,12 @@ public struct ExtensionManifest: Codable, Hashable, Sendable {
                   providerOwners[provider.pluginID].map({ $0 == id }) ?? true else {
                 throw ValidationError.providerConflict(provider.pluginID)
             }
+        }
+
+        for adapter in contributes.modelAdapters ?? [] {
+            guard !(adapter.models ?? []).isEmpty || adapter.family?.isEmpty == false,
+                  adapter.revisions?.isEmpty != true, !adapter.tasks.isEmpty, !adapter.engine.isEmpty,
+                  !adapter.engineVersions.isEmpty else { throw ValidationError.invalidMetadata }
         }
 
         if let reportedScenes, reportedScenes != contributes.sceneIDs { throw ValidationError.sceneMismatch }

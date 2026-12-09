@@ -2,7 +2,9 @@ import Foundation
 import RxAgentHarness
 import struct RxCodeCore.ImageGenerationSettings
 import struct RxCodeCore.AudioGenerationSettings
-import struct RxCodeCore.VideoGenerationSettings
+import struct RxCodeCore.ResolvedVideoSettings
+import enum RxCodeCore.VideoEngineTarget
+import struct RxCodeCore.VideoModelRules
 
 /// Media architectures live in separate MLX packages, not MLX Swift LM.
 /// Each package gets a versioned environment; model paths always refer to the
@@ -245,46 +247,39 @@ nonisolated enum MLXStudioMedia {
             .map { "MLX Audio couldn't generate speech. \($0.drop { $0 != ":" }.dropFirst(2))" }
     }
 
-    static func videoArguments(family: VideoFamily, model: LocalModelInfo, directory: URL, prompt: LocalStudioPrompt,
-                               output: URL, settings: VideoGenerationSettings) throws -> [String] {
-        let isLTX = family == .ltx
-        let grid = isLTX ? 8 : 4
-        let frames = max(grid + 1, ((settings.frames - 1) / grid) * grid + 1)
-        var args = ["-m", isLTX ? "mlx_video.models.ltx_2.generate" : "mlx_video.models.wan_2.generate",
-                    isLTX ? "--model-repo" : "--model-dir", directory.path,
+    static func videoArguments(target: VideoEngineTarget, directory: URL, prompt: LocalStudioPrompt,
+                               output: URL, settings: ResolvedVideoSettings) throws -> [String] {
+        guard target != .stableDiffusion else { throw VideoModelRules.RuleError.invalidAdapter }
+        let isWan = target == .wan
+        var args = ["-m", isWan ? "mlx_video.models.wan_2.generate" : "mlx_video.models.ltx_2.generate",
+                    isWan ? "--model-dir" : "--model-repo", directory.path,
                     "--prompt", prompt.text, "--output-path", output.path,
                     "--width", String(settings.width), "--height", String(settings.height),
-                    "--num-frames", String(frames), "--seed", String(LocalStudioTools.resolvedSeed(settings.seed))]
-        if isLTX {
-            let distilled = model.repoID.lowercased().contains("distilled")
-            args += ["--pipeline", distilled ? "distilled" : "dev", "--fps", String(settings.fps)]
-            if !distilled { args += ["--steps", String(settings.steps)] }
-        } else {
-            // Wan uses the checkpoint's sample_fps and has no CLI fps override.
-            args += ["--steps", String(settings.steps)]
+                    "--num-frames", String(settings.frames), "--seed", String(LocalStudioTools.resolvedSeed(settings.seed))]
+        if !isWan {
+            guard let fps = settings.fps else { throw VideoModelRules.RuleError.invalidAdapter }
+            args += ["--pipeline", target == .ltxDistilled ? "distilled" : "dev", "--fps", String(fps)]
         }
+        if let steps = settings.steps { args += ["--steps", String(steps)] }
         if let image = prompt.images.first { args += ["--image", image] }
-        if model.huggingFaceMetadata?.pipelineTag == "image-to-video", prompt.images.isEmpty {
-            throw Failure("Attach an image for this image-to-video model.")
-        }
         return args
     }
 
-    static func video(job: VideoGenerationTool.Job, prompt: LocalStudioPrompt, settings: VideoGenerationSettings,
-                      status: @escaping @Sendable (String) -> Void) async throws -> HarnessToolOutput {
-        guard let family = videoFamily(job.model) else { throw Failure("This video architecture has no MLX adapter yet.") }
-        let settings = settings.validated
+    static func video(job: VideoGenerationTool.Job, prompt: LocalStudioPrompt, target: VideoEngineTarget,
+                      settings: ResolvedVideoSettings, status: @escaping @Sendable (String) -> Void) async throws -> HarnessToolOutput {
         let output = try outputURL(in: job.outputDirectory, prompt: prompt.text, ext: "mp4")
-        let args = try videoArguments(family: family, model: job.model, directory: job.model.directory(in: job.modelsRoot),
-                                     prompt: prompt, output: output, settings: settings)
+        var completed = false
+        defer { if !completed { try? FileManager.default.removeItem(at: output) } }
+        let args = try videoArguments(target: target, directory: job.model.directory(in: job.modelsRoot),
+                                      prompt: prompt, output: output, settings: settings)
         let root = try await MLXMediaRuntimeInstaller.shared.prepare(.video, appSupport: job.modelsRoot.deletingLastPathComponent(), status: status)
-        status(family == .wan ? "Generating with MLX (checkpoint frame rate)…" : "Generating with MLX…")
+        status("Generating \(settings.frames) frames with MLX…")
         let started = Date()
         try await StableDiffusionProcess.run(cli: root.appending(path: "bin/python"), arguments: args, engine: "MLX Video", status: status)
-        guard let duration = await AudioGenerationTool.duration(of: output), duration > 0 else { throw Failure("MLX Video finished without writing a playable video.") }
-        let result = VideoGenerationResult(savedPath: output.path, prompt: prompt.text, model: job.model.displayName,
-            elapsedSeconds: Int(Date().timeIntervalSince(started)), width: settings.width, height: settings.height,
-            sourcePath: prompt.images.first)
+        let result = try await VideoGenerationResult.inspect(output, prompt: prompt.text, model: job.model.displayName,
+                                                             started: started, sourcePath: prompt.images.first)
+        try Task.checkCancellation()
+        completed = true
         return HarnessToolOutput(text: result.json, title: "Generated video")
     }
 

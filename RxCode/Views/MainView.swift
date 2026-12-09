@@ -332,14 +332,14 @@ struct MainView: View {
 
     private var detailContent: some View {
         Group {
-            if windowState.showingTasks {
+            if windowState.generalRoute == .agents {
+                AgentHubView()
+            } else if windowState.conversationOpening != nil {
+                ConversationOpeningView()
+            } else if windowState.showingTasks {
                 TaskBoardView()
             } else if windowState.showingBriefing {
                 BriefingView()
-            } else if windowState.generalRoute == .chat {
-                GlobalChatView()
-            } else if windowState.generalRoute == .agents {
-                AgentHubView()
             } else if windowState.generalRoute == .scheduled {
                 ScheduledTasksView()
             } else if windowState.selectedProject != nil {
@@ -494,7 +494,11 @@ struct MainView: View {
             Text(LocalizedStringKey(windowState.errorMessage ?? ""))
         }
         .focusedValue(\.startNewChat) {
-            appState.startNewChat(in: windowState)
+            if windowState.generalRoute == .agents, windowState.showsWorkspaceConversation {
+                appState.startWorkspaceChat(in: windowState)
+            } else {
+                appState.startNewChat(in: windowState)
+            }
         }
         // Toolbar is in an isolated struct so NSToolbar does not re-layout on project switches.
         .background {

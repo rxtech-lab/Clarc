@@ -16,4 +16,11 @@ extension AppExtensionPoint {
         Scope(restriction: .none)
         UserInterface(false)
     }
+
+    @Definition
+    static var modelAdapters: AppExtensionPoint {
+        Name("model-adapter")
+        Scope(restriction: .none)
+        UserInterface(false)
+    }
 }

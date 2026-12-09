@@ -51,7 +51,7 @@ extension CodingPlanUITests {
         app.menuItems["alternate-model"].firstMatch.click()
         app.buttons["coding-plan-confirm-implementation"].click()
         XCTAssertTrue(fullPlan.waitForExistence(timeout: 10))
-        let history = control("global-chat-history")
+        let history = control("agents-conversation-history")
         func implementationRow(_ model: String) -> XCUIElement {
             history.staticTexts.matching(NSPredicate(format: "(value CONTAINS 'Implementation' AND value CONTAINS %@) OR (label CONTAINS 'Implementation' AND label CONTAINS %@)", model, model)).firstMatch
         }

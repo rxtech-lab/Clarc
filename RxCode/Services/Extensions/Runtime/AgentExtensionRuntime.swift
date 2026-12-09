@@ -54,13 +54,18 @@ final class AgentExtensionRuntime {
 
     func reload(workspace: URL, bundleIdentifier: String, container: URL, generation: String, usesManifest: Bool = false,
                 distributed: Bool = false, requiresDeveloperID: Bool = false, reviewPermissions: Bool = true, appState: AppState? = nil, expectedCodeHash: String? = nil,
+                modelAdapterOnly: Bool = false,
                 revalidate: (@MainActor @Sendable () async throws -> Void)? = nil,
                 requestEnablement: ExtensionEnablementHandler) async throws {
         let key = Key(workspace, bundleIdentifier)
         try begin(key)
         defer { busy.remove(key) }
         guard !usesManifest || ExtensionPluginAPI.v2Enabled else { throw ExtensionCallError.invalidRequest }
-        let extensionPoint: AppExtensionPoint = usesManifest ? .workspaceContributions : .workspaceServices
+        let extensionPoint: AppExtensionPoint = if modelAdapterOnly {
+            .modelAdapters
+        } else {
+            usesManifest ? .workspaceContributions : .workspaceServices
+        }
         let point = extensionPoint.id
         let validation = try await Task.detached(priority: .userInitiated) {
             try Self.validateBuild(container: container, bundleIdentifier: bundleIdentifier,
@@ -70,13 +75,18 @@ final class AgentExtensionRuntime {
 
         let manifest = validation.manifest
         guard (manifest != nil) == usesManifest else { throw ExtensionCallError.invalidRequest }
+        if modelAdapterOnly {
+            guard distributed, manifest?.contributes.modelAdapters?.isEmpty == false else {
+                throw ExtensionCallError.invalidRequest
+            }
+        }
         if distributed {
             let observedHash = validation.hash.map { String(format: "%02x", $0) }.joined()
             guard let revalidate, observedHash == expectedCodeHash else { throw ExtensionCallError.extensionBlocked }
             try await revalidate()
         }
 
-        if let manifest {
+        if let manifest, !modelAdapterOnly {
             try await ExtensionPermissionStore.shared.review(manifest: manifest,
                 identity: distributed ? manifest.id : bundleIdentifier, interactive: reviewPermissions)
         }
@@ -124,7 +134,7 @@ final class AgentExtensionRuntime {
             guard let path = appState?.effectiveCwd(in: window) else { return false }
             return URL(filePath: path).standardizedFileURL.resolvingSymlinksInPath().path == key.workspace.path
         })?.selectedProject ?? appState?.projects.first(where: { $0.path == key.workspace.path })
-        let broker = try manifest.map {
+        let broker = try (modelAdapterOnly ? nil : manifest).map {
             try ExtensionBroker(manifest: $0, projectRoot: key.workspace, bundleIdentifier: distributed ? $0.id : bundleIdentifier,
                                 appState: appState, project: project, verifiedProvider: distributed)
         }
@@ -161,6 +171,33 @@ final class AgentExtensionRuntime {
             throw ExtensionRuntimeError("Reload this extension successfully before testing it.")
         }
         return try await session.test(input)
+    }
+
+    func hasModelAdapter(workspace: URL, bundleIdentifier: String, generation: String) -> Bool {
+        sessions[Key(workspace, bundleIdentifier)]?.hasModelAdapter(generation: generation) == true
+    }
+
+    func resolveModelAdapter(
+        _ request: ModelAdapterRequest, workspace: URL, bundleIdentifier: String, generation: String
+    ) async throws -> ModelAdapterResponse {
+        let key = Key(workspace, bundleIdentifier)
+        guard let parent = sessions[key], parent.hasModelAdapter(generation: generation) else {
+            throw ExtensionCallError.extensionBlocked
+        }
+        let child = parent.modelAdapterSession()
+        let id = UUID()
+        fetchSessions[key, default: [:]][id] = child
+        defer {
+            child.close()
+            fetchSessions[key]?[id] = nil
+            if fetchSessions[key]?.isEmpty == true { fetchSessions[key] = nil }
+        }
+        try await child.activate(generation: generation)
+        let result = try await child.resolveModelAdapter(request)
+        guard sessions[key] === parent, parent.hasModelAdapter(generation: generation) else {
+            throw ExtensionCallError.extensionBlocked
+        }
+        return result
     }
 
     func fetchUsage(_ integration: UsageIntegration, bundleIdentifier: String, workspace: URL, appState: AppState) async throws -> UsagePluginSnapshot {
@@ -354,6 +391,21 @@ private final class DevelopmentSession {
 
     func usageSession(broker: ExtensionBroker) -> DevelopmentSession {
         DevelopmentSession(identity: identity, monitor: monitor, requirement: requirement, manifest: manifest, broker: broker)
+    }
+
+    func hasModelAdapter(generation: String) -> Bool {
+        !closed && broker == nil && manifest?.contributes.modelAdapters?.isEmpty == false
+            && activeGeneration == generation && monitor.identities.contains(identity)
+    }
+
+    func modelAdapterSession() -> DevelopmentSession {
+        DevelopmentSession(identity: identity, monitor: monitor, requirement: requirement, manifest: manifest, broker: nil)
+    }
+
+    func resolveModelAdapter(_ input: ModelAdapterRequest) async throws -> ModelAdapterResponse {
+        try await response { reply in
+            try send(ExtensionRequest(.modelAdapter, input), reply: reply) { (rules: ModelAdapterResponse) in rules }
+        }
     }
 
     func fetchUsage(_ integration: UsageIntegration) async throws -> UsagePluginSnapshot {

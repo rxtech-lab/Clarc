@@ -30,6 +30,7 @@ struct SDKPermissionResolver: RxAgentCore.PermissionResolving {
     let sessionKey: String
     let hasIDEBridge: Bool
     let provider: RxCodeCore.AgentProvider
+    var sdkTurnID: UUID? = nil
     var inProcessToolNames: Set<String> = []
 
     func resolve(_ request: RxAgentCore.PermissionRequest) async -> RxAgentCore.PermissionDecision {
@@ -44,7 +45,8 @@ struct SDKPermissionResolver: RxAgentCore.PermissionResolving {
             let answers = await server.requestAskUserAnswers(
                 toolUseId: request.id,
                 sessionId: sessionKey,
-                toolInput: input
+                toolInput: input,
+                sdkTurnID: sdkTurnID
             )
             return answers.map { .allowWithInput(SDKJSON($0)) } ?? .deny
         }
@@ -53,7 +55,8 @@ struct SDKPermissionResolver: RxAgentCore.PermissionResolving {
             sessionId: sessionKey,
             toolName: request.toolName,
             toolInput: input,
-            mode: RxCodeCore.PermissionMode(request.mode)
+            mode: RxCodeCore.PermissionMode(request.mode),
+            sdkTurnID: sdkTurnID
         )
         return RxAgentCore.PermissionDecision(decision)
     }

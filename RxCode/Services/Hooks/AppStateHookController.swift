@@ -329,16 +329,19 @@ final class AppStateHookController: HookController {
 
     func postResponseComplete(title: String, body: String, projectId: UUID, sessionId: String, postLocalBanner: Bool) async {
         await NotificationService.shared.postResponseComplete(
-            title: title, body: body, projectId: projectId, sessionId: sessionId, postLocalBanner: postLocalBanner
+            title: title, body: body, projectId: projectId, sessionId: sessionId,
+            workspaceID: app?.activeWorkspace.id, postLocalBanner: postLocalBanner
         )
     }
 
     func postQuestionNeeded(projectName: String?, projectId: UUID?, sessionId: String?) async {
-        await NotificationService.shared.postQuestionNeeded(projectName: projectName, projectId: projectId, sessionId: sessionId)
+        await NotificationService.shared.postQuestionNeeded(projectName: projectName, projectId: projectId, sessionId: sessionId,
+            workspaceID: app?.activeWorkspace.id)
     }
 
     func postPermissionNeeded(toolName: String, projectName: String?, projectId: UUID?, sessionId: String?) async {
-        await NotificationService.shared.postPermissionNeeded(toolName: toolName, projectName: projectName, projectId: projectId, sessionId: sessionId)
+        await NotificationService.shared.postPermissionNeeded(toolName: toolName, projectName: projectName, projectId: projectId, sessionId: sessionId,
+            workspaceID: app?.activeWorkspace.id)
     }
 
     func postMCPDisconnected(name: String, error: String?) async {

@@ -264,10 +264,18 @@ extension AppStateTests {
 
     func testHandleNotificationTapSelectsSessionWhenMainWindowAlreadyShowsProject() {
         let project = makeProject("A")
+        appState.projects = [project]
+        let session = ChatSession(id: "session", projectId: project.id, messages: [ChatMessage(role: .user, content: "Saved")])
+        appState.allSessionSummaries = [session.summary]
+        var stored = SessionStreamState()
+        stored.messages = session.messages
+        appState.sessionStates[session.id] = stored
+        window.isInitialized = true
         window.selectedProject = project
 
         appState.handleNotificationTap(projectId: project.id, sessionId: "session", mainWindow: window)
 
         XCTAssertEqual(window.currentSessionId, "session")
+        XCTAssertEqual(appState.messages(in: window).map(\.content), ["Saved"])
     }
 }

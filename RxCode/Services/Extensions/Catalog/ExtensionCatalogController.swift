@@ -5,6 +5,7 @@ import os
 import RxCodeCore
 import RxCodeExtensionBuild
 import RxCodeExtensionDistribution
+import RxCodeExtensionSDK
 
 typealias ExtensionCatalogItem = CatalogExtensionRelease
 
@@ -21,6 +22,8 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
     @ObservationIgnored private var preparedSeeds = Set<String>()
     @ObservationIgnored private var sceneActivations: [URL: [String: Task<Void, Error>]] = [:]
     @ObservationIgnored private var usageActivations: [URL: [String: Task<Void, Error>]] = [:]
+    @ObservationIgnored private var adapterActivations: [String: Task<Void, Error>] = [:]
+    @ObservationIgnored private var adapterSeeds: [String: Task<Void, Error>] = [:]
 
     @ObservationIgnored private var service: ExtensionCatalogService?
     @ObservationIgnored private var starting: Task<ExtensionCatalogService, Error>?
@@ -137,7 +140,8 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
                 return owner == release.id ? state.usageExtensionWorkspace(for: integration) : nil
             }
         }
-        guard let root = roots.first else { return }
+        let isAdapter = installed[release.id]?.manifest?.contributes.modelAdapters?.isEmpty == false
+        guard let root = isAdapter ? AppSupport.bundleScopedURL : roots.first else { return }
         // Finish the offline seed before looking for its replacement, including on first launch.
         guard preparedSeeds.contains(release.id) || installed[release.id] != nil else { return }
         installationWorkspace[release.id] = root
@@ -205,7 +209,8 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
         let service = try await initialize()
         if enabled {
             let fallback = appState?.registeredWindows().compactMap { appState?.effectiveCwd(in: $0) }.first
-            guard let root = workspace ?? fallback.map({ URL(filePath: $0) }) else {
+            let isAdapter = installed[id]?.manifest?.contributes.modelAdapters?.isEmpty == false
+            guard let root = isAdapter ? AppSupport.bundleScopedURL : workspace ?? fallback.map({ URL(filePath: $0) }) else {
                 throw ExtensionBuildError("Open a project before enabling this extension.")
             }
             guard installationWorkspace[id] == nil else { throw ExtensionCatalogService.InstallError.busy }
@@ -264,6 +269,14 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
     }
 
     private func activateForInstall(_ release: InstalledRelease) async throws {
+        if release.manifest.contributes.modelAdapters?.isEmpty == false {
+            do {
+                try await activate(release, workspace: AppSupport.bundleScopedURL, interactive: false, modelAdapterOnly: true)
+            } catch ExtensionCatalogService.InstallError.disabled where needsSystemEnablement.contains(release.envelope.id) {
+                // A verified adapter still needs the user's system approval.
+            }
+            return
+        }
         guard let workspace = installationWorkspace[release.envelope.id] else { throw ExtensionCatalogService.InstallError.missingRelease }
         do {
             try await activate(release, workspace: workspace, interactive: !backgroundInstalls.contains(release.envelope.id))
@@ -272,24 +285,21 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
         }
     }
 
-    private func activate(_ release: InstalledRelease, workspace: URL, interactive: Bool, sceneState: AppState? = nil) async throws {
+    private func activate(
+        _ release: InstalledRelease, workspace: URL, interactive: Bool, sceneState: AppState? = nil, modelAdapterOnly: Bool = false
+    ) async throws {
         guard let service else { throw ExtensionCatalogService.InstallError.missingRelease }
         let id = release.envelope.id
         let checked = try await service.verifiedForActivation(id: id)
         guard checked.envelope == release.envelope else { throw ExtensionVerificationError.codeHashMismatch }
-        let generation = try await Task.detached {
-            let data = try Data(contentsOf: release.container.appending(path: "Contents/Info.plist"))
-            guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                  let digest = info["RxCodeSourceDigest"] as? String else { throw ExtensionVerificationError.invalidPayload }
-            return digest
-        }.value
+        let generation = try await sourceGeneration(release)
         #if arch(arm64)
         let architecture = "arm64"
         #else
         let architecture = "x86_64"
         #endif
         let expectedHash = try checked.envelope.architectureHashes()[architecture]
-        let state = sceneState ?? usageStates.allObjects.first { state in
+        let state = modelAdapterOnly ? nil : sceneState ?? usageStates.allObjects.first { state in
             state.usageDashboard.integrations.contains { integration in
                 release.manifest.contributes.usageProviders?.contains(where: { $0.pluginID == integration.pluginID }) == true &&
                     state.usageExtensionWorkspace(for: integration)?.standardizedFileURL.path == workspace.standardizedFileURL.path
@@ -298,7 +308,8 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
         try await AgentExtensionRuntime.shared.reload(workspace: workspace, bundleIdentifier: id + ".service",
             container: release.container, generation: generation, usesManifest: true, distributed: true,
             requiresDeveloperID: ExtensionTrust.developerIDSignedKeys.contains(release.envelope.keyId),
-            reviewPermissions: interactive, appState: state, expectedCodeHash: expectedHash, revalidate: {
+            reviewPermissions: interactive, appState: state, expectedCodeHash: expectedHash,
+            modelAdapterOnly: modelAdapterOnly, revalidate: {
                 let current = try await service.verifiedForActivation(id: id)
                 guard current.envelope == checked.envelope else { throw ExtensionVerificationError.codeHashMismatch }
             }, requestEnablement: { enabled in
@@ -312,6 +323,15 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
                 }
             })
         needsSystemEnablement.remove(id)
+    }
+
+    private func sourceGeneration(_ release: InstalledRelease) async throws -> String {
+        try await Task.detached {
+            let data = try Data(contentsOf: release.container.appending(path: "Contents/Info.plist"))
+            guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let digest = info["RxCodeSourceDigest"] as? String else { throw ExtensionVerificationError.invalidPayload }
+            return digest
+        }.value
     }
 
     func refreshUsageForExtension(_ id: String) async {
@@ -387,5 +407,111 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
         }
         guard let panel = installedUsagePanel(pluginID: pluginID, workspace: workspace) else { throw UsageExtensionStatus.unavailable }
         return panel
+    }
+}
+
+extension ExtensionCatalogController {
+    func modelAdapter(
+        for request: ModelAdapterRequest, bundledPluginID: String
+    ) async throws -> (response: ModelAdapterResponse, release: String) {
+        guard ExtensionPluginAPI.v2Enabled else { throw ModelAdapterActivationError.featureDisabled }
+        #if !DEBUG
+        guard ExtensionProductionTrust.bundled?.appleSigning == .developerID else {
+            throw ModelAdapterActivationError.unverified
+        }
+        #endif
+        let service = try await initialize()
+        let bundledID = BundledUsageExtensions.releaseID(for: bundledPluginID)
+        try await prepareBundledModelAdapter(bundledPluginID, id: bundledID, service: service)
+
+        try await loadInstalled(from: service)
+        let matches: [(id: String, rank: Int, enabled: Bool)] = installed.values.compactMap { item in
+            guard let manifest = item.manifest,
+                  let rank = manifest.contributes.modelAdapters?.compactMap({ $0.specificity(for: request) }).max() else { return nil }
+            return (manifest.id, rank, !disabledIDs.contains(manifest.id) && item.verification?.blocked != true)
+        }
+        let enabled = matches.filter(\.enabled)
+        let candidates = enabled.isEmpty ? matches : enabled
+        guard let highest = candidates.map(\.rank).max() else {
+            if try await service.isDisabled(id: bundledID) { throw ModelAdapterActivationError.disabled }
+            if installed[bundledID] != nil { throw ModelAdapterActivationError.incompatible }
+            throw ModelAdapterActivationError.missing
+        }
+        let winners = candidates.filter { $0.rank == highest }.map(\.id).sorted()
+        guard winners.count == 1, let id = winners.first else { throw ModelAdapterActivationError.tied(winners) }
+
+        do {
+            let release = try await service.verifiedForActivation(id: id)
+            let generation = try await sourceGeneration(release)
+            let root = AppSupport.bundleScopedURL
+            let bundleID = id + ".service"
+            if !AgentExtensionRuntime.shared.hasModelAdapter(workspace: root, bundleIdentifier: bundleID, generation: generation) {
+                if let task = adapterActivations[id] {
+                    try await task.value
+                } else {
+                    let task = Task { try await activate(release, workspace: root, interactive: false, modelAdapterOnly: true) }
+                    adapterActivations[id] = task
+                    defer { adapterActivations[id] = nil }
+                    try await task.value
+                }
+            }
+            try Task.checkCancellation()
+            let rules = try await AgentExtensionRuntime.shared.resolveModelAdapter(request, workspace: root,
+                                                                                  bundleIdentifier: bundleID, generation: generation)
+            let current = try await service.verifiedForActivation(id: id)
+            guard current.envelope == release.envelope else { throw ModelAdapterActivationError.incompatible }
+            return (rules, "\(id)@\(release.envelope.version):\(generation)")
+        } catch ExtensionVerificationError.revoked {
+            throw ModelAdapterActivationError.revoked
+        } catch ExtensionCatalogService.InstallError.disabled {
+            throw needsSystemEnablement.contains(id) ? ModelAdapterActivationError.systemApproval : ModelAdapterActivationError.disabled
+        } catch ExtensionCallError.timeout {
+            throw ModelAdapterActivationError.timedOut
+        } catch ExtensionCallError.extensionBlocked {
+            throw ModelAdapterActivationError.systemApproval
+        } catch ExtensionCallError.invalidRequest {
+            throw ModelAdapterActivationError.incompatible
+        }
+    }
+
+    private func prepareBundledModelAdapter(_ pluginID: String, id: String, service: ExtensionCatalogService) async throws {
+        guard !preparedSeeds.contains(id), let root = Bundle.main.resourceURL else { return }
+        if let task = adapterSeeds[id] {
+            try await task.value
+            return
+        }
+        let task = Task {
+            let resources = BundledUsageExtensions(directory: root.appending(path: "BundledExtensions"))
+            do {
+                _ = try await service.seedUsageProvider(pluginID, from: resources)
+            } catch ExtensionVerificationError.revoked {
+                guard (try? await service.verifiedForActivation(id: id)) != nil else {
+                    throw ModelAdapterActivationError.revoked
+                }
+            }
+            preparedSeeds.insert(id)
+        }
+        adapterSeeds[id] = task
+        defer { adapterSeeds[id] = nil }
+        try await task.value
+    }
+}
+
+enum ModelAdapterActivationError: LocalizedError {
+    case featureDisabled, unverified, missing, incompatible, disabled, systemApproval, revoked, timedOut
+    case tied([String])
+
+    var errorDescription: String? {
+        switch self {
+        case .featureDisabled: "Enable the Extension API in this test build, then reopen Video Studio."
+        case .unverified: "This app has no Developer ID adapter signing trust configured. Install a signed RxCode build with the production trust keys."
+        case .missing: "Install the signed video model adapter from Settings → Extensions, then generate again."
+        case .incompatible: "Update the model adapter from Settings → Extensions to a version compatible with this checkpoint and engine."
+        case .disabled: "Enable the model adapter in Settings → Extensions, then generate again."
+        case .systemApproval: "Enable the model adapter in System Settings → General → Login Items & Extensions, then generate again."
+        case .revoked: "Install an updated model adapter from Settings → Extensions. The current signature has been revoked."
+        case .timedOut: "The model adapter timed out. Check that it is enabled in Settings → Extensions, then try again."
+        case .tied(let ids): "Multiple model adapters match this checkpoint. Disable the duplicate in Settings → Extensions: \(ids.joined(separator: ", "))."
+        }
     }
 }

@@ -219,8 +219,8 @@ struct RefinementPopover: View {
 extension AppState {
     func submitRefinement(_ instruction: String, context: String, image: NSImage? = nil,
                           imageName: String = "Design selection.png", in window: WindowState) async {
-        if window.selectedProject == nil { openGlobalChat(in: window) }
-        window.generalRoute = window.selectedProject?.isGlobalChat == true ? .chat : nil
+        if window.selectedProject == nil { openWorkspaceConversations(in: window) }
+        window.generalRoute = chatRoute(for: window.selectedProject)
         let prompt = "\(instruction)\n\n\(context)"
         let attachments: [Attachment]
         if let image, let data = designPNG(image) {

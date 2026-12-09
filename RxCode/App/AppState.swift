@@ -757,6 +757,7 @@ final class AppState: IDEToolHandling {
     /// screen until this flips so we never render the main view against
     /// half-loaded projects/sessions.
     var isInitialized = false
+    @ObservationIgnored var workspaceInitializationTask: Task<Void, Never>?
 
     // MARK: - Hook-driven UI
 
@@ -850,6 +851,7 @@ final class AppState: IDEToolHandling {
     /// returns the override if one is registered, otherwise falls through to
     /// the real service. Production code never writes to this dictionary.
     var agentBackendOverrides: [AgentProvider: any AgentBackend] = [:]
+    @ObservationIgnored var activeTurnBackends: [UUID: any AgentBackend] = [:]
 
     #if DEBUG
     var reminderRecordingTake: ReminderRecordingTake?
@@ -936,6 +938,7 @@ final class AppState: IDEToolHandling {
         }
     }
     var desktopWidgetNavigationURL: URL?
+    var desktopThreadNotification: ThreadNotificationLink?
     @ObservationIgnored var desktopWidgetUpdateTask: Task<Void, Never>?
     @ObservationIgnored var desktopWidgetsActive = false
     var desktopClaudeUsageDate: Date? { core.accountRateLimits[.claudeCode]?.measuredAt }
@@ -1104,10 +1107,12 @@ final class AppState: IDEToolHandling {
 
         if startBackgroundServices {
             permissionRequestTask = Task { [weak self, permission] in
-                let (_, stream) = await permission.subscribe()
-                for await request in stream {
+                for await change in await permission.subscribeToChanges() {
                     guard let self else { break }
-                    queuePermissionRequest(request)
+                    switch change {
+                    case .queued(let request): queuePermissionRequest(request)
+                    case .withdrawn(let request): clearResolvedPermissionRequests([request])
+                    }
                 }
             }
         }

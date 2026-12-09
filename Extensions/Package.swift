@@ -17,5 +17,12 @@ let package = Package(
         if ["VercelUsage", "CloudflareUsage"].contains(name) { testDependencies.append("ExtensionTestSupport") }
         return [.target(name: name, dependencies: [sdk], path: directory + "/Sources"),
          .testTarget(name: name + "Tests", dependencies: testDependencies, path: directory + "/Tests")]
-    }
+    } + [
+        .target(name: "LTXVideoAdapter", dependencies: [sdk], path: "adapter/ltx/Sources"),
+        .target(name: "WanVideoAdapter", dependencies: [sdk], path: "adapter/wan/Sources"),
+        .testTarget(name: "VideoAdapterTests",
+                    dependencies: ["LTXVideoAdapter", "WanVideoAdapter", sdk,
+                                   .product(name: "RxCodeCore", package: "Packages")],
+                    path: "adapter/Tests"),
+    ]
 )

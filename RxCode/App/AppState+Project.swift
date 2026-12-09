@@ -104,6 +104,7 @@ extension AppState {
 
     func selectProject(_ project: Project, in window: WindowState) {
         guard window.selectedProject?.id != project.id else { return }
+        window.cancelSessionSwitchTask()
 
         AnalyticsService.shared.log(.projectOpened, parameters: [
             "project_id": project.id.uuidString,
@@ -151,10 +152,13 @@ extension AppState {
 
         // animation: nil — all mutations land in the same frame; sessionStates.filter fires
         // one @Observable notification instead of N removeValue calls.
+        let openThreads = Set(registeredWindows().filter { $0 !== window }.compactMap(\.currentSessionId))
         withAnimation(nil) {
             window.showingBriefing = false
             window.selectedProject = project
-            sessionStates = sessionStates.filter { $0.value.isStreaming || $0.value.latestTurnID != nil || $0.value.hasUncheckedCompletion }
+            sessionStates = sessionStates.filter {
+                openThreads.contains($0.key) || $0.value.isStreaming || $0.value.latestTurnID != nil || $0.value.hasUncheckedCompletion
+            }
             resetToNewChat(in: window)
         }
 
@@ -245,6 +249,13 @@ extension AppState {
                     logger.error("[SwitchToSession] no selectedProject — cannot load messages sid=\(session.id, privacy: .public)")
                 }
             }
+        } else if let loadedMessages, var state = sessionStates[session.id],
+                  state.messages.isEmpty, !state.isStreaming {
+            restoreLegacyTurnOutcome(loadedMessages, sessionID: session.id)
+            state.messages = messagesWithPersistedHookCard(cleanLoadedMessages(loadedMessages), sessionId: session.id)
+            state.planDecisionSummaries = threadStore.loadPlanDecisions(sessionId: session.id)
+            state.isLoadingFromDisk = false
+            sessionStates[session.id] = state
         } else if sessionStates[session.id]?.messages.isEmpty == true,
                   sessionStates[session.id]?.isStreaming != true,
                   let project = window.selectedProject
@@ -269,6 +280,7 @@ extension AppState {
 
         markCompletionRead(for: session.id)
 
+        window.showsWorkspaceConversation = window.selectedProject?.isGlobalChat == true
         window.generalRoute = chatRoute(for: window.selectedProject)
         window.pendingWorktreePath = nil
         window.pendingWorktreeBranch = nil
@@ -294,9 +306,10 @@ extension AppState {
               sessionStates[outgoingId]?.latestTurnID == nil,
               !(sessionStates[outgoingId]?.isStreaming ?? false) else { return }
         let outgoingMessages = sessionStates[outgoingId]?.messages ?? []
+        let outgoingProject = window.selectedProject
         Task { [weak self] in
             guard let self else { return }
-            if !outgoingMessages.isEmpty, let project = window.selectedProject {
+            if !outgoingMessages.isEmpty, let project = outgoingProject {
                 let summary = allSessionSummaries.first(where: { $0.id == outgoingId })
                 let title = summary?.title ?? "Session"
                 let state = sessionStates[outgoingId]
@@ -322,7 +335,9 @@ extension AppState {
                 do { try await persistence.saveSession(outgoing) }
                 catch { logger.error("Failed to save outgoing session: \(error.localizedDescription)") }
             }
-            if window.currentSessionId != outgoingId, let state = sessionStates[outgoingId],
+            if window.currentSessionId != outgoingId,
+               !registeredWindows().contains(where: { $0.currentSessionId == outgoingId }),
+               let state = sessionStates[outgoingId],
                !state.isStreaming, !state.hasUncheckedCompletion {
                 sessionStates.removeValue(forKey: outgoingId)
             }

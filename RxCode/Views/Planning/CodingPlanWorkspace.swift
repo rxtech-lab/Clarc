@@ -18,8 +18,8 @@ struct CodingPlanWorkspace: View {
     @State private var newReviewer: CodingPlan.Reviewer?
     @State private var debateError: String?
     @AppStorage private var messageDraft: String
-    @State private var composerHeight: CGFloat = 0
-    @State private var debatePosition = ScrollPosition(idType: String.self)
+    @State private var debateAtBottom = true
+    @State private var debateScrollToBottom = true
     @State private var debateFraction: CGFloat = 0.5
     @State private var radio = CodingPlanRadioPlayer()
     @State private var showingQueuedComments = false
@@ -163,6 +163,15 @@ struct CodingPlanWorkspace: View {
 
     private var debatePane: some View {
         let turnStart = room.runID == nil ? plan.contributions.endIndex : room.turnStartIndex
+        let activeSpeaker = room.runID.flatMap { run in plan.nextStep.map { _ in "debate-live-\(run)-\(turnStart)" } }
+        let goal = ChatTranscriptListItem.accessory(.init(id: "debate-goal", kind: .custom))
+        let contributions = plan.contributions.map {
+            ChatTranscriptListItem.accessory(.init(id: $0.id.uuidString, kind: .custom))
+        }
+        let live = activeSpeaker.map { ChatTranscriptListItem.accessory(.init(id: $0, kind: .custom)) }
+        var items = [goal] + contributions
+        if let live { items.insert(live, at: min(turnStart, contributions.count) + 1) }
+        let records = Dictionary(plan.contributions.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Label("Debate Room", systemImage: "bubble.left.and.bubble.right").font(.headline).lineLimit(1)
@@ -172,37 +181,30 @@ struct CodingPlanWorkspace: View {
             }
             .padding(.horizontal, 16).frame(height: 46)
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    contribution(role: "You", model: nil) {
-                        CodingPlanUserMessage(text: plan.goal)
-                    }
-                    ForEach(plan.contributions.prefix(turnStart)) { recordedContribution($0) }
-                    if let step = plan.nextStep, room.runID != nil {
-                        liveContribution(step).id("active-speaker")
-                    }
-                    ForEach(plan.contributions.dropFirst(turnStart)) { recordedContribution($0) }
-                }
-                .scrollTargetLayout()
-                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, composerHeight)
-            }
-            .scrollPosition($debatePosition)
-            .accessibilityIdentifier("coding-plan-messages")
-            .overlay(alignment: .bottom) {
-                composerBar
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { composerHeight = $0 }
-            }
-            .onChange(of: plan.nextStep) { _, step in
-                if step != nil {
-                    withAnimation(reduceMotion ? nil : .easeOut) { debatePosition.scrollTo(id: "active-speaker", anchor: .top) }
+            ChatTranscriptList(
+                items: items,
+                shouldScrollToBottom: debateScrollToBottom && activeSpeaker == nil,
+                scrollToItemID: live?.id,
+                isAtBottom: $debateAtBottom,
+                rowPadding: EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12),
+                accessibilityIdentifier: "coding-plan-messages"
+            ) { accessory in
+                if accessory.id == "debate-goal" {
+                    contribution(role: "You", model: nil) { CodingPlanUserMessage(text: plan.goal) }
+                } else if accessory.id == activeSpeaker, let step = plan.nextStep {
+                    liveContribution(step)
+                } else if let message = records[accessory.id] {
+                    recordedContribution(message)
                 }
             }
-            .onChange(of: plan.contributions.last?.id) {
-                if let last = plan.contributions.last, last.isUserMessage || plan.nextStep == nil {
-                    withAnimation(reduceMotion ? nil : .easeOut) { debatePosition.scrollTo(edge: .bottom) }
-                }
+            .environment(\.isAgentConversation, false)
+            .task(id: plan.contributions.last?.id) {
+                debateScrollToBottom = false
+                guard let last = plan.contributions.last, last.isUserMessage || plan.nextStep == nil else { return }
+                try? await Task.sleep(for: .milliseconds(40))
+                if !Task.isCancelled { debateScrollToBottom = true }
             }
+            composerBar
         }
         .background(ClaudeTheme.surfaceSecondary.opacity(0.55))
         .accessibilityElement(children: .contain)
@@ -554,6 +556,6 @@ struct CodingPlanWorkspace: View {
     }
 
     private func open(_ run: ChatSession.Summary) {
-        appState.selectSession(id: run.id, inChatTab: window.generalRoute == .chat, in: window)
+        appState.selectSession(id: run.id, inAgents: window.generalRoute == .agents && window.showsWorkspaceConversation, in: window)
     }
 }

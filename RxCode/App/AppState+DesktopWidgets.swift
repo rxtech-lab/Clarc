@@ -37,8 +37,7 @@ extension AppState {
         if url.path == "/usage" {
             window.generalRoute = .briefing
         } else if url.path == "/thread" {
-            guard let threadID = components.queryItems?.first(where: { $0.name == "thread" })?.value,
-                  allSessionSummaries.contains(where: { $0.id == threadID && !$0.isArchived }) else { return false }
+            guard let threadID = components.queryItems?.first(where: { $0.name == "thread" })?.value else { return false }
             selectSession(id: threadID, in: window)
         } else if url.path == "/tasks" {
             window.generalRoute = .tasks

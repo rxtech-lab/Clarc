@@ -6,7 +6,7 @@ extension AppState {
     func sourceControlPath(in window: WindowState) -> String? {
         guard window.generalRoute != .agents, let project = window.selectedProject,
               !project.isGlobalChat, !isAgentProject(project.id) else { return nil }
-        guard window.generalRoute == nil || window.generalRoute == .chat else { return project.path }
+        guard window.generalRoute?.hostsChat ?? true else { return project.path }
         guard let id = window.currentSessionId else { return window.pendingWorktreePath ?? project.path }
         if let summary = allSessionSummaries.first(where: { $0.id == id }) {
             return summary.projectId == project.id ? summary.worktreePath ?? project.path : project.path

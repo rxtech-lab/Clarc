@@ -44,33 +44,11 @@ struct MessageListView: View {
 
     @State private var settled = SettledTranscript()
     private var settledItems: [ChatMessage] { settled.messages }
-    /// Owns the debounced content-growth scroll.
-    @State private var scrollTask: Task<Void, Never>?
-    /// Owns the multi-frame "settle at the bottom" sweep used on session open
-    /// and the streaming→settled handoff. Separate from `scrollTask` so a
-    /// concurrent `scrollToBottomDebounced()` can't cancel it.
-    @State private var settleScrollTask: Task<Void, Never>?
     /// Owns the fade-in. A separate handle so the content-growth path
     /// (`scrollToBottomDebounced`, which owns `scrollTask`) can't cancel the
     /// session-ready flip.
     @State private var readyTask: Task<Void, Never>?
-    @State private var anchor = AutoScrollAnchor()
     @State private var isSessionReady = false
-    /// Latest scroll phase — gates auto-scroll so it never fires while the user
-    /// is driving the scroll.
-    @State private var scrollPhase: ScrollPhase = .idle
-    /// Re-asserts a freshly sent user message at the top while lazy layout,
-    /// streaming rows, and the dynamic tail spacer settle.
-    @State private var pinToTopTask: Task<Void, Never>?
-    @State private var scrollViewHeight: CGFloat = 0
-    @State private var latestUserMinY: CGFloat = 0
-    @State private var tailSpacerMinY: CGFloat = 0
-    @State private var activeTurnUserMessageID: UUID?
-    @State private var isPinningLatestTurnToTop = false
-    @State private var canReleasePinnedTurnByScroll = false
-    @State private var pendingIndicatorSpacerReduction: CGFloat = 0
-    @State private var activeTurnMaxMeasuredHeight: CGFloat = 0
-    @State private var lastBottomScrollDate = Date.distantPast
     @State private var shouldScrollToBottom = false
     /// Whether the next `shouldScrollToBottom` request should animate. The
     /// stream-end re-assertion sets this false: the streaming→settled row handoff
@@ -80,78 +58,8 @@ struct MessageListView: View {
     @State private var isAtBottom = true
     @State private var scrollRequestTask: Task<Void, Never>?
 
-    private static let bottomAnchorID = "message-list-bottom-anchor"
-    private static let endOfScreenAnchorID = "message-list-end-of-screen"
-    private static let userScrollDownDelta: CGFloat = 4
-    private static let streamingIndicatorEstimatedHeight: CGFloat = 36
-    private static let contentGrowthBottomScrollInterval: TimeInterval = 1
-    private static let pinToTopAnimationDuration: Duration = .milliseconds(320)
-    private static let pinToTopAnimationSeconds: Double = 0.32
-
     var body: some View {
         messageList
-    }
-
-    /// The rows inside the scroll content — extracted so the type-checker handles the
-    /// content separately from the long modifier chain in `messageList`.
-    @ViewBuilder
-    private var messageListRows: some View {
-        messageRows(settledItems[...])
-
-        // Streaming view is outside VStack — text deltas don't affect settled layout
-        if !windowState.focusMode {
-            StreamingMessageView {
-                rebuildSettledItems()
-            }
-            // Suppress layout animations when switching sessions so the pulse indicator
-            // doesn't visually jump as StreamingMessageView changes height.
-            .animation(.none, value: windowState.currentSessionId)
-            .chatMessageListRowStyle()
-        }
-
-        if chatBridge.isStreaming && !chatBridge.hasPendingPlanDecision {
-            // Hide the spinner/dots while the CLI is paused waiting on the
-            // user's plan decision — the model isn't actually generating
-            // tokens, so showing "in progress" is misleading.
-            HStack(alignment: .top, spacing: 0) {
-                StreamingIndicatorView(
-                    isThinking: chatBridge.isThinking,
-                    startDate: chatBridge.streamingStartDate,
-                    agentProvider: chatBridge.agentProvider,
-                    outputTokens: chatBridge.liveOutputTokens
-                )
-                Spacer(minLength: 40)
-            }
-            .chatMessageListRowStyle()
-        }
-
-        Color.clear
-            .frame(height: 1)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.frame(in: .named(chatContentCoordinateSpace)).minY
-            } action: { newValue in
-                updateTailSpacerMinY(newValue)
-            }
-
-        Color.clear
-            .frame(height: 1)
-            .id(Self.endOfScreenAnchorID)
-
-        Color.clear
-            .frame(height: minTailSpacer)
-
-        Color.clear
-            .frame(height: pinTailSpacerExtraHeight)
-
-        bottomAnchor
-    }
-
-    /// A 1pt sentinel row at the end of the transcript — the target every
-    /// scroll-to-bottom aims at.
-    private var bottomAnchor: some View {
-        Color.clear
-            .frame(height: 1)
-            .id(Self.bottomAnchorID)
     }
 
     private var messageList: some View {
@@ -242,17 +150,8 @@ struct MessageListView: View {
             return
         }
         isSessionReady = false
-        scrollTask?.cancel()
-        scrollTask = nil
-        settleScrollTask?.cancel()
         readyTask?.cancel()
-        pinToTopTask?.cancel()
         cancelScrollRequest()
-        activeTurnUserMessageID = nil
-        isPinningLatestTurnToTop = false
-        canReleasePinnedTurnByScroll = false
-        pendingIndicatorSpacerReduction = 0
-        activeTurnMaxMeasuredHeight = 0
         rebuildSettledItems()
         if isAgentConversation {
             isSessionReady = !chatBridge.isLoadingFromDisk
@@ -271,7 +170,6 @@ struct MessageListView: View {
         // before the lazy stack has realized the freshly-rebuilt rows, stranding the
         // view at the top — which the fade-in would then reveal.
         requestScrollToBottom()
-        anchor.resetToBottom()
         try? await Task.sleep(for: .milliseconds(48))  // let the first re-asserts land before fade-in
         withAnimation(.easeIn(duration: 0.15)) { isSessionReady = true }
     }
@@ -288,7 +186,6 @@ struct MessageListView: View {
         }
         readyTask?.cancel()
         requestScrollToBottom()
-        anchor.resetToBottom()
         // Fade-in lives on `readyTask` so the content-growth path
         // (`scrollToBottomDebounced`, which owns `scrollTask`) cannot cancel it.
         readyTask = Task { @MainActor in
@@ -306,14 +203,11 @@ struct MessageListView: View {
             if !isAgentConversation { requestScrollToBottomIfAtBottom(wasAtBottom) }
             return
         }
-        pendingIndicatorSpacerReduction = 0
         rebuildSettledItems()
-        // The just-finished turn moves out of `StreamingMessageView` and into
-        // the settled list. That row handoff makes the scroll content reload and can
+        // The just-finished turn moves from the live rows into the settled list. That row handoff makes the scroll content reload and can
         // momentarily snap the offset. Re-assert the bottom only if the user was
         // still following the bottom before the handoff.
         if wasAtBottom && !isAgentConversation {
-            anchor.resetToBottom()
             // Non-animated: the row handoff above already reflowed the list and
             // snapped the offset. An animated correction on top of that reads as a
             // visible "scroll up, then glide back to the end" jump; snapping puts
@@ -323,11 +217,6 @@ struct MessageListView: View {
     }
 
     // MARK: - Helpers
-
-    @ViewBuilder
-    private func messageRows(_ messages: some RandomAccessCollection<ChatMessage>) -> some View {
-        ChatMessageListView(messages: Array(messages))
-    }
 
     private var transcriptItems: [ChatTranscriptListItem] {
         var items: [ChatTranscriptListItem] = [
@@ -454,16 +343,7 @@ struct MessageListView: View {
 
     private func prepareForNewUserSend() {
         logScrollState("prepareForNewUserSend")
-        scrollTask?.cancel()
-        scrollTask = nil
-        settleScrollTask?.cancel()
-        pinToTopTask?.cancel()
         cancelScrollRequest()
-        activeTurnUserMessageID = nil
-        isPinningLatestTurnToTop = false
-        canReleasePinnedTurnByScroll = false
-        pendingIndicatorSpacerReduction = 0
-        activeTurnMaxMeasuredHeight = 0
     }
 
     private func requestScrollToBottom(animated: Bool = true, whileFollowing: Bool = false) {
@@ -530,201 +410,6 @@ struct MessageListView: View {
             settled = filtered + settled[(interruptedStart ?? settled.endIndex)...]
         }
         return chatSuppressPlanReadyFollowups(in: settled)
-    }
-
-    // MARK: - Scrolling
-
-    /// `true` while the user is driving the scroll — finger/trackpad down or a
-    /// post-flick glide. Our own programmatic `.animating` scroll and the
-    /// settled `.idle` state are not user-driven.
-    private var isUserDrivenScroll: Bool {
-        switch scrollPhase {
-        case .interacting, .tracking, .decelerating: return true
-        case .idle, .animating: return false
-        @unknown default: return false
-        }
-    }
-
-    /// A stricter check for releasing the mobile-style top pin. Desktop scroll
-    /// animations can pass through `.decelerating`; treating that as a release
-    /// makes the programmatic pin immediately bounce back to the bottom.
-    private var isDirectUserScroll: Bool {
-        switch scrollPhase {
-        case .interacting, .tracking: return true
-        case .idle, .animating, .decelerating: return false
-        @unknown default: return false
-        }
-    }
-
-    /// The user message whose geometry drives the active turn spacer.
-    private var trackedUserMessageID: UUID? {
-        activeTurnUserMessageID ?? settledItems.last(where: { $0.role == .user })?.id
-    }
-
-    private var minTailSpacer: CGFloat {
-        16
-    }
-
-    /// Extra spacer for the active turn. It starts large enough for the sent
-    /// user message to sit at the top, then shrinks as the assistant response
-    /// grows into that space.
-    private var pinTailSpacerExtraHeight: CGFloat {
-        guard activeTurnUserMessageID != nil else { return 0 }
-        guard scrollViewHeight > 0 else { return 0 }
-        let latestTurnHeight = max(activeTurnMaxMeasuredHeight, rawActiveTurnMeasuredHeight)
-        return max(0, scrollViewHeight - latestTurnHeight - minTailSpacer)
-    }
-
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        logScrollState("scrollToBottom.now")
-        proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
-    }
-
-    /// Coalesced scroll-to-bottom for content growth. Streaming can update the
-    /// geometry once per token; keep bottom-follow to at most one scroll per
-    /// second so it doesn't fight SwiftUI's lazy layout.
-    private func scrollToBottomDebounced(_ proxy: ScrollViewProxy) {
-        guard scrollTask == nil else { return }
-        logScrollState("scrollToBottom.debounceScheduled")
-        let elapsed = Date().timeIntervalSince(lastBottomScrollDate)
-        let delay = max(0, Self.contentGrowthBottomScrollInterval - elapsed)
-        scrollTask = Task { @MainActor in
-            let delayNanoseconds = UInt64(delay * 1_000_000_000)
-            if delayNanoseconds > 0 {
-                try? await Task.sleep(nanoseconds: delayNanoseconds)
-            }
-            guard !Task.isCancelled else { return }
-            scrollTask = nil
-            guard !isUserDrivenScroll, !isPinningLatestTurnToTop else { return }
-            lastBottomScrollDate = Date()
-            logScrollState("scrollToBottom.debounceFired")
-            scrollToBottom(proxy)
-        }
-    }
-
-    /// Re-assert the bottom on every frame for a short window.
-    ///
-    /// A single scroll can land before the lazy stack has realized the freshly-rebuilt
-    /// rows (session open / disk load), or while the streaming→settled row
-    /// handoff is still reloading the list — in both cases the offset snaps to
-    /// the top. Re-asserting corrects the snap within a frame, before it becomes
-    /// visible. Bails the moment the user grabs the scroll so it never fights a
-    /// drag — our own `.animating` scroll is not user-driven.
-    private func settleAtBottom(proxy: ScrollViewProxy, reason: String) {
-        settleScrollTask?.cancel()
-        PerformanceDiagnostics.increment("chat.scroll_settle.\(reason)")
-        settleScrollTask = Task { @MainActor in
-            for _ in 0..<12 {
-                guard !Task.isCancelled, !isUserDrivenScroll else { return }
-                scrollToBottom(proxy)
-                try? await Task.sleep(for: .milliseconds(16))
-            }
-        }
-    }
-
-    /// Pin a freshly sent user message to the top of the viewport.
-    private func pinSentMessageToTop(_ id: UUID, proxy: ScrollViewProxy, animated: Bool) {
-        scrollTask?.cancel()
-        scrollTask = nil
-        settleScrollTask?.cancel()
-        pinToTopTask?.cancel()
-        canReleasePinnedTurnByScroll = false
-        logScrollState("pinTop.scheduled")
-        pinToTopTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(16))
-            if animated {
-                guard !Task.isCancelled else { return }
-                logScrollState("pinTop.animated")
-                withAnimation(.easeInOut(duration: Self.pinToTopAnimationSeconds)) {
-                    proxy.scrollTo(id, anchor: .top)
-                }
-                try? await Task.sleep(for: Self.pinToTopAnimationDuration)
-            }
-            for attempt in 0..<8 {
-                guard !Task.isCancelled else { return }
-                if attempt == 0 || attempt == 7 {
-                    logScrollState("pinTop.settle")
-                }
-                var transaction = Transaction()
-                transaction.animation = nil
-                withTransaction(transaction) {
-                    proxy.scrollTo(id, anchor: .top)
-                }
-                try? await Task.sleep(for: .milliseconds(16))
-            }
-            guard !Task.isCancelled, isPinningLatestTurnToTop else { return }
-            canReleasePinnedTurnByScroll = true
-            logScrollState("pinTop.armedRelease")
-        }
-    }
-
-    private func repinActiveTurnIfNeeded(proxy: ScrollViewProxy) -> Bool {
-        guard isPinningLatestTurnToTop, let id = activeTurnUserMessageID else {
-            return false
-        }
-        pinSentMessageToTop(id, proxy: proxy, animated: false)
-        return true
-    }
-
-    private func releasePinnedTurnToBottom(proxy: ScrollViewProxy) {
-        logScrollState("pinTop.releaseToBottom")
-        pinToTopTask?.cancel()
-        canReleasePinnedTurnByScroll = false
-        isPinningLatestTurnToTop = false
-        pendingIndicatorSpacerReduction = 0
-        anchor.resetToBottom()
-        scrollTask?.cancel()
-        scrollTask = nil
-        lastBottomScrollDate = Date()
-        scrollToBottom(proxy)
-    }
-
-    /// `minY` of the latest user message — fed back from `ChatMessageListView`.
-    private func updateLatestUserMinY(_ value: CGFloat) {
-        guard abs(value - latestUserMinY) > 0.5 else { return }
-        var transaction = Transaction()
-        transaction.animation = nil
-        withTransaction(transaction) { latestUserMinY = value }
-        updateActiveTurnMaxMeasuredHeight()
-        logScrollState("latestUserMinY.updated")
-    }
-
-    /// `minY` of the tail spacer — its distance from the user message is the
-    /// height of the latest turn.
-    private func updateTailSpacerMinY(_ value: CGFloat) {
-        guard abs(value - tailSpacerMinY) > 0.5 else { return }
-        let oldValue = tailSpacerMinY
-        var transaction = Transaction()
-        transaction.animation = nil
-        withTransaction(transaction) {
-            tailSpacerMinY = value
-            if pendingIndicatorSpacerReduction > 0, value > oldValue {
-                pendingIndicatorSpacerReduction = 0
-            }
-        }
-        updateActiveTurnMaxMeasuredHeight()
-        logScrollState("tailSpacerMinY.updated")
-    }
-
-    private var rawActiveTurnMeasuredHeight: CGFloat {
-        max(0, tailSpacerMinY - latestUserMinY) + pendingIndicatorSpacerReduction
-    }
-
-    private func startActiveTurn(_ id: UUID) {
-        activeTurnUserMessageID = id
-        activeTurnMaxMeasuredHeight = 0
-        updateActiveTurnMaxMeasuredHeight()
-    }
-
-    private func updateActiveTurnMaxMeasuredHeight() {
-        guard activeTurnUserMessageID != nil else { return }
-        let measured = rawActiveTurnMeasuredHeight
-        guard measured > activeTurnMaxMeasuredHeight + 0.5 else { return }
-        var transaction = Transaction()
-        transaction.animation = nil
-        withTransaction(transaction) {
-            activeTurnMaxMeasuredHeight = measured
-        }
     }
 
     private func logScrollState(_ label: String) {

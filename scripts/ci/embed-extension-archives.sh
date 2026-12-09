@@ -6,8 +6,13 @@ destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/BundledExtensi
 mode=bundle
 extra=()
 if [[ "$CONFIGURATION" == Release && " ${OTHER_SWIFT_FLAGS:-} " == *" -DRXCODE_EXTENSION_RELEASE_GATE "* ]]; then
-    mode=probe
-    extra+=(--probe-resources "${RXCODE_EXTENSION_PROBE_RESOURCES:?The candidate needs the signed discovery fixture}")
+    if [[ -n "${RXCODE_EXTENSION_PROBE_RESOURCES:-}" ]]; then
+        mode=probe
+        extra+=(--probe-resources "$RXCODE_EXTENSION_PROBE_RESOURCES")
+    elif [[ ! -f Extensions/bundled.lock.json ]]; then
+        printf '%s\n' 'An extension-enabled Release needs Extensions/bundled.lock.json or RXCODE_EXTENSION_PROBE_RESOURCES.' >&2
+        exit 1
+    fi
 elif [[ "$CONFIGURATION" != Debug && ! -f Extensions/bundled.lock.json ]]; then
     # Production keeps built-in providers until the signed releases have been pinned.
     exit 0
@@ -20,7 +25,7 @@ if [[ "$CONFIGURATION" == Debug ]]; then
 import hashlib, pathlib, subprocess
 root = pathlib.Path.cwd()
 digest = hashlib.sha256(subprocess.check_output(["xcrun", "swiftc", "--version"]))
-patterns = ["Extensions/*/Sources/*.swift", "Extensions/*/extension.json", "Extensions/*/README.md",
+patterns = ["Extensions/**/Sources/*.swift", "Extensions/**/extension.json", "Extensions/**/README.md",
             "Extensions/*/icon.png", "Extensions/*/Resources/Localizable.xcstrings", "Extensions/TestVectors/*.json",
             "Packages/Sources/RxCodeExtension*/**/*",
             "Packages/Sources/rxcode-extension/*.swift", "Packages/Sources/CExtensionArchive/**/*",

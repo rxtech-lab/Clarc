@@ -18,6 +18,8 @@ SOURCE = ROOT / "Extensions"
 TRUST = ROOT / "Packages/Sources/RxCodeExtensionDistribution/Resources/production-trust.json"
 PROVIDERS = {"github-ci", "neon", "turso", "vercel", "cloudflare", "ai-usage", "ai-limits",
              "acp-opencode", "acp-antigravity"}
+ADAPTERS = {"ltx-video-adapter": "adapter/ltx", "wan-video-adapter": "adapter/wan"}
+EXTENSIONS = PROVIDERS | set(ADAPTERS)
 API = "https://www.flowcy.dev/api/v1"
 LIMIT = 50 * 1024 * 1024
 
@@ -80,7 +82,7 @@ def verify(cli, folder, ident, keyfile, revocation_key):
 def package(cli, provider, workspace, archive, signer):
     workspace.mkdir(parents=True)
     bundle = workspace / "Contributor.app"
-    run(cli, "build", SOURCE / provider, "--output", bundle, "--sign", signer)
+    run(cli, "build", SOURCE / ADAPTERS.get(provider, provider), "--output", bundle, "--sign", signer)
     if signer != "-":
         require("T7GYB573Y6" in signer, "Unexpected Developer ID team")
         pre_staple = workspace / "submit.zip"
@@ -103,7 +105,7 @@ def debug(cli, folder, scratch, keys):
     run(cli, "sign-revocation", "--document", policy, "--key-env", "DEBUG_REVOCATION_KEY",
         "--output", folder / "revocations.json.sig", env=debug_env)
     pins = []
-    for provider in sorted(PROVIDERS):
+    for provider in sorted(EXTENSIONS):
         ident = release_id(provider)
         archive = folder / (ident + ".zip")
         metadata = package(cli, provider, scratch / provider, archive, "-")
@@ -128,13 +130,28 @@ def probe(cli, folder, keyfile, source):
     envelope = read(folder / (ident + ".sig.json"))
     require(envelope["id"] == ident and envelope["pluginApi"] == "2.0", "Unexpected probe envelope")
     verify(cli, folder, ident, keyfile, pins["revocationKey"])
+    for adapter in sorted(ADAPTERS):
+        adapter_id = release_id(adapter)
+        archive = source / (adapter_id + ".zip")
+        envelope = source / (adapter_id + ".sig.json")
+        if not archive.exists() and not envelope.exists():
+            continue
+        require(pins["appleSigning"] == "developerID", "Installed adapter checks require Developer ID signing")
+        shutil.copyfile(archive, folder / archive.name)
+        shutil.copyfile(envelope, folder / envelope.name)
+        verify(cli, folder, adapter_id, keyfile, pins["revocationKey"])
 
 
 def bundle(cli, folder, keys):
     pins = trust()
     write(keys, pins["keys"])
     lock = read(SOURCE / "bundled.lock.json")
-    require(len(lock) == 9 and {p["id"] for p in lock} == {release_id(p) for p in PROVIDERS}, "Expected nine release pins")
+    locked = {p["id"] for p in lock}
+    expected = [{release_id(p) for p in group} for group in (PROVIDERS, EXTENSIONS)]
+    require(len(locked) == len(lock) and locked in expected,
+            "The lock must pin all usage providers and may pin both model adapters")
+    if locked == expected[1]:
+        require(pins["appleSigning"] == "developerID", "Bundled model adapters require Developer ID signing")
     policy, headers = fetch(API + "/extensions/revocations")
     (folder / "revocations.json").write_bytes(policy)
     signature = headers.get("X-RxCode-Signature")
@@ -167,6 +184,8 @@ def publish(cli, scratch, keyfile, providers, signer, probe_artifacts=None, prob
                 "Specify a three-component numeric probe version without leading zeros")
     pins = trust()
     require((signer == "-") == (pins["appleSigning"] == "adHoc"), "Signer differs from the pinned Apple signing mode")
+    require(not (providers & ADAPTERS.keys()) or pins["appleSigning"] == "developerID",
+            "Publishing model adapters requires the pinned Developer ID signing mode")
     require(os.environ["RXCODE_EXTENSION_KEY_ID"] == pins["active"], "CI must use the pinned active key")
     require(os.environ.get("GITHUB_REF") == "refs/heads/main", "Publishing requires main")
     token = os.environ["FLOWCY_EXTENSIONS_TOKEN"]
@@ -222,7 +241,7 @@ def main():
     parser.add_argument("--probe-resources", type=Path)
     parser.add_argument("--probe-artifacts", type=Path, help="Directory produced by build-probe.sh package")
     parser.add_argument("--probe-version", help="Exact version to publish in the manual gate workflow")
-    parser.add_argument("--provider", choices=sorted(PROVIDERS), action="append")
+    parser.add_argument("--provider", choices=sorted(EXTENSIONS), action="append")
     parser.add_argument("--since", help="Publish providers affected since this Git commit")
     parser.add_argument("--sign", default="-")
     args = parser.parse_args()
@@ -237,12 +256,12 @@ def main():
             return
         require(args.probe_artifacts is None and args.probe_version is None, "Probe publish options require publish-probe")
         if args.mode == "publish":
-            selected = set(args.provider or PROVIDERS)
+            selected = set(args.provider or EXTENSIONS)
             if args.since and args.since != "0" * 40:
                 require(re.fullmatch(r"[0-9a-f]{40}", args.since), "Invalid base commit")
                 files = run("git", "diff", "--name-only", args.since, "HEAD", "--").decode().splitlines()
                 if not any(f.startswith("Packages/Sources/RxCodeExtensionSDK/") for f in files):
-                    selected = {p for p in selected if any(f.startswith(f"Extensions/{p}/") for f in files)}
+                    selected = {p for p in selected if any(f.startswith(f"Extensions/{ADAPTERS.get(p, p)}/") for f in files)}
             if selected:
                 publish(cli, scratch, keys, selected, args.sign)
             return

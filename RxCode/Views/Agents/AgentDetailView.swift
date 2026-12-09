@@ -38,12 +38,18 @@ struct AgentDetailView: View {
         .task(id: agent.id) {
             do {
                 try await state.ensureAgentWorkingDirectory(agent)
+                guard !Task.isCancelled else { return }
                 // Keep a thread opened from elsewhere (notification, teammate request).
                 if let projectId = window.selectedProject?.id, agent.owns(projectId: projectId) { return }
                 state.openAgentConversation(agent.id, in: window)
             } catch {
                 window.showError = true
                 window.errorMessage = error.localizedDescription
+            }
+        }
+        .onChange(of: window.currentSessionId) { _, id in
+            if id != nil, let projectID = window.selectedProject?.id, agent.owns(projectId: projectID) {
+                tab = .chat
             }
         }
     }

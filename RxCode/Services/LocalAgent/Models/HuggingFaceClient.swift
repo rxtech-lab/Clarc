@@ -101,22 +101,23 @@ nonisolated enum HuggingFaceClient {
     static func variants(of summary: HFModelSummary) async throws -> [HFModelVariant] {
         switch summary.format {
         case .gguf: try await variants(of: summary.id)
-        case .mlx: try await mlxVariant(of: summary.id).map { [$0] } ?? []
+        case .mlx: try await mlxVariant(of: summary.id, revision: summary.revision).map { [$0] } ?? []
         }
     }
 
     /// Every file of an MLX repo, or nil when it has no safetensors weights.
-    static func mlxVariant(of repoID: String) async throws -> HFModelVariant? {
-        var components = URLComponents(url: base.appending(path: "api/models/\(repoID)/tree/main"), resolvingAgainstBaseURL: false)!
+    static func mlxVariant(of repoID: String, revision: String? = nil) async throws -> HFModelVariant? {
+        var components = URLComponents(url: base.appending(path: "api/models/\(repoID)/tree/\(revision ?? "main")"), resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "recursive", value: "true")]
         guard let entries = try await fetchJSON(components.url!) as? [[String: Any]] else { throw ClientError.malformed }
         let files = mlxFiles(entries)
         guard files.contains(where: { $0.path.hasSuffix(".safetensors") }) else { return nil }
-        let bits = try? await mlxConfig(of: repoID).bits
+        let bits = try? await mlxConfig(of: repoID, revision: revision).bits
         return HFModelVariant(
             files: files.map(\.path).sorted(),
             sizeBytes: files.reduce(0) { $0 + $1.size },
-            quantization: LocalModelFormat.mlxQuantization(repoID: repoID, bits: bits)
+            quantization: LocalModelFormat.mlxQuantization(repoID: repoID, bits: bits),
+            revision: revision, fileSizes: Dictionary(files.map { ($0.path, $0.size) }, uniquingKeysWith: { first, _ in first })
         )
     }
 
@@ -133,8 +134,8 @@ nonisolated enum HuggingFaceClient {
     }
 
     /// Context length and quantization bits from an MLX repo's `config.json`.
-    static func mlxConfig(of repoID: String) async throws -> (contextLength: Int?, bits: Int?) {
-        guard let config = try await fetchJSON(downloadURL(repoID: repoID, file: "config.json")) as? [String: Any] else {
+    static func mlxConfig(of repoID: String, revision: String? = nil) async throws -> (contextLength: Int?, bits: Int?) {
+        guard let config = try await fetchJSON(downloadURL(repoID: repoID, file: "config.json", revision: revision)) as? [String: Any] else {
             throw ClientError.malformed
         }
         // Multimodal configs nest the language model's settings.
@@ -201,8 +202,8 @@ nonisolated enum HuggingFaceClient {
         return singles
     }
 
-    static func downloadURL(repoID: String, file: String) -> URL {
-        base.appending(path: "\(repoID)/resolve/main/\(file)")
+    static func downloadURL(repoID: String, file: String, revision: String? = nil) -> URL {
+        base.appending(path: "\(repoID)/resolve/\(revision ?? "main")/\(file)")
     }
 
     /// The repo's model card (`README.md`) as renderable markdown — its YAML
@@ -255,7 +256,7 @@ nonisolated enum HuggingFaceClient {
     // MARK: - Private
 
     private static let expandItems = ["gguf", "safetensors", "config", "author", "downloads", "likes", "lastModified",
-                                      "private", "gated", "pipeline_tag", "library_name", "tags"]
+                                      "private", "gated", "pipeline_tag", "library_name", "tags", "sha"]
         .map { URLQueryItem(name: "expand[]", value: $0) }
 
     private static func fetchJSON(_ url: URL) async throws -> Any {
@@ -315,7 +316,10 @@ nonisolated enum HuggingFaceClient {
             isGated: object["gated"].map { !(($0 as? Bool) == false) } ?? false,
             pipelineTag: object["pipeline_tag"] as? String,
             libraryName: object["library_name"] as? String,
-            tags: object["tags"] as? [String] ?? []
+            tags: object["tags"] as? [String] ?? [],
+            revision: (object["sha"] as? String).flatMap { value in
+                value.utf8.count == 40 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } ? value : nil
+            }
         )
     }
 }

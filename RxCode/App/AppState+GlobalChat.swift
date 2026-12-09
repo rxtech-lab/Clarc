@@ -38,15 +38,4 @@ extension AppState {
         }
     }
 
-    func openGlobalChat(in window: WindowState) {
-        window.cancelSessionSwitchTask()
-        selectProject(globalChatProject, in: window)
-        window.generalRoute = .chat
-        window.requestInputFocus = true
-    }
-
-    func startNewGlobalChat(in window: WindowState) {
-        openGlobalChat(in: window)
-        startNewChat(in: window)
-    }
 }

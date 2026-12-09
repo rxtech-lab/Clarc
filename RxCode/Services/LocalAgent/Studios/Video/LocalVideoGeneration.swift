@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Synchronization
 import RxAgentCore
@@ -44,8 +45,8 @@ nonisolated struct LocalVideoRecipe: Codable, Equatable, Sendable {
     /// `--mode vid_gen` and `--cfg-scale 1.0` are required: H3 otherwise takes
     /// the image path or aborts on the default guidance of 7.0. The 32B text
     /// encoder runs on the CPU so the denoiser keeps the GPU's working set.
-    func arguments(denoiser: URL, directory: URL, prompt: String, output: URL, settings: VideoGenerationSettings = .init()) -> [String] {
-        let settings = settings.validated
+    func arguments(denoiser: URL, directory: URL, prompt: String, output: URL, settings: ResolvedVideoSettings) throws -> [String] {
+        guard let fps = settings.fps, let steps = settings.steps else { throw VideoModelRules.RuleError.invalidAdapter }
         return [
             "--mode", "vid_gen",
             "--diffusion-model", denoiser.path,
@@ -54,8 +55,8 @@ nonisolated struct LocalVideoRecipe: Codable, Equatable, Sendable {
             "--audio-vae", directory.appending(path: audioVAE.localName).path,
             "--prompt", prompt,
             "--width", String(settings.width), "--height", String(settings.height),
-            "--video-frames", String(settings.frames), "--fps", String(settings.fps),
-            "--steps", String(settings.steps), "--cfg-scale", "1.0",
+            "--video-frames", String(settings.frames), "--fps", String(fps),
+            "--steps", String(steps), "--cfg-scale", "1.0",
             // sd-cli otherwise seeds every clip with 42.
             "--seed", String(settings.seed),
             "--backend", "te=cpu", "--diffusion-fa",
@@ -139,38 +140,63 @@ nonisolated struct VideoGenerationTool: HarnessTool {
               case .string(let modelID)? = fields["model"], let job = await job(modelID) else {
             return Self.failure("The selected model can't generate video.")
         }
-        // Text to video: attachment lines are not part of the scene.
-        let prompt = LocalStudioPrompt(message).text
-        let settings = savedSettings.applying(
-            await StudioConfigAgent.overrides(model: job.model, modelsRoot: job.modelsRoot, prompt: prompt, taskModel: job.taskModel, status: status))
+        let input = LocalStudioPrompt(message)
+        let prompt = input.text
         do {
+            let savedConfig = StudioModelConfig.load(modelID: job.model.id)
+            let rules = try await VideoModelAdapterHost.rules(for: job.model, settings: savedSettings, modelConfig: savedConfig)
+            let startImage = input.images.first
+            if let startImage, !FileManager.default.isReadableFile(atPath: startImage) {
+                throw MLXStudioMedia.Failure("The start image is unavailable. Attach the image again before generating.")
+            }
+            let modelValues = savedConfig?.values ?? [:]
+            // Validate the user's choices before setup, downloads or auto tuning.
+            let initial = try rules.resolve(savedSettings, modelValues: modelValues, hasStartImage: startImage != nil)
+            let settings: ResolvedVideoSettings
+            if savedConfig?.mode == .auto, let taskModel = job.taskModel {
+                var config = rules.studioConfig(modelID: job.model.id, previous: savedConfig)
+                config.parameters.removeAll { modelValues[$0.key] != nil || savedSettings.explicitValue(for: $0.key) != nil }
+                if !config.parameters.isEmpty,
+                   let values = await StudioConfigAgent.autoValues(config: config, model: job.model, prompt: prompt,
+                                                                    taskModel: taskModel, status: status) {
+                    settings = try rules.resolve(savedSettings, modelValues: modelValues, automatic: values, hasStartImage: startImage != nil)
+                } else {
+                    settings = initial
+                }
+            } else {
+                settings = initial
+            }
+            try Task.checkCancellation()
             if job.model.format == .mlx {
+                status("Verifying checkpoint files…")
+                try VideoCheckpoint.verify(job.model, root: job.modelsRoot, rules: rules)
                 await manager.stop()
-                return try await MLXStudioMedia.video(job: job, prompt: LocalStudioPrompt(message), settings: settings, status: status)
+                return try await MLXStudioMedia.video(job: job, prompt: input, target: rules.target, settings: settings, status: status)
             }
             let (cli, recipe) = try await job.prepare(report)
             // The denoiser and encoder need the memory a chat model holds.
             await manager.stop()
 
             try FileManager.default.createDirectory(at: job.outputDirectory, withIntermediateDirectories: true)
-            let output = job.outputDirectory.appending(path: VideoGenerationTool.fileName(for: prompt))
+            let output = job.outputDirectory.appending(path: "\(UUID().uuidString.prefix(8))-\(Self.fileName(for: prompt))")
+            var completed = false
+            defer { if !completed { try? FileManager.default.removeItem(at: output) } }
             // sd-cli's AVI is the one container whose audio converts cleanly.
             let avi = FileManager.default.temporaryDirectory.appending(path: "rxcode-\(UUID().uuidString).avi")
             defer { try? FileManager.default.removeItem(at: avi) }
-            let arguments = recipe.arguments(
+            let arguments = try recipe.arguments(
                 denoiser: job.model.primaryFile(in: job.modelsRoot), directory: job.model.directory(in: job.modelsRoot),
                 prompt: prompt, output: avi, settings: settings
             )
-            status("Generating…")
+            status("Generating \(settings.frames) frames…")
             let started = Date()
             try await StableDiffusionProcess.run(cli: cli, arguments: arguments, status: status)
             status("Saving MP4…")
             try await AVIToMP4Converter.convert(avi: avi, to: output)
-            let result = VideoGenerationResult(
-                savedPath: output.path, prompt: prompt, model: job.model.displayName,
-                elapsedSeconds: Int(Date().timeIntervalSince(started)),
-                width: settings.width, height: settings.height
-            )
+            let result = try await VideoGenerationResult.inspect(output, prompt: prompt, model: job.model.displayName,
+                                                                 started: started, sourcePath: nil)
+            try Task.checkCancellation()
+            completed = true
             return HarnessToolOutput(text: result.json, title: "Generated video")
         } catch is CancellationError {
             throw CancellationError()
@@ -196,6 +222,34 @@ nonisolated struct VideoGenerationResult: Codable, Equatable {
     let height: Int
     /// The start frame this clip continued from, if any.
     var sourcePath: String? = nil
+    var frames: Int? = nil
+
+    static func inspect(_ url: URL, prompt: String, model: String, started: Date, sourcePath: String?) async throws -> Self {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first,
+              try await asset.load(.duration).seconds > 0 else {
+            throw MLXStudioMedia.Failure("The engine finished without writing a playable video.")
+        }
+        let size = try await track.load(.naturalSize)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { throw MLXStudioMedia.Failure("The generated video's frames could not be read.") }
+        reader.add(output)
+        guard reader.startReading() else { throw MLXStudioMedia.Failure("The generated video's frames could not be read.") }
+        defer { if reader.status == .reading { reader.cancelReading() } }
+        var frames = 0
+        while let sample = output.copyNextSampleBuffer() {
+            try Task.checkCancellation()
+            frames += CMSampleBufferGetNumSamples(sample)
+        }
+        guard frames > 0, reader.status == .completed else {
+            throw MLXStudioMedia.Failure("The generated video did not contain a complete video track.")
+        }
+        return Self(savedPath: url.path, prompt: prompt, model: model,
+                    elapsedSeconds: Int(Date().timeIntervalSince(started)), width: Int(size.width), height: Int(size.height),
+                    sourcePath: sourcePath, frames: frames)
+    }
 
     var json: String {
         let encoder = JSONEncoder()

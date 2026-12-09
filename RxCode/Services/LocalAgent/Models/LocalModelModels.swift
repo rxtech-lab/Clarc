@@ -49,6 +49,7 @@ nonisolated struct LocalModelInfo: Codable, Identifiable, Hashable, Sendable {
     var format: LocalModelWeightFormat = .gguf
     var huggingFaceMetadata: HFModelSummary? = nil
     var alias: String? = nil
+    var expectedFileSizes: [String: Int64]? = nil
 
     /// Which studio the model opens in, from its saved Hugging Face task.
     /// Models saved without metadata are chat models.
@@ -80,7 +81,7 @@ nonisolated struct LocalModelInfo: Codable, Identifiable, Hashable, Sendable {
 
 extension LocalModelInfo {
     private enum CodingKeys: String, CodingKey {
-        case repoID, author, files, sizeBytes, parameterCount, contextLength, architecture, quantization, downloadedAt, format, huggingFaceMetadata, alias
+        case repoID, author, files, sizeBytes, parameterCount, contextLength, architecture, quantization, downloadedAt, format, huggingFaceMetadata, alias, expectedFileSizes
     }
 
     /// Entries saved before MLX support have no `format`; they are GGUF.
@@ -98,6 +99,7 @@ extension LocalModelInfo {
         format = try container.decodeIfPresent(LocalModelWeightFormat.self, forKey: .format) ?? .gguf
         huggingFaceMetadata = try container.decodeIfPresent(HFModelSummary.self, forKey: .huggingFaceMetadata)
         alias = try container.decodeIfPresent(String.self, forKey: .alias)
+        expectedFileSizes = try container.decodeIfPresent([String: Int64].self, forKey: .expectedFileSizes)
     }
 }
 
@@ -148,6 +150,7 @@ nonisolated struct HFModelSummary: Codable, Identifiable, Hashable, Sendable {
     var pipelineTag: String? = nil
     var libraryName: String? = nil
     var tags: [String] = []
+    var revision: String? = nil
 
     var licenses: [String] {
         tags.filter { $0.hasPrefix("license:") }.map { String($0.dropFirst("license:".count)) }
@@ -174,6 +177,8 @@ nonisolated struct HFModelVariant: Codable, Identifiable, Hashable, Sendable {
     let files: [String]
     let sizeBytes: Int64
     let quantization: String?
+    var revision: String? = nil
+    var fileSizes: [String: Int64]? = nil
 
     var displayName: String { quantization ?? (files.first ?? "") }
 }

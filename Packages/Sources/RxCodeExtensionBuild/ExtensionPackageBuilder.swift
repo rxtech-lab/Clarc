@@ -93,7 +93,9 @@ public enum ExtensionPackageBuilder {
         info["RxCodeDevelopmentGeneration"] = generation
         info["CFBundlePackageType"] = "XPC!"
         info["CFBundleExecutable"] = "Service"
-        info["EXAppExtensionAttributes"] = ["EXExtensionPointIdentifier": workspacePoint]
+        let extensionPoint = manifest.contributes.modelAdapters?.isEmpty == false
+            ? "app.rxlab.flowcy.code.model-adapter" : workspacePoint
+        info["EXAppExtensionAttributes"] = ["EXExtensionPointIdentifier": extensionPoint]
         try writePlist(info, to: appex.appending(path: "Contents/Info.plist"))
         let entitlements = staging.appending(path: "Sandbox.plist")
         try writePlist(["com.apple.security.app-sandbox": true], to: entitlements)

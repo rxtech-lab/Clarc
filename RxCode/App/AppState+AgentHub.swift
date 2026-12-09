@@ -96,8 +96,7 @@ extension AppState {
     /// The route a chat in `project` belongs on.
     func chatRoute(for project: Project?) -> GeneralRoute? {
         guard let project else { return nil }
-        if project.isGlobalChat { return .chat }
-        if isAgentProject(project.id) { return .agents }
+        if project.isGlobalChat || isAgentProject(project.id) { return .agents }
         return nil
     }
 
@@ -196,7 +195,6 @@ extension AppState {
     /// Opens one of the agent's threads (conversation or subagent) in `window`.
     func openAgentThread(_ sessionId: String, in window: WindowState) {
         selectSession(id: sessionId, in: window)
-        window.generalRoute = .agents
     }
 
     func applyAgentModel(_ agent: AgentProfile, to window: WindowState) {
@@ -574,7 +572,8 @@ extension AppState {
         let id = resolveCurrentSessionId(sessionID)
         NotificationService.shared.postAgentReplies(
             title: owner.agent.displayName, replies: replies,
-            projectId: owner.agent.id, sessionId: id, postLocalBanner: postLocalBanner,
+            projectId: owner.agent.id, sessionId: id, workspaceID: activeWorkspace.id,
+            postLocalBanner: postLocalBanner,
             shouldPostToMobile: { [weak self] in self?.isViewingChat(id) == false }
         )
     }
@@ -610,7 +609,8 @@ extension AppState {
     func postAgentMessageNotification(title: String, body: String, projectId: UUID?, sessionId: String?) {
         Task {
             await NotificationService.shared.postAgentMessage(
-                title: title, body: body, projectId: projectId, sessionId: sessionId
+                title: title, body: body, projectId: projectId, sessionId: sessionId,
+                workspaceID: activeWorkspace.id
             )
         }
     }

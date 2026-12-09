@@ -16,10 +16,7 @@ struct FlowcyAgentView: View {
     @State private var voiceSession = MobileVoiceInputSession()
     @State private var composerFocused = false
     @State private var confirmingNewChat = false
-    /// One-shot scroll request set when the user sends a prompt or chooses to
-    /// follow a brand-new turn; cleared immediately after scrolling so sheet
-    /// dismissals and unrelated updates preserve the reader's scroll position.
-    @State private var pendingScrollTurnID: UUID?
+    @State private var scrollToLatest = true
     @State private var isFollowingLatestTurn = true
 
     private static let transcriptTopPadding: CGFloat = 16
@@ -32,10 +29,6 @@ struct FlowcyAgentView: View {
             return !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !(message.toolCalls ?? []).isEmpty
         }
-    }
-
-    private var latestUserMessageID: UUID? {
-        visibleMessages.last(where: { $0.role == "user" })?.id
     }
 
     private var waitingForVisibleOutput: Bool {
@@ -84,7 +77,6 @@ struct FlowcyAgentView: View {
                             ForEach(agent.conversations) { conversation in
                                 Button {
                                     MobileHaptics.buttonTap()
-                                    pendingScrollTurnID = nil
                                     agent.selectConversation(conversation.id)
                                     showingConversations = false
                                 } label: {
@@ -121,7 +113,6 @@ struct FlowcyAgentView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("New Chat", systemImage: "square.and.pencil") {
-                            pendingScrollTurnID = nil
                             isFollowingLatestTurn = true
                             agent.newChat()
                             showingConversations = false
@@ -192,7 +183,6 @@ struct FlowcyAgentView: View {
         }
         .confirmationDialog("Start a new chat?", isPresented: $confirmingNewChat, titleVisibility: .visible) {
             Button("New Chat") {
-                pendingScrollTurnID = nil
                 isFollowingLatestTurn = true
                 agent.newChat()
             }
@@ -343,106 +333,56 @@ struct FlowcyAgentView: View {
         selectedProjectMentions = []
         agent.send(text, referencedProjects: reconciled, tools: tools, cloud: cloud)
         isFollowingLatestTurn = true
-        pendingScrollTurnID = latestUserMessageID
+        scrollToLatest = true
     }
 
     private var transcript: some View {
-        GeometryReader { geometry in
-            ScrollViewReader { proxy in
-                ScrollView {
-                    let visible = visibleMessages
-                    let turnStart = visible.lastIndex(where: { $0.role == "user" }) ?? visible.startIndex
-                    let reservedTurnHeight = max(
-                        0,
-                        geometry.size.height - Self.transcriptTopPadding - Self.transcriptBottomClearance
-                    )
-                    LazyVStack(alignment: .leading, spacing: 20) {
-                        ForEach(visible[..<turnStart]) { message in
-                            messageRow(message)
-                        }
-                        // Reserve the remaining viewport for this turn, while keeping
-                        // bottom clearance outside the minHeight frame so short and
-                        // screen-filling replies both sit comfortably above the composer.
-                        VStack(alignment: .leading, spacing: 20) {
-                            ForEach(visible[turnStart...]) { message in
-                                messageRow(message)
-                            }
-                            if waitingForVisibleOutput {
-                                MobileStreamingIndicator()
-                                    .fixedSize(horizontal: true, vertical: true)
-                                    .padding(.horizontal, 14)
-                                    .background(ClaudeTheme.surfacePrimary, in: Capsule())
-                                    .accessibilityIdentifier("flowcy-agent-streaming-indicator")
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(minHeight: latestUserMessageID != nil ? reservedTurnHeight : 0, alignment: .top)
-                        .id("latest-turn")
-                    }
-                    .padding(.top, Self.transcriptTopPadding)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, Self.transcriptBottomClearance)
-                    .frame(maxWidth: 820)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollIndicators(.never, axes: .vertical)
-                .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .scrollDismissesKeyboard(.interactively)
-                .onScrollGeometryChange(for: Bool.self) { geo in
-                    let maxOffset = max(0, geo.contentSize.height - geo.containerSize.height)
-                    let distanceFromBottom = maxOffset - (geo.contentOffset.y + geo.contentInsets.top)
-                    return distanceFromBottom <= 80
-                } action: { _, nearBottom in
-                    isFollowingLatestTurn = nearBottom
-                }
-                .task(id: pendingScrollTurnID) {
-                    guard let targetID = pendingScrollTurnID else { return }
-                    // Let the new turn and its reserved space enter layout
-                    // before requesting a top anchor for a short message.
-                    try? await Task.sleep(for: .milliseconds(50))
-                    guard !Task.isCancelled, pendingScrollTurnID == targetID else { return }
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        proxy.scrollTo("latest-turn", anchor: .top)
-                    }
-                    pendingScrollTurnID = nil
-                }
-                .accessibilityIdentifier("flowcy-agent-transcript")
+        let items = [.accessory(.init(id: "flowcy-top-padding", kind: .topPadding))]
+            + visibleMessages.map(transcriptMessage)
+            + (waitingForVisibleOutput ? [.accessory(.init(id: "flowcy-thinking", kind: .streamingIndicator))] : [])
+        return ChatTranscriptList(
+            items: items,
+            isStreaming: agent.isStreaming,
+            shouldScrollToBottom: scrollToLatest,
+            isAtBottom: $isFollowingLatestTurn,
+            rowPadding: EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16),
+            accessibilityIdentifier: "flowcy-agent-transcript"
+        ) { accessory in
+            if accessory.kind == .topPadding {
+                Color.clear.frame(height: Self.transcriptTopPadding)
+            } else if accessory.kind == .streamingIndicator {
+                MobileStreamingIndicator()
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(.horizontal, 14)
+                    .background(ClaudeTheme.surfacePrimary, in: Capsule())
+                    .accessibilityIdentifier("flowcy-agent-streaming-indicator")
             }
+        }
+        .environment(\.showsTranscriptMessageSlider, false)
+        .mobileDismissesKeyboardOnScroll(.interactively)
+        .frame(maxWidth: 820)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, Self.transcriptBottomClearance)
+        .id(agent.activeConversationID)
+        .task(id: agent.activeConversationID) {
+            isFollowingLatestTurn = true
+            scrollToLatest = true
+        }
+        .task(id: scrollToLatest) {
+            guard scrollToLatest else { return }
+            try? await Task.sleep(for: .milliseconds(50))
+            if !Task.isCancelled { scrollToLatest = false }
         }
     }
 
-    @ViewBuilder
-    private func messageRow(_ message: FlowcyChatMessage) -> some View {
-        if message.role == "user" {
-            HStack(alignment: .top, spacing: 0) {
-                Spacer(minLength: 40)
-                MarkdownContentView(text: message.text, style: .rxCodeChatUser, expandsHorizontally: false)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 14)
-                    .background(ClaudeTheme.userBubble, in: UnevenRoundedRectangle(
-                        topLeadingRadius: ClaudeTheme.cornerRadiusLarge,
-                        bottomLeadingRadius: ClaudeTheme.cornerRadiusLarge,
-                        bottomTrailingRadius: 4,
-                        topTrailingRadius: ClaudeTheme.cornerRadiusLarge
-                    ))
-                    .frame(maxWidth: 500, alignment: .trailing)
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .accessibilityIdentifier("flowcy-agent-user-message")
-        } else if message.role != "tool", !message.text.isEmpty || !(message.toolCalls ?? []).isEmpty {
-            // Tool results stay out of the transcript; calls render as a compact timeline.
-            VStack(alignment: .leading, spacing: 10) {
-                if !message.text.isEmpty {
-                    MarkdownContentView(text: message.text)
-                        .textSelection(.enabled)
-                }
-                if let calls = message.toolCalls, !calls.isEmpty {
-                    ToolActivityGroupView(tools: calls, isStreaming: agent.isStreaming && message.id == agent.messages.last?.id)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
+    private func transcriptMessage(_ message: FlowcyChatMessage) -> ChatTranscriptListItem {
+        let isUser = message.role == "user"
+        let isLive = !isUser && agent.isStreaming && message.id == agent.messages.last?.id
+        var blocks: [MessageBlock] = message.text.isEmpty ? [] : [
+            .text(message.text, id: "\(message.id.uuidString)-text")
+        ]
+        blocks += (message.toolCalls ?? []).map(MessageBlock.toolCall)
+        return .message(ChatMessage(id: message.id, role: isUser ? .user : .assistant, blocks: blocks, isStreaming: isLive))
     }
 
     private func argumentsMarkdown(_ value: JSONValue) -> String {

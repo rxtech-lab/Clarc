@@ -6,12 +6,12 @@ struct HistoryListView: View {
     @Environment(WindowState.self) private var windowState
     @Environment(\.openWindow) private var openWindow
     var scopedProjectId: UUID? = nil
-    /// Selecting a row opens the thread in the Chat tab instead of the project chat.
-    var opensInChatTab = false
+    /// Selecting a row opens the thread in the Agents conversation pane.
+    var opensInAgents = false
     /// Called after a row opens its thread, e.g. so a presenting sheet can dismiss.
     var onSelectSession: (() -> Void)? = nil
 
-    private var isScoped: Bool { scopedProjectId != nil || windowState.isProjectWindow }
+    private var isScoped: Bool { scopedProjectId != nil || (windowState.isProjectWindow && !opensInAgents) }
     private var includesAllProjects: Bool { !isScoped && showAllProjects }
 
     @State private var renamingSession: ChatSession?
@@ -155,6 +155,7 @@ struct HistoryListView: View {
             }
             .buttonStyle(.borderless)
             .help(showArchived ? "Show active chats" : "Show archived chats")
+            .accessibilityIdentifier("history-archive-filter")
 
             Button {
                 showDeleteAllAlert = true
@@ -243,10 +244,10 @@ struct HistoryListView: View {
         Binding<String?>(
             get: { appState.currentSession(in: windowState)?.id },
             set: { id in
-                // List can write its selection while the Chat tab is removed.
-                guard !opensInChatTab || windowState.generalRoute == .chat else { return }
+                // List can write its selection while leaving the conversation pane.
+                guard !opensInAgents || windowState.generalRoute == .agents && windowState.showsWorkspaceConversation else { return }
                 if let id {
-                    appState.selectSession(id: id, inChatTab: opensInChatTab, in: windowState)
+                    appState.selectSession(id: id, inAgents: opensInAgents, in: windowState)
                     onSelectSession?()
                 }
             }
@@ -273,7 +274,7 @@ struct HistoryListView: View {
         .accessibilityIdentifier("history-thread-\(session.id)")
         .onLongPressGesture(minimumDuration: 0, maximumDistance: 10, pressing: { pressing in
             if pressing {
-                appState.selectSession(id: session.id, inChatTab: opensInChatTab, in: windowState)
+                appState.selectSession(id: session.id, inAgents: opensInAgents, in: windowState)
                 onSelectSession?()
             }
         }, perform: {})
@@ -300,7 +301,7 @@ struct HistoryListView: View {
                 } label: {
                     Label("Jump to Task", systemImage: "link")
                 }
-            } else if !opensInChatTab, summary.projectId != Project.globalChatID {
+            } else if summary.projectId != Project.globalChatID {
                 Button {
                     createTask(from: summary)
                 } label: {
@@ -309,7 +310,7 @@ struct HistoryListView: View {
                 .disabled(creatingTaskSessionIds.contains(summary.id))
             }
 
-            if opensInChatTab {
+            if opensInAgents {
                 ChatCreationActions(sessionID: summary.id) { windowState.chatCreationIntent = $0 }
             }
 

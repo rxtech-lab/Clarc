@@ -156,11 +156,11 @@ extension AppState {
             scheduleMobileSnapshotBroadcast()
             return session.id
         }
-        let inChatTab = window.generalRoute == .chat
+        let inAgents = window.generalRoute == .agents && window.showsWorkspaceConversation
         window.cancelSessionSwitchTask()
         selectProject(project, in: window)
         switchToSession(session, messages: messages, in: window)
-        if inChatTab { window.generalRoute = .chat }
+        if inAgents { showWorkspaceConversation(in: window) }
         resumeCodingPlan(room, cwd: worktreePath ?? project.path)
         await didSwitchToSession(session)
         return session.id
@@ -440,7 +440,7 @@ extension AppState {
         }
         approved.approvedVersionID = versionID
         approved.implementationReview = nil
-        let inChatTab = window.generalRoute == .chat
+        let inAgents = window.generalRoute == .agents && window.showsWorkspaceConversation
         // The implementation always runs in its own thread, even in an agent's chat.
         beginNewChat(in: window)
         window.inputText = ""
@@ -452,7 +452,7 @@ extension AppState {
         window.sessionModel = model.id
         window.sessionEffort = chosenEffort
         if permissionMode == .plan { window.sessionPermissionMode = .default }
-        if inChatTab { window.generalRoute = .chat }
+        if inAgents { showWorkspaceConversation(in: window) }
         let number = (room.plan.versions.firstIndex { $0.id == version.id } ?? 0) + 1
         let display = design.map { CodingPlan.designHandoff(planNumber: number, designNumber: $0.number) }
         let images = PlanImageReference.images(in: version.markdown, planID: approved.id)
@@ -470,7 +470,7 @@ extension AppState {
                                       displayText: display ?? prompt, attachments: attachments,
                                       implementationPlan: approved, in: window)
         if stream == nil, window.currentSessionId == nil {
-            selectSession(id: originID, inChatTab: inChatTab, in: window)
+            selectSession(id: originID, inAgents: inAgents, in: window)
         }
         return stream
     }

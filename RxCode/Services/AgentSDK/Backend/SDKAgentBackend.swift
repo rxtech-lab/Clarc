@@ -57,6 +57,7 @@ actor SDKAgentBackend: AgentBackend {
         /// Held so `cancel(streamId:)` can reach the same client that started
         /// the turn without resolving a second time.
         let client: any RxAgentCore.AgentClient
+        var tracksLivePermissions = false
         var stderr: String = ""
     }
     private var turns: [UUID: Turn] = [:]
@@ -107,14 +108,15 @@ actor SDKAgentBackend: AgentBackend {
         return await resolved.client.availableReasoningLevels().map(ReasoningLevel.init)
     }
 
-    /// Steering is not forwarded yet.
-    ///
-    /// `AgentClient` in the pinned SDK release has no steering entry point —
-    /// it is being added on the SDK side, and `streamId` is already the SDK's
-    /// `turnID`, so wiring it up is a one-line forward once that ships.
-    /// Declining here means an SDK-backed turn queues the message exactly as it
-    /// did before, rather than silently dropping it.
-    func steer(streamId: UUID, prompt: String) async -> Bool { false }
+    func steer(streamId: UUID, prompt: String) async -> Bool {
+        guard let client = turns[streamId]?.client else { return false }
+        return await client.steer(turn: streamId, prompt: prompt, attachments: [])
+    }
+
+    func updatePermissionMode(streamId: UUID, mode: RxCodeCore.PermissionMode) async -> [String] {
+        guard turns[streamId]?.tracksLivePermissions == true else { return [] }
+        return await permissionServer.updateSDKTurn(streamId, mode: mode)
+    }
 
     func finalize(streamId: UUID) {
         guard let turn = turns.removeValue(forKey: streamId), !turn.stderr.isEmpty else { return }
@@ -167,9 +169,11 @@ actor SDKAgentBackend: AgentBackend {
         }
 
         let bridge = AgentEventBridge(acpClientID: resolved.acpClientID)
-        turns[request.streamId] = Turn(bridge: bridge, client: resolved.client)
-
-        let sdkRequest = makeSendRequest(request)
+        let tracksLivePermissions = !request.isEphemeral && provider != .localAgent
+        turns[request.streamId] = Turn(bridge: bridge, client: resolved.client, tracksLivePermissions: tracksLivePermissions)
+        let mode = tracksLivePermissions
+            ? await permissionServer.beginSDKTurn(request.streamId, mode: request.permissionMode) : request.permissionMode
+        let sdkRequest = makeSendRequest(request, mode: mode, tracksLivePermissions: tracksLivePermissions)
         logger.info(
             "[SDK] turn start provider=\(self.provider.rawValue, privacy: .public) client=\(resolved.client.displayName, privacy: .public) stream=\(request.streamId) resume=\(request.sessionId ?? "<new>", privacy: .public) mcp=\(sdkRequest.mcpServers.count)"
         )
@@ -185,6 +189,10 @@ actor SDKAgentBackend: AgentBackend {
                 continuation.yield(translated)
             }
         }
+        if tracksLivePermissions {
+            turns[request.streamId]?.tracksLivePermissions = false
+            await permissionServer.endSDKTurn(request.streamId)
+        }
         continuation.finish()
     }
 
@@ -194,7 +202,9 @@ actor SDKAgentBackend: AgentBackend {
         turns[streamId]!.stderr += line
     }
 
-    private func makeSendRequest(_ request: BackendSendRequest) -> AgentSendRequest {
+    private func makeSendRequest(
+        _ request: BackendSendRequest, mode: RxCodeCore.PermissionMode, tracksLivePermissions: Bool
+    ) -> AgentSendRequest {
         let question = IDEToolRegistry.askUser
         var localTools: [AnyAgentTool] = []
         if provider == .localAgent, let askUser = request.askUser {
@@ -222,6 +232,7 @@ actor SDKAgentBackend: AgentBackend {
             : SDKPermissionResolver(server: permissionServer, sessionKey: request.clientSessionKey,
                                     hasIDEBridge: request.ideBridgeCommand != nil,
                                     provider: provider,
+                                    sdkTurnID: tracksLivePermissions ? request.streamId : nil,
                                     inProcessToolNames: Set(localTools.map(\.name)))
         return AgentSendRequest(
             turnID: request.streamId,
@@ -231,7 +242,7 @@ actor SDKAgentBackend: AgentBackend {
             workingDirectory: URL(filePath: request.cwd),
             model: request.model,
             effort: request.effort,
-            permissionMode: RxAgentCore.PermissionMode(request.permissionMode),
+            permissionMode: RxAgentCore.PermissionMode(mode),
             planMode: request.planMode,
             contextText: request.extraSystemPrompt ?? "",
             mcpServers: request.sdkMCPServers,

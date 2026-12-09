@@ -52,13 +52,16 @@ struct GeneralRouteWindowRoot: View {
         }
         .task {
             // The main window may still be booting AppState (e.g. on state restoration).
-            while !appState.isInitialized {
-                try? await Task.sleep(nanoseconds: 50000000)
-            }
+            await appState.initialize()
+            guard !Task.isCancelled else { return }
             appState.setupChatBridge(chatBridge, for: windowState)
             await appState.initializeWindow(windowState)
             windowState.taskDetailProjectId = taskDetailProjectId
-            windowState.generalRoute = route
+            if route == .agents {
+                appState.openWorkspaceConversations(in: windowState)
+            } else {
+                windowState.generalRoute = route
+            }
             isReady = true
         }
     }
@@ -96,7 +99,9 @@ private struct GeneralRouteWindowView: View {
 
     var body: some View {
         Group {
-            if isShowingRoute {
+            if windowState.conversationOpening != nil, windowState.generalRoute != .agents {
+                ConversationOpeningView()
+            } else if isShowingRoute {
                 routeContent
             } else {
                 threadContent
@@ -150,7 +155,6 @@ private struct GeneralRouteWindowView: View {
         case .briefing: BriefingView()
         case .agents: AgentHubView()
         case .scheduled: ScheduledTasksView()
-        case .chat: GlobalChatView()
         }
     }
 

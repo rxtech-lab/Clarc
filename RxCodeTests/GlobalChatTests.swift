@@ -21,6 +21,7 @@ final class GlobalChatTests: XCTestCase {
         persistence = MockAppStatePersistence()
         appState = AppState(persistence: persistence, startBackgroundServices: false)
         window = WindowState()
+        window.isInitialized = true
     }
 
     override func tearDown() async throws {
@@ -53,7 +54,7 @@ final class GlobalChatTests: XCTestCase {
             launch: .binary(path: "/usr/bin/true", args: [], env: [:]),
             models: ["test-model"]
         )]
-        appState.openGlobalChat(in: window)
+        appState.openWorkspaceConversations(in: window)
 
         for (provider, model) in [
             (AgentProvider.claudeCode, "sonnet"),
@@ -62,7 +63,7 @@ final class GlobalChatTests: XCTestCase {
             (.flowcy, "account-model"),
         ] {
             appState.setSessionModel(model, provider: provider, in: window)
-            appState.startNewGlobalChat(in: window)
+            appState.startWorkspaceChat(in: window)
             XCTAssertEqual(appState.effectiveModelSelection(in: window).provider, provider)
             XCTAssertEqual(appState.effectiveModelSelection(in: window).model, model)
 
@@ -71,7 +72,8 @@ final class GlobalChatTests: XCTestCase {
             reloaded.loadWorkspaceSettings()
             reloaded.acpClients = appState.acpClients
             let newWindow = WindowState()
-            reloaded.openGlobalChat(in: newWindow)
+            newWindow.isInitialized = true
+            reloaded.openWorkspaceConversations(in: newWindow)
             XCTAssertEqual(reloaded.effectiveModelSelection(in: newWindow).provider, provider)
             XCTAssertEqual(reloaded.effectiveModelSelection(in: newWindow).model, model)
         }
@@ -87,34 +89,84 @@ final class GlobalChatTests: XCTestCase {
         }
         appState.selectedAgentProvider = .claudeCode
         appState.selectedModel = "opus"
-        appState.openGlobalChat(in: window)
+        appState.openWorkspaceConversations(in: window)
         appState.setSessionModel("gpt-5.4", provider: .codex, in: window)
 
         let project = makeProject("Repository")
         appState.projects = [project]
         appState.selectProject(project, in: window)
         appState.setSessionModel("sonnet", provider: .claudeCode, in: window)
-        appState.startNewGlobalChat(in: window)
+        appState.startWorkspaceChat(in: window)
         XCTAssertEqual(appState.effectiveModelSelection(in: window).provider, .codex)
         XCTAssertEqual(appState.effectiveModelSelection(in: window).model, "gpt-5.4")
         XCTAssertEqual(appState.projects.first?.lastModel, "sonnet")
 
         appState.setSessionModel("removed-client::model", provider: .acp, in: window)
-        appState.startNewGlobalChat(in: window)
+        appState.startWorkspaceChat(in: window)
         XCTAssertEqual(appState.effectiveModelSelection(in: window).provider, .claudeCode)
         XCTAssertEqual(appState.effectiveModelSelection(in: window).model, "opus")
     }
 
     func testGlobalChatOpensWithoutRegisteringAProject() {
         appState.projects = []
-        appState.openGlobalChat(in: window)
+        appState.openWorkspaceConversations(in: window)
 
-        XCTAssertEqual(window.generalRoute, .chat)
+        XCTAssertEqual(window.generalRoute, .agents)
         XCTAssertEqual(window.selectedProject?.id, Project.globalChatID)
         XCTAssertEqual(window.selectedProject?.path, appState.activeWorkspace.storageURL.appendingPathComponent("global-chat").path)
         XCTAssertTrue(appState.projects.isEmpty)
         XCTAssertTrue(window.requestInputFocus)
         XCTAssertNil(window.currentSessionId)
+    }
+
+    func testStartupKeepsMostRecentConversationRequestAndRestoresPreset() async {
+        window.isInitialized = false
+        appState.handleNotificationTap(projectId: Project.globalChatID, sessionId: "older-link", mainWindow: window)
+        appState.startWorkspaceChat(localModelID: "mlx-community/video-model", in: window)
+        XCTAssertNil(window.currentSessionId)
+        await appState.initializeWindow(window)
+        XCTAssertEqual(window.generalRoute, .agents)
+        XCTAssertTrue(window.showsWorkspaceConversation)
+        XCTAssertEqual(window.selectedProject?.id, Project.globalChatID)
+        XCTAssertEqual(window.sessionAgentProvider, .localAgent)
+        XCTAssertEqual(window.sessionModel, "mlx-community/video-model")
+        XCTAssertNil(window.conversationOpening)
+    }
+
+    func testMissingConversationIsUnavailableAndCanStartNewChat() {
+        appState.selectSession(id: "deleted-thread", inAgents: true, in: window)
+        XCTAssertEqual(window.generalRoute, .agents)
+        XCTAssertEqual(window.conversationOpening, .unavailable)
+        appState.startWorkspaceChat(in: window)
+        XCTAssertNil(window.conversationOpening)
+        XCTAssertEqual(window.selectedProject?.id, Project.globalChatID)
+    }
+
+    func testNewerConversationWinsAfterAnOlderDiskLoadStarts() async throws {
+        let project = makeProject("Repository")
+        appState.projects = [project]
+        let old = ChatSession(id: UUID().uuidString, projectId: project.id, title: "Older selection",
+                              messages: [ChatMessage(role: .user, content: "Old")])
+        let newer = ChatSession(id: UUID().uuidString, projectId: Project.globalChatID, title: "Latest selection",
+                                messages: [ChatMessage(role: .user, content: "New")])
+        appState.allSessionSummaries = [old.summary, newer.summary]
+        await persistence.stubFullSession(old, delay: .milliseconds(300))
+        await persistence.stubFullSession(newer)
+
+        appState.selectSession(id: old.id, inAgents: true, in: window)
+        for _ in 0..<50 {
+            if await persistence.beganLoadingSession(old.id) { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let started = await persistence.beganLoadingSession(old.id)
+        XCTAssertTrue(started)
+        appState.selectSession(id: newer.id, inAgents: true, in: window)
+        for _ in 0..<50 where window.currentSessionId != newer.id {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(window.currentSessionId, newer.id)
+        XCTAssertEqual(window.selectedProject?.id, Project.globalChatID)
+        XCTAssertEqual(appState.messages(in: window).map(\.content), ["New"])
     }
 
     func testProjectsNavigationCancelsPendingChatSelection() async throws {
@@ -132,7 +184,7 @@ final class GlobalChatTests: XCTestCase {
 
         // Cross-project selection loads asynchronously. Navigate away before
         // it gets its main-actor turn, as with a quick Chat → Projects switch.
-        appState.selectSession(id: session.id, inChatTab: true, in: window)
+        appState.selectSession(id: session.id, inAgents: true, in: window)
         window.generalRoute = .tasks
         try await Task.sleep(for: .milliseconds(100))
 
@@ -147,7 +199,7 @@ final class GlobalChatTests: XCTestCase {
         appState.selectProject(project, in: window)
         window.inputText = "Repository draft"
 
-        appState.openGlobalChat(in: window)
+        appState.openWorkspaceConversations(in: window)
         XCTAssertEqual(window.inputText, "")
         window.inputText = "Global draft"
 
@@ -155,15 +207,15 @@ final class GlobalChatTests: XCTestCase {
         XCTAssertNil(window.generalRoute)
         XCTAssertEqual(window.inputText, "Repository draft")
 
-        appState.openGlobalChat(in: window)
+        appState.openWorkspaceConversations(in: window)
         XCTAssertEqual(window.inputText, "Global draft")
         appState.startNewChat(in: window)
-        XCTAssertEqual(window.generalRoute, .chat)
+        XCTAssertEqual(window.generalRoute, .agents)
         XCTAssertEqual(window.selectedProject?.id, Project.globalChatID)
     }
 
     func testGlobalChatUsesAllAgentProviders() {
-        appState.openGlobalChat(in: window)
+        appState.openWorkspaceConversations(in: window)
         for provider in [AgentProvider.claudeCode, .codex, .acp, .flowcy] {
             appState.setSessionModel("test-model", provider: provider, in: window)
             XCTAssertEqual(appState.effectiveModelSelection(in: window).provider, provider)
@@ -178,7 +230,7 @@ final class GlobalChatTests: XCTestCase {
             launch: .binary(path: "/usr/bin/true", args: [], env: [:]),
             models: ["test-model"]
         )]
-        appState.openGlobalChat(in: window)
+        appState.openWorkspaceConversations(in: window)
         let cwd = appState.globalChatProject.path
 
         for provider in [AgentProvider.claudeCode, .codex, .acp, .flowcy] {
@@ -206,7 +258,7 @@ final class GlobalChatTests: XCTestCase {
             XCTAssertNotNil(completion, "No completion for \(provider)")
             XCTAssertNil(completion?.error)
             XCTAssertEqual(window.currentSessionId, sessionId)
-            XCTAssertEqual(window.generalRoute, .chat)
+            XCTAssertEqual(window.generalRoute, .agents)
             XCTAssertTrue(FileManager.default.fileExists(atPath: cwd))
             XCTAssertTrue(appState.allSessionSummaries.contains { $0.id == sessionId && $0.projectId == Project.globalChatID })
             XCTAssertTrue(appState.messages(in: window).contains { $0.content.contains("Hello from the agent") })
@@ -251,20 +303,20 @@ final class GlobalChatTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(window.currentSessionId, session.id)
-        XCTAssertEqual(window.generalRoute, .chat)
+        XCTAssertEqual(window.generalRoute, .agents)
         XCTAssertEqual(window.selectedProject?.id, Project.globalChatID)
         XCTAssertEqual(appState.messages(in: window).map(\.content), ["Hello"])
         XCTAssertEqual(appState.effectiveModelSelection(in: window).provider, .codex)
 
         window.generalRoute = .tasks
         appState.selectSession(id: session.id, in: window)
-        XCTAssertEqual(window.generalRoute, .chat)
+        XCTAssertEqual(window.generalRoute, .agents)
     }
 
-    func testProjectHistoryOpensInsideChatTabWithOriginalContext() async throws {
+    func testProjectHistoryOpensInsideAgentsWithOriginalContext() async throws {
         let project = makeProject("Repository")
         appState.projects = [project]
-        appState.openGlobalChat(in: window)
+        appState.openWorkspaceConversations(in: window)
         let session = ChatSession(
             id: UUID().uuidString, projectId: project.id, title: "Repository conversation",
             messages: [ChatMessage(role: .user, content: "Saved project message")],
@@ -273,30 +325,30 @@ final class GlobalChatTests: XCTestCase {
         appState.allSessionSummaries = [session.summary]
         await persistence.stubFullSession(session)
 
-        appState.selectSession(id: session.id, inChatTab: true, in: window)
+        appState.selectSession(id: session.id, inAgents: true, in: window)
         for _ in 0..<100 where window.currentSessionId != session.id {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(window.currentSessionId, session.id)
-        XCTAssertEqual(window.generalRoute, .chat)
+        XCTAssertEqual(window.generalRoute, .agents)
         XCTAssertEqual(window.selectedProject?.path, project.path)
         XCTAssertEqual(appState.messages(in: window).map(\.content), ["Saved project message"])
         XCTAssertEqual(appState.effectiveModelSelection(in: window).provider, .codex)
 
         // Re-selecting the current row must keep history visible too.
-        appState.selectSession(id: session.id, inChatTab: true, in: window)
-        XCTAssertEqual(window.generalRoute, .chat)
+        appState.selectSession(id: session.id, inAgents: true, in: window)
+        XCTAssertEqual(window.generalRoute, .agents)
 
         // The regular sidebar still opens the project's chat surface.
         appState.selectSession(id: session.id, in: window)
         XCTAssertNil(window.generalRoute)
     }
 
-    func testChatTabSelectsAnotherSessionInTheSameProject() {
+    func testAgentsSelectsAnotherSessionInTheSameProject() {
         let project = makeProject("Repository")
         appState.projects = [project]
         appState.selectProject(project, in: window)
-        window.generalRoute = .chat
+        window.generalRoute = .agents
         let session = ChatSession(
             id: UUID().uuidString, projectId: project.id, title: "Saved chat",
             messages: [ChatMessage(role: .user, content: "Earlier message")]
@@ -306,10 +358,10 @@ final class GlobalChatTests: XCTestCase {
         state.messages = session.messages
         appState.sessionStates[session.id] = state
 
-        appState.selectSession(id: session.id, inChatTab: true, in: window)
+        appState.selectSession(id: session.id, inAgents: true, in: window)
 
         XCTAssertEqual(window.currentSessionId, session.id)
-        XCTAssertEqual(window.generalRoute, .chat)
+        XCTAssertEqual(window.generalRoute, .agents)
         XCTAssertEqual(appState.messages(in: window).map(\.content), ["Earlier message"])
     }
 
@@ -317,12 +369,12 @@ final class GlobalChatTests: XCTestCase {
         let project = makeProject("Repository")
         appState.projects = [project]
         appState.selectProject(project, in: window)
-        window.generalRoute = .chat
+        window.generalRoute = .agents
         window.inputText = "Repository draft"
 
-        appState.startNewGlobalChat(in: window)
+        appState.startWorkspaceChat(in: window)
 
-        XCTAssertEqual(window.generalRoute, .chat)
+        XCTAssertEqual(window.generalRoute, .agents)
         XCTAssertEqual(window.selectedProject?.id, Project.globalChatID)
         XCTAssertNil(window.currentSessionId)
         XCTAssertTrue(window.inputText.isEmpty)

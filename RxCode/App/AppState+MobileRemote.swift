@@ -416,7 +416,7 @@ extension AppState {
         // Resolve the project so cancelStreaming can persist the partial
         // messages accumulated up to the cancellation point.
         if let summary = allSessionSummaries.first(where: { $0.id == sessionID }) {
-            window.selectedProject = projects.first(where: { $0.id == summary.projectId }) ?? agentVirtualProject(id: summary.projectId)
+            window.selectedProject = sessionProject(id: summary.projectId)
         }
         await cancelStreaming(in: window)
         // cancelStreaming intentionally skips finalizeStreamSession, so no
@@ -431,7 +431,7 @@ extension AppState {
 
         let sessionID = resolveCurrentSessionId(message.sessionID)
         guard let summary = allSessionSummaries.first(where: { $0.id == sessionID }),
-              let project = projects.first(where: { $0.id == summary.projectId }) ?? agentVirtualProject(id: summary.projectId)
+              let project = sessionProject(id: summary.projectId)
         else {
             logger.error("[MobileSync] user message for unknown thread=\(message.sessionID, privacy: .public)")
             await sendMobileSnapshot(toHex: fromHex, activeSessionID: nil)
@@ -504,7 +504,7 @@ extension AppState {
             }
         } else {
             guard let summary = allSessionSummaries.first(where: { $0.id == sessionID }),
-                  let project = projects.first(where: { $0.id == summary.projectId }) ?? agentVirtualProject(id: summary.projectId) else { return }
+                  let project = sessionProject(id: summary.projectId) else { return }
             let provider = sessionStates[sessionID]?.agentProvider ?? summary.agentProvider ?? selectedAgentProvider
             if payload.interrupt == true, provider == .acp {
                 let window = WindowState()
@@ -547,7 +547,7 @@ extension AppState {
         guard let next = queue.first else { return }
         // Agent conversations live in virtual projects; the phone queues into them too.
         guard let summary = allSessionSummaries.first(where: { $0.id == sessionID }),
-              let project = projects.first(where: { $0.id == summary.projectId }) ?? agentVirtualProject(id: summary.projectId)
+              let project = sessionProject(id: summary.projectId)
         else { return }
 
         updateState(sessionID) { $0.queueDispatchInProgress = true }

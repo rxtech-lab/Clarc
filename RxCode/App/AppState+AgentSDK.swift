@@ -24,14 +24,17 @@ extension AppState {
     /// Overrides are what `backend(for:)` consults first, so this is the whole
     /// of the switch — every call site already dispatches through that lookup.
     func installSDKBackendsIfEnabled() {
-        guard Self.isAgentSDKEnabled else { return }
+        let trialProvider = ProcessInfo.processInfo.environment["RXCODE_AGENT_SDK_PROVIDER"].flatMap(AgentProvider.init(rawValue:))
+        guard Self.isAgentSDKEnabled || trialProvider != nil else { return }
         let backends = SDKBackendFactory.makeBackends(
             permissionServer: permission,
+            claudeBinary: { [claude] in await claude.findClaudeBinary() },
+            codexBinary: { [codex] in await codex.findCodexBinary() },
             acpClients: { @MainActor [weak self] in
                 self?.acpClients ?? []
             }
         )
-        for (provider, backend) in backends {
+        for (provider, backend) in backends where trialProvider == nil || provider == trialProvider {
             agentBackendOverrides[provider] = backend
         }
     }

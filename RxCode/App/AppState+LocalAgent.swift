@@ -35,6 +35,10 @@ extension AppState {
         guard let model = localModels.model(id: modelID) else {
             throw StudioConfigAgent.Failure(String(localized: "The model is no longer installed."))
         }
+        if model.isVideoModel {
+            let rules = try await VideoModelAdapterHost.rules(for: model, modelConfig: previous)
+            return rules.studioConfig(modelID: modelID, previous: previous)
+        }
         guard let taskModel = studioSetupTaskModel(for: model.studioKind) else {
             throw StudioConfigAgent.Failure(String(localized: "Choose a setup agent in the studio's Engine & Setup settings first. RxCode's local agent can't read model cards."))
         }
@@ -47,6 +51,7 @@ extension AppState {
     /// leaves the model on its quality preset; the composer can retry.
     func generateStudioConfigAfterDownload(_ model: LocalModelInfo) {
         guard !StudioParameterKey.supported(for: model.studioKind).isEmpty,
+              !model.isVideoModel,
               StudioModelConfig.load(modelID: model.id) == nil,
               !StudioModelConfig.isPending(modelID: model.id),
               let taskModel = studioSetupTaskModel(for: model.studioKind) else { return }

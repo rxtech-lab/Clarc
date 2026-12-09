@@ -120,4 +120,69 @@ final class PermissionSessionAllowTests: XCTestCase {
         XCTAssertEqual(CodexAppServer.permissionToolUseId(params: ["itemId": .string("item-1")], keys: ["itemId"]), "item-1")
     }
 
+    func testSDKQuestionsRequireAnAnswerInBypassAndExpireWithTheTurn() async {
+        let server = PermissionServer()
+        let turn = UUID()
+        _ = await server.beginSDKTurn(turn, mode: .default)
+        var changes = await server.subscribeToChanges().makeAsyncIterator()
+
+        let question = Task {
+            await server.requestAskUserAnswers(toolUseId: "question", sessionId: "thread", toolInput: [:], sdkTurnID: turn)
+        }
+        guard case .queued(let first)? = await changes.next() else {
+            await server.stop()
+            return XCTFail("The SDK question did not queue")
+        }
+        let approved = await server.updateSDKTurn(turn, mode: .bypassPermissions)
+        XCTAssertTrue(approved.isEmpty)
+        let answer: JSONValue = .object(["answers": .object(["Which build?": .string("Debug")])])
+        await server.respondAskUserQuestion(toolUseId: first.id, updatedInput: answer)
+        let delivered = await question.value
+        XCTAssertEqual(delivered, answer)
+
+        let next = Task {
+            await server.requestAskUserAnswers(toolUseId: "question", sessionId: "thread", toolInput: [:], sdkTurnID: turn)
+        }
+        guard case .queued(let second)? = await changes.next() else {
+            await server.stop()
+            return XCTFail("The next SDK question did not queue")
+        }
+        XCTAssertNotEqual(first.promptID, second.promptID)
+        await server.endSDKTurn(turn)
+        guard case .withdrawn(let expired)? = await changes.next() else {
+            return XCTFail("The expired question was not withdrawn")
+        }
+        XCTAssertEqual(expired.promptID, second.promptID)
+        let expiredAnswer = await next.value
+        XCTAssertNil(expiredAnswer)
+        let lateAnswer = await server.requestAskUserAnswers(
+            toolUseId: "question", sessionId: "thread", toolInput: [:], sdkTurnID: turn
+        )
+        XCTAssertNil(lateAnswer)
+        await server.stop()
+    }
+
+    func testCancelledSDKQuestionWithdrawsWhileItsTurnIsStillRunning() async {
+        let server = PermissionServer()
+        let turn = UUID()
+        _ = await server.beginSDKTurn(turn, mode: .default)
+        var changes = await server.subscribeToChanges().makeAsyncIterator()
+        let question = Task {
+            await server.requestAskUserAnswers(toolUseId: "question", sessionId: "thread", toolInput: [:], sdkTurnID: turn)
+        }
+        guard case .queued(let pending)? = await changes.next() else {
+            await server.stop()
+            return XCTFail("The SDK question did not queue")
+        }
+        question.cancel()
+        guard case .withdrawn(let expired)? = await changes.next() else {
+            await server.stop()
+            return XCTFail("The cancelled question was not withdrawn")
+        }
+        XCTAssertEqual(expired.promptID, pending.promptID)
+        let answer = await question.value
+        XCTAssertNil(answer)
+        await server.stop()
+    }
+
 }

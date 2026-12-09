@@ -40,6 +40,7 @@ extension AppState {
 
         var sessionKey = internalSessionKey
         guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else { return }
+        defer { activeTurnBackends.removeValue(forKey: streamId) }
         updateState(sessionKey) {
             $0.lastStreamEventDate = streamStart
             $0.pendingAssistantMessageID = assistantMessageID
@@ -137,13 +138,15 @@ extension AppState {
                 toolPolicy: preflight.toolPolicy,
                 inProcessTools: preflight.inProcessTools
             )
-            stream = await backend(for: agentProvider).send(request)
+            let turnBackend = backend(for: agentProvider)
+            activeTurnBackends[streamId] = turnBackend
+            stream = await turnBackend.send(request)
             guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else {
-                await backend(for: agentProvider).cancel(streamId: streamId)
+                await turnBackend.cancel(streamId: streamId)
                 return
             }
-            if agentProvider == .acp, let latestMode = sessionStates[sessionKey]?.permissionMode, latestMode != sendMode {
-                let resolved = await acp.updatePermissionMode(streamId: streamId, mode: latestMode)
+            if let latestMode = sessionStates[sessionKey]?.permissionMode, latestMode != sendMode {
+                let resolved = await turnBackend.updatePermissionMode(streamId: streamId, mode: latestMode)
                 clearAutoResolvedPermissions(resolved)
             }
             let backendReturnedElapsed = Date().timeIntervalSince(streamStart)
