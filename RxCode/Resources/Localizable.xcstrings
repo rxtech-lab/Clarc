@@ -1967,6 +1967,9 @@
         }
       }
     },
+    "~/Projects/my-worktree" : {
+
+    },
     "~%lld tasks" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3453,6 +3456,12 @@
         }
       }
     },
+    "Add Worktree" : {
+
+    },
+    "Add Worktree…" : {
+
+    },
     "Add your own items to the project, thread, and briefing-card menus. They sync to mobile automatically." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3535,6 +3544,9 @@
 
     },
     "Adding remote…" : {
+
+    },
+    "Adding worktree…" : {
 
     },
     "After a successful session, the agent is asked to commit the changed files and push them (choosing a new or existing branch). The commit turn itself won't re-trigger this hook. If a Code Review hook is also enabled, the commit only happens after the review passes." : {
@@ -4128,6 +4140,12 @@
 
     },
     "Also delete corresponding remote branches" : {
+
+    },
+    "Also delete local branch “%@”" : {
+
+    },
+    "Also delete worktree for %@" : {
 
     },
     "Always" : {
@@ -10802,6 +10820,12 @@
         }
       }
     },
+    "Delete Worktree" : {
+
+    },
+    "Delete Worktree…" : {
+
+    },
     "Delete…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10850,6 +10874,9 @@
 
     },
     "Deleting tag…" : {
+
+    },
+    "Deleting worktree…" : {
 
     },
     "Deleting…" : {
@@ -17647,6 +17674,9 @@
         }
       }
     },
+    "Main Worktree" : {
+
+    },
     "Make" : {
       "localizations" : {
         "ko" : {
@@ -19090,6 +19120,9 @@
 
     },
     "New Agent" : {
+
+    },
+    "New branch" : {
 
     },
     "New Branch" : {
@@ -22304,6 +22337,12 @@
       }
     },
     "Open Thread" : {
+
+    },
+    "Open Worktree" : {
+
+    },
+    "Open Worktree in New Tab" : {
 
     },
     "OpenAI-Compatible Endpoint" : {
@@ -32518,6 +32557,9 @@
     "This check reads observed task-board and thread activity. It does not dispatch an agent or execute the request as project actions. Captions and speech follow Pet & Voice notification preferences. Muting pet audio delivers captions only." : {
 
     },
+    "This checkout protects its branch from deletion." : {
+
+    },
     "This client doesn't advertise any sign-in methods. It may use its own saved credentials or environment variables set in Edit." : {
       "localizations" : {
         "zh-Hans" : {
@@ -35346,6 +35388,18 @@
       }
     },
     "Workspace Schedules" : {
+
+    },
+    "Worktree" : {
+
+    },
+    "Worktree for %@" : {
+
+    },
+    "Worktree path" : {
+
+    },
+    "Worktrees" : {
 
     },
     "Write" : {

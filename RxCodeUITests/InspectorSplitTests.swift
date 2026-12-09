@@ -200,6 +200,102 @@ final class InspectorSplitTests: XCTestCase {
         try git(["cat-file", "-e", "HEAD:pending.txt"])
     }
 
+    func testGitSelectAllUsesOnlyTheFocusedFilePane() throws {
+        continueAfterFailure = false
+        let project = FileManager.default.temporaryDirectory.appendingPathComponent("GitSelectAll-\(UUID())")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
+        func git(_ arguments: [String]) throws {
+            let process = Process()
+            process.executableURL = gitExecutableURL
+            process.currentDirectoryURL = project
+            process.arguments = arguments
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+        }
+        try git(["init", "-q", "-b", "main"])
+        try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+                 "commit", "--allow-empty", "-qm", "Initial"])
+        try git(["branch", "topic"])
+        for path in ["stage-one", "stage-two", "unstage-one", "unstage-two"] {
+            try Data("changed\n".utf8).write(to: project.appending(path: path))
+        }
+        try git(["add", "stage-one", "stage-two"])
+
+        let app = try launchInspector(project: project)
+        let openGit = app.buttons["sidebar-git-window"]
+        XCTAssertTrue(openGit.waitForExistence(timeout: 10))
+        openGit.click()
+        let topic = app.descendants(matching: .any).matching(identifier: "git-branch-topic").firstMatch
+        XCTAssertTrue(topic.waitForExistence(timeout: 10))
+        topic.click()
+        app.typeKey("a", modifierFlags: .command)
+        let window = app.windows.containing(.checkBox, identifier: "Amend").firstMatch
+        XCTAssertTrue(window.buttons["Stage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(window.buttons["Unstage All"].exists)
+
+        let staged = window.descendants(matching: .any).matching(identifier: "git-staged-files").firstMatch
+        staged.descendants(matching: .any).matching(identifier: "git-file-stage-one").firstMatch.click()
+        app.typeKey("a", modifierFlags: .command)
+        XCTAssertTrue(window.buttons["Stage All"].waitForExistence(timeout: 5))
+        window.buttons["Unstage"].click()
+        XCTAssertTrue(staged.descendants(matching: .any).matching(identifier: "git-file-stage-two").firstMatch
+            .waitForNonExistence(timeout: 10))
+
+        let unstaged = window.descendants(matching: .any).matching(identifier: "git-unstaged-files").firstMatch
+        unstaged.descendants(matching: .any).matching(identifier: "git-file-unstage-one").firstMatch.click()
+        app.typeKey("a", modifierFlags: .command)
+        window.buttons["Stage"].click()
+        XCTAssertTrue(staged.descendants(matching: .any).matching(identifier: "git-file-unstage-two").firstMatch
+            .waitForExistence(timeout: 10))
+        XCTAssertTrue(staged.descendants(matching: .any).matching(identifier: "git-file-stage-two").firstMatch.exists)
+    }
+
+    func testGitShowsMainWorktreeOnlyFromLinkedWorktree() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "GitWorktreeNavigation-\(UUID())")
+        let project = directory.appending(path: "Project")
+        let linked = directory.appending(path: "Linked")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        for arguments in [
+            ["init", "-q", "-b", "main"],
+            ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+             "commit", "--allow-empty", "-qm", "Initial"],
+            ["worktree", "add", "-b", "linked", linked.path],
+        ] {
+            let process = Process()
+            process.executableURL = gitExecutableURL
+            process.currentDirectoryURL = project
+            process.arguments = arguments
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+        }
+
+        let app = try launchInspector(project: project)
+        let openGit = app.buttons["sidebar-git-window"]
+        XCTAssertTrue(openGit.waitForExistence(timeout: 10))
+        openGit.click()
+
+        func row(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        let mainRow = row("git-main-worktree")
+        let linkedRow = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "git-worktree-", "/Linked"
+        )).firstMatch
+        XCTAssertTrue(linkedRow.waitForExistence(timeout: 10))
+        XCTAssertFalse(mainRow.exists)
+
+        linkedRow.doubleClick()
+        XCTAssertTrue(mainRow.waitForExistence(timeout: 10))
+        mainRow.doubleClick()
+        XCTAssertTrue(mainRow.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(linkedRow.exists)
+    }
+
     func testLocalChangesCanIgnoreAFolderAndAFile() throws {
         let project = FileManager.default.temporaryDirectory.appendingPathComponent("GitIgnore-\(UUID())")
         let folder = project.appendingPathComponent("Scratch")

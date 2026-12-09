@@ -5,17 +5,20 @@ struct GitWorkflowSidebar: View {
     private static let tagPageSize = 10
 
     @Bindable var store: GitWorkflowStore
+    var openWorktree: (GitWorktreeService.WorktreeInfo) -> Void = { _ in }
     @Environment(RepositoryStatus.self) private var repository
     @State private var filter = ""
     @State private var branchesExpanded = true
     @State private var remotesExpanded = false
     @State private var tagsExpanded = false
     @State private var stashesExpanded = true
+    @State private var worktreesExpanded = true
     @State private var visibleTagCount = Self.tagPageSize
     @State private var branchWithMissingUpstream: GitLocalBranch?
 
     private var changeCount: Int {
         guard case .ready(let tree) = repository.state else { return 0 }
+        if tree.changes.trees != nil { return tree.changes.changedPathCount }
         return Set(tree.changes.unstaged.map(\.displayPath) + tree.changes.staged.map(\.displayPath)).count
     }
 
@@ -30,6 +33,14 @@ struct GitWorkflowSidebar: View {
 
     private var filteredTags: [GitTag] {
         filter.isEmpty ? store.snapshot.tags : store.snapshot.tags.filter { matches($0.name) }
+    }
+
+    private var visibleWorktrees: [GitWorktreeService.WorktreeInfo] {
+        store.snapshot.worktrees.filter { worktree in
+            if worktree.isMain && !store.canOpenWorktree(worktree) { return false }
+            return matches(worktree.branch) || matches(worktree.id)
+                || (worktree.isMain && matches(String(localized: "Main Worktree")))
+        }
     }
 
     var body: some View {
@@ -71,6 +82,40 @@ struct GitWorkflowSidebar: View {
                     .contextMenu {
                         GitBranchesSectionContextMenu(store: store)
                     }
+            }
+
+            Section {
+                GitRefGroupHeader("Worktrees", isExpanded: $worktreesExpanded) {
+                    Button { store.sheet = .addWorktree(branch: nil) } label: { Image(systemName: "plus") }
+                        .help("Add Worktree")
+                        .accessibilityLabel("Add Worktree")
+                }
+                if worktreesExpanded {
+                    ForEach(visibleWorktrees) { worktree in
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Group {
+                                    if worktree.isMain {
+                                        Text("Main Worktree")
+                                    } else {
+                                        Text(worktree.branch.isEmpty ? worktree.path.lastPathComponent : worktree.branch)
+                                    }
+                                }
+                                .lineLimit(1)
+                                Text(worktree.path.path)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        } icon: {
+                            Image(systemName: worktree.isLocked ? "lock" : "folder")
+                        }
+                        .help(worktree.path.path)
+                        .themedListRow(GitSidebarItem.worktree(worktree.id), selection: store.sidebarSelection)
+                        .accessibilityIdentifier(worktree.isMain ? "git-main-worktree" : "git-worktree-\(worktree.id)")
+                    }
+                }
             }
 
             Section {
@@ -147,14 +192,24 @@ struct GitWorkflowSidebar: View {
                 let branches = selectedLocalBranches(in: items)
                 if !branches.isEmpty {
                     Button("Delete \(branches.count) Branches…", role: .destructive) { store.presentDeleteBranches(branches) }
-                        .disabled(branches.contains(where: \.isCurrent))
                 }
             }
         } primaryAction: { items in
-            if items.count == 1, let item = items.first { store.checkout(item) }
+            guard items.count == 1, let item = items.first else { return }
+            if case .worktree(let path) = item,
+               let worktree = store.snapshot.worktrees.first(where: { $0.id == path }) {
+                openWorktree(worktree)
+            } else {
+                store.checkout(item)
+            }
         }
         .onDeleteCommand {
-            store.presentDeleteBranches(selectedLocalBranches(in: store.sidebarSelection))
+            if case .worktree(let path) = store.selection,
+               let worktree = store.snapshot.worktrees.first(where: { $0.id == path }) {
+                store.presentDeleteWorktree(worktree)
+            } else {
+                store.presentDeleteBranches(selectedLocalBranches(in: store.sidebarSelection))
+            }
         }
         .onChange(of: filter) { visibleTagCount = Self.tagPageSize }
         .onChange(of: tagsExpanded) {
@@ -190,6 +245,13 @@ struct GitWorkflowSidebar: View {
         case .tag(let name):
             if let tag = store.snapshot.tags.first(where: { $0.name == name }) {
                 GitTagContextMenu(tag: tag, store: store)
+            }
+        case .worktree(let path):
+            if let worktree = store.snapshot.worktrees.first(where: { $0.id == path }) {
+                Button("Open Worktree in New Tab") { openWorktree(worktree) }
+                    .disabled(!store.canOpenWorktree(worktree))
+                Button("Delete Worktree…", role: .destructive) { store.presentDeleteWorktree(worktree) }
+                    .disabled(!worktree.canRemove(from: store.root))
             }
         case .stash(let selector):
             if let stash = store.snapshot.stashes.first(where: { $0.selector == selector }) {

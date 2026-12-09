@@ -27,6 +27,7 @@ public struct GitRepositorySnapshot: Equatable, Sendable {
     public var remotes: [String] = []
     public var tags: [GitTag] = []
     public var stashes: [GitStash] = []
+    public var worktrees: [GitWorktreeService.WorktreeInfo] = []
     public var pendingOperation: GitPendingOperation?
     public var hasUnmergedFiles = false
 
@@ -74,6 +75,7 @@ public enum GitRepositoryLoader {
             at: root
         )
         async let stashList = GitHelper.run(["stash", "list", "--format=%gd%x1f%s%x1f%H"], at: root)
+        async let worktrees = try? GitWorktreeService.shared.listWorktrees(baseRepo: URL(fileURLWithPath: root))
         async let pending = pendingOperation(at: root)
         async let unmerged = hasUnmergedFiles(at: root)
 
@@ -94,6 +96,7 @@ public enum GitRepositoryLoader {
             guard fields.count >= 3 else { return nil }
             return GitStash(selector: fields[0], message: fields[1], tip: fields[2])
         }
+        snapshot.worktrees = await worktrees ?? []
         snapshot.pendingOperation = await pending
         snapshot.hasUnmergedFiles = await unmerged
         return snapshot
@@ -322,37 +325,107 @@ public enum GitWorkflow {
         await deleteBranches([branch], alsoDelete: remote.map { [$0] } ?? [], at: root)
     }
 
-    public static func deleteBranches(_ branches: [GitLocalBranch], alsoDelete remotes: [GitRemoteBranch], at root: String) async -> String? {
+    public static func deleteBranches(
+        _ branches: [GitLocalBranch],
+        alsoDelete remotes: [GitRemoteBranch],
+        worktrees reviewedWorktrees: [GitWorktreeService.WorktreeInfo] = [],
+        at root: String
+    ) async -> String? {
         guard !branches.isEmpty else { return String(localized: "Select a local branch to delete.") }
-        if let failure = await validateDeletion(of: branches, at: root) { return failure }
+        let branchesByName = Dictionary(grouping: reviewedWorktrees, by: \.branch)
+        var remoteFailures: [String: String] = [:]
+        var deletedRemotes = Set<String>()
+        var completed: [String] = []
+        var failures: [String] = []
 
-        var deleted = [String]()
-        func reportingProgress(_ failure: String) -> String {
-            guard !deleted.isEmpty else { return failure }
-            return String(localized: "\(failure)\n\nAlready deleted on the remote\n\(deleted.joined(separator: "\n"))")
-        }
-        for remote in remotes where !deleted.contains(remote.refName) {
-            if let failure = await deleteRemoteBranch(remote, at: root) {
-                return reportingProgress(String(localized: "Couldn’t delete “\(remote.refName)”.\n\n\(failure)"))
+        for branch in branches {
+            let failure = await deleteReviewedBranch(branch, worktrees: branchesByName[branch.name] ?? [])
+            if let failure {
+                failures.append(String(localized: "Couldn’t delete “\(branch.name)”.\n\(failure)"))
+            } else {
+                completed.append(branch.name)
             }
-            deleted.append(remote.refName)
         }
-        // A local branch may move or be checked out while a remote push is in flight.
-        if !deleted.isEmpty, let failure = await validateDeletion(of: branches, at: root) {
-            return reportingProgress(failure)
+        guard !failures.isEmpty else { return nil }
+        if !completed.isEmpty {
+            failures.append(String(localized: "Deleted local branches\n\(completed.joined(separator: "\n"))"))
         }
-        let failure = await GitHelper.runWithError(["branch", "-D", "--"] + branches.map(\.name), at: root)
-        return failure.map(reportingProgress)
+        return failures.joined(separator: "\n\n")
+
+        func deleteReviewedBranch(_ branch: GitLocalBranch, worktrees: [GitWorktreeService.WorktreeInfo]) async -> String? {
+            guard await matchesReviewedTip(branch, at: root) else {
+                return String(localized: "The branch changed or was removed. Refresh and review it again.")
+            }
+            let registered: [GitWorktreeService.WorktreeInfo]
+            do {
+                registered = try await GitWorktreeService.shared.listWorktrees(baseRepo: URL(fileURLWithPath: root))
+            } catch {
+                return error.localizedDescription
+            }
+            let linked = registered.filter { $0.branch == branch.name }
+            guard linked.allSatisfy({ worktrees.contains($0) && $0.canRemove(from: root) }) else {
+                return String(localized: "The branch is checked out in a worktree. Review its checkout before deleting it.")
+            }
+            var deleted: [String] = []
+            func withProgress(_ failure: String) -> String {
+                guard !deleted.isEmpty else { return failure }
+                return String(localized: "\(failure)\n\nAlready deleted\n\(deleted.joined(separator: "\n"))")
+            }
+            for worktree in linked {
+                if let error = await GitWorktreeService.shared.removeWorktree(worktree, from: root) {
+                    return withProgress(error)
+                }
+                deleted.append(worktree.path.path)
+            }
+            let format = "--format=%(worktreepath)"
+            guard let occupancy = await GitHelper.run(["for-each-ref", format, "--", branch.refName], at: root),
+                  occupancy.trimmingCharacters(in: .newlines).isEmpty else {
+                return withProgress(String(localized: "Git could not confirm that the branch is available for deletion."))
+            }
+            for remote in remotes where relates(remote, to: branch) {
+                if deletedRemotes.contains(remote.refName) { continue }
+                if let failure = remoteFailures[remote.refName] {
+                    return withProgress(failure)
+                }
+                if let error = await deleteRemoteBranch(remote, at: root) {
+                    let failure = String(localized: "Couldn’t delete “\(remote.refName)”.\n\(error)")
+                    remoteFailures[remote.refName] = failure
+                    return withProgress(failure)
+                }
+                deletedRemotes.insert(remote.refName)
+                deleted.append(remote.refName)
+            }
+            guard await matchesReviewedTip(branch, at: root) else {
+                return withProgress(String(localized: "The branch changed or was removed. Refresh and review it again."))
+            }
+            return await deleteBranch(branch.name, force: true, at: root).map(withProgress)
+        }
     }
 
-    private static func validateDeletion(of branches: [GitLocalBranch], at root: String) async -> String? {
-        let format = "--format=%(refname) %(objectname)%(if)%(worktreepath)%(then) checked out%(end)"
-        guard let raw = await GitHelper.run(["for-each-ref", format, "--"] + branches.map(\.refName), at: root) else {
-            return String(localized: "Git could not read the local branches.")
+    private static func relates(_ remote: GitRemoteBranch, to branch: GitLocalBranch) -> Bool {
+        guard let upstream = branch.upstreamRemote, upstream != "." else { return remote.name == branch.name }
+        return remote.remote == upstream && remote.refName == branch.upstream
+    }
+
+    private static func matchesReviewedTip(_ branch: GitLocalBranch, at root: String) async -> Bool {
+        await GitHelper.run(["show-ref", "--verify", "--hash", branch.refName], at: root)?
+            .trimmingCharacters(in: .newlines) == branch.tip
+    }
+
+    public static func deleteWorktree(
+        _ worktree: GitWorktreeService.WorktreeInfo, alsoDelete branch: GitLocalBranch?, at root: String
+    ) async -> String? {
+        if let branch {
+            guard branch.name == worktree.branch, await matchesReviewedTip(branch, at: root) else {
+                return String(localized: "The branch changed or was removed. Refresh and review it again.")
+            }
         }
-        let available = Set(raw.split(separator: "\n"))
-        guard let branch = branches.first(where: { !available.contains("\($0.refName) \($0.tip)") }) else { return nil }
-        return String(localized: "The local branch “\(branch.name)” has changed or is checked out in a worktree.")
+        if let failure = await GitWorktreeService.shared.removeWorktree(worktree, from: root) { return failure }
+        guard let branch else { return nil }
+        if let failure = await deleteBranches([branch], alsoDelete: [], at: root) {
+            return String(localized: "Removed the worktree at “\(worktree.path.path)”.\n\n\(failure)")
+        }
+        return nil
     }
 
     public static func deleteRemoteBranch(_ branch: GitRemoteBranch, at root: String) async -> String? {

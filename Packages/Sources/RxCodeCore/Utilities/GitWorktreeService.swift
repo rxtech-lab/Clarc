@@ -23,10 +23,23 @@ public actor GitWorktreeService {
         }
     }
 
-    public struct WorktreeInfo: Sendable, Hashable {
+    public struct WorktreeInfo: Sendable, Hashable, Identifiable {
         public let path: URL
         public let branch: String
         public let head: String
+        public var isMain = false
+        public var isBare = false
+        public var isLocked = false
+        public var isPrunable = false
+
+        public var id: String { path.path }
+        public var canOpen: Bool { !isBare && !isPrunable }
+
+        public func canRemove(from root: String) -> Bool {
+            !isMain && !isLocked &&
+                path.resolvingSymlinksInPath().standardizedFileURL.path !=
+                URL(fileURLWithPath: root).resolvingSymlinksInPath().standardizedFileURL.path
+        }
     }
 
     private init() {}
@@ -44,10 +57,32 @@ public actor GitWorktreeService {
     }
 
     public func listWorktrees(baseRepo: URL) async throws -> [WorktreeInfo] {
-        guard let output = await runGit(["worktree", "list", "--porcelain"], at: baseRepo.path) else {
-            throw WorktreeError.notARepo
-        }
+        let output = try await GitHelper.readOutput(["worktree", "list", "--porcelain", "-z"], at: baseRepo.path, timeout: 5)
         return parseWorktreeList(output)
+    }
+
+    public func addWorktree(for branch: String, createBranch: Bool, at destination: URL, from root: String) async -> String? {
+        if createBranch {
+            return await GitHelper.runWithError(["worktree", "add", "-b", branch, "--", destination.path, "HEAD"], at: root)
+        }
+        guard await branchExists(at: root, branch: branch) else {
+            return String(localized: "The local branch “\(branch)” no longer exists.")
+        }
+        // The short branch name puts the linked checkout on the branch instead of detaching HEAD.
+        return await GitHelper.runWithError(["worktree", "add", "--", destination.path, branch], at: root)
+    }
+
+    /// Recheck the reviewed checkout before removing it, including its branch and HEAD.
+    public func removeWorktree(_ worktree: WorktreeInfo, from root: String) async -> String? {
+        do {
+            let worktrees = try await listWorktrees(baseRepo: URL(fileURLWithPath: root))
+            guard worktrees.contains(worktree), worktree.canRemove(from: root) else {
+                return String(localized: "The worktree at “\(worktree.path.path)” changed or cannot be removed from this checkout.")
+            }
+            return await GitHelper.runWithError(["worktree", "remove", "--", worktree.path.path], at: root)
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     /// Create a new worktree at `<defaultBaseDir>/<sanitizedBranchName>`.
@@ -67,8 +102,8 @@ public actor GitWorktreeService {
         // the main repo), reuse it — `git worktree add` would otherwise refuse
         // with "branch is already checked out at …", breaking back-and-forth
         // branch switching in chat.
-        if let output = await runGit(["worktree", "list", "--porcelain"], at: mainRepo.path),
-           let existing = parseWorktreeList(output).first(where: { $0.branch == normalizedBranch })
+        if let worktrees = try? await listWorktrees(baseRepo: mainRepo),
+           let existing = worktrees.first(where: { $0.branch == normalizedBranch })
         {
             return existing
         }
@@ -225,34 +260,22 @@ public actor GitWorktreeService {
     }
 
     private func parseWorktreeList(_ output: String) -> [WorktreeInfo] {
-        var result: [WorktreeInfo] = []
-        var path: String?
-        var head: String = ""
-        var branch: String = ""
-
-        for line in output.components(separatedBy: "\n") {
-            if line.hasPrefix("worktree ") {
-                if let p = path {
-                    result.append(WorktreeInfo(path: URL(fileURLWithPath: p), branch: branch, head: head))
-                }
-                path = String(line.dropFirst("worktree ".count))
-                head = ""
-                branch = ""
-            } else if line.hasPrefix("HEAD ") {
-                head = String(line.dropFirst("HEAD ".count))
-            } else if line.hasPrefix("branch ") {
-                let ref = String(line.dropFirst("branch ".count))
-                if ref.hasPrefix("refs/heads/") {
-                    branch = String(ref.dropFirst("refs/heads/".count))
-                } else {
-                    branch = ref
-                }
-            }
+        output.components(separatedBy: "\0\0").enumerated().compactMap { index, record in
+            let fields = record.split(separator: "\0")
+            guard let first = fields.first, first.hasPrefix("worktree ") else { return nil }
+            let path = String(first.dropFirst("worktree ".count))
+            let head = fields.first { $0.hasPrefix("HEAD ") }?.dropFirst("HEAD ".count)
+            let branch = fields.first { $0.hasPrefix("branch refs/heads/") }?.dropFirst("branch refs/heads/".count)
+            return WorktreeInfo(
+                path: URL(fileURLWithPath: path),
+                branch: branch.map(String.init) ?? "",
+                head: head.map(String.init) ?? "",
+                isMain: index == 0,
+                isBare: fields.contains("bare"),
+                isLocked: fields.contains { $0 == "locked" || $0.hasPrefix("locked ") },
+                isPrunable: fields.contains { $0 == "prunable" || $0.hasPrefix("prunable ") }
+            )
         }
-        if let p = path {
-            result.append(WorktreeInfo(path: URL(fileURLWithPath: p), branch: branch, head: head))
-        }
-        return result
     }
 }
 

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RxCodeCore
 
@@ -9,6 +10,7 @@ enum GitSidebarItem: Hashable {
     case remoteBranch(String)
     case tag(String)
     case stash(String)
+    case worktree(String)
 
     /// Tags have their own history. Branches are highlighted in the shared graph.
     var historyRef: String? {
@@ -31,13 +33,14 @@ enum GitSidebarItem: Hashable {
         case .branch, .remoteBranch: branchTip(in: snapshot) != nil
         case .tag(let name): snapshot.tags.contains { $0.name == name }
         case .stash(let selector): snapshot.stashes.contains { $0.selector == selector }
+        case .worktree(let path): snapshot.worktrees.contains { $0.id == path }
         case .allCommits, .localChanges: true
         }
     }
 
     var showsHistory: Bool {
         switch self {
-        case .localChanges, .stash: false
+        case .localChanges, .stash, .worktree: false
         default: true
         }
     }
@@ -59,7 +62,7 @@ struct GitAmendDraft {
         async let originalMessage = GitRepositoryLoader.commitMessage(for: head, at: root)
         guard let commit = await GitRepositoryLoader.history(at: root, ref: head, limit: 1).first,
               !Task.isCancelled else { return nil }
-        let changes = await GitChangedFiles.load(in: commit, at: root)
+        let changes = await GitChangedFiles.load(in: commit, at: root, prefix: "c:")
         guard let message = await originalMessage else { return nil }
         return Self(commit: commit, branch: branch, message: message, changes: changes)
     }
@@ -73,6 +76,8 @@ enum GitSheet: Identifiable {
     case createBranch(startPoint: String, label: String)
     case renameBranch(String)
     case deleteBranches([GitLocalBranch], remotes: [GitRemoteBranch])
+    case addWorktree(branch: String?)
+    case deleteWorktree(GitWorktreeService.WorktreeInfo, branch: GitLocalBranch?)
     case createTag(target: String, label: String)
     case reword(GitCommit)
     case interactiveRebase(base: GitCommit, steps: [GitRebaseStep])
@@ -91,6 +96,8 @@ enum GitSheet: Identifiable {
         case .createBranch(let start, _): "branch-\(start)"
         case .renameBranch(let name): "rename-\(name)"
         case .deleteBranches(let branches, _): "delete-branches-\(branches.map(\.name).joined(separator: " "))"
+        case .addWorktree: "add-worktree"
+        case .deleteWorktree(let worktree, _): "delete-worktree-\(worktree.id)"
         case .createTag(let target, _): "tag-\(target)"
         case .reword(let commit): "reword-\(commit.id)"
         case .interactiveRebase(let base, _): "rebase-\(base.id)"
@@ -177,6 +184,9 @@ final class GitWorkflowStore {
         set { sidebarSelection = [newValue] }
     }
     var selectedCommitID: String?
+    var selectAllFilesInStagedPane: Bool?
+    @ObservationIgnored weak var stagedFileList: NSView?
+
     var operation: LocalizedStringResource?
     var error: String?
     var sheet: GitSheet?
@@ -215,10 +225,19 @@ final class GitWorkflowStore {
     }
 
     func presentDeleteBranches(_ branches: [GitLocalBranch]) {
-        guard !branches.isEmpty, !branches.contains(where: \.isCurrent) else { return }
+        guard !branches.isEmpty else { return }
         var seen = Set<GitRemoteBranch>()
         let remotes = branches.flatMap(snapshot.remoteBranches(for:)).filter { seen.insert($0).inserted }
         sheet = .deleteBranches(branches, remotes: remotes)
+    }
+
+    func canOpenWorktree(_ worktree: GitWorktreeService.WorktreeInfo) -> Bool {
+        worktree.canOpen && worktree.id != root
+    }
+
+    func presentDeleteWorktree(_ worktree: GitWorktreeService.WorktreeInfo) {
+        guard worktree.canRemove(from: root) else { return }
+        sheet = .deleteWorktree(worktree, branch: snapshot.localBranches.first { $0.name == worktree.branch })
     }
 
     func presentCreateTagAtHead() {
@@ -320,6 +339,24 @@ final class GitWorkflowStore {
     func reload() async {
         await reloadSnapshot()
         await reloadHistory()
+    }
+
+    func reloadAfterStatusChange() async {
+        let previous = snapshot
+        await reloadSnapshot()
+        guard previous.headCommit != snapshot.headCommit || previous.currentBranch != snapshot.currentBranch ||
+              previous.localBranches != snapshot.localBranches || previous.remoteBranches != snapshot.remoteBranches ||
+              previous.tags != snapshot.tags || previous.stashes != snapshot.stashes else { return }
+        await reloadHistory()
+    }
+
+    /// Worktrees can change externally while the current checkout's files stay identical.
+    func reloadWorktrees() async {
+        let token = snapshotToken
+        guard let worktrees = try? await GitWorktreeService.shared.listWorktrees(baseRepo: URL(fileURLWithPath: root)),
+              !Task.isCancelled, token == snapshotToken, snapshot.worktrees != worktrees else { return }
+        snapshot.worktrees = worktrees
+        if !selection.exists(in: snapshot) { selection = .allCommits }
     }
 
     private func reloadSnapshot() async {

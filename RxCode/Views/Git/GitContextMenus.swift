@@ -191,6 +191,9 @@ struct GitLocalBranchContextMenu: View {
             }
         }
         Button("Rename…") { store.sheet = .renameBranch(branch.name) }
+        if !store.snapshot.worktrees.contains(where: { $0.branch == branch.name }) {
+            Button("Add Worktree…") { store.sheet = .addWorktree(branch: branch.name) }
+        }
         Button("Delete…", role: .destructive) { store.presentDeleteBranches([branch]) }
             .disabled(branch.isCurrent)
     }

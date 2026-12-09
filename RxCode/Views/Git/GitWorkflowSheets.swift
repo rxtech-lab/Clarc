@@ -246,6 +246,7 @@ struct GitDeleteBranchesSheet: View {
     let branches: [GitLocalBranch]
     let remotes: [GitRemoteBranch]
     @State private var excludedRemotes = Set<String>()
+    @State private var selectedWorktrees = Set<GitWorktreeService.WorktreeInfo>()
 
     var body: some View {
         // A retry uses the originally reviewed tips and omits deletions that already succeeded.
@@ -254,14 +255,20 @@ struct GitDeleteBranchesSheet: View {
         let remoteIDs = Set(remaining.flatMap(store.snapshot.remoteBranches(for:)).map(\.id))
         let targets = remotes.filter { remoteIDs.contains($0.id) }
         let selectedRemotes = targets.filter { !excludedRemotes.contains($0.id) }
+        let remainingNames = Set(remaining.map(\.name))
+        let linked = store.snapshot.worktrees.filter { remainingNames.contains($0.branch) }
         GitFormSheet(
             title: branches.count == 1 ? "Delete Branch" : "Delete Branches",
             confirmTitle: "Delete",
             progressTitle: branches.count == 1 ? "Deleting branch…" : "Deleting branches…",
-            canConfirm: !remaining.isEmpty && !remaining.contains { $0.name == store.snapshot.currentBranch },
+            canConfirm: remaining.contains { $0.name != store.snapshot.currentBranch },
             confirmRole: .destructive,
             store: store,
-            action: { await GitWorkflow.deleteBranches(remaining, alsoDelete: selectedRemotes, at: store.root) }
+            action: {
+                await GitWorkflow.deleteBranches(
+                    remaining, alsoDelete: selectedRemotes, worktrees: linked.filter(selectedWorktrees.contains), at: store.root
+                )
+            }
         ) {
             Section {
                 ForEach(remaining) { branch in
@@ -271,6 +278,25 @@ struct GitDeleteBranchesSheet: View {
                 Text(remaining.count == 1 ? "Local branch" : "Local branches")
             } footer: {
                 Text("Deleting a local branch can discard unmerged commits.")
+            }
+            if !linked.isEmpty {
+                Section("Worktrees") {
+                    ForEach(linked) { worktree in
+                        if worktree.canRemove(from: store.root) {
+                            Toggle(isOn: Binding(
+                                get: { selectedWorktrees.contains(worktree) },
+                                set: { if $0 { selectedWorktrees.insert(worktree) } else { selectedWorktrees.remove(worktree) } }
+                            )) {
+                                LabeledContent("Also delete worktree for \(worktree.branch)", value: worktree.path.path)
+                            }
+                        } else {
+                            LabeledContent("Worktree for \(worktree.branch)", value: worktree.path.path)
+                            Text("This checkout protects its branch from deletion.")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .toggleStyle(.checkbox)
             }
             Section {
                 if targets.isEmpty {
@@ -290,6 +316,70 @@ struct GitDeleteBranchesSheet: View {
                 if !targets.isEmpty { Text("Deleting a remote branch removes it for everyone using that remote.") }
             }
             .toggleStyle(.checkbox)
+        }
+    }
+}
+
+struct GitAddWorktreeSheet: View {
+    let store: GitWorkflowStore
+    let initialBranch: String?
+    @State private var newBranch = ""
+    @State private var path = ""
+
+    private var branch: String { initialBranch ?? newBranch }
+
+    var body: some View {
+        let destination = (path as NSString).expandingTildeInPath
+        GitFormSheet(
+            title: "Add Worktree",
+            confirmTitle: "Add Worktree",
+            progressTitle: "Adding worktree…",
+            canConfirm: isValidRefName(branch) && destination.hasPrefix("/"),
+            store: store,
+            action: {
+                await GitWorktreeService.shared.addWorktree(
+                    for: branch, createBranch: initialBranch == nil, at: URL(fileURLWithPath: destination), from: store.root
+                )
+            }
+        ) {
+            if let initialBranch {
+                LabeledContent("Branch", value: initialBranch)
+            } else {
+                LabeledContent("Starting point", value: store.headTargetLabel)
+                TextField("New branch", text: $newBranch, prompt: Text("feature/my-change"))
+            }
+            TextField("Worktree path", text: $path, prompt: Text("~/Projects/my-worktree"))
+        }
+    }
+}
+
+struct GitDeleteWorktreeSheet: View {
+    let store: GitWorkflowStore
+    let worktree: GitWorktreeService.WorktreeInfo
+    let branch: GitLocalBranch?
+    @State private var deleteBranch = false
+
+    var body: some View {
+        GitFormSheet(
+            title: "Delete Worktree",
+            confirmTitle: "Delete",
+            progressTitle: "Deleting worktree…",
+            canConfirm: store.snapshot.worktrees.contains(worktree) && worktree.canRemove(from: store.root),
+            confirmRole: .destructive,
+            store: store,
+            action: {
+                await GitWorkflow.deleteWorktree(worktree, alsoDelete: deleteBranch ? branch : nil, at: store.root)
+            }
+        ) {
+            LabeledContent("Worktree", value: worktree.path.path)
+            if let branch {
+                Section {
+                    Toggle("Also delete local branch “\(branch.name)”", isOn: $deleteBranch)
+                        .toggleStyle(.checkbox)
+                } footer: {
+                    Text("Deleting a local branch can discard unmerged commits.")
+                }
+            }
         }
     }
 }

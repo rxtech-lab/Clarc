@@ -10,7 +10,6 @@ struct GitCommitSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var operation: LocalizedStringResource?
     @State private var error: String?
-    @State private var selectedPath: String?
     @FocusState private var editingMessage: Bool
 
     private var canCommit: Bool {
@@ -40,43 +39,7 @@ struct GitCommitSheet: View {
                     .frame(minHeight: 90, maxHeight: 150)
                     .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(ClaudeTheme.borderSubtle) }
                     .accessibilityLabel("Commit message")
-                if tree.changes.staged.isEmpty && (amend?.files.isEmpty ?? true) {
-                    ContentUnavailableView(amend == nil ? "No staged files" : "No file changes", systemImage: "tray")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    List(selection: $selectedPath) {
-                        if !tree.changes.staged.isEmpty {
-                            Section("Staged files (\(tree.changes.staged.count))") {
-                                if let changes = tree.changes.trees?.staged {
-                                    GitChangedFileTree(changes: changes, tagPrefix: "s:", isSelected: { $0 == selectedPath }) { file in
-                                        GitWorkingFileRow(file: file)
-                                    }
-                                } else {
-                                    ForEach(tree.changes.staged) { file in
-                                        ChangeFileRow(file: file)
-                                            .tag("s:" + file.displayPath)
-                                    }
-                                }
-                            }
-                        }
-                        if let amend, !amend.files.isEmpty {
-                            Section("In original commit (\(amend.files.count))") {
-                                GitChangedFileTree(changes: amend.changes, tagPrefix: "c:", isSelected: { $0 == selectedPath }) { file in
-                                    GitCommitFileRow(file: file)
-                                }
-                            }
-                        }
-                    }
-                    .listStyle(.inset)
-                    .contextMenu(forSelectionType: String.self) { selectedTags in
-                        let relativePaths = selectedTags.compactMap(Self.relativePath(from:))
-                        if !relativePaths.isEmpty {
-                            GitFileSystemContextMenuItems(
-                                paths: GitFileSystemActions.absolutePaths(for: relativePaths, root: tree.root)
-                            )
-                        }
-                    }
-                }
+                GitCommitFilesView(tree: tree, amend: amend).equatable()
             }
             .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -99,13 +62,6 @@ struct GitCommitSheet: View {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
         .onAppear { editingMessage = true }
-    }
-
-    private nonisolated static func relativePath(from tag: String) -> String? {
-        for prefix in ["s:", "c:"] where tag.hasPrefix(prefix) {
-            return String(tag.dropFirst(prefix.count))
-        }
-        return nil
     }
 
     private var messageHeader: some View {
@@ -188,5 +144,66 @@ struct GitCommitSheet: View {
                 dismiss()
             }
         }
+    }
+}
+
+/// Keep the file list independent of the commit editor's keystrokes and progress updates.
+private struct GitCommitFilesView: View, Equatable {
+    let tree: GitWorkingTree
+    let amend: GitAmendDraft?
+    @State private var selectedPath: String?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.tree.root == rhs.tree.root, lhs.amend?.changes.id == rhs.amend?.changes.id else { return false }
+        let previous = lhs.tree.changes.trees?.staged.id
+        let current = rhs.tree.changes.trees?.staged.id
+        return previous == current && (previous != nil || lhs.tree.changes.staged == rhs.tree.changes.staged)
+    }
+
+    var body: some View {
+        if tree.changes.staged.isEmpty && (amend?.files.isEmpty ?? true) {
+            ContentUnavailableView(amend == nil ? "No staged files" : "No file changes", systemImage: "tray")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List(selection: $selectedPath) {
+                if !tree.changes.staged.isEmpty {
+                    Section("Staged files (\(tree.changes.staged.count))") {
+                        if let changes = tree.changes.trees?.staged {
+                            GitChangedFileTree(changes: changes, isSelected: { $0 == selectedPath }) { file in
+                                GitWorkingFileRow(file: file)
+                            }
+                        } else {
+                            ForEach(tree.changes.staged) { file in
+                                ChangeFileRow(file: file)
+                                    .tag("s:" + file.displayPath)
+                            }
+                        }
+                    }
+                }
+                if let amend, !amend.files.isEmpty {
+                    Section("In original commit (\(amend.files.count))") {
+                        GitChangedFileTree(changes: amend.changes, isSelected: { $0 == selectedPath }) { file in
+                            GitCommitFileRow(file: file)
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .contextMenu(forSelectionType: String.self) { selectedTags in
+                let relativePaths = selectedTags.compactMap(Self.relativePath(from:))
+                if !relativePaths.isEmpty {
+                    GitFileSystemContextMenuItems(
+                        paths: GitFileSystemActions.absolutePaths(for: relativePaths, root: tree.root)
+                    )
+                }
+            }
+        }
+    }
+
+    private nonisolated static func relativePath(from tag: String) -> String? {
+        for prefix in ["s:", "c:"] where tag.hasPrefix(prefix) {
+            return String(tag.dropFirst(prefix.count))
+        }
+        return nil
     }
 }
