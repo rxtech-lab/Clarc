@@ -466,7 +466,7 @@ extension AppState {
         // The ongoing conversation has one intake for the Mac and every phone.
         if let agent = agentProfile(id: project.id), agentConversationSummary(agent)?.id == sessionID {
             do {
-                try await receiveAgentMessage(agent.id, text: text, messageID: message.clientMessageID)
+                try await receiveAgentMessage(agent.id, text: text, messageID: message.clientMessageID, referencedProjectIDs: message.referencedProjectIDs)
             } catch {
                 logger.error("[MobileSync] agent message failed: \(error.localizedDescription, privacy: .public)")
             }
@@ -480,7 +480,7 @@ extension AppState {
         if sessionID.hasPrefix("pending-mobile-") {
             window.insertPendingPlaceholder(sessionID)
         }
-        _ = await sendPrompt(text, displayText: text, deliverToActiveTurn: isAgentChat, in: window)
+        _ = await sendPrompt(text, displayText: text, deliverToActiveTurn: isAgentChat, referencedProjectIDs: message.referencedProjectIDs ?? [], in: window)
         await sendMobileSnapshot(toHex: fromHex, activeSessionID: window.currentSessionId)
     }
 
@@ -575,12 +575,16 @@ extension AppState {
         window.selectedProject = project
         window.currentSessionId = sessionID
         let (attachments, temporaryPaths) = AttachmentFactory.resolvingClipboardImages(next.attachments)
+        let reportReplyID = next.reportedJobIDs != nil
+            ? AgentJob.Report.deterministicReplyMessageID(for: next.id)
+            : nil
         _ = await sendPrompt(
             buildPromptWithAttachments(next.text, attachments: attachments),
             displayText: next.text,
             attachments: attachments, messageID: next.id,
             skipAppendingUserMessage: next.reportedJobIDs != nil, tempFilePaths: temporaryPaths,
             streamId: next.id,
+            assistantMessageID: reportReplyID,
             in: window
         )
     }

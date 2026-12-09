@@ -1,4 +1,5 @@
 import AVKit
+import RxCodeCore
 import RxCodeSync
 import SwiftUI
 
@@ -184,9 +185,12 @@ struct MobileVoiceCallView: View {
             let agent = call.host == state.pairedDesktopPubkey ? state.agentHub.agent(for: invite) : nil
             if let avatar = invite.avatar, let id = invite.agentProfileID {
                 let picture = MobileAgentPictures.image(avatar.png ?? agent?.avatarPNG, agentID: id, host: call.host)
-                MobileAgentAvatar(symbol: avatar.symbol, colorHex: avatar.colorHex, picture: picture, size: 104)
+                MobileAgentAvatar(symbol: avatar.symbol, colorHex: avatar.colorHex, picture: picture,
+                                  lookID: agent?.profile.petLookId,
+                                  sprite: MobileAgentPictures.image(agent?.petSpritePNG, agentID: id, host: call.host),
+                                  activity: agent.map { state.petActivity(for: $0) } ?? .init(), size: 104)
             } else if let agent {
-                MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: call.host), size: 104)
+                MobileAgentAvatar(profile: agent.profile, agent: agent, state: state, size: 104)
             } else {
                 Image(systemName: "sparkles")
             }

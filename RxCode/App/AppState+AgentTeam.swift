@@ -20,16 +20,11 @@ extension AppState {
 
     /// What the agent is doing, for its avatar and status line.
     func agentActivity(_ agentId: UUID) -> AgentActivity {
-        let jobs = agentJobs.filter { $0.agentId == agentId || $0.targetAgentId == agentId }
-        if isAgentBusy(agentId) || jobs.contains(where: { $0.targetAgentId == agentId && $0.status == .running }) {
-            return .working
-        }
-        if jobs.contains(where: { $0.agentId == agentId && $0.status.isActive }) { return .waiting }
-        if let latest = jobs.filter({ $0.agentId == agentId }).compactMap({ job in job.finishedAt.map { (job, $0) } })
-            .max(by: { $0.1 < $1.1 }), Date.now.timeIntervalSince(latest.1) < 90 {
-            return latest.0.status == .succeeded ? .celebrating : (latest.0.status == .failed ? .failed : .idle)
-        }
-        return .idle
+        agentActivitySnapshot(agentId).current()
+    }
+
+    func agentActivitySnapshot(_ agentId: UUID) -> AgentActivitySnapshot {
+        AgentActivitySnapshot(agentId: agentId, isBusy: isAgentBusy(agentId), jobs: agentJobs)
     }
 
     /// The other agents `agent` can contact, as its prompt describes them.
@@ -178,17 +173,7 @@ extension AppState {
 }
 
 /// What an agent is doing, shown by its animated avatar.
-enum AgentActivity: Equatable {
-    case idle
-    /// One of its threads is streaming.
-    case working
-    /// Waiting on a subagent, background task or teammate.
-    case waiting
-    /// A job just succeeded.
-    case celebrating
-    /// A job just failed.
-    case failed
-
+extension AgentActivity {
     var label: LocalizedStringResource {
         switch self {
         case .idle: "Idle"

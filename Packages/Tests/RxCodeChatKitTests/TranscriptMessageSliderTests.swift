@@ -101,6 +101,8 @@ struct TranscriptMessageSliderTests {
         })
         let table = try #require(findView(NSTableView.self, in: host))
         let clip = try #require(table.enclosingScrollView?.contentView)
+        #expect(table.rect(ofRow: table.numberOfRows - 1).height >= 16,
+                "The transcript should leave space below the last reply.")
         func isAtBottom() -> Bool { clip.documentVisibleRect.maxY >= table.bounds.maxY - 2 }
         #expect(isAtBottom(),
                 "The first populated layout should show the last message.")

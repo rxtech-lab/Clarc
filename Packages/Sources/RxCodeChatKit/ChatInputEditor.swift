@@ -1,11 +1,40 @@
 #if os(macOS)
 import AppKit
+import Carbon.HIToolbox
 import RxCodeCore
 
 @MainActor
 final class ChatInputEditor {
     weak var textView: NSTextView?
     private(set) weak var mentionChips: MCPMentionChipBackground?
+    private var mentionArrowMonitor: Any?
+
+    func startMentionArrowNavigation(onMove: @escaping (Int) -> Bool) {
+        stopMentionArrowNavigation()
+        // The shared editor exposes callbacks for vertical movement. Intercept
+        // horizontal arrows here only while the composer picker owns navigation.
+        mentionArrowMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let step: Int
+            switch Int(event.keyCode) {
+            case kVK_LeftArrow: step = -1
+            case kVK_RightArrow: step = 1
+            default: return event
+            }
+            guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  let editor = self?.textView,
+                  let window = editor.window,
+                  event.window === window, window.firstResponder === editor,
+                  !editor.hasMarkedText(), editor.selectedRange().length == 0
+            else { return event }
+            return onMove(step) ? nil : event
+        }
+    }
+
+    func stopMentionArrowNavigation() {
+        guard let mentionArrowMonitor else { return }
+        NSEvent.removeMonitor(mentionArrowMonitor)
+        self.mentionArrowMonitor = nil
+    }
 
     func attach(to editor: NSTextView, serverNames: [String]) {
         textView = editor

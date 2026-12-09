@@ -12,11 +12,16 @@ struct MobileChatComposer: View {
     let attachmentAgent: AgentHubAgent?
     @Binding var replyQuote: String?
     let isStreaming: Bool
-    let onSend: (String) async -> Bool
+    let onSend: (String, [UUID]) async -> Bool
     let onStop: () -> Void
     let onResume: (() -> Void)?
     @State private var text = ""
+    @State private var selectedProjectMentions: [ProjectMentionSelection] = []
     @State private var deliveryFailed = false
+
+    private var projectCandidates: [ProjectMentionCandidate] {
+        ProjectMentionCandidate.from(projects: state.projects, scopeID: state.pairedDesktopPubkey)
+    }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -30,24 +35,28 @@ struct MobileChatComposer: View {
             }
             MobileInputBar(text: $text, isStreaming: isStreaming, onSend: { message in
                 let quote = isAgentConversation ? replyQuote : nil
+                let reconciled = ProjectMentionMatcher.reconcileSelections(selectedProjectMentions, in: message)
+                let projectIDs = reconciled.compactMap(\.uuid)
+                selectedProjectMentions = []
                 if !attachment.files.isEmpty, let agent = attachmentAgent {
                     // The message moves into the transcript as a pending bubble,
                     // which reports progress and offers a retry if it fails.
                     if quote != nil { withAnimation(.snappy(duration: 0.2)) { replyQuote = nil } }
                     let caption = quote.map { AgentMessageMarkup.reply(to: $0, text: message) } ?? message
-                    Task { _ = try? await attachment.send(caption: caption, to: agent, in: state) }
+                    Task { _ = try? await attachment.send(caption: caption, to: agent, referencedProjectIDs: projectIDs, in: state) }
                     return
                 }
                 if quote != nil { withAnimation(.snappy(duration: 0.2)) { replyQuote = nil } }
                 Task {
-                    if !(await onSend(quote.map { AgentMessageMarkup.reply(to: $0, text: message) } ?? message)), isAgentConversation {
+                    if !(await onSend(quote.map { AgentMessageMarkup.reply(to: $0, text: message) } ?? message, projectIDs)), isAgentConversation {
                         text = text.isEmpty ? message : message + "\n" + text
+                        selectedProjectMentions = reconciled
                         replyQuote = quote
                         deliveryFailed = true
                         MobileHaptics.connectionError()
                     }
                 }
-            }, onStop: onStop, onResume: onResume, canSendWithoutText: attachment.hasAttachments, attachmentDraft: attachmentAgent == nil ? nil : attachment)
+            }, onStop: onStop, onResume: onResume, canSendWithoutText: attachment.hasAttachments, attachmentDraft: attachmentAgent == nil ? nil : attachment, projectCandidates: projectCandidates, selectedProjectMentions: $selectedProjectMentions)
         }
         .mobileAttachmentFeedback(attachment)
         .animation(.snappy(duration: 0.2), value: replyQuote)

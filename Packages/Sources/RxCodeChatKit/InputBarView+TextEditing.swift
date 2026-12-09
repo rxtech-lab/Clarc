@@ -46,6 +46,11 @@ extension InputBarView {
             inputEditor.mentionChips?.needsDisplay = true
             handleInputTextChange(oldValue: oldValue, newValue: newValue)
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { notification in
+            guard showAtPopup, let editor = notification.object as? NSTextView, editor === inputEditor.textView,
+                  editor.string == windowState.inputText else { return }
+            updateAtPopup(for: currentAtMention(in: windowState.inputText))
+        }
         .background(InputHeightMeasurer(text: windowState.inputText, measuredHeight: $measuredInputHeight))
     }
 
@@ -57,6 +62,19 @@ extension InputBarView {
     }
 
     private func handleInputTextChange(oldValue: String, newValue: String) {
+        let selections = windowState.selectedProjectMentions
+        if !selections.isEmpty {
+            let reconciled = ProjectMentionMatcher.reconcileSelections(selections, in: newValue)
+            if selections != reconciled { windowState.selectedProjectMentions = reconciled }
+        }
+        if let completedMentionDraft {
+            self.completedMentionDraft = nil
+            if completedMentionDraft == newValue {
+                activeAtMention = nil
+                return
+            }
+        }
+
         // Safety net for paste routes onKeyPress doesn't intercept (context menu, Edit menu).
         // delta > 1 filters out single-keystroke typing; IME commits are too short to hit
         // the longTextThreshold, so false positives are not a concern.
@@ -83,19 +101,21 @@ extension InputBarView {
         }
         if shouldShowSlash { slashSelectedIndex = 0 }
 
-        let shouldShowAt = !shouldShowSlash && hasActiveAtQuery(in: newValue)
-        if shouldShowAt != showAtPopup {
-            withAnimation(.easeOut(duration: 0.15)) { showAtPopup = shouldShowAt }
+        updateAtPopup(for: shouldShowSlash ? nil : currentAtMention(in: newValue))
+    }
+
+    private func updateAtPopup(for mention: ActiveAtMention?) {
+        if activeAtMention != mention { atSelectedID = nil }
+        activeAtMention = mention
+        let shouldShow = mention != nil
+        if shouldShow != showAtPopup {
+            if shouldShow { atCategory = .all }
+            withAnimation(.easeOut(duration: 0.15)) { showAtPopup = shouldShow }
         }
-        if shouldShowAt { atSelectedIndex = 0 }
     }
 
     private func handleUpArrow() -> KeyPress.Result {
-        if showAtPopup && atCombinedCount > 0 {
-            let count = atCombinedCount
-            atSelectedIndex = (atSelectedIndex - 1 + count) % count
-            return .handled
-        }
+        if moveAtSelection(by: -1) { return .handled }
         if showSlashPopup && !slashFilteredCommands.isEmpty {
             let count = slashFilteredCommands.count
             slashSelectedIndex = (slashSelectedIndex - 1 + count) % count
@@ -113,11 +133,7 @@ extension InputBarView {
     }
 
     private func handleDownArrow() -> KeyPress.Result {
-        if showAtPopup && atCombinedCount > 0 {
-            let count = atCombinedCount
-            atSelectedIndex = (atSelectedIndex + 1) % count
-            return .handled
-        }
+        if moveAtSelection(by: 1) { return .handled }
         if showSlashPopup && !slashFilteredCommands.isEmpty {
             let count = slashFilteredCommands.count
             slashSelectedIndex = (slashSelectedIndex + 1) % count
@@ -138,10 +154,7 @@ extension InputBarView {
     }
 
     private func handleTab() -> KeyPress.Result {
-        if showAtPopup && atCombinedCount > 0 {
-            selectAtMention(at: atSelectedIndex)
-            return .handled
-        }
+        if selectCurrentAtSuggestion() { return .handled }
         guard showSlashPopup && !slashFilteredCommands.isEmpty else { return .ignored }
         let commands = slashFilteredCommands
         if slashSelectedIndex < commands.count { selectSlashCommand(commands[slashSelectedIndex]) }

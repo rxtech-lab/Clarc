@@ -2,27 +2,6 @@ import RxCodeCore
 import RxCodeSync
 import SwiftUI
 
-/// `MobileAgentEventsView` for one agent's conversation.
-struct MobileAgentEventsSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let agentID: UUID
-
-    var body: some View {
-        NavigationStack {
-            MobileAgentEventsView(agentID: agentID)
-                .navigationTitle("Events")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
-                            MobileHaptics.buttonTap()
-                            dismiss()
-                        }
-                    }
-                }
-        }
-    }
-}
-
 /// Every agent with the number of events it follows, for Notification Settings.
 struct MobileAgentEventsListView: View {
     @EnvironmentObject private var state: MobileAppState
@@ -44,7 +23,7 @@ struct MobileAgentEventsListView: View {
                             .navigationTitle(agent.profile.displayName)
                     } label: {
                         HStack(spacing: 12) {
-                            MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: state.pairedDesktopPubkey), size: 32)
+                            MobileAgentAvatar(profile: agent.profile, agent: agent, state: state, size: 32)
                             Text(agent.profile.displayName)
                             Spacer()
                             Text("\(followed) of \(hooks.count)")

@@ -183,7 +183,7 @@ public struct AgentConversationBubble: View {
 
 /// Splits a reply into the short messages it was written as: paragraphs
 /// separated by blank lines. Fenced code blocks stay whole.
-nonisolated func agentMessageParagraphs(_ text: String) -> [String] {
+nonisolated func agentMessageParagraphs(_ text: String, includingUnfinishedTail: Bool = true) -> [String] {
     var paragraphs: [String] = []
     var current: [Substring] = []
     var inFence = false
@@ -194,7 +194,9 @@ nonisolated func agentMessageParagraphs(_ text: String) -> [String] {
         current = []
     }
 
-    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+    // In a live block the last line may still grow, even if it is empty.
+    for line in includingUnfinishedTail ? lines[...] : lines.dropLast() {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
             inFence.toggle()
@@ -207,7 +209,7 @@ nonisolated func agentMessageParagraphs(_ text: String) -> [String] {
             current.append(line)
         }
     }
-    flush()
+    if includingUnfinishedTail { flush() }
     return paragraphs
 }
 

@@ -117,6 +117,16 @@
         }
       }
     },
+    "%@ · %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$lld"
+          }
+        }
+      }
+    },
     "%@ %@" : {
       "localizations" : {
         "en" : {
@@ -878,6 +888,9 @@
           }
         }
       }
+    },
+    "All" : {
+
     },
     "All Agents" : {
       "localizations" : {
@@ -4060,7 +4073,7 @@
     "Maximum length: %lld tokens" : {
 
     },
-    "MCP Servers" : {
+    "MCP" : {
 
     },
     "Memory of the local model process, including model weights, cache, and runtime overhead. Excludes other apps and system memory." : {
@@ -4314,6 +4327,9 @@
         }
       }
     },
+    "Next category" : {
+
+    },
     "Next change" : {
       "localizations" : {
         "ko" : {
@@ -4359,6 +4375,9 @@
       }
     },
     "No Hidden Views" : {
+
+    },
+    "No matches" : {
 
     },
     "No Model Settings Yet" : {
@@ -4446,6 +4465,7 @@
 
     },
     "ok" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -4616,6 +4636,9 @@
         }
       }
     },
+    "Output" : {
+
+    },
     "Output tokens" : {
       "localizations" : {
         "en" : {
@@ -4639,9 +4662,6 @@
       }
     },
     "Override guidance (CFG)" : {
-
-    },
-    "Page %lld" : {
 
     },
     "Page %lld of %lld" : {
@@ -4847,6 +4867,9 @@
     "Preview image" : {
 
     },
+    "Previous category" : {
+
+    },
     "Previous change" : {
       "localizations" : {
         "ko" : {
@@ -4887,6 +4910,9 @@
           }
         }
       }
+    },
+    "Projects" : {
+
     },
     "Prompt tokens reused from cache by the latest model request. Resets when the model is released." : {
 
@@ -5668,6 +5694,9 @@
 
     },
     "Search the web for context before deciding" : {
+
+    },
+    "Searching files" : {
 
     },
     "Seed (−1 for random)" : {

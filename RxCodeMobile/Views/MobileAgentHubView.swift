@@ -20,10 +20,35 @@ struct MobileAssistantView: View {
     @State private var deleting: AgentHubAgent?
     @State private var status: String?
     @State private var error: String?
+    @State private var showingAssistantPicker = false
+    /// Runs after the picker sheet finishes dismissing, so the next sheet
+    /// (agent editor or pairing) isn't presented on top of it.
+    @State private var afterPickerDismiss: (() -> Void)?
+    @State private var showingAgentActions = false
+    /// Picked in the actions sheet; delivered once the sheet finishes dismissing.
+    @State private var pendingAgentAction: MobileAgentAction?
+    /// Delivered to the conversation view, which performs it.
+    @State private var agentAction: MobileAgentAction?
 
     private var selectedAgent: AgentHubAgent? {
         guard state.isPaired, let id = UUID(uuidString: selection) else { return nil }
         return state.agentHub.agent(id: id)
+    }
+
+    private var pickerItems: [MobileAssistantPicker.Item] {
+        guard state.isPaired else { return [] }
+        return state.agentHub.agents.map { agent in
+            MobileAssistantPicker.Item(
+                id: agent.id,
+                name: agent.profile.displayName,
+                symbol: agent.profile.symbol,
+                colorHex: agent.profile.colorHex,
+                lookID: agent.profile.petLookId,
+                activity: agent.profile.petLookId == nil ? .init() : state.petActivity(for: agent),
+                spritePNG: agent.petSpritePNG,
+                avatarPNG: agent.avatarPNG
+            )
+        }
     }
 
     var body: some View {
@@ -32,6 +57,8 @@ struct MobileAssistantView: View {
             if let agent = selectedAgent {
                 MobileAgentConversationView(
                     agent: agent,
+                    action: $agentAction,
+                    onShowActions: { showingAgentActions = true },
                     onEdit: { editing = MobileAgentEditorDraft(profile: agent.profile, isNew: false) },
                     onDelete: { deleting = agent }
                 )
@@ -46,20 +73,65 @@ struct MobileAssistantView: View {
             ToolbarItem(placement: selectedAgent == nil ? .principal : .topBarLeading) {
                 MobileAssistantPicker(
                     selectedID: selectedAgent?.id,
-                    agents: state.isPaired ? state.agentHub.agents : [],
-                    isPaired: state.isPaired,
-                    desktopName: state.pairedDesktopName,
+                    items: pickerItems,
                     desktopKey: state.pairedDesktopPubkey,
-                    onSelect: { selection = $0 },
-                    onNewAgent: newAgent,
-                    onPair: onPair
+                    onOpen: { showingAssistantPicker = true }
                 )
+                .equatable()
             }
             .sharedBackgroundVisibility(selectedAgent == nil ? .automatic : .hidden)
         }
         .onChange(of: selection) { _, _ in MobileHaptics.buttonTap() }
         .task(id: state.pairedDesktopPubkey) {
             if state.isPaired { try? await state.sendAgentPayload(.agentRequest(.init(operation: .refresh))) }
+        }
+        .sheet(isPresented: $showingAssistantPicker, onDismiss: {
+            let action = afterPickerDismiss
+            afterPickerDismiss = nil
+            action?()
+        }) {
+            MobileAssistantPickerSheet(
+                selectedID: selectedAgent?.id,
+                items: pickerItems,
+                isPaired: state.isPaired,
+                desktopName: state.pairedDesktopName,
+                desktopKey: state.pairedDesktopPubkey,
+                onSelect: { id in
+                    selection = id
+                    showingAssistantPicker = false
+                },
+                onAction: {
+                    afterPickerDismiss = state.isPaired ? newAgent : onPair
+                    showingAssistantPicker = false
+                },
+                onClose: { showingAssistantPicker = false }
+            )
+            .equatable()
+            .mobileSheetPresentation([.medium, .large])
+        }
+        // Presented from here, not from the conversation's toolbar: every
+        // streamed message re-renders the conversation and its toolbar, which
+        // kept rebuilding a toolbar menu so it couldn't be scrolled.
+        .sheet(isPresented: $showingAgentActions, onDismiss: {
+            agentAction = pendingAgentAction
+            pendingAgentAction = nil
+        }) {
+            if let agent = selectedAgent {
+                MobileAgentActionsSheet(
+                    agentID: agent.id,
+                    agentName: agent.profile.displayName,
+                    allowsViewingScreen: state.agentHub.remoteAccess.allowsViewing,
+                    hasEvents: state.agentHub.hooks != nil,
+                    hasPhoneMessages: !agent.profile.phoneMessages.isEmpty,
+                    onAction: { action in
+                        pendingAgentAction = action
+                        showingAgentActions = false
+                    },
+                    onClose: { showingAgentActions = false }
+                )
+                .equatable()
+                .environmentObject(state)
+            }
         }
         .sheet(item: $editing) { draft in
             MobileAgentEditorSheet(draft: draft) { saved in
@@ -92,7 +164,9 @@ struct MobileAssistantView: View {
 
     private func newAgent() {
         let count = state.agentHub.agents.count
-        let profile = AgentProfile(name: "", colorHex: AgentProfile.palette[count % AgentProfile.palette.count])
+        let pets = MobilePetPreset.allCases
+        let profile = AgentProfile(name: "", colorHex: AgentProfile.palette[count % AgentProfile.palette.count],
+                                   petLookId: pets[count % pets.count].rawValue)
         editing = MobileAgentEditorDraft(profile: profile, isNew: true)
     }
 
@@ -113,29 +187,51 @@ struct MobileAssistantView: View {
     }
 }
 
-/// The navigation-bar dropdown that switches between Flowcy and the Mac's agents.
-private struct MobileAssistantPicker: View {
+/// The navigation-bar button that opens the assistant picker sheet.
+/// Conforms to `Equatable` over only display fields so unrelated chat stream
+/// updates don't re-render it.
+private struct MobileAssistantPicker: View, Equatable {
+    struct Item: Identifiable, Equatable {
+        let id: UUID
+        let name: String
+        let symbol: String
+        let colorHex: String
+        let lookID: String?
+        let activity: AgentActivitySnapshot
+        let spritePNG: Data?
+        let avatarPNG: Data?
+    }
+
     let selectedID: UUID?
-    let agents: [AgentHubAgent]
-    let isPaired: Bool
-    let desktopName: String
+    let items: [Item]
     let desktopKey: String
-    let onSelect: (String) -> Void
-    let onNewAgent: () -> Void
-    let onPair: () -> Void
-    @State private var showingOptions = false
+    let onOpen: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.selectedID == rhs.selectedID
+            && lhs.items == rhs.items
+            && lhs.desktopKey == rhs.desktopKey
+    }
 
     var body: some View {
-        let selectedAgent = agents.first { $0.id == selectedID }
-        let name = selectedAgent?.profile.displayName ?? String(localized: "Flowcy")
+        let selectedItem = items.first { $0.id == selectedID }
+        let name = selectedItem?.name ?? String(localized: "Flowcy")
         Button {
             MobileHaptics.buttonTap()
-            showingOptions = true
+            onOpen()
         } label: {
             HStack(spacing: 6) {
-                if let agent = selectedAgent {
-                    MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: desktopKey), size: 40)
-                        .clipShape(Circle())
+                if let item = selectedItem {
+                    MobileAgentAvatar(
+                        symbol: item.symbol,
+                        colorHex: item.colorHex,
+                        picture: MobileAgentPictures.image(item.avatarPNG, agentID: item.id, host: desktopKey),
+                        lookID: item.lookID,
+                        sprite: MobileAgentPictures.image(item.spritePNG, agentID: item.id, host: desktopKey),
+                        activity: item.activity,
+                        size: 40
+                    )
+                    .clipShape(Circle())
                 } else {
                     Image(systemName: "sparkles").foregroundStyle(.tint)
                 }
@@ -152,61 +248,89 @@ private struct MobileAssistantPicker: View {
         .accessibilityLabel("Choose assistant")
         .accessibilityValue(name)
         .accessibilityIdentifier("assistant-picker")
-        .popover(isPresented: $showingOptions, arrowEdge: .top) {
-            // The popover owns its scroll view while the conversation updates.
-            ViewThatFits(in: .vertical) {
-                options
-                ScrollView { options }
-            }
-            .frame(idealWidth: 280, maxHeight: 480)
-            .presentationCompactAdaptation(.popover)
-        }
+    }
+}
+
+/// Switches between Flowcy and the Mac's agents. It's a sheet presented from
+/// `MobileAssistantView` rather than a popover anchored in the toolbar:
+/// new messages rebuild the navigation bar items, which tore down the
+/// popover's anchor and re-presented it scrolled back to the top.
+private struct MobileAssistantPickerSheet: View, Equatable {
+    let selectedID: UUID?
+    let items: [MobileAssistantPicker.Item]
+    let isPaired: Bool
+    let desktopName: String
+    let desktopKey: String
+    let onSelect: (String) -> Void
+    let onAction: () -> Void
+    let onClose: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.selectedID == rhs.selectedID
+            && lhs.items == rhs.items
+            && lhs.isPaired == rhs.isPaired
+            && lhs.desktopName == rhs.desktopName
+            && lhs.desktopKey == rhs.desktopKey
     }
 
-    private var options: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            assistantRow(id: nil, name: String(localized: "Flowcy")) {
-                Image(systemName: "sparkles").foregroundStyle(.tint)
-            }
-            if !agents.isEmpty {
-                Divider()
-                Text(desktopName.isEmpty ? String(localized: "Agents") : desktopName)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(agents) { agent in
-                    assistantRow(id: agent.id, name: agent.profile.displayName) {
-                        MobileAgentAvatar(profile: agent.profile, picture: MobileAgentPictures.image(agent, host: desktopKey))
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    assistantRow(id: nil, name: String(localized: "Flowcy")) {
+                        Image(systemName: "sparkles").foregroundStyle(.tint)
+                    }
+                }
+                if !items.isEmpty {
+                    Section {
+                        ForEach(items) { item in
+                            assistantRow(id: item.id, name: item.name) {
+                                MobileAgentAvatar(
+                                    symbol: item.symbol,
+                                    colorHex: item.colorHex,
+                                    picture: MobileAgentPictures.image(item.avatarPNG, agentID: item.id, host: desktopKey),
+                                    lookID: item.lookID,
+                                    sprite: MobileAgentPictures.image(item.spritePNG, agentID: item.id, host: desktopKey),
+                                    activity: item.activity,
+                                    size: 28
+                                )
+                            }
+                        }
+                    } header: {
+                        Text(desktopName.isEmpty ? String(localized: "Agents") : desktopName)
+                    }
+                }
+                Section {
+                    Button {
+                        MobileHaptics.buttonTap()
+                        onAction()
+                    } label: {
+                        Label(isPaired ? "New Agent…" : "Connect a Mac to Use Agents",
+                              systemImage: isPaired ? "plus" : "laptopcomputer")
                     }
                 }
             }
-            Divider()
-            Button {
-                showingOptions = false
-                MobileHaptics.buttonTap()
-                if isPaired { onNewAgent() } else { onPair() }
-            } label: {
-                Label(isPaired ? "New Agent…" : "Connect a Mac to Use Agents",
-                      systemImage: isPaired ? "plus" : "laptopcomputer")
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+            .accessibilityIdentifier("assistant-picker-list")
+            .navigationTitle("Choose Assistant")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        MobileHaptics.buttonTap()
+                        onClose()
+                    }
+                }
             }
-            .buttonStyle(.plain)
         }
-        .padding(8)
     }
 
     private func assistantRow<Icon: View>(id: UUID?, name: String, @ViewBuilder icon: () -> Icon) -> some View {
         Button {
-            showingOptions = false
             onSelect(id?.uuidString ?? "")
         } label: {
             HStack(spacing: 8) {
                 icon().frame(width: 28)
-                Text(name)
+                Text(name).foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 if selectedID == id {
                     Image(systemName: "checkmark")
@@ -214,11 +338,8 @@ private struct MobileAssistantPicker: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityAddTraits(selectedID == id ? .isSelected : [])
     }
 }
@@ -253,36 +374,11 @@ enum MobileAgentPictures {
     }
 }
 
-struct MobileAgentAvatar: View {
-    let symbol: String
-    let colorHex: String
-    let picture: UIImage?
-    let size: CGFloat
-
-    var body: some View {
-        Group {
-            if let picture { Image(uiImage: picture).resizable().scaledToFit() }
-            else { Image(systemName: symbol) }
-        }
-            .font(.system(size: size * 0.5, weight: .semibold))
-            .foregroundStyle(Color(hex: colorHex))
-            .frame(width: size, height: size)
-            .background(Color(hex: colorHex).opacity(0.16), in: Circle())
-            .accessibilityHidden(true)
-    }
-}
-
-extension MobileAgentAvatar {
-    init(profile: AgentProfile, picture: UIImage? = nil, size: CGFloat = 28) {
-        self.init(symbol: profile.symbol, colorHex: profile.colorHex, picture: picture, size: size)
-    }
-}
-
 // MARK: - Conversation
 
-private enum MobileAgentPage: Hashable, Identifiable {
-    case subagents, activity, memory, schedules, messages
-    var id: Self { self }
+/// Pages pushed inside the agent actions sheet.
+private enum MobileAgentPage: Hashable {
+    case subagents, activity, memory, schedules, events, messages
 }
 
 /// One agent's ongoing conversation. Like the Mac's Agents tab it never ends:
@@ -290,13 +386,14 @@ private enum MobileAgentPage: Hashable, Identifiable {
 private struct MobileAgentConversationView: View {
     @EnvironmentObject private var state: MobileAppState
     let agent: AgentHubAgent
+    /// An action picked in the agent actions sheet, performed here.
+    @Binding var action: MobileAgentAction?
+    let onShowActions: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
     /// The thread the first message started, until the Mac's hub update links it.
     @State private var startedSessionID: String?
-    @State private var page: MobileAgentPage?
     @State private var confirmsClear = false
-    @State private var showingEvents = false
 
     private var sessionID: String? { agent.primarySessionId ?? startedSessionID }
 
@@ -322,46 +419,20 @@ private struct MobileAgentConversationView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Edit Agent…", systemImage: "slider.horizontal.3") {
-                        MobileHaptics.buttonTap()
-                        onEdit()
-                    }
-                    Button("View Mac Screen", systemImage: "display") {
-                        MobileHaptics.buttonTap()
-                        state.showingAgentScreen = true
-                    }
-                    .disabled(!state.agentHub.remoteAccess.allowsViewing)
-                    Divider()
-                    pageButton(.subagents, title: "Subagents", systemImage: "person.2")
-                    pageButton(.activity, title: "Activity", systemImage: "waveform.path.ecg")
-                    pageButton(.memory, title: "Memory", systemImage: "brain")
-                    pageButton(.schedules, title: "Schedules", systemImage: "calendar.badge.clock")
-                    if state.agentHub.hooks != nil {
-                        Button("Events…", systemImage: "bell") {
-                            MobileHaptics.buttonTap()
-                            showingEvents = true
-                        }
-                        .accessibilityIdentifier("agent-events")
-                    }
-                    if !agent.profile.phoneMessages.isEmpty {
-                        pageButton(.messages, title: "Messages from Agent", systemImage: "bell.badge")
-                    }
-                    Divider()
-                    Button("Clear All Messages…", systemImage: "trash", role: .destructive) {
-                        MobileHaptics.buttonTap()
-                        confirmsClear = true
-                    }
-                    Button("Delete Agent…", systemImage: "trash", role: .destructive) {
-                        MobileHaptics.buttonTap()
-                        onDelete()
-                    }
+                Button {
+                    MobileHaptics.buttonTap()
+                    onShowActions()
                 } label: {
                     Image(systemName: "ellipsis")
                 }
                 .accessibilityLabel("Agent actions")
                 .accessibilityIdentifier("agent-actions-menu")
             }
+        }
+        .onChange(of: action) { _, picked in
+            guard let picked else { return }
+            action = nil
+            perform(picked)
         }
         .confirmClearingAgentMessages(isPresented: $confirmsClear, agentName: agent.profile.displayName) {
             var request = AgentRequestPayload(operation: .clearMessages, agentID: agent.id)
@@ -374,30 +445,139 @@ private struct MobileAgentConversationView: View {
         .onChange(of: state.agentOutbox.conversations[agent.id]) { _, session in
             if let session { startedSessionID = session }
         }
-        .navigationDestination(item: $page) { page in
-            switch page {
-            case .subagents: MobileAgentJobsView(agentID: agent.id, assignments: true)
-            case .activity: MobileAgentJobsView(agentID: agent.id)
-            case .memory: MobileAgentMemoryView(agentID: agent.id)
-            case .schedules: MobileAgentSchedulesView(agentID: agent.id)
-            case .messages: MobileAgentMessagesView(agentID: agent.id)
-            }
-        }
-        .sheet(isPresented: $showingEvents) {
-            MobileAgentEventsSheet(agentID: agent.id)
-                .environmentObject(state)
-                .mobileSheetPresentation([.large])
-        }
         .onChange(of: agent.primarySessionId) { _, id in
             if id != nil { startedSessionID = nil }
         }
     }
 
-    private func pageButton(_ target: MobileAgentPage, title: LocalizedStringKey, systemImage: String) -> some View {
-        Button(title, systemImage: systemImage) {
-            MobileHaptics.buttonTap()
-            page = target
+    private func perform(_ action: MobileAgentAction) {
+        switch action {
+        case .edit: onEdit()
+        case .viewScreen: state.showingAgentScreen = true
+        case .clearMessages: confirmsClear = true
+        case .delete: onDelete()
         }
+    }
+}
+
+/// Actions from the agent actions sheet that leave it; pages push inside it.
+private enum MobileAgentAction: Equatable {
+    case edit, viewScreen, clearMessages, delete
+}
+
+/// The agent's actions, presented as a sheet. Pages (Subagents, Memory, …)
+/// push inside the sheet; actions that open something else close it first.
+/// `Equatable` over its display fields so chat stream updates don't re-render
+/// the list while it's open; pushed pages observe app state themselves.
+private struct MobileAgentActionsSheet: View, Equatable {
+    let agentID: UUID
+    let agentName: String
+    let allowsViewingScreen: Bool
+    let hasEvents: Bool
+    let hasPhoneMessages: Bool
+    let onAction: (MobileAgentAction) -> Void
+    let onClose: () -> Void
+    @State private var path: [MobileAgentPage] = []
+    @State private var detent: PresentationDetent = .medium
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.agentID == rhs.agentID
+            && lhs.agentName == rhs.agentName
+            && lhs.allowsViewingScreen == rhs.allowsViewingScreen
+            && lhs.hasEvents == rhs.hasEvents
+            && lhs.hasPhoneMessages == rhs.hasPhoneMessages
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                Section {
+                    actionRow("Edit Agent…", systemImage: "slider.horizontal.3", .edit)
+                    actionRow("View Mac Screen", systemImage: "display", enabled: allowsViewingScreen, .viewScreen)
+                }
+                Section {
+                    pageRow("Subagents", systemImage: "person.2", .subagents)
+                    pageRow("Activity", systemImage: "waveform.path.ecg", .activity)
+                    pageRow("Memory", systemImage: "brain", .memory)
+                    pageRow("Schedules", systemImage: "calendar.badge.clock", .schedules)
+                    if hasEvents {
+                        pageRow("Events", systemImage: "bell", .events)
+                            .accessibilityIdentifier("agent-events")
+                    }
+                    if hasPhoneMessages {
+                        pageRow("Messages from Agent", systemImage: "bell.badge", .messages)
+                    }
+                }
+                Section {
+                    actionRow("Clear All Messages…", systemImage: "trash", role: .destructive, .clearMessages)
+                    actionRow("Delete Agent…", systemImage: "trash", role: .destructive, .delete)
+                }
+            }
+            .accessibilityIdentifier("agent-actions-list")
+            .navigationTitle(agentName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { doneButton }
+            .navigationDestination(for: MobileAgentPage.self) { page in
+                destination(page).toolbar { doneButton }
+            }
+        }
+        .onChange(of: path) { _, path in
+            if !path.isEmpty { detent = .large }
+        }
+        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationDragIndicator(.hidden)
+        .interactiveDismissDisabled(true)
+    }
+
+    @ViewBuilder
+    private func destination(_ page: MobileAgentPage) -> some View {
+        switch page {
+        case .subagents: MobileAgentJobsView(agentID: agentID, assignments: true)
+        case .activity: MobileAgentJobsView(agentID: agentID)
+        case .memory: MobileAgentMemoryView(agentID: agentID)
+        case .schedules: MobileAgentSchedulesView(agentID: agentID)
+        case .events: MobileAgentEventsView(agentID: agentID).navigationTitle("Events")
+        case .messages: MobileAgentMessagesView(agentID: agentID)
+        }
+    }
+
+    private var doneButton: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Done") {
+                MobileHaptics.buttonTap()
+                onClose()
+            }
+        }
+    }
+
+    private func pageRow(_ title: LocalizedStringKey, systemImage: String, _ page: MobileAgentPage) -> some View {
+        NavigationLink(value: page) {
+            Label(title, systemImage: systemImage)
+                .foregroundStyle(.primary)
+        }
+        .simultaneousGesture(TapGesture().onEnded { MobileHaptics.buttonTap() })
+    }
+
+    /// Plain-colored rows (no link tint); destructive rows keep the system red.
+    private func actionRow(
+        _ title: LocalizedStringKey,
+        systemImage: String,
+        role: ButtonRole? = nil,
+        enabled: Bool = true,
+        _ action: MobileAgentAction
+    ) -> some View {
+        Button(role: role) {
+            MobileHaptics.buttonTap()
+            onAction(action)
+        } label: {
+            if role == .destructive {
+                Label(title, systemImage: systemImage)
+            } else {
+                Label(title, systemImage: systemImage)
+                    .foregroundStyle(enabled ? .primary : .secondary)
+            }
+        }
+        .disabled(!enabled)
     }
 }
 

@@ -33,9 +33,19 @@ extension MobileAppState {
     }
 
     @discardableResult
-    func sendUserMessage(_ text: String, sessionID: String, resumeInterruptedTurn: Bool? = nil) async -> Bool {
+    func sendUserMessage(
+        _ text: String,
+        sessionID: String,
+        resumeInterruptedTurn: Bool? = nil,
+        referencedProjectIDs: [UUID] = []
+    ) async -> Bool {
         guard isPaired else { return false }
-        let payload = UserMessagePayload(sessionID: resolveSessionID(sessionID), text: text, resumeInterruptedTurn: resumeInterruptedTurn)
+        let payload = UserMessagePayload(
+            sessionID: resolveSessionID(sessionID),
+            text: text,
+            resumeInterruptedTurn: resumeInterruptedTurn,
+            referencedProjectIDs: referencedProjectIDs.isEmpty ? nil : referencedProjectIDs
+        )
         do {
             try await client.send(.userMessage(payload), toHex: pairedDesktopPubkey)
             return true
@@ -333,9 +343,10 @@ extension MobileAppState {
     func forgetThreadHistory(sessionID: String) {
         sessions.removeAll { $0.id == sessionID }
         messagesBySession.removeValue(forKey: sessionID)
-        restoredAgentSessions.remove(sessionID)
-        dirtyAgentSessions.remove(sessionID)
-        agentHistoryAnchors.removeValue(forKey: sessionID)
+        restoredThreadHistories.remove(sessionID)
+        automaticHistorySessions.remove(sessionID)
+        dirtyThreadHistories.remove(sessionID)
+        threadHistoryAnchors.removeValue(forKey: sessionID)
         if isPaired { agentHistoryCache.remove(peer: pairedDesktopPubkey, session: sessionID) }
         sessionsWithMoreMessages.remove(sessionID)
         loadingMoreSessions.remove(sessionID)
@@ -447,7 +458,7 @@ extension MobileAppState {
         }
     }
 
-    func subscribe(to sessionID: String?, cacheAgentHistory: Bool = false) async {
+    func subscribe(to sessionID: String?, automaticallyLoadHistory: Bool = false) async {
         let sessionID = sessionID.map(resolveSessionID)
         activeSessionID = sessionID
         guard isPaired else {
@@ -462,9 +473,10 @@ extension MobileAppState {
         if sessionID != nil {
             scheduleTimeout(.seconds(30), perform: finishIfPending)
         }
-        if cacheAgentHistory, let sessionID {
+        if let sessionID, !MobileDraftSessionID.isDraft(sessionID) {
+            if automaticallyLoadHistory { automaticHistorySessions.insert(sessionID) }
             let peer = pairedDesktopPubkey
-            await restoreAgentHistory(session: sessionID, peer: peer)
+            await restoreThreadHistory(session: sessionID, peer: peer)
             guard !Task.isCancelled, pairedDesktopPubkey == peer, activeSessionID == sessionID else {
                 finishIfPending(self)
                 return

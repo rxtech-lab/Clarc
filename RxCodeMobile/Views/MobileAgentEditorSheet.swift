@@ -16,8 +16,7 @@ struct MobileAgentEditorSheet: View {
     let isNew: Bool
     let onSaved: (UUID) -> Void
     @State private var profile: AgentProfile
-    /// The pet look the agent had when the sheet opened; the phone can't show
-    /// pets, so it can only keep or drop it.
+    /// Keep an existing custom Mac look available while previewing other appearances.
     private let originalPetLookId: String?
     @State private var saving = false
     @State private var error: String?
@@ -37,7 +36,7 @@ struct MobileAgentEditorSheet: View {
             Form {
                 Section {
                     VStack(spacing: 10) {
-                        MobileAgentAvatar(profile: profile, size: 76)
+                        MobileAgentAvatar(profile: profile, agent: state.agentHub.agent(id: profile.id), state: state, size: 76)
                         TextField("Name", text: $profile.name, prompt: Text("Researcher, Planner, Inbox Helper…"))
                             .font(.title3.weight(.semibold))
                             .multilineTextAlignment(.center)
@@ -48,36 +47,43 @@ struct MobileAgentEditorSheet: View {
                 }
 
                 Section("Appearance") {
-                    if originalPetLookId != nil {
-                        Toggle("Show as Pet on Mac", isOn: Binding(
-                            get: { profile.petLookId != nil },
-                            set: { profile.petLookId = $0 ? originalPetLookId : nil }
-                        ))
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 8)], spacing: 8) {
-                        ForEach(AgentProfile.symbols, id: \.self) { symbol in
-                            Button {
-                                MobileHaptics.buttonTap()
-                                profile.symbol = symbol
-                            } label: {
-                                Image(systemName: symbol)
-                                    .font(.system(size: 16))
-                                    .frame(width: 40, height: 40)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10).fill(
-                                            profile.symbol == symbol
-                                                ? Color(hex: profile.colorHex).opacity(0.22)
-                                                : Color(.tertiarySystemFill)
-                                        )
-                                    )
-                                    .foregroundStyle(profile.symbol == symbol ? Color(hex: profile.colorHex) : .primary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(symbol)
-                            .accessibilityAddTraits(profile.symbol == symbol ? .isSelected : [])
+                    Picker("Avatar", selection: $profile.petLookId) {
+                        Text("Symbol").tag(nil as String?)
+                        ForEach(MobilePetPreset.allCases, id: \.self) { pet in
+                            Text(pet.name).tag(Optional(pet.rawValue))
+                        }
+                        if let originalPetLookId, MobilePetPreset(rawValue: originalPetLookId) == nil {
+                            Text("Custom Pet").tag(Optional(originalPetLookId))
                         }
                     }
-                    .padding(.vertical, 4)
+                    .pickerStyle(.navigationLink)
+                    .onChange(of: profile.petLookId) { _, _ in MobileHaptics.buttonTap() }
+                    if profile.petLookId == nil {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 8)], spacing: 8) {
+                            ForEach(AgentProfile.symbols, id: \.self) { symbol in
+                                Button {
+                                    MobileHaptics.buttonTap()
+                                    profile.symbol = symbol
+                                } label: {
+                                    Image(systemName: symbol)
+                                        .font(.system(size: 16))
+                                        .frame(width: 40, height: 40)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 10).fill(
+                                                profile.symbol == symbol
+                                                    ? Color(hex: profile.colorHex).opacity(0.22)
+                                                    : Color(.tertiarySystemFill)
+                                            )
+                                        )
+                                        .foregroundStyle(profile.symbol == symbol ? Color(hex: profile.colorHex) : .primary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(symbol)
+                                .accessibilityAddTraits(profile.symbol == symbol ? .isSelected : [])
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
                     HStack {
                         ForEach(AgentProfile.palette, id: \.self) { hex in
                             Button {

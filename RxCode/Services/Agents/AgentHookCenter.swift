@@ -49,6 +49,14 @@ struct AgentHookEvent: Sendable {
     /// The subscription that admitted the event. A later subscription to the
     /// same hook has another token and does not revive it.
     var subscriptionToken = UUID()
+
+    /// These events may unblock work or answer a pending user request.
+    var isTimeSensitive: Bool {
+        let outcome = fields["outcome"] ?? ""
+        return job != nil || hook == .jobFinished || hook == .approvalRequested || hook == .questionAsked
+            || hook == .ciFailed || (hook == .ciCompleted && AppState.isFailureConclusion(outcome))
+            || (hook == .threadCompleted && outcome == "failed")
+    }
 }
 
 /// Time source of `AgentHookCenter`, replaced by a controlled one in tests.
@@ -84,10 +92,11 @@ final class SystemAgentHookClock: AgentHookClock {
 /// type only knows registrations, occurrences and deadlines.
 @MainActor
 final class AgentHookCenter {
-    /// How long activity must settle before a batch is ready.
-    static let quietPeriod: Duration = .seconds(1)
-    /// Longest a batch waits after its first event.
-    static let maximumDelay: Duration = .seconds(5)
+    /// Routine activity can accumulate across several separate workspace actions.
+    static let quietPeriod: Duration = .seconds(15)
+    static let maximumDelay: Duration = .seconds(60)
+    private static let promptQuietPeriod: Duration = .seconds(1)
+    private static let promptMaximumDelay: Duration = .seconds(5)
     /// Occurrence ids remembered per registration.
     private static let occurrenceLimit = 2048
 
@@ -100,8 +109,9 @@ final class AgentHookCenter {
 
     private struct Batch {
         var events: [AgentHookEvent]
-        /// Set by the first event; removing that event doesn't move it.
-        let limit: Duration
+        /// Starts with the first event and can only move earlier.
+        var limit: Duration
+        var quietPeriod: Duration
         var cancelTimer: @MainActor () -> Void
     }
 
@@ -166,10 +176,16 @@ final class AgentHookCenter {
 
     func enqueue(_ event: AgentHookEvent, for agentID: UUID) {
         let now = clock.now
-        var batch = batches[agentID] ?? Batch(events: [], limit: now + Self.maximumDelay, cancelTimer: {})
+        var batch = batches[agentID] ?? Batch(
+            events: [], limit: now + Self.maximumDelay, quietPeriod: Self.quietPeriod, cancelTimer: {}
+        )
+        if event.isTimeSensitive {
+            batch.limit = min(batch.limit, now + Self.promptMaximumDelay)
+            batch.quietPeriod = Self.promptQuietPeriod
+        }
         batch.cancelTimer()
         batch.events.append(event)
-        batch.cancelTimer = clock.schedule(at: min(now + Self.quietPeriod, batch.limit)) { [weak self] in
+        batch.cancelTimer = clock.schedule(at: min(now + batch.quietPeriod, batch.limit)) { [weak self] in
             self?.flush(agentID)
         }
         batches[agentID] = batch

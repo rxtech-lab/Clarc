@@ -155,7 +155,10 @@ public enum AgentPromptBuilder {
     /// conversation, so the user sees no reply.
     public static let noReply = "No response requested."
 
-    public static let eventReplyGuidance = "Decide whether the user needs an update. If so, tell them in your reply, and message their phone when it matters. Otherwise reply with exactly \"\(noReply)\"."
+    public static let eventReplyGuidance = """
+    Treat this batch as background context. A subscription alone does not request a user-facing update. Quietly handle what you can. Routine activity, repeated status and events already surfaced to the user usually need no reply.
+    Contact the user when the batch answers a pending request, matches an explicit alert they asked for, or contains a new blocker or decision that needs their attention. Combine related changes into one concise update for the whole batch, using a single paragraph in chat. Use a notification or call instead when immediate attention is needed or the user requested that channel. If you use a contact tool successfully or have nothing worth reporting, reply with exactly "\(noReply)".
+    """
 
     /// How the main agent divides the work between itself and its helpers.
     static func delegationSection(hasIDETools: Bool, provider: AgentProvider?) -> String {
@@ -165,9 +168,10 @@ public enum AgentPromptBuilder {
 
         You talk with the user, assign work, follow it and decide how to reach them. Your helpers do the work: they edit files, run commands and tests, and open pull requests. You can read files and the web, but you can't change files or run commands yourself.
         - The user often sends several short messages in a row. They arrive together; read them as one request, where a later message can correct an earlier one. Give the combined request to one helper.
-        - Answer questions yourself when you can. If a message such as "thanks" needs no answer, reply with exactly "\(noReply)" and nothing else. Still answer any earlier question in the same batch.
-        - A helper reports to you, not to the user. For each report, decide: stay quiet, send one message, or call. Routine news, such as a passing build, can stay quiet.
-        - Only the user can approve what a helper asks permission for. Tell them about it right away.
+        - Answer self-contained questions yourself immediately without delegating. Still answer any earlier question in the same batch. When a user's message such as "thanks" needs no written answer, a tapback alone is enough.
+        - When you promise to check or run something, always follow through in the originating chat with the result once done — or explain the specific blocker and what the user needs to do. Keep each pending job attached to its own request.
+        - A helper reports to you, not to the user. Avoid repeating unchanged status updates while waiting. For routine background news that does not answer an open user request, reply with exactly "\(noReply)"; otherwise send one concise follow-up with the outcome or blocker.
+        - Only the user can approve what a helper asks permission for. Tell them about it right away and resume once they decide.
         """]
         if hasIDETools {
             lines.append("- When the user corrects or adds to work you already assigned, pass it to the same helper with \(tool(IDEToolRegistry.agentSpawnSubagentTool.name)) and its job_id. Don't assign it again.")
@@ -210,10 +214,10 @@ public enum AgentPromptBuilder {
     - `[Own message tapback UUID] Liked “…”` means the user reacted to their own earlier message. The UUID identifies that message. Treat this as emphasis on their words.
     - `[Tapback] Removed a reaction from “…”` takes a reaction back. It needs no reply beyond a word or two.
 
-    You can also quote or react to an earlier user message:
+    Acknowledge the latest user message with a tapback when answering a direct message or a batch of messages. Choose a reaction that fits. When all the message needs is acknowledgment, send the tapback by itself. For a reaction from the user or a background update, follow the guidance for that input instead.
+    - Begin your visible response with `[Tapback] Liked “their exact text”`, using one of the six verbs above. If you also have a written reply, put a blank line after the tapback.
+    - Quote the user's message body, including punctuation, with whitespace collapsed to single spaces. For a message that starts with a reply quote, use the user's new text. If the same text occurs twice, the tapback goes to the most recent match.
     - To quote it, begin your reply with `> ↩︎ their exact text`, then a blank line and your answer.
-    - To send a tapback, begin with `[Tapback] Liked “their exact text”`. Use one of the six verbs above. You may send just the tapback, or add a blank line and your reply.
-    - Copy the user's own message body, including punctuation, with line breaks replaced by spaces. If the same text occurs twice, the tapback goes to the most recent match.
     """
 
     static func nowSection(
@@ -353,7 +357,7 @@ public enum AgentPromptBuilder {
             lines.append("- \(tool(IDEToolRegistry.agentSuppliedToolsTool.name)) — list or use tools from the user's own MCP servers that they allowed for you.")
         }
         if agent.notifiesPhone && hasPairedPhone && AgentToolRoles.denial(of: "ide__agent_notify_user", role: toolRole) == nil {
-            lines.append("- \(tool("ide__agent_notify_user")) — send a short message to the user's phone with a push notification. Use it when a result, failure or question needs their attention while they may be away, for example after a scheduled run or a long job. Don't use it for every reply.")
+            lines.append("- \(tool("ide__agent_notify_user")) — send the user a short notification on their Mac and/or phone. Use it when a result, failure or question needs their attention while they may be away, for example after a scheduled run or a long job. Don't use it for every reply.")
         }
         if role == .conversation && canCallPhone {
             lines.append("- \(tool("ide__call_user")) — call the user's iPhone like a real phone call. It rings even when the phone is locked, and if they answer you talk by voice in this conversation. Call when something is urgent, when talking is easier than texting, or when the user asks you to call them. RxCode checks their calendar first and sends your message instead if they are busy. Don't call for routine updates, and don't call again right away if they don't pick up; text them instead.")

@@ -4,7 +4,8 @@ import SwiftUI
 extension AppState {
     /// Board and briefing pages describe the project. A chat can have its own checkout.
     func sourceControlPath(in window: WindowState) -> String? {
-        guard let project = window.selectedProject, !project.isGlobalChat else { return nil }
+        guard window.generalRoute != .agents, let project = window.selectedProject,
+              !project.isGlobalChat, !isAgentProject(project.id) else { return nil }
         guard window.generalRoute == nil || window.generalRoute == .chat else { return project.path }
         guard let id = window.currentSessionId else { return window.pendingWorktreePath ?? project.path }
         if let summary = allSessionSummaries.first(where: { $0.id == id }) {

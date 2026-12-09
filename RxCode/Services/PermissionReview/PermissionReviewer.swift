@@ -75,8 +75,20 @@ nonisolated enum PermissionReviewRules {
         if let kind = request.toolKind?.lowercased(), readOnlyKinds.contains(kind) {
             return PermissionReview(risk: .low, reason: "Read-only action.", lowRiskProbability: 1, reviewer: "RxCode")
         }
+        if let review = readOnlyRipgrepReview(for: request) { return review }
         if let command = command(in: request.toolInput), BashSafety.isSafeReadOnly(command: command) {
             return PermissionReview(risk: .low, reason: "Read-only command.", lowRiskProbability: 1, reviewer: "RxCode")
+        }
+        return nil
+    }
+
+    static func readOnlyRipgrepReview(for request: PermissionReviewRequest) -> PermissionReview? {
+        if let kind = request.toolKind?.lowercased(), kind != "execute" { return nil }
+        for key in ["CommandLine", "command", "cmd"] where request.toolInput[key] != nil {
+            // This check parses shell syntax, so it needs the original command string.
+            guard let command = request.toolInput[key]?.stringValue,
+                  BashSafety.isReadOnlyRipgrep(command: command) else { return nil }
+            return PermissionReview(risk: .low, reason: "Read-only search.", lowRiskProbability: 1, reviewer: "RxCode")
         }
         return nil
     }

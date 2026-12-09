@@ -170,8 +170,19 @@ extension AppState {
             }
             return
         }
-        guard !publishJobOutcome(job) else { return }
+        if publishJobOutcome(job) {
+            // The hook batch owns delivery; keep the closing report closed unless the hook drops it.
+            updateAgentJob(jobId, immediately: true) { current in
+                for index in current.reports.indices
+                where current.reports[index].kind == .result || current.reports[index].kind == .failure {
+                    current.reports[index].isClosed = true
+                    current.reports[index].isDelivered = true
+                }
+            }
+            return
+        }
         if status == .cancelled {
+            closePendingReports(forJob: jobId)
             markAgentJobsReported([jobId])
         } else {
             await reportAgentJob(job)
@@ -189,6 +200,7 @@ extension AppState {
         // The outcome is recorded, so what the child reports while stopping is ignored.
         let shellRun = agentShellRuns[jobId]
         let task = agentJobTasks.removeValue(forKey: jobId)
+        closePendingReports(forJob: jobId)
         if job.parentJobId != nil || !publishJobOutcome(job) { markAgentJobsReported([jobId]) }
         shellRun?.cancel()
         if job.isAssignment {
@@ -211,16 +223,40 @@ extension AppState {
         }
     }
 
-    /// Tells the agent how a job ended, in the conversation that started it
-    /// (or its latest one), so it can follow up and message the user.
-    func reportAgentJob(_ job: AgentJob) async {
-        await deliverAgentNotice(to: job.agentId, preferredSession: job.parentSessionId) { [weak self] target in
-            guard let self, claimAgentJobReport(job, destination: target) else { return nil }
-            let display = job.kind == .collaboration
-                ? String(localized: "↩︎ \(job.targetAgentName ?? "Teammate") replied to “\(job.displayTitle)” (\(job.status.rawValue))")
-                : String(localized: "↩︎ \(job.kind == .shell ? "Background task" : "Subagent") “\(job.displayTitle)” \(job.status.rawValue)")
-            return AgentNotice(text: job.completionReport, displayText: display, jobIDs: [job.id])
+    /// Closes any pending reports on a cancelled job so late results can never deliver.
+    func closePendingReports(forJob jobID: UUID) {
+        updateAgentJob(jobID, immediately: true) { job in
+            for index in job.reports.indices where job.reports[index].isPendingDelivery {
+                agentReportsInFlight.remove(job.reports[index].id)
+                job.reports[index].isClosed = true
+                job.reports[index].isDelivered = true
+            }
         }
+    }
+
+    /// Tells the agent how a job ended in its originating conversation by reusing
+    /// (or persisting once) its saved closing `AgentJob.Report`.
+    func reportAgentJob(_ job: AgentJob) async {
+        let current = agentJob(id: job.id) ?? job
+        guard current.status != .cancelled else {
+            closePendingReports(forJob: current.id)
+            markAgentJobsReported([current.id])
+            return
+        }
+        let reportID: UUID
+        if let existing = current.closingReport {
+            reportID = existing.id
+        } else {
+            let kind: AgentJob.Report.Kind = current.status == .succeeded ? .result : .failure
+            let text = [current.resultSummary, current.errorMessage]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            let created = AgentJob.Report(kind: kind, text: text)
+            updateAgentJob(current.id, immediately: true) { $0.record(created) }
+            reportID = created.id
+        }
+        await deliverReport(reportID, jobID: current.id)
     }
 
     // MARK: Schedules

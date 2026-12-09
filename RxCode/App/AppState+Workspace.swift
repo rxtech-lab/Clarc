@@ -72,7 +72,15 @@ extension AppState {
         memoryRetrievalMode = MemoryRetrievalMode(rawValue: workspaceDefaults.string(for: "memoryRetrievalMode") ?? "") ?? .balanced
         memoryMaxContextItems = workspaceDefaults.int(for: "memoryMaxContextItems", default: 5)
 
-        notificationsEnabled = workspaceDefaults.bool(for: "notificationsEnabled", default: true)
+        let legacyNotificationsEnabled = workspaceDefaults.bool(for: "notificationsEnabled", default: true)
+        var routing = NotificationRouting(storageValue: workspaceDefaults.stringDictionary(for: NotificationRouting.defaultsKey))
+        // Response and CI alerts used to share one on/off switch; keep that choice
+        // until the user routes them separately.
+        for event in [NotificationEvent.responseComplete, .ciFailure] where !routing.hasStoredValue(for: event) {
+            routing[event] = legacyNotificationsEnabled ? .all : []
+        }
+        notificationsEnabled = legacyNotificationsEnabled
+        notificationRouting = routing
         let hiddenMenuIDs = Set(workspaceDefaults.stringArray(for: "hiddenDefaultContextMenuActionIDs"))
         hiddenDefaultContextMenuActionIDs = workspaceDefaults.bool(for: "hideDefaultContextMenuActions", default: false)
             ? hiddenMenuIDs.union(BuiltInContextMenuAction.all.map(\.id)) : hiddenMenuIDs

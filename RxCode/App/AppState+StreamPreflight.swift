@@ -91,6 +91,18 @@ extension AppState {
             + Set(mentioned).sorted().joined(separator: ", ") + "."
     }
 
+    static func projectMentionContext(for projectIDs: [UUID], projects: [Project]) -> String {
+        guard !projectIDs.isEmpty else { return "" }
+        let lookup = ScopedProjectLookup(
+            scope: .macWorkspace,
+            candidates: ProjectMentionCandidate.from(projects: projects)
+        )
+        return ProjectMentionMatcher.promptContext(
+            for: projectIDs.map(\.uuidString),
+            lookup: lookup
+        ) ?? ""
+    }
+
     /// Runs the expensive, independent pre-spawn work (memory lookup,
     /// IDE-MCP port allocation, skill-context resolution,
     /// session-start hooks) concurrently, then resolves the per-backend
@@ -111,6 +123,7 @@ extension AppState {
         projectId: UUID,
         includeIDEMCP: Bool,
         includePriorContext: Bool = true,
+        referencedProjectIDs: [UUID] = [],
         streamStart: Date
     ) async -> StreamPreflight {
         #if DEBUG
@@ -298,8 +311,9 @@ extension AppState {
         let mentionNames = records.map(\.name) + (bridge == nil ? [] : ["rxcode-ide"])
         let mentionContext = agentProvider == .codex && !shouldIncludeIDEMCP
             ? "" : Self.mcpMentionContext(in: prompt, names: mentionNames)
+        let projectMentionContext = Self.projectMentionContext(for: referencedProjectIDs, projects: projects)
         let codexAndACPContext = [
-            agentContext, assignmentContext, mentionContext, taskProgressContext, extensionContext, skillContext, configuredPromptContext, briefingContext, resolvedMemoryContext, hookStartContext,
+            agentContext, assignmentContext, mentionContext, projectMentionContext, taskProgressContext, extensionContext, skillContext, configuredPromptContext, briefingContext, resolvedMemoryContext, hookStartContext,
         ]
         switch agentProvider {
         case .claudeCode:
@@ -307,6 +321,7 @@ extension AppState {
             appendExtraSystemPrompt(agentContext)
             appendExtraSystemPrompt(assignmentContext)
             appendExtraSystemPrompt(mentionContext)
+            appendExtraSystemPrompt(projectMentionContext)
             appendExtraSystemPrompt(taskProgressContext)
             if mcpClaudeConfigPath != nil { appendExtraSystemPrompt(extensionContext) }
             appendExtraSystemPrompt(configuredPromptContext)
@@ -342,6 +357,7 @@ extension AppState {
             appendExtraSystemPrompt(assignmentContext)
             if localModels.model(id: resolvedModel)?.studioKind.isStudio == false {
                 appendExtraSystemPrompt(mentionContext)
+                appendExtraSystemPrompt(projectMentionContext)
                 appendExtraSystemPrompt(taskProgressContext)
                 appendExtraSystemPrompt(extensionContext)
             }

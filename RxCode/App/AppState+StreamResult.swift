@@ -34,8 +34,9 @@ extension AppState {
             logger.info("[Stream:UI] event #\(eventCount) .result yields with \(live) live background task(s), \(pendingSteers) pending steer(s); keeping turn in progress (origin=\(resultEvent.originKind ?? "none", privacy: .public))")
             // This turn is over; commit its text so the steered
             // turn's reply opens its own bubble after it.
-            if pendingSteers > 0 {
+            if pendingSteers > 0 || agentContext(forSession: sessionKey)?.role == .conversation {
                 flushPendingUpdates(for: sessionKey, forceText: true)
+                if !resultEvent.isError { finishAgentReplySegment(for: sessionKey) }
             }
             updateState(sessionKey) { state in
                 if pendingSteers > 0 { state.needsNewMessage = true }
@@ -94,12 +95,16 @@ extension AppState {
             backendError = errText
             flushPendingUpdates(for: sessionKey, forceText: true)
             failureText = stateForSession(sessionKey).messages.suffix(2).map(\.content).joined(separator: "\n") + "\n" + errText
-            updateState(sessionKey) { $0.messages.append(ChatMessage(role: .assistant, content: errText, isError: true)) }
+            updateState(sessionKey) {
+                $0.lastTurnError = errText
+                $0.messages.append(ChatMessage(role: .assistant, content: errText, isError: true))
+            }
             await checkpointTurn(sessionID: sessionKey, streamID: streamId)
             guard stateForSession(sessionKey).activeStreamId == streamId else { return sessionKey }
         }
 
         let reviewedUserMessage = stateForSession(sessionKey).messages.last(where: { $0.role == .user })?.id
+        let streamStartedAt = stateForSession(sessionKey).streamingStartDate
         finalizeStreamSession(for: sessionKey, trackUnreadCompletion: !resultEvent.isError, interrupted: resultEvent.isError) { state in
             state.todoContinuationSource = streamId
             if let cost = resultEvent.totalCostUsd { state.costUsd = cost }
@@ -113,6 +118,9 @@ extension AppState {
             }
         }
         let messages = stateForSession(sessionKey).messages
+        if stopProject == nil, !resultEvent.isError, let streamStartedAt {
+            notifyCompletedAgentBubbles(sessionID: sessionKey, startedAt: streamStartedAt, completedStreamID: streamId)
+        }
         let turnStart = messages.lastIndex(where: { $0.role == .user }).map { $0 + 1 } ?? 0
         let finalAssistantText = lastAssistantResponseText(in: Array(messages[turnStart...]))
         await awaitPendingShellDetections(for: sessionKey)

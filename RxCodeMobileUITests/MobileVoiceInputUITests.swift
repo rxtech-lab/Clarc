@@ -12,7 +12,7 @@ final class MobileVoiceInputUITests: XCTestCase {
         XCTAssertTrue(agent.waitForExistence(timeout: 20))
         agent.tap()
         let call = app.navigationBars.buttons["mobile-voice-call"].firstMatch
-        XCTAssertTrue(app.textFields["flowcy-agent-composer"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textViews["flowcy-agent-composer"].waitForExistence(timeout: 10))
         XCTAssertFalse(call.exists)
     }
 
@@ -24,7 +24,7 @@ final class MobileVoiceInputUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Agent"].firstMatch.waitForExistence(timeout: 20))
         app.buttons["Agent"].firstMatch.tap()
-        let composer = app.textFields["flowcy-agent-composer"]
+        let composer = app.textViews["flowcy-agent-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         // iMessage layout: Mic and Send share the trailing slot.
         XCTAssertFalse(app.buttons["flowcy-agent-send"].exists)
@@ -71,7 +71,7 @@ final class MobileVoiceInputUITests: XCTestCase {
         robot.tap(session.app.buttons["voice-input-button"], "Voice input")
         let stop = session.app.buttons["voice-input-stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 5))
-        XCTAssertFalse(session.app.textFields["chat-input"].exists)
+        XCTAssertFalse(session.app.textViews["chat-input"].exists)
         XCTAssertTrue(session.app.otherElements["voice-input-recording-bar"].exists)
         XCTAssertTrue(session.app.buttons["voice-input-settings"].exists)
         stop.tap()
@@ -80,7 +80,8 @@ final class MobileVoiceInputUITests: XCTestCase {
         XCTAssertTrue(session.app.buttons["voice-input-transcript"].exists)
         voiceSend.tap()
         XCTAssertTrue(session.app.buttons["voice-input-button"].waitForExistence(timeout: 5))
-        XCTAssertEqual(session.app.textFields["chat-input"].value as? String, "Message…")
+        // The composer is a text view now; an empty draft reports an empty value.
+        XCTAssertEqual(session.app.textViews["chat-input"].value as? String ?? "", "")
         robot.assertExists(robot.chatScreen, "Chat after voice send")
     }
 

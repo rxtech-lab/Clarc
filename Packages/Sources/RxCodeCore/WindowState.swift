@@ -225,6 +225,9 @@ public final class WindowState {
 
     public var inputText = ""
     public var attachments: [Attachment] = []
+    /// Projects explicitly selected via `@` mention in the current composer draft.
+    public var selectedProjectMentions: [ProjectMentionSelection] = []
+    public var draftProjectMentions: [String: [ProjectMentionSelection]] = [:]
     /// The agent message the next send replies to, in an agent conversation.
     public var agentReplyQuote: String?
     public var draftTexts: [String: String] = [:]

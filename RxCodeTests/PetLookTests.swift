@@ -29,13 +29,18 @@ struct PetLookTests {
         }
         let first = try await portrait()
         #expect(NSBitmapImageRep(data: first)?.pixelsWide == 104)
+        let sheet = try #require(store.mobileSprite(for: look.id))
+        let bitmap = try #require(NSBitmapImageRep(data: sheet))
+        #expect(bitmap.pixelsWide * 8 == bitmap.pixelsHigh * 3)
         look.accessory = "heart"
         try store.save(look)
         let edited = try await portrait()
         #expect(edited != first)
+        #expect(try #require(store.mobileSprite(for: look.id)) != sheet)
         #expect(store.thumbnail(for: look.id) == edited)
         try store.remove(look.id)
         #expect(store.thumbnail(for: look.id) == nil)
+        #expect(store.mobileSprite(for: look.id) == nil)
     }
 
     @Test("Identical detailed dogs consolidate without losing selection or customized pets")

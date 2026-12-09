@@ -22,6 +22,31 @@ extension AppState {
         }
     }
 
+    /// Ensure any finalized assistant message containing a `show_ui` tool call
+    /// also stores an ordinary plain-text summary so older clients that do not
+    /// recognize newer card actions still render a readable reply.
+    static func ensureJSONUIPlainTextSummary(at idx: Int, in messages: inout [ChatMessage]) {
+        guard messages.indices.contains(idx), messages[idx].role == .assistant else { return }
+        let hasNonEmptyText = messages[idx].blocks.contains { block in
+            guard let text = block.text else { return false }
+            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard !hasNonEmptyText else { return }
+        var summaries: [String] = []
+        for block in messages[idx].blocks {
+            guard let call = block.toolCall, JSONUITool.matches(call) else { continue }
+            let payload = JSONUITool.payload(from: call.input)
+            let explicit = payload.summary?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let summary = (explicit?.isEmpty == false ? explicit : nil)
+                ?? payload.spec?.plainTextSummary(title: payload.title)
+            if let summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                summaries.append(summary)
+            }
+        }
+        guard !summaries.isEmpty else { return }
+        messages[idx].blocks.insert(.text(summaries.joined(separator: "\n\n")), at: 0)
+    }
+
     /// Preview up to two briefings per day so a busy day cannot crowd out the others.
     func projectBriefingSystemPrompt(
         projectId: UUID, canFetchDetails: Bool, now: Date = .now, calendar: Calendar = .current

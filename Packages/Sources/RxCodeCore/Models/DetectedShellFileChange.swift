@@ -90,8 +90,19 @@ public extension ToolCall {
     /// Synthetic input key storing `[DetectedShellFileChange]` on shell tool calls.
     static let detectedFileChangesInputKey = "_rxcode_detected_file_changes"
 
-    /// Synthetic input key set by `ACPService` when an ACP tool call has `kind == "execute"`.
+    /// Synthetic input key set by `ACPService` to retain the ACP tool kind.
     static let acpKindInputKey = "_acp_kind"
+
+    var isACPExecution: Bool {
+        input[Self.acpKindInputKey]?.stringValue?.lowercased() == "execute"
+    }
+
+    /// Command eligible for activity summaries. REPL code and MCP parameters use their tool labels.
+    var activityShellCommand: String? {
+        let category = ToolCategory(toolName: actionNameIdentifier)
+        guard category == .execution || (isACPExecution && category != .mcp) else { return nil }
+        return shellCommandString
+    }
 
     private static let localCodeReplNames: Set<String> = [
         "js_repl", "node_repl", "python_repl",
@@ -110,7 +121,7 @@ public extension ToolCall {
         if ToolCategory(toolName: name) == .execution {
             return true
         }
-        if input[Self.acpKindInputKey]?.stringValue?.lowercased() == "execute" {
+        if isACPExecution {
             return true
         }
         let lowerName = name.lowercased()
@@ -132,13 +143,29 @@ public extension ToolCall {
     /// Best-effort shell command string extracted from tool input across
     /// Claude (`command`), Codex (`command` string, `commandActions`, argv array, or `cmd`), and ACP.
     var shellCommandString: String? {
+        shellCommand(preservingInvocation: false)
+    }
+
+    /// Original command text or a shell-quoted rendering of the original argv.
+    var shellCommandInvocation: String? {
+        shellCommand(preservingInvocation: true)
+    }
+
+    private func shellCommand(preservingInvocation: Bool) -> String? {
+        func format(_ command: String) -> String {
+            preservingInvocation ? command : ShellCommandClassifier.unwrapShellCommand(command)
+        }
+        // Older ACP transcripts could copy the tool title into `command` even when `cmd` was present.
+        let titleFallback = isACPExecution && input["command"]?.stringValue == name ? name : nil
         for key in ["command", "cmd", "script"] {
+            if key == "command", titleFallback != nil { continue }
             if let str = input[key]?.stringValue, !str.isEmpty {
-                return ShellCommandClassifier.unwrapShellCommand(str)
+                return format(str)
             }
             if let arr = input[key]?.arrayValue {
                 let parts = arr.compactMap(\.stringValue)
                 if !parts.isEmpty {
+                    if preservingInvocation { return parts.map(RunTaskExecutor.shellEscape).joined(separator: " ") }
                     // Unwrap `["bash", "-lc", "python3 ..."]` to the inner script when present.
                     if parts.count >= 3,
                        parts[1].hasPrefix("-"),
@@ -154,17 +181,18 @@ public extension ToolCall {
         if let actions = input["commandActions"]?.arrayValue {
             let cmds = actions.compactMap { $0.objectValue?["command"]?.stringValue }.filter { !$0.isEmpty }
             if !cmds.isEmpty {
-                return ShellCommandClassifier.unwrapShellCommand(cmds.joined(separator: "\n"))
+                return format(cmds.joined(separator: "\n"))
             }
         }
         if let args = input["arguments"]?.objectValue {
             if let str = args["command"]?.stringValue, !str.isEmpty {
-                return ShellCommandClassifier.unwrapShellCommand(str)
+                return format(str)
             }
             if let str = args["cmd"]?.stringValue, !str.isEmpty {
-                return ShellCommandClassifier.unwrapShellCommand(str)
+                return format(str)
             }
         }
+        if let titleFallback { return format(titleFallback) }
         let lowerName = name.lowercased()
         if Self.localCodeReplNames.contains(lowerName)
             || lowerName.hasPrefix("mcp__node_repl__")

@@ -70,6 +70,36 @@ final class WorkspaceSidebarTests: XCTestCase {
         XCTAssertTrue(app.sidebarRuns(in: window).isEmpty)
     }
 
+    func testActiveNowExcludesAgentHubThreads() {
+        let app = AppState(startBackgroundServices: false)
+        let window = WindowState()
+        let project = Project(name: "Atlas", path: "/atlas")
+        let agent = AgentProfile(name: "Bello")
+        app.projects = [project]
+        app.agentProfiles = [agent]
+        app.allSessionSummaries = [
+            ChatSession(id: "project-thread", projectId: project.id).summary,
+            ChatSession(id: "global-thread", projectId: Project.globalChatID).summary,
+            ChatSession(id: "agent-conversation", projectId: agent.id).summary,
+            ChatSession(id: "subagent-thread", projectId: agent.subagentProjectId).summary,
+        ]
+        app.sessionActivity = [
+            "project-thread": SessionActivity(isStreaming: true),
+            "global-thread": SessionActivity(hasUncheckedCompletion: true),
+            "agent-conversation": SessionActivity(isStreaming: true),
+        ]
+        window.pendingPermissions = [
+            .init(id: "permission", toolName: "Edit", toolInput: [:], runToken: "run", sessionId: "subagent-thread"),
+        ]
+
+        let runs = app.sidebarRuns(in: window)
+        XCTAssertEqual(Set(runs.map(\.id)), ["project-thread", "global-thread"])
+
+        app.sessionActivity["project-thread"] = nil
+        app.sessionActivity["global-thread"] = nil
+        XCTAssertTrue(app.sidebarRuns(in: window).isEmpty)
+    }
+
     func testFinishedThreadsStayInActiveNowUntilViewed() {
         let app = AppState(startBackgroundServices: false)
         let window = WindowState()

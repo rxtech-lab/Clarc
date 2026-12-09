@@ -10,6 +10,13 @@ extension AppState {
     }
 
     func updateState(_ key: String, _ mutate: (inout SessionStreamState) -> Void) {
+        let wasStreaming = sessionStates[key]?.isStreaming ?? false
+        defer {
+            if wasStreaming != (sessionStates[key]?.isStreaming ?? false), !mobileSyncObservers.isEmpty,
+               agentContext(forSession: key)?.agent.petLookId != nil {
+                scheduleAgentHubBroadcast()
+            }
+        }
         let prevMessages = sessionStates[key]?.messages ?? []
         let prevThinking = sessionStates[key]?.isThinking ?? false
         guard var state = sessionStates[key] else {
@@ -63,6 +70,7 @@ extension AppState {
             state.pendingToolResults.removeAll()
             state.computerUseWindows.removeAll()
             state.lastStreamEventDate = nil
+            state.pendingAssistantMessageID = nil
             state.liveBackgroundTaskIds.removeAll()
             state.pendingSteers.removeAll()
 
@@ -95,6 +103,7 @@ extension AppState {
                     state.messages[idx].finalizeToolCalls()
                 }
                 Self.stripNoOpText(at: idx, in: &state.messages)
+                Self.ensureJSONUIPlainTextSummary(at: idx, in: &state.messages)
             }
             state.streamingStartDate = nil
         }

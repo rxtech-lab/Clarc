@@ -12,24 +12,28 @@ extension View {
     }
 
     /// Keeps the List's native selection and keyboard handling while drawing the theme's selection color.
-    func themedListRow<Tag: Hashable>(_ tag: Tag, selected: Bool) -> some View {
-        modifier(ThemedListRow(selected: selected)).tag(tag)
+    func themedListRow<Tag: Hashable>(_ tag: Tag, selected: Bool, usesAccent: Bool = true) -> some View {
+        modifier(ThemedListRow(selected: selected, usesAccent: usesAccent)).tag(tag)
     }
 }
 
 private struct ThemedListRow: ViewModifier {
     let selected: Bool
+    let usesAccent: Bool
     @Environment(\.isFocused) private var isFocused
     @Environment(\.appearsActive) private var appearsActive
 
     func body(content: Content) -> some View {
-        let emphasized = selected && isFocused && appearsActive
+        let emphasized = usesAccent && selected && isFocused && appearsActive
         let accent = ClaudeTheme.accent
         let shape = RoundedRectangle(cornerRadius: 6)
         // Concrete inks whose value changes with emphasis. Text caches environment-resolved theme colors,
         // so a row that was once emphasized would otherwise keep its on-accent ink after deselection.
         let palette = ThemeStore.shared.colors
         let ink = ClaudeTheme.foreground(on: accent)
+        let selectionFill = usesAccent
+            ? (emphasized ? accent : ClaudeTheme.sidebarItemSelected)
+            : palette.textPrimary.opacity(0.13)
         return content
             .foregroundStyle(
                 emphasized ? ink : palette.textPrimary,
@@ -41,9 +45,9 @@ private struct ThemedListRow: ViewModifier {
             .background {
                 if selected { NativeRowHighlight().allowsHitTesting(false).accessibilityHidden(true) }
             }
-            .listItemTint(.fixed(emphasized ? ClaudeTheme.foreground(on: accent) : accent))
+            .listItemTint(.fixed(usesAccent ? (emphasized ? ink : accent) : palette.textPrimary))
             .listRowBackground(
-                selected ? shape.fill(emphasized ? accent : ClaudeTheme.sidebarItemSelected)
+                selected ? shape.fill(selectionFill)
                     .background(ClaudeTheme.sidebarBackground, in: shape) : nil
             )
     }

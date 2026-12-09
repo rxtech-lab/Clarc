@@ -30,6 +30,7 @@ public enum JSONUITool {
         public var title: String?
         public var spec: JSONUISpec?
         public var presentation: Presentation = .inline
+        public var summary: String?
     }
 
     /// Where the view is shown: inline in the transcript, or in a dialog over the chat that a
@@ -48,7 +49,8 @@ public enum JSONUITool {
         // Accept the spec nested under `spec` or, leniently, inlined at the top level.
         let spec = JSONUISpec(json: input["spec"]) ?? JSONUISpec(json: .object(input))
         let presentation = input["presentation"]?.stringValue.flatMap { Presentation(rawValue: $0.lowercased()) } ?? .inline
-        return Payload(title: title, spec: spec, presentation: presentation)
+        let summary = input["summary"]?.stringValue.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        return Payload(title: title, spec: spec, presentation: presentation, summary: summary)
     }
 
     /// Validates a call's arguments and returns the text result for the agent. Throws a message
@@ -75,14 +77,17 @@ public enum JSONUITool {
         let place = supportsDialog && payload.presentation == .dialog
             ? "in a dialog; the chat shows a card that reopens it"
             : "in the chat"
-        let message = "\(name) is displayed to the user \(place) (\(spec.elements.count) elements). Don't repeat its content in text; refer to it briefly instead."
+        let message = "\(name) is displayed to the user \(place) (\(spec.elements.count) elements). Include a brief plain-text summary in your reply so older clients can still display the answer."
         return (payload, spec, message)
     }
 
     public static let description = """
     Show the user an interactive native UI inline in the chat to explain something visually: comparisons, \
     architecture or flow walkthroughs, step-by-step plans, metrics, option trade-offs, test or build summaries. \
-    Prefer it over long Markdown tables or lists when structure helps understanding. The view is described as JSON \
+    This is the preferred way to answer with structure: call it before writing a Markdown table, a long list, or a \
+    multi-section summary, including status, progress, results, and change summaries. After it is shown, reply with \
+    only a short takeaway instead of repeating its content. Keep plain text for short replies, single facts, and \
+    code to copy. The view is described as JSON \
     in the style of Vercel's json-render: `spec: { root, elements }` where `elements` maps element ids to \
     `{ type, props, children? }` and `root` is the top element's id. Containers list children by id; each id is used \
     once. Unknown types are refused.
@@ -111,11 +116,14 @@ public enum JSONUITool {
     Inputs share local state by unique name (defaults to element id). An action is an object:
     { type: "present", target: "element-id" } opens a Sheet, Dialog, Alert, ConfirmationDialog or Overlay;
     { type: "dismiss" } closes it; { type: "set", name: "field-name", value: ... } updates an input;
-    { type: "reset" } restores defaults; { type: "submit" } checks required text inputs and captures values locally.
+    { type: "reset" } restores defaults; { type: "submit" } checks required text inputs and captures values locally;
+    { type: "view_project", projectId: "...", title?: "..." } opens native project details in a sheet;
+    { type: "view_thread", threadId: "...", projectId?: "...", title?: "..." } opens native thread details in a sheet.
+    When showing project progress or thread status cards, build progress from actual project records and thread status from the referenced thread. Show task counts or progress bars only when the records support them—never guess totals. Include a short plain-text `summary` so older clients can still read the answer.
     Submit/reset operate on the enclosing Form, or all inputs outside a Form. An optional target Form id selects a scope.
     Presentation elements can live outside the root tree; their children follow the same tree rules.
     Only one presentation opens at a time; dismiss it before opening another. Action status appears in an overlay.
-    These actions do not call tools, execute commands, persist data, or send answers back to the agent.
+    Local form actions do not call tools, execute commands, persist data, or send answers back to the agent.
     The tool returns immediately. Form values are temporary and reset when the view is recreated.
     A host may explicitly supply a submission callback; standard chat rendering captures values locally only.
 
@@ -176,6 +184,7 @@ public enum JSONUITool {
             "type": .string("object"),
             "properties": .object([
                 "title": .object(["type": .string("string"), "description": .string("Optional short title shown above the view.")]),
+                "summary": .object(["type": .string("string"), "description": .string("Optional concise plain-text summary saved with the reply so older clients can still display the answer.")]),
                 "spec": spec,
                 "presentation": .object([
                     "type": .string("string"),

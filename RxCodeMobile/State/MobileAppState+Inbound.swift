@@ -187,16 +187,12 @@ extension MobileAppState {
             }
             if let active = snap.activeSessionID {
                 if let messages = snap.activeSessionMessages {
-                    // The snapshot carries only the most recent page; replacing
-                    // the window resets paging to that page. Guard against the
-                    // pathological case where an empty page arrives for a
-                    // session we already have content for — never clobber a
-                    // populated thread with []. (Seq-drop above handles the
-                    // common stale-snapshot case; this is a belt-and-suspenders
-                    // guard for any future code path that might send [].)
+                    // Open chats merge the refreshed page with their local
+                    // history. Unopened threads may have a live update already,
+                    // so an empty snapshot must also leave their messages intact.
                     let existing = messagesBySession[active]?.count ?? 0
-                    if restoredAgentSessions.contains(active) {
-                        applyAgentHistoryPage(messages, hasMore: snap.activeSessionHasMore == true, session: active)
+                    if restoredThreadHistories.contains(active) {
+                        applyThreadHistoryPage(messages, hasMore: snap.activeSessionHasMore == true, session: active)
                     } else if !messages.isEmpty || existing == 0 {
                         if messagesBySession[active] != messages {
                             messagesBySession[active] = messages

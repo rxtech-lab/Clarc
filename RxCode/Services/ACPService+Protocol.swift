@@ -325,8 +325,8 @@ extension ACPService {
             logger.warning("[ACP] tool_call missing toolCallId")
             return
         }
-        let title = update["title"]?.stringValue ?? update["kind"]?.stringValue ?? "tool"
         let kind = update["kind"]?.stringValue
+        let title = update["title"]?.stringValue ?? (kind?.lowercased() == "execute" ? "" : kind ?? "tool")
         let rawInput = update["rawInput"]?.objectValue ?? [:]
         let normalized = Self.normalizeToolCall(kind: kind, title: title, update: update, rawInput: rawInput)
         let mcpTag = (normalized.name.contains("context7") || normalized.name.contains("mcp_") || title.contains("MCP")) ? " [MCP]" : ""

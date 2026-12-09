@@ -408,9 +408,13 @@ extension AppState {
             || agentJobs.contains { $0.parentJobId == jobID && $0.status.isActive }
         guard !stoppedByUser, continues else {
             let status: AgentJob.Status = stoppedByUser ? .cancelled : cutOff ? .interrupted : error == nil ? .succeeded : .failed
-            updateAgentJob(jobID) { job in
-                var report = AgentJob.Report(kind: error == nil ? .result : .failure, text: outcome.text ?? error ?? "", deliveryID: deliveryID)
-                report.isDelivered = true // `parentNotified` tracks the final report.
+            updateAgentJob(jobID, immediately: true) { job in
+                let report = AgentJob.Report(
+                    kind: error == nil ? .result : .failure,
+                    text: outcome.text ?? error ?? "",
+                    deliveryID: deliveryID,
+                    isClosed: status == .cancelled
+                )
                 job.record(report)
             }
             return await finishAgentJob(jobID, status: status, summary: outcome.text, error: error)

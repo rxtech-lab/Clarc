@@ -63,6 +63,11 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
         return accessory.pendingUserMessageID != nil && accessory.kind != .outgoingText
     }
 
+    fileprivate var isAgentTypingAccessory: Bool {
+        guard case .accessory(let accessory) = kind else { return false }
+        return accessory.kind == .streamingIndicator && accessory.id == Self.agentTypingAccessoryID
+    }
+
     public var isMessageListAccessory: Bool {
         guard case .accessory(let accessory) = kind else { return false }
         return accessory.pendingUserMessageID == nil
@@ -134,6 +139,32 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
             }
             guard let message = group.messages.first else { return nil }
             return .message(message)
+        }
+    }
+
+    /// The original text of each assistant bubble from the completed turn, in transcript order.
+    @MainActor public static func agentReplyTexts(in messages: [ChatMessage], since startedAt: Date) -> [String] {
+        completedAgentReplies(in: messages, since: startedAt, includingUnfinishedTail: true).flatMap(\.texts)
+    }
+
+    /// Assistant text bubbles, grouped by source message in transcript order.
+    @MainActor public static func completedAgentReplies(
+        in messages: [ChatMessage], since startedAt: Date, includingUnfinishedTail: Bool = false
+    ) -> [(messageID: UUID, texts: [String])] {
+        // Keep earlier user messages so tapbacks can still find the bubbles they refer to.
+        let turn = messages.compactMap { message -> ChatMessage? in
+            if message.role == .user { return message }
+            guard message.role == .assistant, !message.isError, message.timestamp >= startedAt else { return nil }
+            guard !includingUnfinishedTail, message.isStreaming, let index = message.blocks.lastIndex(where: \.isText),
+                  let text = message.blocks[index].text else { return message }
+            var finished = message
+            finished.blocks[index].text = agentMessageParagraphs(text, includingUnfinishedTail: false).joined(separator: "\n\n")
+            return finished
+        }
+        return items(for: turn, agentConversation: true).compactMap { row in
+            guard case .message(let message) = row.kind, message.role == .assistant else { return nil }
+            let texts = agentTextParagraphs(of: message).filter { AgentMessageMarkup.parseTapback($0) == nil }
+            return texts.isEmpty ? nil : (message.id, texts)
         }
     }
 
@@ -210,12 +241,14 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         let readingPosition = navigation.readingPosition(for: latestUserID)
         let readingHistory = readingPosition != nil
         #if os(macOS)
+        let bottomInset: CGFloat = isAgentConversation ? 32 : (readingPosition?.reservedTailHeight ?? 0)
         let sliderPinned = !isAgentConversation && !readingHistory
             && (isStreaming || items.last(where: { !$0.isMessageListAccessory })?.isUserMessage == true)
             && navigation.surface.hasReservedTail
         let placingAttachment = false
         let placingInitialRows = isAgentConversation && !hasAppeared
         #else
+        let bottomInset = readingPosition?.reservedTailHeight ?? 0
         let sliderPinned = false
         // Keep initial placement unanimated while UIKit replaces estimated
         // heights with measured heights, before enabling animated inserts.
@@ -240,7 +273,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
             // A conversation with an agent reads like a messaging app: new
             // messages land at the bottom instead of pinning the user's to the top.
             userMessagePinning: readingHistory || isAgentConversation ? .never : .whileStreaming,
-            bottomInset: readingPosition?.reservedTailHeight ?? 0,
+            bottomInset: bottomInset,
             isAtBottom: Binding(
                 get: { placingInitialRows || (!readingHistory && isAtBottom) },
                 set: { value in
@@ -255,7 +288,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
                 #if os(iOS)
                 .environment(\.presentTapbackPicker, { tapbackSelection = $0 })
                 #endif
-                .padding(item.agentLayout == nil ? rowPadding : agentRowPadding)
+                .padding(item.agentLayout != nil || (isAgentConversation && item.isAgentTypingAccessory) ? agentRowPadding : rowPadding)
                 #if os(macOS)
                 .modifier(TranscriptRowMeasurement(id: item.id))
                 #endif

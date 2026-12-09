@@ -72,7 +72,7 @@ public enum JSONUICatalog {
     public static let elementTypes = containerTypes.union(leafTypes)
     public static let inputTypes: Set<String> = ["TextField", "TextEditor", "Toggle", "Picker", "Slider"]
     public static let presentationTypes: Set<String> = ["Sheet", "Dialog", "Overlay", "Alert", "ConfirmationDialog"]
-    public static let actionTypes: Set<String> = ["present", "dismiss", "set", "reset", "submit"]
+    public static let actionTypes: Set<String> = ["present", "dismiss", "set", "reset", "submit", "view_project", "view_thread"]
     public static let tones = ["default", "muted", "accent", "positive", "negative", "warning"]
     public static let maxElements = 300
     public static let maxDepth = 24
@@ -189,6 +189,90 @@ public extension JSONUISpec {
         }
         visit(root, depth: 0)
         return lines.filter { !$0.isEmpty }
+    }
+
+    /// Plain-text fallback summary saved alongside a structured card so older clients can still display the answer.
+    func plainTextSummary(title: String? = nil) -> String {
+        var parts: [String] = []
+        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            parts.append(title)
+        }
+        var visited: Set<String> = []
+        func show(_ value: JSONValue?) -> String {
+            switch value {
+            case .string(let text)?: text
+            case .number(let number)?: number.formatted()
+            case .bool(let flag)?: flag ? "yes" : "no"
+            default: ""
+            }
+        }
+        func visit(_ id: String, depth: Int) {
+            guard depth < JSONUICatalog.maxDepth, visited.insert(id).inserted, let element = elements[id] else { return }
+            switch element.type {
+            case "Button":
+                // Skip navigation/action button labels from prose fallback.
+                break
+            case "Card", "Disclosure", "Form", "Sheet", "Dialog", "Overlay", "Alert", "ConfirmationDialog":
+                if let cardTitle = element.string("title"), cardTitle != title { parts.append(cardTitle) }
+                if let subtitle = element.string("subtitle") { parts.append(subtitle) }
+            case "Heading", "Text", "Badge":
+                if let text = element.string("text") { parts.append(text) }
+            case "Callout":
+                let text = [element.string("title"), element.string("text")].compactMap { $0 }.joined(separator: ": ")
+                if !text.isEmpty { parts.append(text) }
+            case "Stat":
+                if let label = element.string("label") {
+                    let val = JSONUIFormat.text(element.props["value"], format: element.string("format"), currency: element.string("currency"))
+                    let detail = element.string("detail").map { " (\($0))" } ?? ""
+                    parts.append("\(label): \(val)\(detail)")
+                }
+            case "Progress":
+                let label = element.string("label") ?? "Progress"
+                if let value = element.number("value"), let total = element.number("total"), total > 0 {
+                    parts.append("\(label): \(value.formatted())/\(total.formatted())")
+                } else if let detail = element.string("detail") {
+                    parts.append("\(label): \(detail)")
+                }
+            case "KeyValue":
+                parts += element.objects("items").map { "\(show($0["label"])): \(show($0["value"]))" }
+            case "List":
+                parts += element.strings("items").map { "- \($0)" }
+            case "Steps":
+                parts += element.objects("items").enumerated().map { index, item in
+                    "\(index + 1). \(show(item["title"]))" + (item["detail"].map { " — \(show($0))" } ?? "")
+                }
+            default:
+                break
+            }
+            for child in element.children { visit(child, depth: depth + 1) }
+        }
+        visit(root, depth: 0)
+        return parts.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n")
+    }
+}
+
+/// Host-level navigation actions emitted by `JSONUISpec` buttons (`view_project`, `view_thread`).
+public enum JSONUIHostAction: Sendable, Hashable {
+    case viewProject(projectID: String, title: String?)
+    case viewThread(threadID: String, projectID: String?, title: String?)
+
+    public init?(action: [String: JSONValue]) {
+        guard let type = action["type"]?.stringValue else { return nil }
+        switch type {
+        case "view_project":
+            guard let projectID = action["projectId"]?.stringValue.flatMap({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }),
+                  !projectID.isEmpty else { return nil }
+            let title = action["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+            self = .viewProject(projectID: projectID, title: title)
+        case "view_thread":
+            guard let threadID = action["threadId"]?.stringValue.flatMap({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }),
+                  !threadID.isEmpty else { return nil }
+            let projectID = action["projectId"]?.stringValue.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+            let title = action["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+            self = .viewThread(threadID: threadID, projectID: projectID, title: title)
+        default:
+            return nil
+        }
     }
 }
 

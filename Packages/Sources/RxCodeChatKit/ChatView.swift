@@ -66,6 +66,7 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
 
             if showsStatusLine { StatusLineView() }
         }
+        .coordinateSpace(.named(AtMentionPopupPlacement.coordinateSpace))
         .background(ClaudeTheme.background)
         .onKeyPress(.escape, phases: .down) { _ in
             // Escape takes back what the user queued, never work an agent assigned here.

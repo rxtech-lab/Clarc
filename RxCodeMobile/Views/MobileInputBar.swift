@@ -1,3 +1,4 @@
+import RxCodeCore
 import SwiftUI
 import UIKit
 
@@ -17,11 +18,15 @@ struct MobileInputBar: View {
     /// Allows sending an empty draft, for example when comments are queued with it.
     var canSendWithoutText = false
     var attachmentDraft: MobileAgentAttachmentDraft?
+    var projectCandidates: [ProjectMentionCandidate] = []
+    var selectedProjectMentions: Binding<[ProjectMentionSelection]>? = nil
 
     @State private var borderAnimationProgress: CGFloat = 0
     @State private var shimmerOffset: CGFloat = -1
     @State private var voiceSession = MobileVoiceInputSession()
-    @FocusState private var isInputFocused: Bool
+    @State private var textSelection: TextSelection?
+    @State private var fallbackSelectedMentions: [ProjectMentionSelection] = []
+    @State private var isInputFocused = false
 
     /// Subtle warm gradient that mirrors the streaming glow.
     private let gradientColors: [Color] = [
@@ -70,6 +75,14 @@ struct MobileInputBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .floatingProjectMentions(
+            text: $text,
+            selection: $textSelection,
+            selectedMentions: selectedProjectMentions ?? $fallbackSelectedMentions,
+            candidates: projectCandidates,
+            isEnabled: voiceSession.mode == .idle && !projectCandidates.isEmpty
+        )
+        .mobileKeyboardAvoidanceFallback(isActive: isInputFocused)
         .animation(.easeInOut(duration: 0.15), value: isStreaming)
         .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
         .mobileVoiceInput(session: voiceSession, text: $text)
@@ -178,12 +191,15 @@ struct MobileInputBar: View {
     }
 
     private var inputField: some View {
-        TextField(placeholder, text: $text, axis: .vertical)
-            .lineLimit(1 ... 6)
-            .textFieldStyle(.plain)
-            .padding(.vertical, 7)
-            .accessibilityIdentifier("chat-input")
-            .focused($isInputFocused)
+        MobileMentionTextField(
+            placeholder: placeholder,
+            text: $text,
+            selection: $textSelection,
+            mentions: selectedProjectMentions?.wrappedValue ?? fallbackSelectedMentions,
+            isFocused: $isInputFocused,
+            accessibilityIdentifier: "chat-input"
+        )
+        .padding(.vertical, 7)
     }
 
     private var placeholder: String {

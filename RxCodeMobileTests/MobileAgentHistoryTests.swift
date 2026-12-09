@@ -1,5 +1,6 @@
 import RxCodeChatKit
 import RxCodeCore
+import RxCodeSync
 import XCTest
 @testable import RxCodeMobile
 
@@ -12,6 +13,46 @@ final class MobileAgentHistoryTests: XCTestCase {
         var history = MobileAgentHistory(messages: [read])
         history.apply([delivered], hasMore: false)
         XCTAssertEqual(history.messages, [read])
+    }
+
+    @MainActor
+    func testProjectChatRestoresCompletedReplyFromDiskAndKeepsItOnRefresh() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let peer = "test-desktop"
+        let session = "project-thread"
+        let prompt = ChatMessage(role: .user, content: "How is it going?")
+        let started = ChatMessage(role: .assistant, isStreaming: true)
+        var reply = started
+        reply.content = "Finished"
+        reply.isStreaming = false
+        reply.isResponseComplete = true
+
+        let state = MobileAppState(agentHistoryCache: MobileAgentHistoryCache(root: root))
+        state.isPaired = true
+        state.pairedDesktopPubkey = peer
+        // Subscribe through the normal project-chat entry point. The test
+        // has no connected relay.
+        await state.subscribe(to: session)
+        state.applyThreadHistoryPage([prompt], hasMore: false, session: session)
+        state.applySessionUpdate(.init(sessionID: session, kind: .messageAppended, message: started))
+        state.applySessionUpdate(.init(sessionID: session, kind: .messageUpdated, message: reply))
+        state.applyThreadHistoryPage([prompt], hasMore: false, session: session)
+        XCTAssertEqual(state.messages(sessionID: session), [prompt, reply])
+
+        // Wait for enqueued disk writes, then open through a fresh state and
+        // cache instance to exercise restoration without a desktop snapshot.
+        let saved = await state.agentHistoryCache.load(MobileAgentHistory.self, peer: peer, session: session)
+        XCTAssertEqual(saved?.messages, [prompt, reply])
+        let reopened = MobileAppState(agentHistoryCache: MobileAgentHistoryCache(root: root))
+        reopened.isPaired = true
+        reopened.pairedDesktopPubkey = peer
+        await reopened.subscribe(to: session)
+        XCTAssertEqual(reopened.messages(sessionID: session), [prompt, reply])
+        var oldSnapshot = started
+        oldSnapshot.isStreaming = false
+        reopened.applyThreadHistoryPage([prompt, oldSnapshot], hasMore: false, session: session)
+        XCTAssertEqual(reopened.messages(sessionID: session), [prompt, reply])
     }
 
     func testDisjointRefreshKeepsCachedHistoryAndFillsTheGapInOrder() {

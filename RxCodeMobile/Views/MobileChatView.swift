@@ -49,6 +49,8 @@ struct MobileChatView: View {
     /// Local file link tapped in rendered markdown. Mobile fetches the content
     /// from the paired desktop before presenting it.
     @State var presentedFileLink: LocalFileLink?
+    /// Native detail sheet opened from a `show_ui` card (`view_project` / `view_thread`).
+    @State var presentedCardDetail: MobileCardDetailTarget?
     /// The message that sat at the top before an older page was requested. The
     /// viewport is restored to it after the page is prepended so the content
     /// the user was reading doesn't jump.
@@ -173,7 +175,7 @@ struct MobileChatView: View {
             }
             .task(id: resolvedSessionID) {
                 if !MobileDraftSessionID.isDraft(resolvedSessionID) {
-                    await state.subscribe(to: resolvedSessionID, cacheAgentHistory: isAgentConversation)
+                    await state.subscribe(to: resolvedSessionID, automaticallyLoadHistory: isAgentConversation)
                     if !isAgentConversation { await refreshDiffBanner() }
                 }
             }
@@ -230,6 +232,20 @@ struct MobileChatView: View {
                 MobileRemoteFilePreviewSheet(link: link)
                     .environmentObject(state)
                     .mobileSheetPresentation([.large])
+            }
+            .environment(\.onJSONUIAction) { action in
+                MobileHaptics.buttonTap()
+                presentedCardDetail = MobileCardDetailTarget(
+                    action: action,
+                    scope: .macWorkspace,
+                    scopeID: state.pairedDesktopPubkey
+                )
+            }
+            .sheet(item: $presentedCardDetail) { target in
+                MobileCardDetailSheet(target: target, currentAccountID: nil) {
+                    presentedCardDetail = nil
+                }
+                .environmentObject(state)
             }
             .fullScreenCover(isPresented: $showingBrowser) {
                 NavigationStack {
@@ -377,7 +393,7 @@ struct MobileChatView: View {
                     hasMorePrevious: didSettleInitialScroll
                         && state.hasMoreMessages(sessionID: sessionID)
                         && !state.isLoadingMoreMessages(sessionID: sessionID),
-                    tailSpacer: isAgentConversation ? 16 : minTailSpacer
+                    tailSpacer: isAgentConversation ? 36 : minTailSpacer
                 ),
                 isAtBottom: $isNearBottom,
                 loadMorePrevious: loadMorePreviousMessages,
@@ -592,7 +608,7 @@ struct MobileChatView: View {
                 } actions: {
                     Button("Retry") {
                         MobileHaptics.buttonTap()
-                        Task { await state.subscribe(to: resolvedSessionID, cacheAgentHistory: isAgentConversation) }
+                        Task { await state.subscribe(to: resolvedSessionID, automaticallyLoadHistory: isAgentConversation) }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -108,6 +108,7 @@ extension ChatTranscriptListItem {
         guard isStreaming else { return false }
         guard let last = messages.last, last.role == .assistant, last.isStreaming else { return true }
         guard let block = last.blocks.last else { return true }
+        if let tool = block.toolCall, JSONUITool.matches(tool) { return false }
         return !(block.isText && block.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
     }
 

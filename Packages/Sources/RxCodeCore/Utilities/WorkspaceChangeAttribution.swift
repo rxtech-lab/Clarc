@@ -90,6 +90,11 @@ public enum ShellCommandClassifier {
         "py", "js", "mjs", "cjs", "ts", "tsx", "rb", "pl", "sh", "bash", "zsh", "patch", "diff", "awk", "sed",
     ]
 
+    static func firstCommandWords(_ command: String) -> [String] {
+        guard let segment = splitShellSegments(command).first else { return [] }
+        return stripLeadingWrappers(rawWordTokens(segment), includeTimeout: true)
+    }
+
     /// Unwraps outer login/subshell wrappers such as `/bin/zsh -lc "..."` or
     /// `bash -c '...'` (used heavily by Codex `commandExecution` items) to the
     /// underlying script/command payload when safe to do so.

@@ -3,64 +3,135 @@ import RxCodeCore
 
 #if os(macOS)
 
+enum AtMentionCategory: String, CaseIterable, Identifiable {
+    case all, mcp, files, projects, shortcuts
+
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .all: "All"
+        case .mcp: "MCP"
+        case .files: "Files"
+        case .projects: "Projects"
+        case .shortcuts: "Shortcuts"
+        }
+    }
+
+    func offset(by step: Int) -> Self {
+        let categories = Self.allCases
+        let index = categories.firstIndex(of: self) ?? 0
+        return categories[(index + step + categories.count) % categories.count]
+    }
+
+    func includes(_ category: Self) -> Bool { self == .all || self == category }
+}
+
+enum AtMentionSuggestion: Identifiable {
+    enum ID: Hashable {
+        case shortcut(UUID), server(String), file(String), project(String)
+    }
+
+    case shortcut(ChatShortcut)
+    case server(String)
+    case file(AtFileEntry)
+    case project(ProjectMentionCandidate, detail: String?)
+
+    var id: ID {
+        switch self {
+        case .shortcut(let shortcut): .shortcut(shortcut.id)
+        case .server(let name): .server(name)
+        case .file(let file): .file(file.relativePath)
+        case .project(let project, _): .project(project.id)
+        }
+    }
+}
+
+struct AtMentionSection: Identifiable {
+    let category: AtMentionCategory
+    let suggestions: [AtMentionSuggestion]
+
+    var id: AtMentionCategory { category }
+
+    var icon: String {
+        switch category {
+        case .all: "list.bullet"
+        case .mcp: "server.rack"
+        case .files: "doc.text.magnifyingglass"
+        case .projects: "folder"
+        case .shortcuts: "bolt.fill"
+        }
+    }
+}
+
+nonisolated struct AtMentionPopupPlacement: Equatable {
+    static let coordinateSpace = "chat-mention-viewport"
+    private static let preferredHeight: CGFloat = 320
+    private static let spacing: CGFloat = 4
+
+    let height: CGFloat
+    let top: CGFloat
+
+    init(composerHeight: CGFloat, viewport: CGRect?) {
+        let gap = Self.spacing
+        let above = viewport.map { max(0, -$0.minY - gap) } ?? Self.preferredHeight
+        let below = viewport.map { max(0, $0.maxY - composerHeight - gap) } ?? 0
+        let opensBelow = above < Self.preferredHeight && below > above
+        height = min(Self.preferredHeight, opensBelow ? below : above)
+        top = opensBelow ? composerHeight + gap : -gap - height
+    }
+}
+
 struct AtMentionPopup: View {
-    let shortcuts: [ChatShortcut]
-    let servers: [String]
-    let files: [AtFileEntry]
-    let onSelectShortcut: (ChatShortcut) -> Void
-    let onSelectServer: (String) -> Void
-    let onSelectFile: (String) -> Void
-    @Binding var selectedIndex: Int
+    let height: CGFloat
+    let category: AtMentionCategory
+    let sections: [AtMentionSection]
+    let selectedID: AtMentionSuggestion.ID?
+    let isSearchingFiles: Bool
+    let onSelectCategory: (AtMentionCategory) -> Void
+    let onSelectSuggestion: (AtMentionSuggestion) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if !shortcuts.isEmpty {
-                            sectionHeader(icon: "bolt.fill", title: "Shortcuts", count: shortcuts.count)
-                            ForEach(Array(shortcuts.enumerated()), id: \.element.id) { index, shortcut in
-                                shortcutRowButton(shortcut, isSelected: index == selectedIndex)
-                                    .id(index)
-                            }
-                        }
-                        if !servers.isEmpty {
-                            sectionHeader(icon: "server.rack", title: "MCP Servers", count: servers.count)
-                            ForEach(Array(servers.enumerated()), id: \.element) { index, name in
-                                let flatIndex = shortcuts.count + index
-                                Button {
-                                    onSelectServer(name)
-                                } label: {
-                                    Label(name, systemImage: "server.rack")
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
+        VStack(spacing: 0) {
+            categoryBar
+            Divider()
+
+            if sections.isEmpty {
+                Group {
+                    if isSearchingFiles {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel(Text("Searching files", bundle: .module))
+                    } else {
+                        Text("No matches", bundle: .module)
+                            .font(.system(size: ClaudeTheme.size(12)))
+                            .foregroundStyle(ClaudeTheme.textTertiary)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(sections) { section in
+                                if category == .all { sectionHeader(section) }
+                                ForEach(section.suggestions) { suggestion in
+                                    suggestionButton(suggestion)
+                                        .id(suggestion.id)
                                 }
-                                .buttonStyle(.plain)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(flatIndex == selectedIndex ? ClaudeTheme.accentSubtle : Color.clear)
-                                .id(flatIndex)
                             }
                         }
-                        if !files.isEmpty {
-                            sectionHeader(icon: "doc.text.magnifyingglass", title: "Files", count: files.count)
-                            ForEach(Array(files.enumerated()), id: \.element.id) { index, entry in
-                                let flatIndex = shortcuts.count + servers.count + index
-                                fileRowButton(entry, isSelected: flatIndex == selectedIndex)
-                                    .id(flatIndex)
-                            }
-                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .onChange(of: selectedIndex) { _, newValue in
-                    withAnimation(.easeOut(duration: 0.1)) {
-                        proxy.scrollTo(newValue, anchor: .center)
+                    .onChange(of: selectedID) { _, newValue in
+                        guard let newValue else { return }
+                        proxy.scrollTo(newValue)
                     }
                 }
+                .id(category)
             }
         }
-        .frame(height: 320)
+        .frame(height: height)
         .background(ClaudeTheme.surfaceElevated)
         .clipShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusMedium))
         .overlay(
@@ -70,249 +141,123 @@ struct AtMentionPopup: View {
         .shadow(color: ClaudeTheme.shadowColor, radius: 12, y: -4)
     }
 
-    @ViewBuilder
-    private func sectionHeader(icon: String, title: LocalizedStringKey, count: Int) -> some View {
-        HStack {
-            Image(systemName: icon)
-                .font(.system(size: ClaudeTheme.size(10)))
-                .foregroundStyle(ClaudeTheme.textTertiary)
-            Text(title, bundle: .module)
-                .font(.system(size: ClaudeTheme.size(11), weight: .medium))
-                .foregroundStyle(ClaudeTheme.textTertiary)
-            Spacer()
-            Text("\(count)")
-                .font(.system(size: ClaudeTheme.size(10)))
-                .foregroundStyle(ClaudeTheme.textTertiary)
+    private var categoryBar: some View {
+        HStack(spacing: 4) {
+            categoryArrow(-1, icon: "chevron.left", label: "Previous category")
+            ForEach(AtMentionCategory.allCases) { item in
+                Button {
+                    onSelectCategory(item)
+                } label: {
+                    Text(item.title, bundle: .module)
+                        .lineLimit(1)
+                        .font(.system(size: ClaudeTheme.size(11), weight: .medium))
+                        .foregroundStyle(category == item ? ClaudeTheme.accent : ClaudeTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(category == item ? ClaudeTheme.accentSubtle : Color.clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(category == item ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+            categoryArrow(1, icon: "chevron.right", label: "Next category")
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+    }
+
+    private func categoryArrow(_ step: Int, icon: String, label: LocalizedStringKey) -> some View {
+        Button {
+            onSelectCategory(category.offset(by: step))
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: ClaudeTheme.size(10), weight: .semibold))
+                .foregroundStyle(ClaudeTheme.textSecondary)
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(label, bundle: .module))
+    }
+
+    private func sectionHeader(_ section: AtMentionSection) -> some View {
+        HStack {
+            Image(systemName: section.icon)
+            Text(section.category.title, bundle: .module)
+            Spacer()
+            Text("\(section.suggestions.count)")
+        }
+        .font(.system(size: ClaudeTheme.size(11), weight: .medium))
+        .foregroundStyle(ClaudeTheme.textTertiary)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(ClaudeTheme.surfaceElevated)
     }
 
-    @ViewBuilder
-    private func shortcutRowButton(_ shortcut: ChatShortcut, isSelected: Bool) -> some View {
-        Button {
-            onSelectShortcut(shortcut)
+    private func suggestionButton(_ suggestion: AtMentionSuggestion) -> some View {
+        let isSelected = suggestion.id == selectedID
+        return Button {
+            onSelectSuggestion(suggestion)
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: shortcut.isTerminalCommand ? "terminal" : "bolt")
-                    .font(.system(size: ClaudeTheme.size(13)))
-                    .foregroundStyle(isSelected ? ClaudeTheme.accent : ClaudeTheme.textTertiary)
-                    .frame(width: 20)
+            switch suggestion {
+            case .shortcut(let shortcut):
+                row(shortcut.name, detail: shortcut.message, icon: shortcut.isTerminalCommand ? "terminal" : "bolt",
+                    color: ClaudeTheme.textTertiary, isSelected: isSelected, isTerminal: shortcut.isTerminalCommand)
+            case .server(let name):
+                row(name, icon: "server.rack", color: ClaudeTheme.textTertiary, isSelected: isSelected)
+            case .file(let file):
+                row(file.name, detail: file.directory, icon: file.icon, color: file.iconColor, isSelected: isSelected)
+            case .project(let project, let detail):
+                row(project.name, detail: detail ?? "", icon: "folder", color: ClaudeTheme.textTertiary, isSelected: isSelected)
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(isSelected ? ClaudeTheme.accentSubtle : Color.clear)
+    }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(shortcut.name)
-                        .font(.system(size: ClaudeTheme.size(13), weight: .medium))
-                        .foregroundStyle(isSelected ? ClaudeTheme.accent : ClaudeTheme.textPrimary)
+    private func row(
+        _ title: String,
+        detail: String = "",
+        icon: String,
+        color: Color,
+        isSelected: Bool,
+        isTerminal: Bool = false
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: ClaudeTheme.size(13)))
+                .foregroundStyle(isSelected ? ClaudeTheme.accent : color)
+                .frame(width: 20)
 
-                    Text(shortcut.message)
-                        .font(.system(size: ClaudeTheme.size(11), design: shortcut.isTerminalCommand ? .monospaced : .default))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: ClaudeTheme.size(13), weight: .medium))
+                    .foregroundStyle(isSelected ? ClaudeTheme.accent : ClaudeTheme.textPrimary)
+                    .lineLimit(1)
+
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: ClaudeTheme.size(11), design: isTerminal ? .monospaced : .default))
                         .foregroundStyle(ClaudeTheme.textTertiary)
                         .lineLimit(1)
                 }
-
-                Spacer()
-
-                if shortcut.isTerminalCommand {
-                    Text("terminal", bundle: .module)
-                        .font(.system(size: ClaudeTheme.size(9)))
-                        .foregroundStyle(ClaudeTheme.textTertiary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(ClaudeTheme.surfaceSecondary, in: Capsule())
-                }
             }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(isSelected ? ClaudeTheme.accentSubtle : Color.clear)
-    }
 
-    @ViewBuilder
-    private func fileRowButton(_ entry: AtFileEntry, isSelected: Bool) -> some View {
-        Button {
-            onSelectFile(entry.relativePath)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: entry.icon)
-                    .font(.system(size: ClaudeTheme.size(13)))
-                    .foregroundStyle(isSelected ? ClaudeTheme.accent : entry.iconColor)
-                    .frame(width: 20)
+            Spacer()
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.name)
-                        .font(.system(size: ClaudeTheme.size(13), weight: .medium))
-                        .foregroundStyle(isSelected ? ClaudeTheme.accent : ClaudeTheme.textPrimary)
-
-                    if !entry.directory.isEmpty {
-                        Text(entry.directory)
-                            .font(.system(size: ClaudeTheme.size(11)))
-                            .foregroundStyle(ClaudeTheme.textTertiary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer()
+            if isTerminal {
+                Text("terminal", bundle: .module)
+                    .font(.system(size: ClaudeTheme.size(9)))
+                    .foregroundStyle(ClaudeTheme.textTertiary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(ClaudeTheme.surfaceSecondary, in: Capsule())
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(isSelected ? ClaudeTheme.accentSubtle : Color.clear)
+        .contentShape(Rectangle())
     }
 }
 
-// MARK: - AtFileEntry
-
-struct AtFileEntry: Identifiable {
-    let id: String          // relativePath
-    let name: String        // file name
-    let directory: String   // parent directory path
-    let relativePath: String
-
-    var icon: String {
-        let ext = (name as NSString).pathExtension.lowercased()
-        switch ext {
-        case "swift": return "swift"
-        case "js", "jsx", "ts", "tsx": return "chevron.left.forwardslash.chevron.right"
-        case "json": return "curlybraces"
-        case "md", "txt": return "doc.text"
-        case "png", "jpg", "jpeg", "svg", "pdf": return "photo"
-        case "css", "scss": return "paintbrush"
-        case "html": return "globe"
-        case "yaml", "yml", "toml": return "gearshape"
-        default: return "doc"
-        }
-    }
-
-    var iconColor: Color {
-        let ext = (name as NSString).pathExtension.lowercased()
-        switch ext {
-        case "swift": return .orange
-        case "js", "jsx": return .yellow
-        case "ts", "tsx": return .blue
-        case "json": return ClaudeTheme.statusSuccess
-        case "css", "scss": return .pink
-        case "html": return ClaudeTheme.statusError
-        case "png", "jpg", "jpeg", "svg", "pdf": return .purple
-        default: return ClaudeTheme.textTertiary
-        }
-    }
-}
-
-// MARK: - AtFileSearch
-
-enum AtFileSearch {
-    private nonisolated static let ignoredNames: Set<String> = [
-        ".git", ".build", ".swiftpm", "DerivedData",
-        "node_modules", ".DS_Store", "Pods",
-        "xcuserdata", ".xcodeproj", ".xcworkspace",
-    ]
-
-    // File list cache keyed by project path. Populated once per project on first use
-    // or proactively via prefetch(projectPath:). Filtering against the cached list is
-    // cheap (in-memory), so typing after the first @ character is fast.
-    private static var fileListCache: [String: [AtFileEntry]] = [:]
-    private static var prefetchingPaths: Set<String> = []
-
-    /// Pre-warms the file cache for a project in the background.
-    /// Call when a project is selected so the cache is ready when the user types @.
-    static func prefetch(projectPath: String) {
-        guard fileListCache[projectPath] == nil, !prefetchingPaths.contains(projectPath) else { return }
-        prefetchingPaths.insert(projectPath)
-        Task {
-            let files = await Task.detached(priority: .utility) {
-                AtFileSearch.collectFiles(at: projectPath, basePath: projectPath, maxDepth: 6)
-            }.value
-            fileListCache[projectPath] = files
-            prefetchingPaths.remove(projectPath)
-        }
-    }
-
-    /// Invalidates the cached file list for a project (e.g. after file-tree changes).
-    static func invalidate(for projectPath: String) {
-        fileListCache.removeValue(forKey: projectPath)
-    }
-
-    static func search(query: String, projectPath: String, maxResults: Int = 20) -> [AtFileEntry] {
-        // Use the cached file list; fall back to a synchronous scan only if the
-        // prefetch hasn't finished yet (should be rare after the first project open).
-        let allFiles: [AtFileEntry]
-        if let cached = fileListCache[projectPath] {
-            allFiles = cached
-        } else {
-            allFiles = collectFiles(at: projectPath, basePath: projectPath, maxDepth: 6)
-            fileListCache[projectPath] = allFiles
-        }
-
-        let q = query.lowercased()
-        guard !q.isEmpty else {
-            return Array(allFiles.prefix(maxResults))
-        }
-
-        // Filename match takes priority, path match is secondary
-        var nameMatches: [AtFileEntry] = []
-        var pathMatches: [AtFileEntry] = []
-
-        for entry in allFiles {
-            if entry.name.lowercased().contains(q) {
-                nameMatches.append(entry)
-            } else if entry.relativePath.lowercased().contains(q) {
-                pathMatches.append(entry)
-            }
-        }
-
-        let combined = nameMatches + pathMatches
-        return Array(combined.prefix(maxResults))
-    }
-
-    private nonisolated static func collectFiles(
-        at path: String,
-        basePath: String,
-        maxDepth: Int,
-        currentDepth: Int = 0
-    ) -> [AtFileEntry] {
-        guard currentDepth <= maxDepth else { return [] }
-
-        let fm = FileManager.default
-        guard let contents = try? fm.contentsOfDirectory(
-            at: URL(fileURLWithPath: path),
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else { return [] }
-
-        var results: [AtFileEntry] = []
-
-        for url in contents.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
-            let name = url.lastPathComponent
-            if ignoredNames.contains(name) { continue }
-
-            var isDir: ObjCBool = false
-            fm.fileExists(atPath: url.path, isDirectory: &isDir)
-
-            if isDir.boolValue {
-                results += collectFiles(
-                    at: url.path,
-                    basePath: basePath,
-                    maxDepth: maxDepth,
-                    currentDepth: currentDepth + 1
-                )
-            } else {
-                let relativePath = String(url.path.dropFirst(basePath.count + 1))
-                let directory = (relativePath as NSString).deletingLastPathComponent
-                results.append(AtFileEntry(
-                    id: relativePath,
-                    name: name,
-                    directory: directory,
-                    relativePath: relativePath
-                ))
-            }
-        }
-
-        return results
-    }
-}
 #endif

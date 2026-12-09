@@ -1,5 +1,6 @@
 import Foundation
 import os
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
 import SwiftUI
@@ -229,9 +230,13 @@ extension AppState {
         text: String,
         displayText: String? = nil,
         attachments: [Attachment] = [],
-        messageID: UUID = UUID()
+        messageID: UUID = UUID(),
+        referencedProjectIDs: [UUID]? = nil
     ) async throws -> String {
-        try await receiveAgentMessage(agentId, text: text, displayText: displayText, messageID: messageID) { attachments }
+        try await receiveAgentMessage(
+            agentId, text: text, displayText: displayText, messageID: messageID,
+            referencedProjectIDs: referencedProjectIDs
+        ) { attachments }
     }
 
     func ensureAgentWorkingDirectory(_ agent: AgentProfile) async throws {
@@ -485,7 +490,7 @@ extension AppState {
             provider: provider,
             model: model,
             hasIDETools: hasIDETools,
-            hasPairedPhone: !MobileSyncService.shared.pairedDevices.isEmpty,
+            hasPairedPhone: canDeliverAgentMessages,
             canCallPhone: !forVoiceCall && hasIDETools && !voiceCallTools(forSession: sessionKey).isEmpty,
             toolRole: agentToolRole(forSession: sessionKey),
             // Teammate requests have no continuity; their reply goes to another
@@ -532,10 +537,54 @@ extension AppState {
         )
     }
 
-    // MARK: Phone
+    // MARK: Notifications
 
-    /// Pushes `message` to every paired phone, opening the agent's
-    /// conversation when tapped.
+    /// A tool or provider message boundary closes the last text bubble even without a blank line.
+    func finishAgentReplySegment(for sessionID: String) {
+        guard let state = sessionStates[sessionID], let startedAt = state.streamingStartDate,
+              state.messages.last?.role == .assistant, state.messages.last?.isStreaming == true,
+              state.messages.last?.blocks.contains(where: \.isText) == true,
+              agentContext(forSession: sessionID)?.role == .conversation else { return }
+        sessionStates[sessionID]?.needsNewMessage = true
+        notifyCompletedAgentBubbles(sessionID: sessionID, startedAt: startedAt, finishesSegment: true)
+    }
+
+    func notifyCompletedAgentBubbles(
+        sessionID: String, startedAt: Date, completedStreamID: UUID? = nil, finishesSegment: Bool = false
+    ) {
+        let channels = notificationRouting[.agentResponseComplete]
+        let postLocalBanner = !hookController.isAppActive
+        guard channels.contains(.pairedDevices) || (postLocalBanner && channels.contains(.desktop)),
+              let state = sessionStates[sessionID],
+              let streamID = completedStreamID ?? state.activeStreamId,
+              assignment(forTurn: streamID) == nil,
+              let owner = agentContext(forSession: sessionID), owner.role == .conversation else { return }
+
+        var messages = state.messages
+        if finishesSegment, let last = messages.indices.last { messages[last].isStreaming = false }
+        var replies: [String] = []
+        for (messageID, texts) in ChatTranscriptListItem.completedAgentReplies(in: messages, since: startedAt) {
+            let sent = state.notifiedAgentBubbles[messageID, default: 0]
+            guard sent < texts.count else { continue }
+            replies.append(contentsOf: texts.dropFirst(sent))
+            sessionStates[sessionID]?.notifiedAgentBubbles[messageID] = texts.count
+        }
+        guard !replies.isEmpty else { return }
+        NotificationService.shared.postAgentReplies(
+            title: owner.agent.displayName, replies: replies,
+            projectId: owner.agent.id, sessionId: resolveCurrentSessionId(sessionID), postLocalBanner: postLocalBanner
+        )
+    }
+
+    /// Whether an agent's message can reach the user right now: agent messages
+    /// are routed to this Mac, or to paired devices and one is paired.
+    var canDeliverAgentMessages: Bool {
+        !NotificationService.shared.reachableChannels(for: .agentMessage).isEmpty
+    }
+
+    /// Records `message` in the agent's conversation and notifies the user on
+    /// this Mac and/or paired devices (per the agent-message routing), opening
+    /// the agent's conversation when tapped.
     func notifyPhone(fromAgent agent: AgentProfile, title: String?, message: String, sessionId: String?) {
         let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let payloadTitle = (trimmedTitle?.isEmpty == false ? trimmedTitle : nil) ?? agent.displayName
@@ -546,13 +595,21 @@ extension AppState {
             agentProfiles[index].phoneMessages = Array(agentProfiles[index].phoneMessages.prefix(50))
             persistAgentHub()
         }
-        MobileSyncService.shared.broadcastNotification(NotificationPayload(
-            kind: .generic,
+        postAgentMessageNotification(
             title: String(payloadTitle.prefix(120)),
             body: body,
-            sessionID: sessionId.map(resolveCurrentSessionId),
-            projectID: agent.id
-        ))
+            projectId: agent.id,
+            sessionId: sessionId.map(resolveCurrentSessionId)
+        )
+    }
+
+    /// Delivers an agent-sent message to the platforms chosen for agent messages.
+    func postAgentMessageNotification(title: String, body: String, projectId: UUID?, sessionId: String?) {
+        Task {
+            await NotificationService.shared.postAgentMessage(
+                title: title, body: body, projectId: projectId, sessionId: sessionId
+            )
+        }
     }
 }
 

@@ -109,4 +109,62 @@ struct JSONUISpecTests {
         #expect(ConfirmationTool.result(confirmed: false)["confirmed"]?.boolValue == false)
         #expect(IDEToolRegistry.tools(for: []).contains { $0.name == ConfirmationTool.ideName })
     }
+
+    @Test("view_project and view_thread actions validate and parse host actions")
+    func projectAndThreadActions() throws {
+        let validSpec = JSONUISpec(root: "root", elements: [
+            "root": JSONUIElement(type: "Stack", children: ["p", "t"]),
+            "p": JSONUIElement(type: "Button", props: [
+                "label": "View project",
+                "action": ["type": "view_project", "projectId": "proj-42", "title": "Alpha"],
+            ]),
+            "t": JSONUIElement(type: "Button", props: [
+                "label": "View thread",
+                "action": ["type": "view_thread", "threadId": "thread-9", "projectId": "proj-42"],
+            ]),
+        ])
+        #expect(validSpec.issues.isEmpty)
+        let projectAction = JSONUIHostAction(action: try #require(validSpec.elements["p"]?.props["action"]?.objectValue))
+        #expect(projectAction == .viewProject(projectID: "proj-42", title: "Alpha"))
+        let threadAction = JSONUIHostAction(action: try #require(validSpec.elements["t"]?.props["action"]?.objectValue))
+        #expect(threadAction == .viewThread(threadID: "thread-9", projectID: "proj-42", title: nil))
+
+        let brokenSpec = JSONUISpec(root: "root", elements: [
+            "root": JSONUIElement(type: "Stack", children: ["p", "t"]),
+            "p": JSONUIElement(type: "Button", props: ["label": "Bad", "action": ["type": "view_project"]]),
+            "t": JSONUIElement(type: "Button", props: ["label": "Bad", "action": ["type": "view_thread"]]),
+        ])
+        #expect(brokenSpec.issues.contains { $0.contains("projectId") })
+        #expect(brokenSpec.issues.contains { $0.contains("threadId") })
+    }
+
+    @Test("ProjectProgressCardRecord omits counts when unsupported and builds plain-text summary")
+    func projectProgressCardRecord() {
+        let withCounts = ProjectProgressCardRecord(
+            projectID: "p-1",
+            projectName: "Shop",
+            subtitle: "On track",
+            completedTasks: 3,
+            totalTasks: 5,
+            activeThread: .init(id: "th-1", title: "Checkout", status: "Running")
+        )
+        let builtWithCounts = withCounts.build()
+        #expect(builtWithCounts.spec.issues.isEmpty)
+        #expect(builtWithCounts.spec.elements.values.contains { $0.type == "Progress" })
+        #expect(builtWithCounts.summary.contains("3 of 5"))
+        #expect(builtWithCounts.spec.plainTextSummary(title: "Shop").contains("3/5"))
+
+        let withoutTotal = ProjectProgressCardRecord(
+            projectID: "p-2",
+            projectName: "Docs",
+            subtitle: "Active edits",
+            completedTasks: nil,
+            totalTasks: nil,
+            activeThread: .init(id: "th-2", title: "README", status: "Open")
+        )
+        let builtWithoutTotal = withoutTotal.build()
+        #expect(builtWithoutTotal.spec.issues.isEmpty)
+        #expect(!builtWithoutTotal.spec.elements.values.contains { $0.type == "Progress" })
+        #expect(!builtWithoutTotal.summary.contains("of "))
+    }
 }

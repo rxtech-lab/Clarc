@@ -104,7 +104,8 @@ extension MobileSyncService {
             body: payload.body,
             sessionID: payload.sessionID,
             projectID: payload.projectID,
-            kind: payload.kind.rawValue
+            kind: payload.kind.rawValue,
+            notificationID: payload.notificationID
         )
         let encrypted = try APNsCrypto.seal(
             plaintext: plaintext,
@@ -117,7 +118,7 @@ extension MobileSyncService {
             deviceToken: token,
             encryptedAlert: encryptedAlertData.base64EncodedString(),
             category: payload.kind.rawValue,
-            collapseID: Self.notificationCollapseID(for: payload, device: device),
+            collapseID: Self.notificationCollapseID(for: payload),
             apnsEnvironment: Self.apnsEnvironmentForPush(device)
         )
 
@@ -161,7 +162,8 @@ extension MobileSyncService {
             body: payload.body,
             sessionID: payload.sessionID,
             projectID: payload.projectID,
-            kind: payload.kind.rawValue
+            kind: payload.kind.rawValue,
+            notificationID: payload.notificationID
         )
         let encrypted = try APNsCrypto.seal(
             plaintext: plaintext,
@@ -174,7 +176,7 @@ extension MobileSyncService {
             deviceToken: token,
             encryptedAlert: encryptedAlertData.base64EncodedString(),
             category: payload.kind.rawValue,
-            collapseID: Self.notificationCollapseID(for: payload, device: device),
+            collapseID: Self.notificationCollapseID(for: payload),
             apnsEnvironment: nil
         )
 

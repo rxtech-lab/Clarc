@@ -434,14 +434,23 @@ extension AppState {
         }
         let message = arguments["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !message.isEmpty else { throw IDEToolError.invalidArguments("message is required.") }
-        guard !MobileSyncService.shared.pairedDevices.isEmpty else {
-            return textResult("No phone is paired with this Mac, so nothing was sent. Tell the user in your reply instead.")
+        let channels = NotificationService.shared.reachableChannels(for: .agentMessage)
+        guard !channels.isEmpty else {
+            let reason = notificationRouting.isEnabled(.agentMessage)
+                ? "Agent messages only go to paired devices and no phone is paired with this Mac"
+                : "The user turned off agent message notifications"
+            return textResult("\(reason), so nothing was sent. Tell the user in your reply instead.")
         }
         if let reason = claimAgentContact(sessionKey: sessionKey, approvalID: arguments["approval_id"]?.stringValue) { return textResult(reason) }
         // Subagents point the phone at the agent's conversation, where their report lands.
         let target = role == .conversation ? sessionKey : agentConversationSummary(agent)?.id
         notifyPhone(fromAgent: agent, title: arguments["title"]?.stringValue, message: message, sessionId: target)
-        return textResult("Sent to the user's phone.")
+        let destination = switch channels {
+        case .all: "the user's Mac and phone"
+        case .desktop: "the user's Mac"
+        default: "the user's phone"
+        }
+        return textResult("Sent to \(destination).")
     }
 
     // MARK: Computer use

@@ -535,6 +535,9 @@ extension AppState {
         bridge.mcpMentionNamesHandler = { [mcp] cwd in
             await mcp.mentionNames(projectPath: cwd)
         }
+        bridge.projectMentionCandidatesHandler = { [weak self] in
+            ProjectMentionCandidate.from(projects: self?.projects ?? [])
+        }
         bridge.sendHandler = { [weak self, weak window] in
             guard let self, let window else { return }
             await self.send(in: window)

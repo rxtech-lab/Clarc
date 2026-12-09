@@ -123,7 +123,7 @@ class RxCodeFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     private fun notificationID(alert: AlertPlaintext): Int =
-        (alert.sessionID ?: alert.projectID ?: alert.kind ?: alert.title).hashCode()
+        (alert.notificationID ?: alert.sessionID ?: alert.projectID ?: alert.kind ?: alert.title).hashCode()
 
     companion object {
         const val EXTRA_SESSION_ID = "app.rxlab.rxcode.extra.SESSION_ID"

@@ -184,12 +184,13 @@ final class MobileAppState: ObservableObject {
     @Published var agentHub = AgentHubSnapshot()
     var agentHubSequence: UInt64?
     var receivedLiveAgentHub = false
-    let agentHistoryCache = MobileAgentHistoryCache()
+    let agentHistoryCache: MobileAgentHistoryCache
     private(set) lazy var agentOutbox = makeAgentOutbox()
-    var restoredAgentSessions: Set<String> = []
-    var agentHistoryAnchors: [String: UUID] = [:]
-    var dirtyAgentSessions: Set<String> = []
-    var agentHistorySaveTask: Task<Void, Never>?
+    var restoredThreadHistories: Set<String> = []
+    var automaticHistorySessions: Set<String> = []
+    var threadHistoryAnchors: [String: UUID] = [:]
+    var dirtyThreadHistories: Set<String> = []
+    var threadHistorySaveTask: Task<Void, Never>?
     @Published var latestAgentResult: AgentResultPayload?
     let agentScreen = MobileAgentScreen()
     @Published var showingAgentScreen = false
@@ -448,10 +449,11 @@ final class MobileAppState: ObservableObject {
         #endif
     }
 
-    init() {
+    init(agentHistoryCache: MobileAgentHistoryCache = MobileAgentHistoryCache()) {
         // UI-test seam: rewrites the relay URL and clears stale pairing before
         // the reads below. No-op outside Debug builds / UI-test launches.
         UITestSupport.applyDefaultsOverrides()
+        self.agentHistoryCache = agentHistoryCache
         let stored = UserDefaults.standard.string(forKey: "mobileSync.relayURL")
         let initial = URL(string: stored ?? Self.defaultRelayURLString)
             ?? URL(string: Self.defaultRelayURLString)!
@@ -575,7 +577,7 @@ final class MobileAppState: ObservableObject {
         }
         switch phase {
         case .background:
-            flushAgentHistorySaves()
+            flushThreadHistorySaves()
             if pairingStatus == .inProgress {
                 backgroundedDuringPairing = true
                 return

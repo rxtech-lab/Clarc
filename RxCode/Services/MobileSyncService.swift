@@ -459,10 +459,12 @@ final class MobileSyncService: ObservableObject {
     /// - a best-effort APNs push reaches devices that are backgrounded or
     ///   offline, so a finished thread still surfaces a banner.
     func broadcastNotification(_ payload: NotificationPayload) {
-        Task {
-            await broadcastToAllClients(.notification(payload))
-            await fanoutPush(payload)
-        }
+        Task { await deliverNotification(payload) }
+    }
+
+    func deliverNotification(_ payload: NotificationPayload) async {
+        await broadcastToAllClients(.notification(payload))
+        await fanoutPush(payload)
     }
 
     // MARK: - Streaming hooks
@@ -752,7 +754,8 @@ final class MobileSyncService: ObservableObject {
 
     /// Collapse repeated alerts for the same session + kind so a device shows
     /// the latest banner instead of stacking one per stream event.
-    static func notificationCollapseID(for payload: NotificationPayload, device: PairedDevice) -> String {
+    static func notificationCollapseID(for payload: NotificationPayload) -> String? {
+        guard payload.notificationID == nil else { return nil }
         let scope = payload.sessionID ?? "global"
         return "rxcode-\(payload.kind.rawValue)-\(scope.prefix(48))"
     }

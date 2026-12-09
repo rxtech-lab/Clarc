@@ -204,11 +204,19 @@ public struct UserMessagePayload: Codable, Sendable {
     public let sessionID: String
     public let text: String
     public let resumeInterruptedTurn: Bool?
-    public init(clientMessageID: UUID = UUID(), sessionID: String, text: String, resumeInterruptedTurn: Bool? = nil) {
+    public let referencedProjectIDs: [UUID]?
+    public init(
+        clientMessageID: UUID = UUID(),
+        sessionID: String,
+        text: String,
+        resumeInterruptedTurn: Bool? = nil,
+        referencedProjectIDs: [UUID]? = nil
+    ) {
         self.clientMessageID = clientMessageID
         self.sessionID = sessionID
         self.text = text
         self.resumeInterruptedTurn = resumeInterruptedTurn
+        self.referencedProjectIDs = referencedProjectIDs?.isEmpty == false ? referencedProjectIDs : nil
     }
 }
 
@@ -438,18 +446,22 @@ public struct NotificationPayload: Codable, Sendable {
     public let body: String
     public let sessionID: String?
     public let projectID: UUID?
+    /// Set for alerts that should be delivered separately within the same session.
+    public let notificationID: UUID?
     public init(
         kind: Kind,
         title: String,
         body: String,
         sessionID: String? = nil,
-        projectID: UUID? = nil
+        projectID: UUID? = nil,
+        notificationID: UUID? = nil
     ) {
         self.kind = kind
         self.title = title
         self.body = body
         self.sessionID = sessionID
         self.projectID = projectID
+        self.notificationID = notificationID
     }
 }
 

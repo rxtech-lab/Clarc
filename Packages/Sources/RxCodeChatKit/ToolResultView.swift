@@ -230,7 +230,7 @@ struct ToolResultView: View {
     private var minimalBody: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button {
-                if isBashTool, toolCall.result != nil {
+                if toolCall.activityShellCommand != nil || (isBashTool && toolCall.result != nil) {
                     showBashSheet = true
                 } else if isMCPTool {
                     showDetailSheet = true
@@ -302,7 +302,7 @@ struct ToolResultView: View {
         .sensoryFeedback(.selection, trigger: showDetailSheet)
         #endif
         .sheet(isPresented: $showBashSheet) {
-            BashTerminalSheet(toolCall: toolCall)
+            BashTerminalSheet(toolCall: toolCall, isStreaming: isMessageStreaming)
                 .toolCallDetailSheetPresentation()
         }
         .sheet(isPresented: $showDetailSheet) {
@@ -356,6 +356,7 @@ struct ToolResultView: View {
         if ComputerUsePresentation.recognizes(toolCall.name) { return "desktopcomputer" }
         if isAutoContinueTool { return "arrow.triangle.2.circlepath" }
         if isHookTool { return "bolt.horizontal.circle" }
+        if toolCall.isACPExecution { return "terminal" }
         switch toolNameLower {
         case "agent":      return "cpu"
         case "read":       return "doc.text"
@@ -467,6 +468,7 @@ struct ToolResultView: View {
         if let summary = ComputerUsePresentation.summary(name: toolCall.name, input: toolCall.input) {
             return summary
         }
+        if toolCall.activityShellCommand != nil { return title }
         if isAutoContinueTool {
             return toolCall.input["summary"]?.stringValue
                 ?? "Stop hook failed — sent back to the agent to continue."

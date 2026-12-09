@@ -179,6 +179,41 @@ public enum ToolActionName {
         return nil
     }
 
+    public static func systemLabel(for call: ToolCall) -> String? {
+        let identifier = call.actionNameIdentifier
+        if ToolCategory(toolName: identifier) != .mcp {
+            switch call.input[ToolCall.acpKindInputKey]?.stringValue?.lowercased() {
+            case "execute": return systemLabel(for: "execute")
+            case "read": return systemLabel(for: "read")
+            default: break
+            }
+            // Older ACP transcripts did not store the kind for file reads.
+            if call.name.caseInsensitiveCompare("Running view file") == .orderedSame {
+                return systemLabel(for: "read")
+            }
+        }
+        return systemLabel(for: identifier)
+    }
+
+    static func commandFallbackLabel(for command: String) -> String {
+        let words = ShellCommandClassifier.firstCommandWords(command)
+        let program = (words.first.map { $0 as NSString }?.lastPathComponent ?? "").lowercased()
+        let subcommand = words.dropFirst().first
+        switch (program, subcommand) {
+        case ("git", "diff"): return "Reviewing Git changes"
+        case ("git", "status"): return "Checking Git status"
+        case ("git", "log"): return "Reviewing Git history"
+        case ("ls", _): return "Listing files"
+        case ("find", _): return "Finding files"
+        case ("rg", "--files"): return "Finding files"
+        case ("rg", _), ("grep", _): return "Searching code"
+        case ("cat", _), ("head", _), ("tail", _), ("nl", _): return "Reading file contents"
+        case ("swift", "build"): return "Building the Swift package"
+        case ("swift", "test"): return "Running Swift tests"
+        default: return "Running a command"
+        }
+    }
+
     /// A synchronous label to use while an external tool name is being humanized or the model is unavailable.
     public static func fallbackLabel(for name: String) -> String {
         let leaf = name.components(separatedBy: "__").last ?? name

@@ -45,6 +45,43 @@ struct AgentHubPayloadTests {
         #expect(update.snapshot.agent(id: agent.id)?.isUsingComputer == true)
     }
 
+    @Test("pet sprites round trip and oversized or missing artwork leaves the profile usable")
+    func petSpriteSync() throws {
+        let profile = AgentProfile(name: "Atlas", petLookId: "custom")
+        let sprite = Data([1, 2, 3])
+        let activity = AgentActivitySnapshot(activity: .celebrating, expiresAt: Date(timeIntervalSince1970: 100))
+        let agent = AgentHubAgent(profile: profile, modelLabel: "", petSpritePNG: sprite, petActivity: activity)
+        let data = try JSONEncoder().encode(agent)
+        let restored = try JSONDecoder().decode(AgentHubAgent.self, from: data)
+        #expect(restored.petSpritePNG == sprite)
+        #expect(restored.petActivity == activity)
+        var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for value in [nil, Data(repeating: 0, count: AgentHubAgent.maximumAvatarBytes + 1).base64EncodedString()] {
+            fields["petSpritePNG"] = value
+            let decoded = try JSONDecoder().decode(AgentHubAgent.self, from: JSONSerialization.data(withJSONObject: fields))
+            #expect(decoded.profile.petLookId == "custom" && decoded.petSpritePNG == nil)
+        }
+    }
+
+    @Test("pet motion follows the active agent and settles after a job finishes")
+    func petActivity() {
+        let owner = UUID(), helper = UUID()
+        let end = Date(timeIntervalSince1970: 100)
+        var job = AgentJob(agentId: owner, kind: .collaboration, title: "Review", prompt: "", status: .running, targetAgentId: helper)
+        func activity(_ id: UUID, busy: Bool = false, at date: Date = .now) -> AgentActivity {
+            AgentActivitySnapshot(agentId: id, isBusy: busy, jobs: [job]).current(at: date)
+        }
+        #expect(activity(owner) == .waiting)
+        #expect(activity(owner, busy: true) == .working)
+        #expect(activity(helper) == .working)
+        job.finish(.succeeded, summary: nil, at: end)
+        #expect(activity(owner, at: end) == .celebrating)
+        #expect(activity(owner, at: end.addingTimeInterval(90)) == .idle)
+        job.finish(.failed, summary: nil, at: end)
+        #expect(activity(owner, at: end) == .failed)
+        #expect(activity(helper, at: end) == .idle)
+    }
+
     @Test("agent voice modes sync and older profiles default to realtime")
     func agentVoiceMode() throws {
         for mode in AgentVoiceMode.allCases {
