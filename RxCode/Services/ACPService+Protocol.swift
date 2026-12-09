@@ -618,7 +618,9 @@ extension ACPService {
                 projectPath: entry.cwd,
                 toolTitle: toolName,
                 toolKind: toolKind,
-                toolInput: toolInput
+                toolInput: toolInput,
+                toolPaths: (toolCall["locations"]?.arrayValue ?? []).compactMap { $0.objectValue?["path"]?.stringValue }
+                    + Self.diffEntries(in: toolCall).map(\.path)
             )
             let review: PermissionReview? = if entry.useThreadModelForAutoReview {
                 await reviewWithThreadModel(request, spec: entry.spec, model: entry.model)
@@ -641,6 +643,7 @@ extension ACPService {
             toolName: toolName,
             toolInput: toolInput,
             mode: sessions[key]?.permissionMode,
+            autoApproveReadOnlyBash: reviewNote == nil,
             // Auto runs through the agent's own auto mode or RxCode's reviewer
             // above. A request that still gets here goes to the user.
             agentReviewsAuto: true,

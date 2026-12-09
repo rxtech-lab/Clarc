@@ -18,6 +18,54 @@ final class PermissionAutoReviewTests: XCTestCase {
         XCTAssertNil(PermissionReviewRules.readOnlyReview(for: request(kind: "edit")))
     }
 
+    func testAppleIntelligenceAllowsNamedProjectBuildCleanup() {
+        for command in ["ls -la", "rm -rf build .build", "/bin/rm -rf -- dist"] {
+            XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(
+                request(kind: "execute", input: ["command": .string(command)])
+            )?.risk, .low, command)
+        }
+        for command in ["swift test", "git status", "rm Sources/Obsolete.swift", "defaults read -g"] {
+            XCTAssertNil(AppleIntelligencePermissionReviewer.preflight(
+                request(kind: "execute", input: ["command": .string(command)])
+            ), command)
+        }
+    }
+
+    func testAppleIntelligenceRequiresApprovalForUnsafeOrUnclearCommands() {
+        for command in [
+            "rm -rf /tmp/project-other/build", "rm -rf ../build", "rm -rf .", "rm -rf .git", "rm -rf build/*",
+            "cd /tmp && rm -rf build", "defaults write -g Example -bool true",
+            "pwd && /usr/bin/defaults -currentHost delete Example", "sudo systemsetup -settimezone UTC"
+        ] {
+            XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(
+                request(kind: "execute", input: ["command": .string(command)])
+            )?.risk, .high, command)
+        }
+        XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(
+            request(kind: "execute", input: ["command": .string("rm -rf build"), "cwd": .string("/tmp")])
+        )?.risk, .high)
+        XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(request(kind: "execute"))?.risk, .high)
+    }
+
+    func testAppleIntelligenceChecksReportedPathsAndSymlinkAncestors() throws {
+        let parent = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let project = parent.appending(path: "project", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        try FileManager.default.createSymbolicLink(at: project.appending(path: "build"), withDestinationURL: parent)
+
+        var action = request(kind: "execute", input: ["command": .string("rm -rf build")])
+        action.projectPath = project.path
+        XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(action)?.risk, .high)
+
+        action.toolKind = "edit"
+        action.toolInput = [:]
+        action.toolPaths = [project.appending(path: "App.swift").path]
+        XCTAssertNil(AppleIntelligencePermissionReviewer.preflight(action))
+        action.toolPaths.append(project.appending(path: "build/New.swift").path)
+        XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(action)?.risk, .high)
+    }
+
     func testDecisionReviewerAppliesThreshold() async throws {
         let confident = DecisionModelPermissionReviewer(displayName: "Jev", lowRiskThreshold: 0.8) { _, request in
             XCTAssertEqual(request.options.map(\.name), ["low", "high"])
@@ -199,6 +247,29 @@ final class PermissionAutoReviewTests: XCTestCase {
         XCTAssertTrue(output.contains("selected:reject"), "\(output)")
     }
 
+    func testAutoDoesNotApplyReadOnlyShortcutAfterAppleIntelligenceAsksForApproval() async throws {
+        let (service, spec, cwd) = try fixture(modes: false, command: "defaults write -g Example -bool true", title: "Bash")
+        await service.setAutoReview {
+            AppleIntelligencePermissionReviewer.preflight($0)
+                ?? PermissionReview(risk: .low, reason: "Approved by the model.", lowRiskProbability: nil, reviewer: "Fixture")
+        }
+        let permissions = PermissionServer()
+        await service.setPermissionServer(permissions)
+        let subscription = await permissions.subscribe()
+        let answered = Task {
+            for await request in subscription.stream {
+                await permissions.respond(toolUseId: request.id, decision: .deny)
+                return request.reviewNote
+            }
+            return nil as String?
+        }
+        let output = await run(service, spec: spec, cwd: cwd, mode: .auto)
+        await permissions.unsubscribe(token: subscription.token)
+        let note = await answered.value
+        XCTAssertNotNil(note)
+        XCTAssertTrue(output.contains("selected:reject"), output)
+    }
+
     func testAskModeNeverConsultsTheReviewer() async throws {
         let (service, spec, cwd) = try fixture(modes: false)
         let reviewed = Counter()
@@ -274,15 +345,16 @@ final class PermissionAutoReviewTests: XCTestCase {
         return frames.joined(separator: "\n")
     }
 
-    /// A fake ACP agent that asks to delete a folder, then reports the option
+    /// A fake ACP agent that requests a shell command, then reports the option
     /// RxCode picked and the mode it is in as a message chunk.
-    private func fixture(modes: Bool) throws -> (ACPService, ACPClientSpec, URL) {
+    private func fixture(modes: Bool, command: String = "rm -rf build", title: String? = nil) throws -> (ACPService, ACPClientSpec, URL) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "acp-auto-review-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let script = directory.appending(path: "agent.py")
         try #"""
         import json, os, sys
         modes = sys.argv[1] == "modes"
+        command, title = sys.argv[2:4]
         sid = "auto-review-session"
         pending = None
         mode = "default"
@@ -318,8 +390,8 @@ final class PermissionAutoReviewTests: XCTestCase {
                 pending = id
                 emit(id="permission-1", method="session/request_permission", params={
                     "sessionId": sid,
-                    "toolCall": {"toolCallId": "tool-" + str(id), "title": "rm -rf build", "kind": "execute",
-                                 "rawInput": {"command": "rm -rf build"}},
+                    "toolCall": {"toolCallId": "tool-" + str(id), "title": title, "kind": "execute",
+                                 "rawInput": {"command": command}},
                     "options": [{"optionId": "allow", "kind": "allow_once", "name": "Allow"},
                                 {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]})
             elif method == "session/cancel" and pending is not None:
@@ -332,7 +404,7 @@ final class PermissionAutoReviewTests: XCTestCase {
         """#.write(to: script, atomically: true, encoding: .utf8)
         let spec = ACPClientSpec(
             displayName: "Auto review fixture",
-            launch: .binary(path: "/usr/bin/python3", args: ["-u", script.path, modes ? "modes" : "plain"], env: [:]),
+            launch: .binary(path: "/usr/bin/python3", args: ["-u", script.path, modes ? "modes" : "plain", command, title ?? command], env: [:]),
             modelEnvVar: "TEST_ACP_MODEL"
         )
         return (ACPService(), spec, directory)
