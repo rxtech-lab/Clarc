@@ -107,6 +107,11 @@ final class iPhoneNavigationUITests: XCTestCase {
         call.tap()
         XCTAssertTrue(app.navigationBars["Tool Call"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "build")).firstMatch.waitForExistence(timeout: 5))
+        let nextPage = app.buttons["Next page"]
+        nextPage.tap()
+        let output = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Build finished successfully.")).firstMatch
+        XCTAssertTrue(output.waitForExistence(timeout: 5))
+        nextPage.tap()
         let firstRecord = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Task 1:")).firstMatch
         XCTAssertTrue(firstRecord.waitForExistence(timeout: 5))
         XCTAssertTrue(firstRecord.isHittable, "JSON must draw on the first parameters page")
@@ -116,7 +121,7 @@ final class iPhoneNavigationUITests: XCTestCase {
         XCTAssertTrue(firstRecord.isHittable)
         let pager = app.buttons["tool-detail-page-picker"]
         XCTAssertTrue(pager.exists && pager.isHittable)
-        app.buttons["Next page"].tap()
+        nextPage.tap()
         let nextRecord = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Task 9:")).firstMatch
         XCTAssertTrue(nextRecord.waitForExistence(timeout: 5))
         attachScreenshot(app, name: "Visible JSON parameters in landscape")

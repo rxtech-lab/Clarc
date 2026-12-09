@@ -96,10 +96,17 @@ private struct MobileMentionTextView: UIViewRepresentable {
             uiView.selectedRange = desired
         }
 
-        if isFocused, !uiView.isFirstResponder, uiView.window != nil {
-            uiView.becomeFirstResponder()
-        } else if !isFocused, uiView.isFirstResponder {
-            uiView.resignFirstResponder()
+        if isFocused != uiView.isFirstResponder {
+            // Keyboard changes can invalidate SwiftUI's safe area during this update.
+            // Apply focus after the editor and its enclosing layout have been updated.
+            DispatchQueue.main.async { [weak uiView, weak coordinator] in
+                guard let uiView, let coordinator, uiView.window != nil else { return }
+                if coordinator.parent.isFocused, !uiView.isFirstResponder {
+                    uiView.becomeFirstResponder()
+                } else if !coordinator.parent.isFocused, uiView.isFirstResponder {
+                    uiView.resignFirstResponder()
+                }
+            }
         }
     }
 

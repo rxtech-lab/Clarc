@@ -26,24 +26,23 @@ final class MobileAgentConversationUITests: XCTestCase {
         let picker = app.buttons["assistant-picker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         picker.tap()
+        let sheet = app.navigationBars["Choose Assistant"]
         let first = app.buttons[agents[0].profile.displayName]
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         first.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         let ready = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", agents[0].profile.displayName), object: picker
         )
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
         picker.tap()
-        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let list = app.collectionViews["assistant-picker-list"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
         let finalAgent = try XCTUnwrap(agents.last)
         let last = app.buttons[finalAgent.profile.displayName]
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        let start = origin.withOffset(CGVector(dx: first.frame.midX - app.frame.minX,
-                                               dy: first.frame.midY - app.frame.minY + 260))
-        let end = start.withOffset(CGVector(dx: 0, dy: -240))
-        for _ in 0..<10 {
+        for _ in 0..<16 {
             if last.exists, last.isHittable { break }
-            start.press(forDuration: 0.05, thenDragTo: end)
+            list.swipeUp()
         }
         XCTAssertTrue(last.isHittable)
         let scrolledFrame = last.frame
@@ -217,7 +216,15 @@ final class MobileAgentConversationUITests: XCTestCase {
         let actions = app.buttons["agent-actions-menu"]
         XCTAssertTrue(actions.waitForExistence(timeout: 10))
         actions.tap()
-        app.buttons["Events"].firstMatch.tap()
+        let actionsList = app.collectionViews["agent-actions-list"]
+        XCTAssertTrue(actionsList.waitForExistence(timeout: 5))
+        let agentEvents = actionsList.buttons["agent-events"]
+        for _ in 0..<3 {
+            if agentEvents.exists, agentEvents.isHittable { break }
+            actionsList.swipeUp()
+        }
+        XCTAssertTrue(agentEvents.exists && agentEvents.isHittable)
+        agentEvents.tap()
         let toggle = app.switches["agent-event-\(hooks[0].name)"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "0")

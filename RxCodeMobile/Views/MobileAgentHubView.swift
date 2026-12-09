@@ -310,6 +310,7 @@ private struct MobileAssistantPickerSheet: View, Equatable {
                     }
                 }
             }
+            .accessibilityIdentifier("assistant-picker-list")
             .navigationTitle("Choose Assistant")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -512,6 +513,7 @@ private struct MobileAgentActionsSheet: View, Equatable {
                     actionRow("Delete Agent…", systemImage: "trash", role: .destructive, .delete)
                 }
             }
+            .accessibilityIdentifier("agent-actions-list")
             .navigationTitle(agentName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { doneButton }
