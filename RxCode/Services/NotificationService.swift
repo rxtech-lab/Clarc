@@ -299,7 +299,7 @@ final class NotificationService: NSObject {
     /// `postLocalBanner` is false (e.g. the desktop app is foregrounded).
     func postResponseComplete(
         title: String, body: String, projectId: UUID, sessionId: String,
-        postLocalBanner: Bool = true, event: NotificationEvent = .responseComplete
+        postLocalBanner: Bool = true
     ) async {
         guard !isRunningTests else { return }
         // Notification banners (the APNs alert and the macOS local banner) render
@@ -310,26 +310,51 @@ final class NotificationService: NSObject {
         } else {
             logger.info("[Notification] response-complete cleanBodyLen=\(cleanBody.count, privacy: .public) session=\(sessionId, privacy: .public)")
         }
-        await fanoutToMobile(for: event, .init(
+        let payload = NotificationPayload(
             kind: .responseComplete,
             title: title,
             body: cleanBody.isEmpty ? "Response complete" : cleanBody,
             sessionID: sessionId,
             projectID: projectId
-        ))
-        guard postLocalBanner else { return }
-        guard await canPostDesktopBanner(for: event) else { return }
-
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = cleanBody.isEmpty
+        )
+        await fanoutToMobile(for: .responseComplete, payload)
+        guard postLocalBanner, await canPostDesktopBanner(for: .responseComplete) else { return }
+        let desktopBody = cleanBody.isEmpty
             ? NSLocalizedString("Response complete", comment: "Notification body when Claude finishes a response")
             : cleanBody
+        await postDesktopResponse(payload, body: desktopBody)
+    }
+
+    /// Each bubble is a separate notification containing its original Markdown text.
+    func postAgentReplies(title: String, replies: [String], projectId: UUID, sessionId: String, postLocalBanner: Bool) async {
+        guard !isRunningTests else { return }
+        let payloads = replies.map { reply in
+            NotificationPayload(
+                kind: .responseComplete, title: title, body: reply, sessionID: sessionId,
+                projectID: projectId, notificationID: UUID()
+            )
+        }
+        if routing[.agentResponseComplete].contains(.pairedDevices) {
+            MobileSyncService.shared.broadcastNotifications(payloads)
+        }
+        guard postLocalBanner, await canPostDesktopBanner(for: .agentResponseComplete) else { return }
+        for payload in payloads {
+            await postDesktopResponse(payload)
+        }
+    }
+
+    private func postDesktopResponse(_ payload: NotificationPayload, body: String? = nil) async {
+        let content = UNMutableNotificationContent()
+        content.title = payload.title
+        content.body = body ?? payload.body
         content.sound = .default
-        content.userInfo = ["projectId": projectId.uuidString, "sessionId": sessionId]
+        var userInfo: [String: Any] = [:]
+        if let projectId = payload.projectID { userInfo["projectId"] = projectId.uuidString }
+        if let sessionId = payload.sessionID { userInfo["sessionId"] = sessionId }
+        content.userInfo = userInfo
 
         let request = UNNotificationRequest(
-            identifier: UUID().uuidString,
+            identifier: (payload.notificationID ?? UUID()).uuidString,
             content: content,
             trigger: nil
         )

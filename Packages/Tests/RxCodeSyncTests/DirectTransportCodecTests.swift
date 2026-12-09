@@ -8,6 +8,24 @@ import Testing
 /// link carries exactly the same E2E-sealed bytes as the relay.
 @Suite("Direct transport wire format")
 struct DirectTransportCodecTests {
+    @Test("Each reply keeps its text and separate identity through encrypted push delivery")
+    func agentReplyAlertRoundTrip() throws {
+        let desktop = Curve25519.KeyAgreement.PrivateKey()
+        let phone = Curve25519.KeyAgreement.PrivateKey()
+        let first = UUID()
+        let second = UUID()
+        for (id, body) in [(first, "**Ready.**"), (second, "`swift test` passed.")] {
+            let alert = AlertPlaintext(title: "Scout", body: body, sessionID: "agent-chat", notificationID: id)
+            let sealed = try APNsCrypto.seal(plaintext: alert, sender: desktop, recipient: phone.publicKey)
+            let opened = try APNsCrypto.open(envelope: sealed, recipient: phone, sender: desktop.publicKey)
+            #expect(opened.notificationID == id)
+            #expect(opened.sessionID == "agent-chat")
+            #expect(opened.body == body)
+        }
+        let legacy = try JSONDecoder().decode(AlertPlaintext.self, from: Data(#"{"title":"Scout","body":"Ready"}"#.utf8))
+        #expect(legacy.notificationID == nil)
+    }
+
     @Test("ice candidates payload round trips through Payload")
     func iceCandidatesRoundTrip() throws {
         let sid = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!

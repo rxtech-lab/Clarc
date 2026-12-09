@@ -39,7 +39,7 @@ extension AppState {
         }
         guard !statuses.isEmpty else { return [] }
 
-        let projectsByID = Dictionary(uniqueKeysWithValues: sessionProjects.map { ($0.id, $0) })
+        let projectsByID = Dictionary(uniqueKeysWithValues: (projects + [globalChatProject]).map { ($0.id, $0) })
         let index = taskLinkedSessionIndex()
         return statuses.keys.flatMap { index.summaries(forSessionID: $0) }.compactMap { summary -> SidebarRun? in
             guard let status = statuses[summary.id], let project = projectsByID[summary.projectId] else { return nil }

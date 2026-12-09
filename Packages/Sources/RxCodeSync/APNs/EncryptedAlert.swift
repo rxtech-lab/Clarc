@@ -35,19 +35,22 @@ public struct AlertPlaintext: Codable, Sendable {
     public let sessionID: String?
     public let projectID: UUID?
     public let kind: String?
+    public let notificationID: UUID?
 
     public init(
         title: String,
         body: String,
         sessionID: String? = nil,
         projectID: UUID? = nil,
-        kind: String? = nil
+        kind: String? = nil,
+        notificationID: UUID? = nil
     ) {
         self.title = title
         self.body = body
         self.sessionID = sessionID
         self.projectID = projectID
         self.kind = kind
+        self.notificationID = notificationID
     }
 }
 

@@ -142,6 +142,18 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
         }
     }
 
+    /// The original text of each assistant bubble from the completed turn, in transcript order.
+    @MainActor public static func agentReplyTexts(in messages: [ChatMessage], since startedAt: Date) -> [String] {
+        // Keep earlier user messages so tapbacks can still find the bubbles they refer to.
+        let turn = messages.filter { message in
+            message.role == .user || (message.role == .assistant && !message.isError && message.timestamp >= startedAt)
+        }
+        return items(for: turn, agentConversation: true).flatMap { row -> [String] in
+            guard case .message(let message) = row.kind, message.role == .assistant else { return [] }
+            return agentTextParagraphs(of: message).filter { AgentMessageMarkup.parseTapback($0) == nil }
+        }
+    }
+
     private static func removingWaitingFooter(from text: String) -> String? {
         guard let end = text.lastIndex(where: { !$0.isWhitespace }) else { return nil }
         let trimmed = text[...end]

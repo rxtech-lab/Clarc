@@ -17,4 +17,5 @@ data class AlertPlaintext(
     val sessionID: String? = null,
     val projectID: String? = null,
     val kind: String? = null,
+    val notificationID: String? = null,
 )

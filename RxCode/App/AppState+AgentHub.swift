@@ -545,20 +545,15 @@ extension AppState {
         guard channels.contains(.pairedDevices) || (postLocalBanner && channels.contains(.desktop)),
               let agent = agentProfile(id: projectID) else { return }
 
-        // A new unread message can already be below this reply in the transcript.
-        let reply = lastAssistantResponseText(in: messages.filter { $0.timestamp >= startedAt })
-        let text = AgentMessageMarkup.parseReply(reply).text
-        guard !text.isEmpty,
-              !CLIMetaEnvelope.isNoResponseRequested(text),
-              AgentMessageMarkup.parseTapback(text) == nil else { return }
+        let replies = ChatTranscriptListItem.agentReplyTexts(in: messages, since: startedAt)
+        guard !replies.isEmpty else { return }
 
         Task { [weak self] in
             guard let self else { return }
-            let summary = await hookController.responseNotificationSummary(responseText: text, sessionId: sessionID)
-            await NotificationService.shared.postResponseComplete(
-                title: agent.displayName, body: summary ?? responseNotificationFallback(from: text),
+            await NotificationService.shared.postAgentReplies(
+                title: agent.displayName, replies: replies,
                 projectId: projectID, sessionId: resolveCurrentSessionId(sessionID),
-                postLocalBanner: postLocalBanner, event: .agentResponseComplete
+                postLocalBanner: postLocalBanner
             )
         }
     }
