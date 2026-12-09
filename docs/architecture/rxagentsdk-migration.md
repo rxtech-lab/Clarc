@@ -43,11 +43,11 @@ answerable by running the same thread both ways on the same build.
 
 | File | Role |
 | --- | --- |
-| `RxCode/Services/AgentSDK/SDKAgentBackend.swift` | `AgentBackend` actor; one turn per `streamId`, which doubles as the SDK's `turnID` |
-| `RxCode/Services/AgentSDK/AgentEventBridge.swift` | `AgentEvent` → `StreamEvent`, holding session id / usage / context window for the terminal `ResultEvent` |
-| `RxCode/Services/AgentSDK/AgentSDKConversions.swift` | The 15 colliding type names between `RxCodeCore` and `RxAgentCore` |
-| `RxCode/Services/AgentSDK/SDKPermissionResolver.swift` | `PermissionResolving` → `PermissionServer.requestDecision` |
-| `RxCode/Services/AgentSDK/SDKBackendFactory.swift` | Builds the three clients; ACP resolves per turn from `ACPClientSpec` |
+| `RxCode/Services/AgentSDK/Backend/SDKAgentBackend.swift` | `AgentBackend` actor; one turn per `streamId`, which doubles as the SDK's `turnID` |
+| `RxCode/Services/AgentSDK/Bridge/AgentEventBridge.swift` | `AgentEvent` → `StreamEvent`, holding session id / usage / context window for the terminal `ResultEvent` |
+| `RxCode/Services/AgentSDK/Bridge/AgentSDKConversions.swift` | The 15 colliding type names between `RxCodeCore` and `RxAgentCore` |
+| `RxCode/Services/AgentSDK/Bridge/SDKPermissionResolver.swift` | `PermissionResolving` → `PermissionServer.requestDecision` |
+| `RxCode/Services/AgentSDK/Backend/SDKBackendFactory.swift` | Builds the three clients; ACP resolves per turn from `ACPClientSpec` |
 
 Supporting changes outside that folder:
 

@@ -40,7 +40,7 @@ targets:
     sources:
       - path: Host
         excludes: [Info.plist, Host.entitlements]
-      - ../../RxCode/Services/Extensions/WorkspaceExtensionPoint.swift
+      - ../../RxCode/Services/Extensions/Runtime/WorkspaceExtensionPoint.swift
       - ../../RxCode/Views/Settings/SystemExtensionBrowser.swift
     settings:
       base:
