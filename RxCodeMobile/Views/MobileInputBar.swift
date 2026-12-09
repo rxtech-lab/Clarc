@@ -1,4 +1,5 @@
 import RxCodeCore
+import RxCodeChatKit
 import SwiftUI
 import UIKit
 
@@ -17,9 +18,11 @@ struct MobileInputBar: View {
     var prompt: String? = nil
     /// Allows sending an empty draft, for example when comments are queued with it.
     var canSendWithoutText = false
+    var clearsTextOnSend = true
     var attachmentDraft: MobileAgentAttachmentDraft?
     var projectCandidates: [ProjectMentionCandidate] = []
     var selectedProjectMentions: Binding<[ProjectMentionSelection]>? = nil
+    var messageHistory: (() -> [String])? = nil
 
     @State private var borderAnimationProgress: CGFloat = 0
     @State private var shimmerOffset: CGFloat = -1
@@ -27,6 +30,7 @@ struct MobileInputBar: View {
     @State private var textSelection: TextSelection?
     @State private var fallbackSelectedMentions: [ProjectMentionSelection] = []
     @State private var isInputFocused = false
+    @State private var historyNavigation = ComposerMessageHistory()
 
     /// Subtle warm gradient that mirrors the streaming glow.
     private let gradientColors: [Color] = [
@@ -135,6 +139,7 @@ struct MobileInputBar: View {
                 MobileAttachmentComposerContent(draft: attachmentDraft) {
                     HStack(alignment: .bottom, spacing: 8) {
                         inputField
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if !isSendDisabled {
                             sendButton
                                 .transition(.scale.combined(with: .opacity))
@@ -191,13 +196,20 @@ struct MobileInputBar: View {
     }
 
     private var inputField: some View {
-        MobileMentionTextField(
+        let recall: MobileComposerHistoryAction?
+        if messageHistory != nil {
+            recall = { isUp in self.historyAction(isUp: isUp) }
+        } else {
+            recall = nil
+        }
+        return MobileMentionTextField(
             placeholder: placeholder,
             text: $text,
             selection: $textSelection,
             mentions: selectedProjectMentions?.wrappedValue ?? fallbackSelectedMentions,
             isFocused: $isInputFocused,
-            accessibilityIdentifier: "chat-input"
+            accessibilityIdentifier: "chat-input",
+            historyAction: recall
         )
         .padding(.vertical, 7)
     }
@@ -230,11 +242,27 @@ struct MobileInputBar: View {
 
     // MARK: - Actions
 
+    private func historyAction(isUp: Bool) -> (@MainActor () -> Void)? {
+        guard let messageHistory else { return nil }
+        let messages = messageHistory()
+        var navigation = historyNavigation
+        let recalled = isUp
+            ? navigation.previous(in: messages, currentText: text)
+            : navigation.next(in: messages)
+        guard let recalled else { return nil }
+        return {
+            historyNavigation = navigation
+            text = recalled
+            textSelection = TextSelection(insertionPoint: recalled.endIndex)
+        }
+    }
+
     private func sendIfPossible() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isPreparingAttachments, !trimmed.isEmpty || canSendWithoutText else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        text = ""
+        historyNavigation = ComposerMessageHistory()
+        if clearsTextOnSend { text = "" }
         onSend(trimmed)
     }
 

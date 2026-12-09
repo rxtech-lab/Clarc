@@ -29,17 +29,24 @@ final class AgentPromptDispatchTests: XCTestCase {
         state.applyTextDelta("First bubble\n", for: sessionID)
         state.flushPendingUpdates(for: sessionID)
         let messageID = try XCTUnwrap(state.stateForSession(sessionID).messages.last?.id)
-        XCTAssertNil(state.stateForSession(sessionID).notifiedAgentBubbles[messageID])
+        XCTAssertNil(state.stateForSession(sessionID).handledAgentBubbles[messageID])
 
         state.applyTextDelta("\nSecond bubble", for: sessionID)
         state.flushPendingUpdates(for: sessionID)
-        XCTAssertEqual(state.stateForSession(sessionID).notifiedAgentBubbles[messageID], 1)
+        XCTAssertEqual(state.stateForSession(sessionID).handledAgentBubbles[messageID], 1)
         XCTAssertTrue(state.stateForSession(sessionID).isStreaming)
 
         state.finalizeStreamSession(for: sessionID)
+        let viewID = UUID()
+        state.setViewedChat(sessionID, for: viewID)
+        XCTAssertTrue(state.isViewingChat(sessionID))
         state.notifyCompletedAgentBubbles(sessionID: sessionID, startedAt: startedAt, completedStreamID: streamID)
+        XCTAssertEqual(state.stateForSession(sessionID).handledAgentBubbles, [messageID: 2])
+
+        state.setViewedChat(nil, for: viewID)
+        XCTAssertFalse(state.isViewingChat(sessionID))
         state.notifyCompletedAgentBubbles(sessionID: sessionID, startedAt: startedAt, completedStreamID: streamID)
-        XCTAssertEqual(state.stateForSession(sessionID).notifiedAgentBubbles, [messageID: 2])
+        XCTAssertEqual(state.stateForSession(sessionID).handledAgentBubbles, [messageID: 2])
     }
 
     func testClearMessagesScopesDeletionAndProtectsNewMessagesFromRetries() async throws {

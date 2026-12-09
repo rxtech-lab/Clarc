@@ -327,7 +327,10 @@ final class NotificationService: NSObject {
     }
 
     /// Each bubble is a separate notification containing its original Markdown text.
-    func postAgentReplies(title: String, replies: [String], projectId: UUID, sessionId: String, postLocalBanner: Bool) {
+    func postAgentReplies(
+        title: String, replies: [String], projectId: UUID, sessionId: String, postLocalBanner: Bool,
+        shouldPostToMobile: @escaping @MainActor () -> Bool
+    ) {
         guard !isRunningTests else { return }
         let payloads = replies.map { reply in
             NotificationPayload(
@@ -343,7 +346,9 @@ final class NotificationService: NSObject {
             let postToDesktop = postLocalBanner ? await canPostDesktopBanner(for: .agentResponseComplete) : false
             for payload in payloads {
                 if postToDesktop { await postDesktopResponse(payload) }
-                if postToDevices { await MobileSyncService.shared.deliverNotification(payload) }
+                if postToDevices, shouldPostToMobile() {
+                    await MobileSyncService.shared.deliverNotification(payload)
+                }
             }
         }
     }

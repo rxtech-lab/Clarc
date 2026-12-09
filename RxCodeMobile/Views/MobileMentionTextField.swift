@@ -2,6 +2,8 @@ import RxCodeCore
 import SwiftUI
 import UIKit
 
+typealias MobileComposerHistoryAction = @MainActor (Bool) -> (@MainActor () -> Void)?
+
 /// Multiline composer field that renders tracked `@project` mentions as chips.
 ///
 /// SwiftUI's `TextField` can't style ranges of a plain `String` draft, so this
@@ -16,6 +18,7 @@ struct MobileMentionTextField: View {
     @Binding var isFocused: Bool
     var maxLines = 6
     let accessibilityIdentifier: String
+    var historyAction: MobileComposerHistoryAction? = nil
 
     var body: some View {
         MobileMentionTextView(
@@ -25,7 +28,8 @@ struct MobileMentionTextField: View {
             isFocused: $isFocused,
             maxLines: maxLines,
             placeholder: placeholder,
-            accessibilityIdentifier: accessibilityIdentifier
+            accessibilityIdentifier: accessibilityIdentifier,
+            historyAction: historyAction
         )
         .overlay(alignment: .topLeading) {
             if text.isEmpty {
@@ -48,6 +52,7 @@ private struct MobileMentionTextView: UIViewRepresentable {
     let maxLines: Int
     let placeholder: String
     let accessibilityIdentifier: String
+    let historyAction: MobileComposerHistoryAction?
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -74,6 +79,7 @@ private struct MobileMentionTextView: UIViewRepresentable {
 
         uiView.accessibilityIdentifier = accessibilityIdentifier
         uiView.accessibilityLabel = placeholder
+        uiView.historyAction = historyAction
 
         // Never touch the text while an IME (e.g. Pinyin) is composing marked text.
         let isComposing = uiView.markedTextRange != nil
@@ -229,6 +235,14 @@ final class MentionChipTextView: UITextView {
     var mentionRanges: [NSRange] = [] {
         didSet { if oldValue != mentionRanges { setNeedsLayout() } }
     }
+    var historyAction: MobileComposerHistoryAction?
+    private lazy var historyKeyCommands = [
+        UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(recallPreviousMessage)),
+        UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(recallNextMessage))
+    ].map { command in
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+    }
     private var chipLayers: [CAShapeLayer] = []
 
     init() {
@@ -241,6 +255,30 @@ final class MentionChipTextView: UITextView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard historyAction != nil else { return super.keyCommands }
+        return historyKeyCommands + (super.keyCommands ?? [])
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        switch action {
+        case #selector(recallPreviousMessage):
+            return markedTextRange == nil && historyAction?(true) != nil
+        case #selector(recallNextMessage):
+            return markedTextRange == nil && historyAction?(false) != nil
+        default:
+            return super.canPerformAction(action, withSender: sender)
+        }
+    }
+
+    @objc private func recallPreviousMessage() {
+        historyAction?(true)?()
+    }
+
+    @objc private func recallNextMessage() {
+        historyAction?(false)?()
+    }
 
     override func tintColorDidChange() {
         super.tintColorDidChange()

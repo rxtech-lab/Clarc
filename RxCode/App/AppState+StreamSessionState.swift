@@ -75,8 +75,7 @@ extension AppState {
             state.pendingSteers.removeAll()
 
             if trackUnreadCompletion {
-                let id = resolveCurrentSessionId(sessionKey)
-                state.hasUncheckedCompletion = !viewedChatSessions.values.contains { resolveCurrentSessionId($0) == id }
+                state.hasUncheckedCompletion = !isViewingChat(sessionKey)
             }
             extraMutations?(&state)
 

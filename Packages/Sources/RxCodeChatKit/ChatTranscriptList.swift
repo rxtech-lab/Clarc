@@ -474,7 +474,7 @@ struct ChatTranscriptMessageRow: View, Equatable {
     }
 }
 
-private extension ChatMessage {
+extension ChatMessage {
     /// Older versions saved queued notices as user messages without an origin field.
     var isLegacyAgentNotice: Bool {
         guard role == .user, attachmentPaths.isEmpty, let body = blocks.first?.text, body.hasPrefix("["),

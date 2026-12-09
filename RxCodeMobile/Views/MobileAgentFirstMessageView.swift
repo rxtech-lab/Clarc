@@ -87,6 +87,7 @@ struct MobileAgentFirstMessageView: View {
                         accessibilityIdentifier: "agent-first-message-composer"
                     )
                     .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if !trimmed.isEmpty || attachment.hasAttachments {
                         MobileComposerButton("Send", systemImage: "arrow.up", style: .accent) { send() }
                             .disabled(sending || attachment.isPreparing)

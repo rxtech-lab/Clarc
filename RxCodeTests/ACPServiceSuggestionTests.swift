@@ -519,10 +519,69 @@ final class ACPServiceSuggestionTests: XCTestCase {
         XCTAssertTrue(prompt.contains("+added line"))
     }
 
-    private func modelSelectionClient(in directory: URL) throws -> ACPClientSpec {
+    @MainActor
+    func testBranchNameUsesWorkingChangesAndRecentUnlinkedMessages() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func git(_ args: String...) async throws {
+            if let failure = await GitHelper.runWithError(args, at: directory.path) {
+                throw AppError.streamFailed(failure)
+            }
+        }
+        try await git("init", "-b", "main")
+        let file = directory.appending(path: "feature.txt")
+        try "staged feature\n".write(to: file, atomically: true, encoding: .utf8)
+        try await git("add", "feature.txt")
+        try "unstaged detail\n".write(to: file, atomically: true, encoding: .utf8)
+        try "new helper\n".write(to: directory.appending(path: "helper.txt"), atomically: true, encoding: .utf8)
+
+        let persistence = MockAppStatePersistence()
+        let state = AppState(persistence: persistence, startBackgroundServices: false)
+        let client = try modelSelectionClient(in: directory, branchName: "feat/add-feature")
+        state.acpClients = [client]
+        let model = try XCTUnwrap(state.codingModelSections.flatMap(\.models).first { $0.id == "\(client.id)::chosen-model" })
+        let project = Project(name: "Git fixture", path: directory.path, lastAgentProvider: .claudeCode, lastModel: "opus")
+        let other = Project(name: "Other project", path: directory.path)
+        state.projects = [project, other]
+        func thread(_ project: Project, _ text: String, date: Date = .now, branch: String? = nil) -> ChatSession {
+            let summary = ChatSession.Summary(
+                id: UUID().uuidString, projectId: project.id, title: "Git conversation",
+                createdAt: date, updatedAt: date, isPinned: false, worktreeBranch: branch
+            )
+            var session = summary.makeSession()
+            session.messages = [ChatMessage(role: .user, content: text, timestamp: date)]
+            return session
+        }
+        let unlinked = thread(project, "Recent request for this feature")
+        let linked = thread(project, "Worktree thread content", branch: "feat/other")
+        let observed = thread(project, "Recorded checkout thread content")
+        let stale = thread(project, "Stale thread content", date: .now.addingTimeInterval(-8 * 24 * 60 * 60))
+        let unrelated = thread(other, "Different project content")
+        let sessions = [unlinked, linked, observed, stale, unrelated]
+        state.allSessionSummaries = sessions.map(\.summary)
+        for session in sessions { await persistence.stubFullSession(session) }
+        state.threadStore.upsert(observed.summary)
+        state.threadStore.setCheckoutBranch(sessionId: observed.id, branch: "main")
+
+        let name = try await state.suggestGitBranchName(at: directory.path, project: project, model: model)
+        let prompt = try String(contentsOf: directory.appending(path: "received-prompt"), encoding: .utf8)
+        XCTAssertEqual(name, "feat/add-feature")
+        XCTAssertTrue(prompt.contains("+staged feature"))
+        XCTAssertTrue(prompt.contains("+unstaged detail"))
+        XCTAssertTrue(prompt.contains("? helper.txt"))
+        XCTAssertTrue(prompt.contains("user: Recent request for this feature"))
+        for text in ["Worktree thread content", "Recorded checkout thread content", "Stale thread content", "Different project content"] {
+            XCTAssertFalse(prompt.contains(text))
+        }
+        let branches = await GitHelper.run(["branch", "--list"], at: directory.path)
+        XCTAssertEqual(branches, "")
+    }
+
+    private func modelSelectionClient(in directory: URL, branchName: String? = nil) throws -> ACPClientSpec {
         let script = directory.appendingPathComponent("mock_acp.py")
         try """
-        import json, sys
+        import json, os, sys
         from pathlib import Path
 
         def emit(value):
@@ -553,7 +612,8 @@ final class ACPServiceSuggestionTests: XCTestCase {
                 Path(__file__).with_name("received-prompt").write_text(request["params"]["prompt"][0]["text"])
                 emit({"jsonrpc": "2.0", "method": "session/update", "params": {
                     "update": {"sessionUpdate": "agent_message_chunk", "content": {
-                        "type": "text", "text": model + ": response"
+                        "type": "text",
+                        "text": os.environ.get("MOCK_BRANCH_NAME", model + ": response") if model == "chosen-model" else model + ": response"
                     }}
                 }})
                 emit({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
@@ -561,7 +621,8 @@ final class ACPServiceSuggestionTests: XCTestCase {
 
         return ACPClientSpec(
             displayName: "Mock ACP",
-            launch: .binary(path: "/usr/bin/python3", args: ["-u", script.path], env: [:]),
+            launch: .binary(path: "/usr/bin/python3", args: ["-u", script.path],
+                            env: branchName.map { ["MOCK_BRANCH_NAME": $0] } ?? [:]),
             models: ["default-model", "chosen-model"]
         )
     }

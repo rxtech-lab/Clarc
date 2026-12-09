@@ -78,7 +78,9 @@ extension InputBarView {
         // Safety net for paste routes onKeyPress doesn't intercept (context menu, Edit menu).
         // delta > 1 filters out single-keystroke typing; IME commits are too short to hit
         // the longTextThreshold, so false positives are not a concern.
-        if newValue.count - oldValue.count > 1,
+        let isHistoryRecall = recalledHistoryText == newValue
+        recalledHistoryText = nil
+        if !isHistoryRecall, newValue.count - oldValue.count > 1,
            let inserted = insertedSubstring(oldValue: oldValue, newValue: newValue) {
             if let attachment = attachmentFromPastedText(inserted) {
                 windowState.addAttachment(attachment)
@@ -115,40 +117,33 @@ extension InputBarView {
     }
 
     private func handleUpArrow() -> KeyPress.Result {
+        guard !inputHasMarkedText else { return .ignored }
         if moveAtSelection(by: -1) { return .handled }
         if showSlashPopup && !slashFilteredCommands.isEmpty {
             let count = slashFilteredCommands.count
             slashSelectedIndex = (slashSelectedIndex - 1 + count) % count
             return .handled
         }
-        let history = userMessageHistory
-        guard !history.isEmpty else { return .ignored }
-        let nextIndex = historyIndex + 1
-        if nextIndex < history.count {
-            historyIndex = nextIndex
-            let msgIndex = history.count - 1 - historyIndex
-            windowState.inputText = history[msgIndex]
-        }
-        return .handled
+        let draft = isAgentConversation ? windowState.inputText : ""
+        return applyHistoryText(messageHistory.previous(in: userMessageHistory, currentText: draft))
     }
 
     private func handleDownArrow() -> KeyPress.Result {
+        guard !inputHasMarkedText else { return .ignored }
         if moveAtSelection(by: 1) { return .handled }
         if showSlashPopup && !slashFilteredCommands.isEmpty {
             let count = slashFilteredCommands.count
             slashSelectedIndex = (slashSelectedIndex + 1) % count
             return .handled
         }
-        guard historyIndex >= 0 else { return .ignored }
-        historyIndex -= 1
-        if historyIndex < 0 {
-            windowState.inputText = ""
-        } else {
-            let history = userMessageHistory
-            let msgIndex = history.count - 1 - historyIndex
-            if msgIndex >= 0 && msgIndex < history.count {
-                windowState.inputText = history[msgIndex]
-            }
+        return applyHistoryText(messageHistory.next(in: userMessageHistory))
+    }
+
+    private func applyHistoryText(_ text: String?) -> KeyPress.Result {
+        guard let text else { return .ignored }
+        if text != windowState.inputText {
+            recalledHistoryText = text
+            windowState.inputText = text
         }
         return .handled
     }

@@ -390,6 +390,11 @@ final class AppState: IDEToolHandling {
         didSet { workspaceDefaults.set(commitMessageModelKey, for: "commitMessageModelKey") }
     }
 
+    /// An empty key uses the project's default coding model for branch names.
+    var branchNameModelKey = "" {
+        didSet { workspaceDefaults.set(branchNameModelKey, for: "branchNameModelKey") }
+    }
+
     var openAISummarizationModels: [String] = []
     var openAISummarizationModelsError: String?
     var isLoadingOpenAISummarizationModels = false

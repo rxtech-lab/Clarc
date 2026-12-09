@@ -197,10 +197,14 @@ extension ClaudeCodeServer {
 
     /// Runs a one-shot prompt and returns the reply verbatim — no summary
     /// sanitizer — so generated code keeps its formatting.
-    func generateRawResponse(prompt: String, model: String) async -> String? {
+    func generateRawResponse(prompt: String, model: String, textOnly: Bool = false) async -> String? {
         guard let binary = await findClaudeBinary() else { return nil }
         let emptyMCPConfigPath = writeEmptyMCPConfig()
         var args: [String] = ["-p", prompt, "--output-format", "text", "--model", model]
+        if textOnly {
+            guard emptyMCPConfigPath != nil else { return nil }
+            args += ["--no-session-persistence", "--tools", "", "--disallowedTools", "mcp__*"]
+        }
         if let emptyMCPConfigPath {
             args.append(contentsOf: ["--strict-mcp-config", "--mcp-config", emptyMCPConfigPath])
         }

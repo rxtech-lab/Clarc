@@ -190,10 +190,19 @@ struct GitCreateBranchSheet: View {
     let store: GitWorkflowStore
     let startPoint: String
     let label: String
+    let project: Project?
+    @Environment(AppState.self) private var appState
     @State private var name = ""
     @State private var checkout = true
+    @State private var generating = false
+    @State private var suggestionError: String?
 
     var body: some View {
+        @Bindable var appState = appState
+        let sections = appState.codingModelSections
+        let key = appState.branchNameModelKey
+        let model = sections.lazy.flatMap(\.models).first { $0.key == key }
+        let unavailable = !key.isEmpty && model == nil
         GitFormSheet(
             title: "New Branch",
             confirmTitle: "Create Branch",
@@ -211,6 +220,49 @@ struct GitCreateBranchSheet: View {
             LabeledContent("Starting point", value: label)
             TextField("Branch name", text: $name, prompt: Text("feature/my-change"))
             Toggle("Check out after creating", isOn: $checkout)
+            Section {
+                Picker("Branch name model", selection: $appState.branchNameModelKey) {
+                    Text("Project Default").tag("")
+                    if unavailable {
+                        Text("Selected model unavailable").tag(key).disabled(true)
+                    }
+                    ForEach(sections) { section in
+                        Section(section.title) {
+                            ForEach(section.models, id: \.key) { model in
+                                Text(verbatim: model.displayName).tag(model.key)
+                            }
+                        }
+                    }
+                }
+                .pickerStyle(.menu)
+                .menuOrder(.fixed)
+                .accessibilityIdentifier("git-branch-name-model")
+                Button("Generate with Agent", systemImage: "sparkles") { generateName(with: model) }
+                    .disabled(unavailable)
+            }
+        }
+        .disabled(generating)
+        .interactiveDismissDisabled(generating)
+        .overlay { GitOperationOverlay(operation: generating ? "Generating branch name…" : nil) }
+        .alert("Branch name generation failed", isPresented: Binding(
+            get: { suggestionError != nil }, set: { if !$0 { suggestionError = nil } }
+        )) {
+            Button("OK") { suggestionError = nil }
+        } message: {
+            Text(suggestionError ?? "")
+        }
+    }
+
+    private func generateName(with model: AgentModel?) {
+        guard !generating else { return }
+        generating = true
+        Task {
+            defer { generating = false }
+            do {
+                name = try await appState.suggestGitBranchName(at: store.root, project: project, model: model)
+            } catch {
+                suggestionError = error.localizedDescription
+            }
         }
     }
 }

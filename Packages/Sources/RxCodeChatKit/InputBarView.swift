@@ -48,7 +48,8 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     @State private var fileMatches: (lookup: FileMentionLookup, entries: [AtFileEntry])?
     @State private var loadedServers: (directory: String, names: [String])?
     @State private var shortcuts: [ChatShortcut] = []
-    @State var historyIndex: Int = -1
+    @State var messageHistory = ComposerMessageHistory()
+    @State var recalledHistoryText: String?
     @State var textFieldLayoutID = 0
     @State var measuredInputHeight: CGFloat = 20
     @State var inputHasMarkedText = false
@@ -201,7 +202,8 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
             }
         }
         .onChange(of: windowState.currentSessionId) { _, _ in
-            historyIndex = -1
+            messageHistory = ComposerMessageHistory()
+            recalledHistoryText = nil
             showAtPopup = false
             activeAtMention = nil
             // Queue auto-flush is owned by AppState (`flushNextQueuedMessageIfNeeded`)
@@ -278,8 +280,12 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                     .transition(.scale(scale: 0.95).combined(with: .opacity))
             }
 
-            accessory
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if isAgentConversation {
+                Spacer(minLength: 0)
+            } else {
+                accessory
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             sendOrStopControls
         }
@@ -485,7 +491,8 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     }
 
     var userMessageHistory: [String] {
-        chatBridge.messages.filter { $0.role == .user }.map(\.content)
+        if isAgentConversation { return ComposerMessageHistory.agentMessages(in: chatBridge.messages) }
+        return chatBridge.messages.filter { $0.role == .user }.map(\.content)
     }
 
     private var fileMentionDirectory: String? {
@@ -694,7 +701,8 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
         guard !awaitingPlanDecision else { return }
         guard !windowState.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !windowState.attachments.isEmpty else { return }
-        historyIndex = -1
+        messageHistory = ComposerMessageHistory()
+        recalledHistoryText = nil
 
         // A decision travels as its question plus the options above the composer.
         if chatBridge.studioKind == .decision {

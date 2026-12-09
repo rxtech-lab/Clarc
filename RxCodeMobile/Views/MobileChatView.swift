@@ -559,6 +559,7 @@ struct MobileChatView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 MobileChatComposer(
+                    sessionID: sessionID,
                     attachment: attachmentDraft,
                     attachmentAgent: attachmentAgent,
                     replyQuote: $agentReplyQuote,

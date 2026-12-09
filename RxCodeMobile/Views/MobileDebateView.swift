@@ -16,8 +16,8 @@ struct MobileDebateView: View {
     @State private var tab = Tab.debate
     /// Nil follows the live plan, then the approved or latest version.
     @State private var selectedVersionID: UUID?
-    @State private var draft = ""
-    @State private var draftID = UUID()
+    @AppStorage private var draft: String
+    @AppStorage private var draftID: String
     @State private var comments: [PlanSelectionComment] = []
     @State private var commentTarget: MobilePlanCommentTarget?
     @State private var showingComments = false
@@ -33,6 +33,21 @@ struct MobileDebateView: View {
     @State private var participantModels: [AgentModelSection] = []
     @State private var showingImplement = false
     @State private var startedImplementation: SessionSummary?
+
+    init(sessionID: String) {
+        self.sessionID = sessionID
+        let draftKey = "debate.messageDraft.\(sessionID.lowercased())"
+        self._draft = AppStorage(wrappedValue: "", draftKey)
+        self._draftID = AppStorage(wrappedValue: "", "\(draftKey).requestID")
+    }
+
+    private var draftBinding: Binding<String> {
+        Binding(get: { draft }, set: {
+            guard $0 != draft else { return }
+            draftID = ""
+            draft = $0
+        })
+    }
 
     private var canSync: Bool { state.isDesktopTaskSyncReady && scenePhase == .active }
     private var questions: [PendingQuestionPayload] { state.pendingQuestions(sessionID: sessionID) }
@@ -177,14 +192,15 @@ struct MobileDebateView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 MobileInputBar(
-                    text: $draft,
+                    text: draftBinding,
                     isStreaming: snapshot.speaker != nil,
                     onSend: send,
                     onStop: { Task { await perform(.stop(sessionID: sessionID), status: String(localized: "Stopping…")) } },
                     onResume: snapshot.canResume == true
                         ? { Task { await perform(.resume(sessionID: sessionID), status: String(localized: "Resuming…")) } } : nil,
                     prompt: String(localized: "Message the debate…"),
-                    canSendWithoutText: !comments.isEmpty
+                    canSendWithoutText: !comments.isEmpty,
+                    clearsTextOnSend: false
                 )
                 .disabled(!canSync || working != nil)
             }
@@ -402,26 +418,31 @@ struct MobileDebateView: View {
         }
     }
 
-    /// MobileInputBar clears the draft before calling this. A failed send puts
-    /// the text back and keeps the queued comments.
     private func send(_ text: String) {
-        guard canSync, working == nil else { draft = text; return }
-        let id = draftID
+        guard canSync, working == nil else { return }
+        // Reuse the request ID if the Mac saved the message before the reply was lost.
+        let id = UUID(uuidString: draftID) ?? UUID()
+        draftID = id.uuidString
+        let submittedDraft = draft
         let message = PlanSelectionComment.message(comments, draft: text)
         let sent = comments
+        working = String(localized: "Sending…")
         Task {
+            defer { working = nil }
             do {
                 _ = try await state.autopilotSend(.debates, .debate,
                                                   body: DebateRequest.message(sessionID: sessionID, id: id, text: message),
                                                   as: UUID.self)
-                draftID = UUID()
+                if draftID == id.uuidString, draft == submittedDraft {
+                    draft = ""
+                    draftID = ""
+                }
                 comments.removeAll { sent.contains($0) }
                 withAnimation(.easeInOut(duration: 0.2)) { tab = .debate }
                 requestScrollToBottom()
                 refreshID = UUID()
             } catch {
                 MobileHaptics.connectionError()
-                draft = draft.isEmpty ? text : text + "\n" + draft
                 sendError = error.localizedDescription
             }
         }

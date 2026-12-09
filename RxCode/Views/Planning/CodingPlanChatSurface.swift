@@ -32,6 +32,7 @@ struct CodingPlanChatSurface<Chat: View>: View {
                 CodingPlanWorkspace(room: room, returnToChat: nil).id(room.plan.id)
             } else if let room, viewingPlan {
                 CodingPlanWorkspace(room: room) { viewingPlan = false }
+                    .id(room.plan.id)
             } else {
                 VStack(spacing: 0) {
                     if room != nil {

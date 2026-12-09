@@ -17,7 +17,7 @@ struct CodingPlanWorkspace: View {
     @State private var showingReviewers = false
     @State private var newReviewer: CodingPlan.Reviewer?
     @State private var debateError: String?
-    @State private var messageDraft = ""
+    @AppStorage private var messageDraft: String
     @State private var composerHeight: CGFloat = 0
     @State private var debatePosition = ScrollPosition(idType: String.self)
     @State private var debateFraction: CGFloat = 0.5
@@ -25,6 +25,12 @@ struct CodingPlanWorkspace: View {
     @State private var showingQueuedComments = false
     @State private var status: String?
     @GestureState private var dividerTranslation: CGFloat = 0
+
+    init(room: CodingPlanRoom, returnToChat: (() -> Void)?) {
+        self.room = room
+        self.returnToChat = returnToChat
+        self._messageDraft = AppStorage(wrappedValue: "", "debate.messageDraft.\(room.plan.id.uuidString.lowercased())")
+    }
 
     struct StoryboardTarget: Identifiable {
         let versionID: UUID
