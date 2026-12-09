@@ -191,6 +191,8 @@ public enum GitHelper {
         if let inPipe, let input {
             // A blocking write may wait on git; keep it off the shared pool.
             let writer = inPipe.fileHandleForWriting
+            // Git can reject a command before reading the pathspecs.
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
             Thread.detachNewThread {
                 try? writer.write(contentsOf: input)
                 try? writer.close()
@@ -327,14 +329,24 @@ public enum GitHelper {
     /// Stages the given paths (`git add --`). Returns nil on success or the
     /// combined output on failure.
     public static func stage(paths: [String], at repoPath: String) async -> String? {
-        guard !paths.isEmpty else { return nil }
-        return await runWithError(["--literal-pathspecs", "add", "--"] + paths, at: repoPath)
+        await updateIndex(with: ["add"], paths: paths, at: repoPath)
     }
 
     /// Omitting the revision also supports unstaging before the repository's first commit.
     public static func unstage(paths: [String], at repoPath: String) async -> String? {
+        await updateIndex(with: ["reset", "-q"], paths: paths, at: repoPath)
+    }
+
+    @concurrent private static func updateIndex(with command: [String], paths: [String], at repoPath: String) async -> String? {
         guard !paths.isEmpty else { return nil }
-        return await runWithError(["--literal-pathspecs", "reset", "--"] + paths, at: repoPath)
+        // NUL-delimited input preserves literal filenames and avoids the process argument limit.
+        var input = Data()
+        for path in Set(paths) {
+            input.append(contentsOf: path.utf8)
+            input.append(0)
+        }
+        let args = ["--literal-pathspecs"] + command + ["--pathspec-from-file=-", "--pathspec-file-nul"]
+        return await runWithError(args, at: repoPath, input: input)
     }
 
     /// Commits the staged index with the given message. Returns nil on success
@@ -365,8 +377,17 @@ public enum GitHelper {
         at path: String,
         environment: [String: String] = [:]
     ) async -> String? {
+        await runWithError(args, at: path, input: nil, environment: environment)
+    }
+
+    private static func runWithError(
+        _ args: [String],
+        at path: String,
+        input: Data?,
+        environment: [String: String] = [:]
+    ) async -> String? {
         let output: ProcessOutput
-        do { output = try await executeReportingErrors(args, at: path, environment: environment) }
+        do { output = try await executeReportingErrors(args, at: path, input: input, environment: environment) }
         catch { return error.localizedDescription }
         if output.status == 0 { return nil }
         let trimmed = output.combinedTrimmed

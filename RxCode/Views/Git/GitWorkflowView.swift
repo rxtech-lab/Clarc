@@ -220,7 +220,7 @@ private struct GitWorkflowView: View {
 
     var body: some View {
         NavigationSplitView {
-            GitWorkflowSidebar(store: store)
+            GitWorkflowSidebar(store: store, openWorktree: showWorktree)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 340)
         } detail: {
             // Attach the toolbar to the detail column (as the main window does) so the
@@ -229,6 +229,7 @@ private struct GitWorkflowView: View {
                 .toolbar { toolbar }
         }
         .navigationSplitViewStyle(.balanced)
+        .background { GitFileSelectAllMonitor(store: store) }
         .navigationTitle((store.root as NSString).lastPathComponent)
         .toolbar(removing: .title)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -240,7 +241,8 @@ private struct GitWorkflowView: View {
         .overlay { GitOperationOverlay(operation: store.operation) }
         .task { ExternalEditorService.shared.detectIfNeeded() }
         .task(id: store.selection) { await store.reloadHistory() }
-        .onChange(of: repository.state) { Task { await store.reload() } }
+        .onChange(of: repository.state) { Task { await store.reloadAfterStatusChange() } }
+        .onChange(of: repository.unchangedRefreshRevision) { Task { await store.reloadWorktrees() } }
         .task { await store.reload() }
         .task(id: store.snapshot.remotes) { await store.fetchRemotesPeriodically() }
         .task(id: pullRequestLookup) {
@@ -302,12 +304,36 @@ private struct GitWorkflowView: View {
         }
     }
 
+    private func showWorktree(_ worktree: GitWorktreeService.WorktreeInfo) {
+        guard store.canOpenWorktree(worktree) else { return }
+        let checkout = projectPicker.checkout
+        openWindow(id: "git-window", value: GitWindowValue(
+            path: worktree.id, workspaceID: checkout.workspaceID, projectID: checkout.projectID
+        ))
+    }
+
     // MARK: Workspace
 
     @ViewBuilder private var workspacePane: some View {
         switch store.selection {
         case .localChanges:
             GitLocalChangesView(store: store)
+        case .worktree(let path):
+            if let worktree = store.snapshot.worktrees.first(where: { $0.id == path }) {
+                ContentUnavailableView {
+                    Label(worktree.branch.isEmpty ? worktree.path.lastPathComponent : worktree.branch,
+                          systemImage: "arrow.triangle.branch")
+                } description: {
+                    Text(worktree.path.path).textSelection(.enabled)
+                } actions: {
+                    Button("Open Worktree") { showWorktree(worktree) }
+                        .disabled(!store.canOpenWorktree(worktree))
+                    if worktree.canRemove(from: store.root) {
+                        Button("Delete Worktree…", role: .destructive) { store.presentDeleteWorktree(worktree) }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         case .stash(let selector):
             if let stash = store.snapshot.stashes.first(where: { $0.selector == selector }) {
                 HSplitView {
@@ -484,7 +510,7 @@ private struct GitWorkflowView: View {
         switch sheet {
         case .commit(let amend):
             if case .ready(let tree) = repository.state {
-                GitWindowCommitSheet(tree: tree, store: store, amend: amend)
+                GitWindowCommitSheet(tree: tree, amend: amend)
             }
         case .pull:
             GitPullSheet(store: store, fixConflicts: fixConflictsWithAgent)
@@ -498,6 +524,10 @@ private struct GitWorkflowView: View {
             GitRenameBranchSheet(store: store, branch: name)
         case .deleteBranches(let branches, let remotes):
             GitDeleteBranchesSheet(store: store, branches: branches, remotes: remotes)
+        case .addWorktree(let branch):
+            GitAddWorktreeSheet(store: store, initialBranch: branch)
+        case .deleteWorktree(let worktree, let branch):
+            GitDeleteWorktreeSheet(store: store, worktree: worktree, branch: branch)
         case .createTag(let target, let label):
             GitCreateTagSheet(store: store, target: target, label: label)
         case .reword(let commit):
@@ -585,22 +615,93 @@ private struct GitWorkflowView: View {
     }
 }
 
-/// Wraps the shared commit sheet so the window reloads its graph afterwards.
+/// Owns the commit message for this Git window.
 private struct GitWindowCommitSheet: View {
     let tree: GitWorkingTree
-    let store: GitWorkflowStore
     let amend: GitAmendDraft?
     @State private var message: String
 
-    init(tree: GitWorkingTree, store: GitWorkflowStore, amend: GitAmendDraft?) {
+    init(tree: GitWorkingTree, amend: GitAmendDraft?) {
         self.tree = tree
-        self.store = store
         self.amend = amend
         _message = State(initialValue: amend?.message ?? "")
     }
 
     var body: some View {
         GitCommitSheet(tree: tree, message: $message, amend: amend)
-            .onDisappear { Task { await store.reload() } }
     }
+}
+
+/// Intercept Select All before AppKit applies it to the sidebar or history list.
+private struct GitFileSelectAllMonitor: NSViewRepresentable {
+    let store: GitWorkflowStore
+
+    func makeNSView(context: Context) -> MonitorView {
+        MonitorView(store: store)
+    }
+
+    func updateNSView(_ view: MonitorView, context: Context) {}
+
+    static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
+        view.stopMonitoring()
+    }
+
+    final class MonitorView: NSView {
+        private let store: GitWorkflowStore
+        private var monitor: Any?
+
+        init(store: GitWorkflowStore) {
+            self.store = store
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopMonitoring()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window, event.window === window, window.attachedSheet == nil,
+                      event.charactersIgnoringModifiers?.lowercased() == "a",
+                      event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command else { return event }
+                if let editor = window.firstResponder as? NSTextView, editor.isEditable { return event }
+                guard store.operation == nil else { return nil }
+                let staged = store.selection == .localChanges && isStagedListFocused(in: window)
+                if store.selection != .localChanges { store.selection = .localChanges }
+                store.selectAllFilesInStagedPane = staged
+                return nil
+            }
+        }
+
+        func stopMonitoring() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        private func isStagedListFocused(in window: NSWindow) -> Bool {
+            guard let anchor = store.stagedFileList, anchor.window === window,
+                  let responder = window.firstResponder as? NSView else { return false }
+            // The table may be scrolled, so use its viewport to identify its pane.
+            let focus = responder.enclosingScrollView ?? responder
+            let area = anchor.convert(anchor.bounds, to: nil).insetBy(dx: -2, dy: -2)
+            let focusedArea = focus.convert(focus.visibleRect, to: nil)
+            // In a split view SwiftUI's scroll view can extend underneath the
+            // sidebar. Its trailing edge still lines up with the file pane.
+            let trailingPoint = CGPoint(x: focusedArea.maxX - 1, y: focusedArea.midY)
+            return !focusedArea.isEmpty && area.contains(trailingPoint) && focusedArea.height <= area.height
+        }
+    }
+}
+
+struct GitStagedFileListAnchor: NSViewRepresentable {
+    let store: GitWorkflowStore
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        store.stagedFileList = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
 }

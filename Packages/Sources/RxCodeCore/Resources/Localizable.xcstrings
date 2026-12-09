@@ -13,12 +13,12 @@
     "·" : {
 
     },
-    "%@\n\nAlready deleted on the remote\n%@" : {
+    "%@\n\nAlready deleted\n%@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "%1$@\n\nAlready deleted on the remote\n%2$@"
+            "value" : "%1$@\n\nAlready deleted\n%2$@"
           }
         }
       }
@@ -291,12 +291,12 @@
     "Concise" : {
 
     },
-    "Couldn’t delete “%@”.\n\n%@" : {
+    "Couldn’t delete “%@”.\n%@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Couldn’t delete “%1$@”.\n\n%2$@"
+            "value" : "Couldn’t delete “%1$@”.\n%2$@"
           }
         }
       }
@@ -342,6 +342,9 @@
           }
         }
       }
+    },
+    "Deleted local branches\n%@" : {
+
     },
     "Delivery Unconfirmed" : {
 
@@ -459,7 +462,7 @@
     "Friendly" : {
 
     },
-    "Git could not read the local branches." : {
+    "Git could not confirm that the branch is available for deletion." : {
 
     },
     "High" : {
@@ -754,6 +757,16 @@
     "Refreshing…" : {
 
     },
+    "Removed the worktree at “%@”.\n\n%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Removed the worktree at “%1$@”.\n\n%2$@"
+          }
+        }
+      }
+    },
     "Resets in %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -935,19 +948,28 @@
         }
       }
     },
+    "The branch changed or was removed. Refresh and review it again." : {
+
+    },
+    "The branch is checked out in a worktree. Review its checkout before deleting it." : {
+
+    },
     "The checkout changed. Open Amend Commit again." : {
 
     },
     "The first kept commit can’t be squashed or fixed up." : {
 
     },
-    "The local branch “%@” has changed or is checked out in a worktree." : {
+    "The local branch “%@” no longer exists." : {
 
     },
     "The remote “%@” is unavailable." : {
 
     },
     "The run finished without a final message." : {
+
+    },
+    "The worktree at “%@” changed or cannot be removed from this checkout." : {
 
     },
     "This has been completed" : {

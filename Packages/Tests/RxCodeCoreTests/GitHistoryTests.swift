@@ -338,12 +338,12 @@ struct GitWorkflowIntegrationTests {
         #expect(await GitRepositoryLoader.branches(at: fork.path).local.map(\.name) == ["published"])
     }
 
-    @Test("Batch deletion checks every worktree and keeps local copies when a remote lease fails")
+    @Test("Batch deletion continues past checked-out branches and remote lease failures")
     func partialBatchDeletion() async throws {
         let repo = try makeRepo(commits: ["one", "two"])
         defer { try? FileManager.default.removeItem(at: repo) }
         let origin = try addRemote("origin", to: repo)
-        for name in ["first", "second"] {
+        for name in ["checked-out", "moved-remote", "other"] {
             try git(["push", "origin", "HEAD^:refs/heads/\(name)"], at: repo)
             try git(["branch", "--track", name, "origin/\(name)"], at: repo)
         }
@@ -351,19 +351,71 @@ struct GitWorkflowIntegrationTests {
         let branches = snapshot.localBranches.filter { !$0.isCurrent }
         let remotes = branches.flatMap(snapshot.remoteBranches(for:))
         let worktree = repo.appending(path: ".git/other-checkout")
-        try git(["worktree", "add", worktree.path, "second"], at: repo)
-        #expect(await GitWorkflow.deleteBranches(branches, alsoDelete: remotes, at: repo.path) != nil)
-        #expect(await GitRepositoryLoader.branches(at: origin.path).local.count == 2)
-        try git(["worktree", "remove", worktree.path], at: repo)
+        try git(["worktree", "add", worktree.path, "checked-out"], at: repo)
+        try git(["push", "origin", "HEAD:refs/heads/moved-remote"], at: repo)
 
-        try git(["push", "origin", "HEAD:refs/heads/second"], at: repo)
         let failure = try #require(await GitWorkflow.deleteBranches(branches, alsoDelete: remotes, at: repo.path))
-        #expect(failure.contains("origin/first") && failure.contains("origin/second"))
-        #expect(await GitRepositoryLoader.branches(at: origin.path).local.map(\.name) == ["second"])
-        let retry = await GitRepositoryLoader.snapshot(at: repo.path)
-        #expect(retry.localBranches.map(\.name) == ["main", "first", "second"])
-        #expect(await GitWorkflow.deleteBranches(branches, alsoDelete: retry.remoteBranches, at: repo.path) == nil)
-        #expect(await GitRepositoryLoader.branches(at: repo.path).local.map(\.name) == ["main"])
+        #expect(failure.contains("checked-out") && failure.contains("origin/moved-remote") && failure.contains("other"))
+        #expect(Set(await GitRepositoryLoader.branches(at: origin.path).local.map(\.name)) == ["checked-out", "moved-remote"])
+        #expect(Set(await GitRepositoryLoader.snapshot(at: repo.path).localBranches.map(\.name)) == ["main", "checked-out", "moved-remote"])
+    }
+
+    @Test("Branch deletion can remove a reviewed clean worktree and preserves a dirty one")
+    func deleteBranchesWithWorktrees() async throws {
+        let repo = try makeRepo(commits: ["one"])
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let clean = repo.appending(path: ".git/clean worktree")
+        let dirty = repo.appending(path: ".git/dirty\nworktree")
+        try git(["worktree", "add", "-b", "clean", clean.path], at: repo)
+        try git(["worktree", "add", "-b", "dirty", dirty.path], at: repo)
+        try Data("untracked".utf8).write(to: dirty.appending(path: "keep.txt"))
+        let snapshot = await GitRepositoryLoader.snapshot(at: repo.path)
+        let worktrees = snapshot.worktrees.filter { !$0.isMain }
+        #expect(Set(worktrees.map { $0.path.lastPathComponent }) == ["clean worktree", "dirty\nworktree"])
+        #expect(await GitWorkflow.deleteBranches(
+            snapshot.localBranches.filter { !$0.isCurrent }, alsoDelete: [], worktrees: worktrees, at: repo.path
+        ) != nil)
+        let result = await GitRepositoryLoader.snapshot(at: repo.path)
+        #expect(result.worktrees.map(\.branch) == ["main", "dirty"])
+        #expect(Set(result.localBranches.map(\.name)) == ["main", "dirty"])
+        #expect(FileManager.default.fileExists(atPath: dirty.appending(path: "keep.txt").path))
+    }
+
+    @Test("Worktree deletion offers independent control over the local branch")
+    func deleteWorktreeWithOptionalBranch() async throws {
+        let repo = try makeRepo(commits: ["one"])
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let path = repo.appending(path: ".git/linked")
+        let service = GitWorktreeService.shared
+        #expect(await service.addWorktree(for: "topic", createBranch: true, at: path, from: repo.path) == nil)
+        var snapshot = await GitRepositoryLoader.snapshot(at: repo.path)
+        let first = try #require(snapshot.worktrees.first { $0.branch == "topic" })
+        #expect(!first.canRemove(from: first.path.path))
+        #expect(await GitWorkflow.deleteWorktree(first, alsoDelete: nil, at: repo.path) == nil)
+        #expect(await service.addWorktree(for: "topic", createBranch: false, at: path, from: repo.path) == nil)
+        snapshot = await GitRepositoryLoader.snapshot(at: repo.path)
+        let second = try #require(snapshot.worktrees.first { $0.branch == "topic" })
+        let branch = try #require(snapshot.localBranches.first { $0.name == "topic" })
+        #expect(await GitWorkflow.deleteWorktree(second, alsoDelete: branch, at: repo.path) == nil)
+        #expect(await GitRepositoryLoader.snapshot(at: repo.path).localBranches.map(\.name) == ["main"])
+    }
+
+    @Test("Bulk pathspecs support large literal selections in an unborn repository")
+    func largeLiteralIndexUpdates() async throws {
+        let repo = try makeRepo(commits: [])
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let folder = String(repeating: "a", count: 220)
+        try FileManager.default.createDirectory(at: repo.appending(path: folder), withIntermediateDirectories: true)
+        let paths = (0..<1_200).map { "\(folder)/\($0)-[new].txt" } + ["-leading", "with\nnewline", "literal*file"]
+        for path in paths {
+            try Data("file".utf8).write(to: repo.appending(path: path))
+        }
+        try Data("extra".utf8).write(to: repo.appending(path: "literal-extra-file"))
+        #expect(await GitHelper.stage(paths: paths, at: repo.path) == nil)
+        let staged = try await GitHelper.readOutput(["diff", "--cached", "--name-only", "-z"], at: repo.path)
+        #expect(Set(staged.split(separator: "\0").map(String.init)) == Set(paths))
+        #expect(await GitHelper.unstage(paths: paths, at: repo.path) == nil)
+        #expect(try await GitHelper.readOutput(["ls-files"], at: repo.path).isEmpty)
     }
 
     @Test("Local-only deletion preserves published branches on every remote")

@@ -30,6 +30,12 @@ nonisolated struct GitChangesSnapshot: Equatable, Sendable {
     let unstaged: [GitChangeFile]
     let staged: [GitChangeFile]
     var trees: Trees?
+    var changedPathCount: Int = 0
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        // The tree and lookup data are derived from these file lists.
+        (lhs.trees == nil) == (rhs.trees == nil) && lhs.unstaged == rhs.unstaged && lhs.staged == rhs.staged
+    }
 }
 
 @concurrent func loadAllChangedFiles(at projectPath: String, includeFileTrees: Bool) async throws -> GitChangesSnapshot {
@@ -53,9 +59,12 @@ nonisolated struct GitChangesSnapshot: Equatable, Sendable {
     }
     let index = files.staged.map { withCounts($0, counts: staged) }
     let worktree = files.unstaged.map { withCounts($0, counts: unstaged) }
-    let trees = GitChangesSnapshot.Trees(unstaged: GitChangedFiles(worktree, path: \.displayPath),
-                                         staged: GitChangedFiles(index, path: \.displayPath))
-    return GitChangesSnapshot(unstaged: worktree, staged: index, trees: trees)
+    let trees = GitChangesSnapshot.Trees(unstaged: GitChangedFiles(worktree, path: \.displayPath, prefix: "u:"),
+                                         staged: GitChangedFiles(index, path: \.displayPath, prefix: "s:"))
+    let changedPathCount = worktree.count + index.count - worktree.lazy.filter {
+        trees.staged.byPath[$0.displayPath] != nil
+    }.count
+    return GitChangesSnapshot(unstaged: worktree, staged: index, trees: trees, changedPathCount: changedPathCount)
 }
 
 /// Parses `git status --porcelain=v1 -z` output into both unstaged and staged
@@ -173,6 +182,7 @@ final class RepositoryStatus {
     @ObservationIgnored private var selectedFolderAccess: SelectedFolderAccess?
     private(set) var path: String?
     private(set) var state: RepositoryState = .loading
+    private(set) var unchangedRefreshRevision = 0
     @ObservationIgnored private var nextRequest = 0
     @ObservationIgnored private var lastAppliedRequest = 0
 
@@ -208,7 +218,11 @@ final class RepositoryStatus {
         // result before returning unless a newer result has already reached the UI.
         guard !Task.isCancelled, request > lastAppliedRequest, path == directory else { return }
         lastAppliedRequest = request
-        if state != result { state = result }
+        if state != result {
+            state = result
+        } else if includeFileTrees {
+            unchangedRefreshRevision += 1
+        }
     }
 
     func observe(_ directory: String?) async {
