@@ -179,3 +179,39 @@ extension MobileChatView {
         Task { await state.removeQueuedMessage(sessionID: sessionID, queuedID: queued.id) }
     }
 }
+
+extension MobileChatView {
+    // MARK: - Scroll to bottom button
+
+    func scrollToBottomButton() -> some View {
+        Button {
+            Self.logger.info(
+                "[ScrollButton] tap session=\(sessionID, privacy: .public) messages=\(messages.count, privacy: .public) distance=\(Double(distanceFromBottom), privacy: .public) padding=\(Double(scrollToBottomButtonBottomPadding), privacy: .public)"
+            )
+            autoScrollEnabled = true
+            isUserDragging = false
+            autoBottomScrollTask?.cancel()
+            autoBottomScrollTask = nil
+            isPinningLatestTurnToTop = false
+            requestPackageScrollToBottom(reason: "button")
+        } label: {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 36, height: 36)
+                .background(
+                    Circle()
+                        .fill(.regularMaterial)
+                )
+                .overlay(
+                    Circle()
+                        .stroke(Color.secondary.opacity(0.2), lineWidth: 0.5)
+                )
+                .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 2)
+        }
+        .frame(width: 48, height: 48)
+        .contentShape(Circle())
+        .buttonStyle(.plain)
+        .accessibilityLabel("Scroll to bottom")
+    }
+}

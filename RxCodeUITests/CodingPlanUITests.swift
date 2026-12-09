@@ -3,17 +3,17 @@ import XCTest
 
 @MainActor
 final class CodingPlanUITests: XCTestCase {
-    private let app = XCUIApplication()
+    let app = XCUIApplication()
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent("PlanDebateUI-\(UUID())")
     private var support: URL { root.appendingPathComponent("Support") }
     private var repo: URL { root.appendingPathComponent("Repository") }
     private var finishDraft: URL { root.appendingPathComponent("finish-draft") }
 
-    private func control(_ id: String) -> XCUIElement {
+    func control(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    private func text(_ text: String, in pane: XCUIElement) -> XCUIElement {
+    func text(_ text: String, in pane: XCUIElement) -> XCUIElement {
         let matches = NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", text, text)
         return pane.descendants(matching: .any).matching(matches).firstMatch
     }
@@ -44,11 +44,11 @@ final class CodingPlanUITests: XCTestCase {
     }
 
     // Paste fixture text verbatim even when the Mac has a composing input method selected.
-    private func enterText(_ text: String, in field: XCUIElement? = nil) {
+    func enterText(_ text: String, in field: XCUIElement? = nil) {
         paste(text as NSString, in: field, matching: NSPredicate(format: "value == %@", text))
     }
 
-    private func launchFixture() throws {
+    func launchFixture() throws {
         continueAfterFailure = false
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
@@ -587,65 +587,5 @@ final class CodingPlanUITests: XCTestCase {
         XCTAssertTrue(text("Keep two backup copies.", in: control("coding-plan-document")).exists)
     }
 
-    func testImplementPlanTwiceWithDifferentModelsAndViewFullPlan() throws {
-        try launchFixture()
-        control("composer-add-menu").click()
-        control("composer-plan-mode").click()
-        let goal = app.textViews["coding-plan-goal"].firstMatch
-        XCTAssertTrue(goal.waitForExistence(timeout: 8))
-        goal.click()
-        enterText("Plan backup retention.", in: goal)
-        app.buttons["coding-plan-start"].click()
-        let answer = app.sheets.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Two copies")).firstMatch
-        XCTAssertTrue(answer.waitForExistence(timeout: 30), app.debugDescription)
-        answer.click()
-        app.sheets.buttons["Submit"].click()
-        let implement = app.buttons["coding-plan-implement"]
-        XCTAssertTrue(implement.waitForExistence(timeout: 20))
-        implement.click()
-        let model = control("coding-plan-implementation-model")
-        let effort = control("coding-plan-implementation-effort")
-        XCTAssertEqual(model.value as? String, "fixture-model")
-        XCTAssertFalse(effort.exists)
-        model.click()
-        app.menuItems["Sonnet"].firstMatch.click()
-        // Claude reports its levels from the installed CLI. CI hosts may have only the ACP fixture.
-        if effort.waitForExistence(timeout: 5) {
-            effort.click()
-            app.menuItems["High"].firstMatch.click()
-            XCTAssertEqual(effort.value as? String, "High")
-        }
-        model.click()
-        app.menuItems["fixture-model"].firstMatch.click()
-        XCTAssertFalse(effort.exists)
-        app.buttons["coding-plan-confirm-implementation"].click()
-        let fullPlan = app.buttons["implementation-message-full-plan"]
-        XCTAssertTrue(fullPlan.waitForExistence(timeout: 10))
-        XCTAssertFalse(text("Keep two backup copies.", in: app).exists)
-        fullPlan.click()
-        XCTAssertTrue(text("Keep two backup copies.", in: app.sheets.firstMatch).waitForExistence(timeout: 5))
-        app.sheets.buttons["Done"].click()
 
-        let groupToggle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "history-plan-disclosure-")).firstMatch
-        XCTAssertTrue(groupToggle.waitForExistence(timeout: 5))
-        let parentID = String(groupToggle.identifier.dropFirst("history-plan-disclosure-".count))
-        let planRow = control("history-thread-\(parentID)")
-        planRow.click()
-        XCTAssertTrue(implement.waitForExistence(timeout: 10))
-        implement.click()
-        model.click()
-        app.menuItems["alternate-model"].firstMatch.click()
-        app.buttons["coding-plan-confirm-implementation"].click()
-        XCTAssertTrue(fullPlan.waitForExistence(timeout: 10))
-        let history = control("global-chat-history")
-        func implementationRow(_ model: String) -> XCUIElement {
-            history.staticTexts.matching(NSPredicate(format: "(value CONTAINS 'Implementation' AND value CONTAINS %@) OR (label CONTAINS 'Implementation' AND label CONTAINS %@)", model, model)).firstMatch
-        }
-        XCTAssertTrue(implementationRow("alternate-model").waitForExistence(timeout: 5), history.debugDescription)
-        XCTAssertTrue(implementationRow("fixture-model").exists)
-        groupToggle.click()
-        XCTAssertTrue(implementationRow("alternate-model").waitForNonExistence(timeout: 5))
-        groupToggle.click()
-        XCTAssertTrue(implementationRow("alternate-model").waitForExistence(timeout: 5))
-    }
 }

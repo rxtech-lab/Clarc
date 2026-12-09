@@ -1,0 +1,21 @@
+/* Ordinary custom CSS rules paired alongside Tailwind utility classes. */
+.rxcode-starter-surface {
+  background: linear-gradient(135deg, #ffffff 0%, #f1f5f9 100%);
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+}
+
+.rxcode-accent-pill {
+  background-color: #0f172a;
+  color: #f8fafc;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.rxcode-status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background-color: #16a34a;
+  box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.16);
+}

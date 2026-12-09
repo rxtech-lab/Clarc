@@ -13,9 +13,11 @@ final class ThreadStore {
     /// Kept so background readers can open their own context over the same
     /// store — see `ThreadStoreReader`.
     let container: ModelContainer
+    let storageRootURL: URL
 
-    init(container: ModelContainer) {
+    init(container: ModelContainer, storageRootURL: URL = AppSupport.bundleScopedURL) {
         self.container = container
+        self.storageRootURL = storageRootURL
         self.context = ModelContext(container)
     }
 

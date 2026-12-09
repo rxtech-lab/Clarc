@@ -19,7 +19,7 @@ actor FixtureDesignSimulator: DesignSimulatorServing {
         try await Task.sleep(for: .seconds(1.8))
         let displayed = first ?? version
         first = displayed
-        screenID = displayed.mock.startScreenID
+        screenID = displayed.mock?.startScreenID ?? ""
         return .init(deviceID: device.id, request: .init(plan: displayed.planID, version: displayed.id), documents: .temporaryDirectory)
     }
 
@@ -34,8 +34,64 @@ extension AppState {
     func seedDesignStudioUITestIfRequested() async throws {
         let env = ProcessInfo.processInfo.environment
         guard AppSupport.isUnitTesting, env["RXCODE_UI_TESTING"] == "1", env["RXCODE_APP_SUPPORT_DIR"] != nil,
-              let path = env["RXCODE_DESIGN_FIXTURE"], let rawID = env["RXCODE_DESIGN_PLAN"], let id = UUID(uuidString: rawID),
+              let rawID = env["RXCODE_DESIGN_PLAN"], let id = UUID(uuidString: rawID),
               threadStore.fetch(id: id.uuidString) == nil else { return }
+
+        // Optional empty plan fixture (with a design-studio block and no platform chosen) for platform-picker UI tests.
+        if env["RXCODE_DESIGN_EMPTY_PLAN"] == "1" {
+            let model = AgentModel(provider: .codex, id: "fixture", displayName: "Fixture")
+            var plan = CodingPlan(id: id, goal: "Design Picker Fixture", source: "", configuration: .init(planner: model, reviewers: []))
+            let markdown = "## Landing Experience\n\n" + PlanVisualBlock.Kind.designStudio.fenced("Show a clean two-page marketing site.")
+            plan.finish(.draft, text: markdown)
+            plan.finish(.reconcile, text: markdown)
+            let session = ChatSession(id: id.uuidString, projectId: Project.globalChatID, title: "Design Picker Fixture",
+                                      messages: [.init(role: .user, content: "Design Picker Fixture")], agentProvider: .codex,
+                                      origin: .legacyRxCode, threadLabel: ChatSession.codingPlanLabel)
+            try await persistence.saveSession(session)
+            threadStore.upsert(session.summary)
+            try threadStore.saveCodingPlan(plan)
+            return
+        }
+
+        // Optional pre-seeded Web design plan fixture for Web studio UI tests.
+        if env["RXCODE_DESIGN_WEB_FIXTURE"] == "1" {
+            let model = AgentModel(provider: .codex, id: "fixture", displayName: "Fixture")
+            var plan = CodingPlan(id: id, goal: "Web Studio Fixture", source: "", configuration: .init(planner: model, reviewers: []))
+            plan.designPlatform = .web
+            let markdown = "## Web Fixture\n\n" + PlanVisualBlock.Kind.designStudio.fenced("Two-page website preview.")
+            plan.finish(.draft, text: markdown)
+            plan.finish(.reconcile, text: markdown)
+            let session = ChatSession(id: id.uuidString, projectId: Project.globalChatID, title: "Web Studio Fixture",
+                                      messages: [.init(role: .user, content: "Web Studio Fixture")], agentProvider: .codex,
+                                      origin: .legacyRxCode, threadLabel: ChatSession.codingPlanLabel)
+            try await persistence.saveSession(session)
+            threadStore.upsert(session.summary)
+            try threadStore.saveCodingPlan(plan)
+
+            let templateDir = try WebDesignTemplate.resolveDirectory()
+            let versionID = UUID()
+            let dest = WebDesignStorage.publishedVersionDirectory(baseURL: threadStore.storageRootURL, planID: id, versionID: versionID)
+                .appending(path: "source", directoryHint: .isDirectory)
+            try WebDesignFingerprints.copyCleanSource(from: templateDir, to: dest)
+            let fingerprints = try WebDesignFingerprints.compute(in: dest)
+            let deps = WebDesignFingerprints.parseLockedDependencies(in: dest)
+            let metadata = WebDesignVersionMetadata(
+                title: "Web Fixture Site",
+                entryRoute: "/",
+                routes: [WebDesignRoute(name: "Home", path: "/")],
+                sourceFolderPath: dest.path,
+                snapshotPath: nil,
+                fileFingerprints: fingerprints,
+                dependencyVersions: deps,
+                verifiedNodeVersion: "v22.19.0",
+                routeElementIDs: ["/": ["home-title", "starter-increment-button"]],
+                elementLabels: ["home-title": "Untitled Web Design", "starter-increment-button": "Increment Counter"]
+            )
+            try threadStore.saveWebDesignVersion(id: versionID, metadata: metadata, planID: id)
+            return
+        }
+
+        guard let path = env["RXCODE_DESIGN_FIXTURE"] else { return }
         let mock = try DesignMock.load(Data(contentsOf: URL(fileURLWithPath: path)))
         let model = AgentModel(provider: .codex, id: "fixture", displayName: "Fixture")
         var plan = CodingPlan(id: id, goal: mock.title, source: "", configuration: .init(planner: model, reviewers: []))
@@ -52,4 +108,3 @@ extension AppState {
     }
 }
 #endif
-

@@ -87,9 +87,21 @@ nonisolated extension CodingPlan {
         "Reply only with one \(DesignReply.fence) fenced JSON block, up to 8192 UTF-8 bytes. Write sample UI data. Do not edit files or use tools."
     }
 
-    var designOutlinePrompt: String {
+    private var webDesignReplyFormat: String {
         """
-        Draw a clickable mock of this plan. First return the screen outline only.
+        Reply only with one \(WebDesignCandidatePayload.fence) fenced JSON block. Do not edit files or use tools.
+        JSON schema:
+        {"title":"Site Title","entryRoute":"/","routes":[{"name":"Home","path":"/"},{"name":"Pricing","path":"/pricing"}],"files":[{"path":"src/app/page.tsx","content":"..."}],"deletedFiles":[],"reply":"Short summary of what changed."}
+        """
+    }
+
+    var designOutlinePrompt: String {
+        let targetHint: String = switch designPlatform {
+        case .macOS: "Design a native macOS desktop layout suitable for a Mac window."
+        case .iOS, .web, nil: "Draw a clickable mock of this plan."
+        }
+        return """
+        \(targetHint) First return the screen outline only.
         Format: {"title":"Library","startScreenID":"home","screens":[{"id":"home","name":"Library"}],"initialState":{"enabled":false}}.
         Use at most 12 screens. Declare all shared state keys and initial values. \(designReplyFormat)
 
@@ -130,8 +142,55 @@ nonisolated extension CodingPlan {
         """
     }
 
+    var webDesignDraftPrompt: String {
+        """
+        Build a runnable Next.js App Router website prototype for this plan inside the RxCode Next.js starter template.
+        Template rules:
+        - Next.js 15 App Router with TypeScript strict mode (`src/app/...`, `src/components/...`, `public/...`).
+        - Do NOT modify `package.json`, `package-lock.json`, `next.config.ts`, `tsconfig.json`, `postcss.config.mjs`, or `tailwind.config.ts`. Only emit files under `src/` and `public/`.
+        - Use BOTH Tailwind utility classes (via `src/app/globals.css`) AND ordinary CSS rules in `src/app/custom.css` imported by `src/app/layout.tsx`.
+        - Include realistic interactive TypeScript controls (`"use client"` components) and Next.js `<Link>` navigation between all listed routes.
+        - Every route listed in `routes` MUST have a matching `src/app/.../page.tsx` that builds cleanly with `tsc --noEmit` and `next build` and returns HTTP 200.
+        - Add stable `data-rxcode-id="..."` attributes on major sections, headings, controls, and cards so comments survive styling edits.
+        - Use only packages already in the starter (`next`, `react`, `react-dom`, `tailwindcss`). Use inline SVG or local assets under `public/`.
+        \(webDesignReplyFormat)
+
+        \(designContext)
+        """
+    }
+
+    func webDesignReworkPrompt(
+        baseMetadata: WebDesignVersionMetadata,
+        existingFilesSummary: String,
+        feedback: String
+    ) -> String {
+        let routesList = baseMetadata.routes.map { "- \($0.name): \($0.path)" }.joined(separator: "\n")
+        return """
+        Refine the selected Web design version ("\(baseMetadata.title)") based on the user's feedback.
+        Current entry route: \(baseMetadata.entryRoute)
+        Current routes:
+        \(routesList)
+
+        Template rules:
+        - Keep unaffected files and preserve existing `data-rxcode-id="..."` attributes across styling edits so comments stay attached.
+        - Only return files under `src/` and `public/` that you are creating or updating (plus optional `deletedFiles` for removed files).
+        - Keep TypeScript strict mode passing (`tsc --noEmit`) and Next.js production build passing (`next build`), and ensure every listed route serves HTTP 200.
+        - Preserve both Tailwind utility classes and ordinary CSS rules in `src/app/custom.css`.
+        - Include `reply` with one or two plain sentences summarizing your changes.
+        \(webDesignReplyFormat)
+
+        Plan context:
+        \(designContext)
+
+        Existing source files from the selected version:
+        \(existingFilesSummary)
+
+        User feedback and history:
+        \(feedback)
+        """
+    }
+
     static func designRetryPrompt(_ original: String, error: Error) -> String {
         original + "\n\nCorrect the previous reply. Validation failed with this error:\n" + error.localizedDescription
     }
 }
-

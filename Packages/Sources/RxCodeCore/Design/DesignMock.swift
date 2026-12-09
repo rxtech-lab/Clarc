@@ -182,7 +182,7 @@ public struct DesignIssue: Equatable, Hashable, Identifiable, Sendable {
 }
 
 public struct DesignComment: Identifiable, Equatable, Sendable {
-    public enum Source: String, Codable, Sendable { case canvas, tree, simulator }
+    public enum Source: String, Codable, Sendable { case canvas, tree, simulator, web }
     public enum Status: String, Codable, Sendable { case open, sent, resolved, orphaned }
     public var id: UUID
     public var planID: UUID
@@ -193,9 +193,24 @@ public struct DesignComment: Identifiable, Equatable, Sendable {
     public var text: String
     public var source: Source
     public var status: Status
+    public var originVersionNumber: Int?
+    public var originPagePath: String?
+    public var originPageName: String?
 
-    public init(id: UUID = UUID(), planID: UUID, versionID: UUID, screenID: String, nodeID: String,
-                nodeLabel: String, text: String, source: Source = .canvas, status: Status = .open) {
+    public init(
+        id: UUID = UUID(),
+        planID: UUID,
+        versionID: UUID,
+        screenID: String,
+        nodeID: String,
+        nodeLabel: String,
+        text: String,
+        source: Source = .canvas,
+        status: Status = .open,
+        originVersionNumber: Int? = nil,
+        originPagePath: String? = nil,
+        originPageName: String? = nil
+    ) {
         self.id = id
         self.planID = planID
         self.versionID = versionID
@@ -205,6 +220,24 @@ public struct DesignComment: Identifiable, Equatable, Sendable {
         self.text = text
         self.source = source
         self.status = status
+        self.originVersionNumber = originVersionNumber
+        self.originPagePath = originPagePath
+        self.originPageName = originPageName
+    }
+
+    /// Formatted origin context for Web comments, e.g. "v1 · /pricing".
+    public var webOriginSummary: String? {
+        guard source == .web || originVersionNumber != nil || originPagePath != nil else { return nil }
+        var parts: [String] = []
+        if let version = originVersionNumber { parts.append("v\(version)") }
+        if let name = originPageName, !name.isEmpty, let path = originPagePath, !path.isEmpty {
+            parts.append("\(name) (\(path))")
+        } else if let path = originPagePath, !path.isEmpty {
+            parts.append(path)
+        } else if !screenID.isEmpty {
+            parts.append(screenID)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 
@@ -223,4 +256,3 @@ extension DesignMock {
         }
     }
 }
-

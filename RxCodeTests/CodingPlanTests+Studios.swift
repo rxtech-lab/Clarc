@@ -146,15 +146,28 @@ extension CodingPlanTests {
         let speaker = backend(.codex)
         let text = "Show a library.\n\n" + PlanVisualBlock.Kind.designStudio.fenced("Draw the library, a book and settings.")
         await answer(text, using: speaker)
-        await answer(fenced(DesignOutline(mock).json), using: speaker)
-        for screen in mock.screens { await answer(fenced(DesignReply.json(screen)), using: speaker) }
         let base = try XCTUnwrap(room.plan.versions.last?.id)
         try state.reviseCodingPlan(room, base: base, text: "Add a mock UI", askHost: true, cwd: repo.path)
         await room.task?.value
-        XCTAssertTrue(room.isDraftingDesign)
+        // Without a saved platform choice, post-debate drafting waits for one-time platform selection.
+        XCTAssertTrue(room.awaitingDesignPlatform)
+        XCTAssertFalse(room.isDraftingDesign)
+        XCTAssertNil(room.designRunID)
         XCTAssertTrue(room.canContinuePlan)
+
+        // Confirming the platform starts drafting immediately and publishes v1.
+        await answer(fenced(DesignOutline(mock).json), using: speaker)
+        for screen in mock.screens { await answer(fenced(DesignReply.json(screen)), using: speaker) }
+        var openedStudio = false
+        let started = try state.confirmDesignPlatform(.iOS, mode: .draftWithAgent, room: room, cwd: repo.path) {
+            openedStudio = true
+        }
+        XCTAssertTrue(started)
+        XCTAssertTrue(openedStudio)
+        XCTAssertFalse(room.awaitingDesignPlatform)
+        XCTAssertNotNil(room.designRunID)
         await room.designTask?.value
-        XCTAssertEqual(room.designVersions.map(\.mock), [mock], room.designError ?? "")
+        XCTAssertEqual(room.designVersions.compactMap(\.mock), [mock], room.designError ?? "")
         XCTAssertFalse(room.isDraftingDesign)
         XCTAssertNil(room.plan.designChat)
         state.draftDesignIfRequested(room: room, cwd: repo.path)
@@ -162,7 +175,7 @@ extension CodingPlanTests {
     }
 
     func testMessageReplacesAnUnfinishedDesignDraft() async throws {
-        let room = try savedDesignRoom(markdown: PlanVisualBlock.Kind.designStudio.fenced("Draw it."))
+        let room = try savedDesignRoom(markdown: PlanVisualBlock.Kind.designStudio.fenced("Draw it."), designPlatform: .iOS)
         let speaker = backend(.codex)
         await speaker.enqueueScript([], forCwd: repo.path)
         state.draftDesignIfRequested(room: room, cwd: repo.path)
@@ -189,14 +202,14 @@ extension CodingPlanTests {
         await answer(fenced(DesignReply.json(home)), using: speaker)
         state.reworkDesign(room: room, commentIDs: [], message: "Rename favorites", cwd: repo.path)
         await room.designTask?.value
-        XCTAssertEqual(room.designVersions.last?.mock.screens, [home] + mock.screens.dropFirst(), room.designError ?? "")
+        XCTAssertEqual(room.designVersions.last?.mock?.screens, [home] + mock.screens.dropFirst(), room.designError ?? "")
         XCTAssertEqual(room.plan.designChat?.map(\.text), ["Rename favorites", "Renamed the favorites switch.\n\nPublished v2."])
         let sent = await speaker.receivedRequests
         XCTAssertTrue(sent.first?.prompt.contains("Request: Rename favorites") == true)
 
         try state.startDesignFromScratch(room: room)
         XCTAssertEqual(room.designVersions.map(\.number), [1, 2, 3])
-        XCTAssertEqual(room.designVersions.last?.mock.screens.count, 1)
+        XCTAssertEqual(room.designVersions.last?.mock?.screens.count, 1)
         XCTAssertNil(room.plan.designChat)
         let comment = DesignComment(planID: room.plan.id, versionID: room.designVersions[2].id, screenID: "screen-1",
                                     nodeID: "screen-1-root", nodeLabel: "", text: "Add a title")

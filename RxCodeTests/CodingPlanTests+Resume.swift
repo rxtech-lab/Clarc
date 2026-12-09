@@ -1,0 +1,77 @@
+import XCTest
+import RxCodeCore
+@testable import RxCode
+
+extension CodingPlanTests {
+    func testCodexMessageBoundariesKeepProgressOutOfTheFinalPlan() async throws {
+        let writer = backend(.codex)
+        await writer.enqueueScript([
+            .init(delay: 0, event: .textDelta("Checking the files.")),
+            .init(delay: 0, event: .unknown(#"{"method":"item/completed","params":{"item":{"type":"agentMessage","phase":"commentary","text":"Checking the files."}}}"#)),
+            .init(delay: 0, event: .unknown(#"{"method":"item/started","params":{"item":{"type":"agentMessage","phase":"final_answer"}}}"#)),
+            .init(delay: 0, event: .textDelta("# Plan")),
+            .init(delay: 0, event: .unknown(##"{"method":"item/completed","params":{"item":{"type":"agentMessage","phase":"final_answer","text":"# Plan"}}}"##)),
+            .result(sessionId: "draft")
+        ], forCwd: repo.path)
+        let markdown = try await state.planningText(model: planner, prompt: "Draft a plan", cwd: repo.path)
+        XCTAssertEqual(markdown, "# Plan")
+    }
+
+    func testStoppingALiveDraftResumesFromTheLastCompletedTurn() async throws {
+        let writer = backend(.codex), critic = backend(.acp)
+        await writer.enqueueScript([
+            .init(delay: 0, event: .textDelta("Partial draft")),
+            .assistantText("Abandoned draft", delay: 0.5), .result(sessionId: "stopped")
+        ], forCwd: repo.path)
+        let config = CodingPlan.Configuration(planner: planner, reviewers: [.init(model: reviewer, prompt: "Check tests")])
+        try await state.startCodingPlan(goal: "Add a test", source: "", configuration: config,
+                                        project: project, worktreePath: nil, worktreeBranch: nil, in: window)
+        let id = try XCTUnwrap(window.currentSessionId)
+        let room = try XCTUnwrap(state.codingPlanRoom(for: id))
+        try await waitForText("Partial draft", in: room)
+        XCTAssertTrue(room.plan.versions.isEmpty)
+        let stopped = room.task
+        room.stop()
+        XCTAssertEqual(room.liveText, "")
+        XCTAssertEqual(state.threadStore.codingPlan(for: id)?.nextStep, .draft)
+
+        await answer("Replacement draft", using: writer)
+        await answer("Review the test", using: writer)
+        await answer("Reviewed", using: critic)
+        await answer("Approved test plan", using: writer)
+        state.resumeCodingPlan(room, cwd: repo.path)
+        await room.task?.value
+        await stopped?.value
+        XCTAssertNil(room.plan.lastError)
+        XCTAssertNil(room.plan.nextStep)
+        XCTAssertEqual(state.threadStore.codingPlan(for: id)?.versions.map(\.markdown), ["Replacement draft", "Approved test plan"])
+    }
+
+    func testGlobalHistoryConversionUsesSelectedAgentAndRealDestinationProject() async throws {
+        let chat = state.globalChatProject
+        let session = ChatSession(id: UUID().uuidString, projectId: chat.id, title: "Cache request",
+                                  messages: [ChatMessage(role: .user, content: "Save the cache atomically.")],
+                                  agentProvider: .acp, model: reviewer.id, origin: .legacyRxCode)
+        state.allSessionSummaries = [session.summary]
+        await persistence.stubFullSession(session)
+        let source = try await state.chatCreationSource(.init(.task, sessionID: session.id), in: window)
+        XCTAssertEqual(source.model.id, reviewer.id)
+        XCTAssertEqual(source.project.id, Project.globalChatID)
+        XCTAssertTrue(source.transcript.contains("Save the cache atomically."))
+        let chosen = backend(.codex)
+        await answer("Task title\n\nTask details", using: chosen)
+        await answer("Story title\n\nStory scope", using: chosen)
+        let task = try await state.boardDraftFromChat(source, isStory: false, project: project, model: planner)
+        let story = try await state.boardDraftFromChat(source, isStory: true, project: project, model: planner)
+        guard case .task(let t, .form) = task, case .story(let s, .form) = story else { return XCTFail("Expected editable drafts") }
+        XCTAssertEqual(t.sourceSessionKey, session.id)
+        XCTAssertEqual(t.projectId, project.id)
+        XCTAssertEqual(t.title, "Task title")
+        XCTAssertEqual(t.details, "Task details")
+        XCTAssertEqual(s.details, "Story scope")
+        let requests = await chosen.receivedRequests
+        XCTAssertTrue(requests.allSatisfy { $0.model == planner.id && $0.prompt.contains(source.transcript) })
+        XCTAssertNil(state.task(id: t.id))
+        XCTAssertFalse(state.stories().contains { $0.id == s.id })
+    }
+}
