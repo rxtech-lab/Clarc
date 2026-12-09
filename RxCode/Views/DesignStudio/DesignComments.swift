@@ -55,8 +55,11 @@ struct DesignIssuesPopover: View {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(comments) { c in
                             Toggle(isOn: includes(c.id.uuidString)) {
-                                VStack(alignment: .leading) {
-                                    Text(c.status == .orphaned ? String(localized: "\(c.nodeLabel) · Orphaned") : c.nodeLabel).font(.caption.bold())
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(commentHeader(for: c)).font(.caption.bold())
+                                    if let origin = c.webOriginSummary {
+                                        Text(origin).font(.caption2).foregroundStyle(.secondary)
+                                    }
                                     MarkdownContentView(text: c.text)
                                 }
                             }
@@ -71,11 +74,18 @@ struct DesignIssuesPopover: View {
                     Button("Send to Agent") {
                         send(Set(comments.filter { selected.contains($0.id.uuidString) }.map(\.id)), issues.filter { selected.contains($0.id) })
                     }.disabled(!canSend || selected.isEmpty)
-                        .help(canSend ? "Redraw the affected screens" : "Wait for the current turn to finish")
+                        .help(canSend ? "Refine the affected design" : "Wait for the current turn to finish")
                 }
             }
         }.padding(14).frame(width: 340, height: 300)
         .onAppear { selected = Set(comments.map { $0.id.uuidString } + issues.map(\.id)) }
+    }
+
+    private func commentHeader(for comment: DesignComment) -> String {
+        if comment.status == .orphaned {
+            return String(localized: "\(comment.nodeLabel) · Target no longer present")
+        }
+        return comment.nodeLabel
     }
 
     private func includes(_ id: String) -> Binding<Bool> {
@@ -90,7 +100,7 @@ struct DesignElementPicker: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(version.mock.screens) { screen in
+                ForEach(version.mock?.screens ?? []) { screen in
                     Section(screen.name) {
                         OutlineGroup([screen.root], children: \.outlineChildren) { node in
                             Button(node.label) { select(screen, node) }.buttonStyle(.plain)
@@ -102,4 +112,3 @@ struct DesignElementPicker: View {
         }.frame(minWidth: 420, minHeight: 440, maxHeight: .infinity)
     }
 }
-

@@ -478,6 +478,7 @@
 
     },
     "%@ · Orphaned" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -514,6 +515,9 @@
       }
     },
     "%@ · Subagents" : {
+
+    },
+    "%@ · Target no longer present" : {
 
     },
     "%@ · tasks of each model's average cost that fit in what's left of each limit." : {
@@ -1561,6 +1565,9 @@
         }
       }
     },
+    "%lld pages" : {
+
+    },
     "%lld parts" : {
 
     },
@@ -2027,6 +2034,9 @@
       }
     },
     "1 hour" : {
+
+    },
+    "1 page" : {
 
     },
     "1 project" : {
@@ -5010,6 +5020,12 @@
         }
       }
     },
+    "Auto review could not resolve the working directory." : {
+
+    },
+    "Auto review could not see the command to run." : {
+
+    },
     "Auto review couldn't check this action: %@" : {
       "localizations" : {
         "ko" : {
@@ -5927,6 +5943,9 @@
     "Browser Extensions" : {
 
     },
+    "Browser interaction" : {
+
+    },
     "Browser options" : {
 
     },
@@ -6422,6 +6441,9 @@
     "Checking for Updates…" : {
 
     },
+    "Checking Node.js and npm…" : {
+
+    },
     "Checking out commit…" : {
 
     },
@@ -6517,6 +6539,12 @@
 
     },
     "Choose a planner and reviewer models, then follow their debate and plan revisions." : {
+
+    },
+    "Choose a platform (iOS, macOS, or Web) to draft this design, or open the studio to start from scratch." : {
+
+    },
+    "Choose a platform to draft this design once the debate finishes." : {
 
     },
     "Choose a preview" : {
@@ -6657,6 +6685,9 @@
         }
       }
     },
+    "Choose iOS, macOS, or Web to draft from the plan with the agent or open a blank starter." : {
+
+    },
     "Choose one" : {
       "localizations" : {
         "ko" : {
@@ -6677,6 +6708,9 @@
 
     },
     "Choose Plan Mode from the Add menu in chat to get started." : {
+
+    },
+    "Choose Platform" : {
 
     },
     "Choose preview source" : {
@@ -7783,6 +7817,9 @@
 
     },
     "Comment added to your next message" : {
+
+    },
+    "Comment on Page…" : {
 
     },
     "Comment on Preview" : {
@@ -8956,6 +8993,9 @@
       }
     },
     "Create a branch from HEAD" : {
+
+    },
+    "Create a design" : {
 
     },
     "Create a new thread or continue an existing one with a templated message." : {
@@ -11738,6 +11778,9 @@
     "Drafting Model" : {
 
     },
+    "Drafting website files…" : {
+
+    },
     "Drafting with %@…" : {
 
     },
@@ -13441,6 +13484,9 @@
 
     },
     "feature/my-change" : {
+
+    },
+    "Feedback" : {
 
     },
     "Fetch" : {
@@ -16237,6 +16283,9 @@
         }
       }
     },
+    "Interact with the website, or click elements to comment on them" : {
+
+    },
     "Interactive Rebase" : {
 
     },
@@ -16882,7 +16931,7 @@
     "Let the agent draft four scenes from the plan, or describe your own in the chat." : {
 
     },
-    "Let the agent draft the screens from the plan, or start with a blank screen and describe what you want." : {
+    "Let the agent draft the design from the plan, or start with a blank starter and describe what you want." : {
 
     },
     "Lets this agent ring your iPhone with a voice call from its conversation." : {
@@ -19770,6 +19819,9 @@
         }
       }
     },
+    "No comments yet" : {
+
+    },
     "No comments yet." : {
 
     },
@@ -19878,6 +19930,9 @@
       }
     },
     "No description" : {
+
+    },
+    "No design yet" : {
 
     },
     "No destinations found" : {
@@ -20278,6 +20333,7 @@
       }
     },
     "No mock UI yet" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -20329,6 +20385,9 @@
       }
     },
     "No output." : {
+
+    },
+    "No pages" : {
 
     },
     "No paired devices yet." : {
@@ -22263,6 +22322,9 @@
         }
       }
     },
+    "Opening v%lld…" : {
+
+    },
     "Opens on GitHub" : {
 
     },
@@ -22531,6 +22593,9 @@
           }
         }
       }
+    },
+    "Pages" : {
+
     },
     "Pair a new device" : {
       "localizations" : {
@@ -23263,6 +23328,12 @@
 
     },
     "Preparing rebase…" : {
+
+    },
+    "Preparing Web Preview" : {
+
+    },
+    "Preparing Web starter…" : {
 
     },
     "Preparing…" : {
@@ -24232,6 +24303,9 @@
     "Read your browsing activity" : {
 
     },
+    "Read-only command." : {
+
+    },
     "Reading chat…" : {
 
     },
@@ -24407,6 +24481,7 @@
 
     },
     "Redraw the affected screens" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -24441,10 +24516,16 @@
     "Refine" : {
 
     },
+    "Refine the affected design" : {
+
+    },
     "Refine with the Agent" : {
 
     },
     "Refine…" : {
+
+    },
+    "Refining website files…" : {
 
     },
     "Refresh" : {
@@ -25223,6 +25304,9 @@
 
     },
     "Removed from the thread’s queue." : {
+
+    },
+    "Removes named build output inside the project." : {
 
     },
     "Removes the branch for everyone using this remote." : {
@@ -26850,6 +26934,9 @@
     "Saving rating…" : {
 
     },
+    "Saving Web design version…" : {
+
+    },
     "Saving ZIP…" : {
 
     },
@@ -27928,6 +28015,9 @@
           }
         }
       }
+    },
+    "Select text and choose Refine from its context menu, or describe a change here." : {
+
     },
     "Select Text in Preview" : {
 
@@ -30179,6 +30269,9 @@
     "Start this storyboard from scratch?" : {
 
     },
+    "Start this Web design from scratch?" : {
+
+    },
     "Start Voice Mode" : {
 
     },
@@ -30995,6 +31088,9 @@
           }
         }
       }
+    },
+    "Target no longer present" : {
+
     },
     "Target thread id" : {
       "extractionState" : "stale",
@@ -32214,6 +32310,9 @@
         }
       }
     },
+    "The website will appear here once it finishes building and rendering." : {
+
+    },
     "The worker’s folder is no longer accessible." : {
 
     },
@@ -32261,7 +32360,7 @@
     "There are no unresolved conflicts in this checkout." : {
 
     },
-    "There is no mock UI yet. Ask the agent for a draft, or open the studio and start from a blank screen." : {
+    "There is no design yet. Ask the agent for a draft, or open the studio and start from scratch." : {
 
     },
     "There is unsent content in the follow-up field. Are you sure you want to discard it?" : {
@@ -32337,6 +32436,12 @@
 
     },
     "This ACP response has no compatible steering capability" : {
+
+    },
+    "This action changes files outside the project or has an unclear target." : {
+
+    },
+    "This action is too large for Apple Intelligence to review. Review the input before allowing it." : {
 
     },
     "This agent didn't advertise a model selector. The model picker shows a single \"Default\" entry — the agent picks its own model at runtime. Click Fetch to retry." : {
@@ -32448,6 +32553,12 @@
           }
         }
       }
+    },
+    "This command can change system settings or run with elevated privileges." : {
+
+    },
+    "This command deletes files outside the project or has an unclear target." : {
+
     },
     "this extension" : {
 
@@ -32629,6 +32740,9 @@
 
     },
     "This publishes a blank screen as the next version, clears the refinement chat and removes any approval. Earlier versions stay in the version menu." : {
+
+    },
+    "This publishes a fresh Web starter as the next version, clears the refinement chat and removes any approval. Earlier versions stay in the version menu." : {
 
     },
     "This removes the history stored on this Mac. RxCode also uses it to avoid sending a briefing twice." : {
@@ -33511,6 +33625,9 @@
         }
       }
     },
+    "Untitled Design" : {
+
+    },
     "Untitled Mock UI" : {
 
     },
@@ -34188,6 +34305,16 @@
         }
       }
     },
+    "v%lld · %@ (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "v%1$lld · %2$@ (%3$@)"
+          }
+        }
+      }
+    },
     "v1.0.0" : {
 
     },
@@ -34332,6 +34459,12 @@
           }
         }
       }
+    },
+    "Verifying rendered preview…" : {
+
+    },
+    "Verifying v%lld…" : {
+
     },
     "Version" : {
       "localizations" : {

@@ -33,14 +33,68 @@ extension AppState {
         room.designComments = try threadStore.designComments(planID: room.plan.id)
     }
 
-    /// The agent asked for a mock UI by adding its block to the plan, so it draws the first version.
+    /// One-time platform confirmation. Synchronously checks no version or active run exists,
+    /// saves the platform, reserves `designRunID`, opens/focuses the studio, and launches creation.
+    @discardableResult
+    func confirmDesignPlatform(
+        _ platform: DesignPlatform,
+        mode: DesignCreationMode,
+        room: CodingPlanRoom,
+        cwd: String,
+        openStudio: () -> Void = {}
+    ) throws -> Bool {
+        loadDesigns(room)
+        guard room.loadedDesigns, room.designVersions.isEmpty, room.designRunID == nil, room.canRunDesign else {
+            return false
+        }
+        var updated = room.plan
+        updated.designPlatform = platform
+        try threadStore.saveCodingPlan(updated)
+        room.plan = updated
+        room.awaitingDesignPlatform = false
+        room.lastDesignCreationMode = mode
+        room.lastDesignReworkRequest = nil
+        room.designError = nil
+
+        let run = UUID()
+        room.designRunID = run
+        openStudio()
+
+        switch (platform, mode) {
+        case (.web, .startFromScratch):
+            room.skipsDesignDraft = true
+            launchWebStarterRun(run: run, room: room, clearChat: true)
+        case (.web, .draftWithAgent):
+            launchWebAgentRun(run: run, room: room, cwd: cwd, baseVersionID: nil, reworking: false, commentIDs: [], issues: [])
+        case (_, .startFromScratch):
+            do {
+                try publishNativeScratchVersion(room: room, platform: platform)
+            } catch {
+                finishDesignRun(room)
+                throw error
+            }
+            finishDesignRun(room)
+        case (_, .draftWithAgent):
+            launchNativeDesignRun(run: run, room: room, cwd: cwd, baseVersionID: nil, reworking: false, commentIDs: [], issues: [])
+        }
+        return true
+    }
+
+    /// The agent asked for a design by adding its block to the plan.
+    /// Waits for a saved platform choice before starting asynchronous drafting.
     func draftDesignIfRequested(room: CodingPlanRoom, cwd: String) {
         guard room.canRunDesign, !room.skipsDesignDraft, room.designError == nil, room.plan.lastError == nil,
               room.plan.nextStep == nil, room.plan.approvedVersionID == nil, let version = room.plan.versions.last,
               PlanVisualBlock.first(.designStudio, in: version.markdown) != nil else { return }
         loadDesigns(room)
         guard room.loadedDesigns, room.designVersions.isEmpty else { return }
-        generateDesign(room: room, cwd: cwd)
+        guard let platform = room.plan.designPlatform else {
+            room.awaitingDesignPlatform = true
+            return
+        }
+        room.awaitingDesignPlatform = false
+        room.lastDesignCreationMode = .draftWithAgent
+        generateDesign(room: room, cwd: cwd, platform: platform)
         room.isDraftingDesign = room.designRunID != nil
     }
 
@@ -62,16 +116,32 @@ extension AppState {
         room.designRunID = nil
         room.designTask = nil
         room.designProgress = nil
+        room.designToolCalls = []
         room.isDraftingDesign = false
     }
 
-    /// Publishes an empty screen as the next version. Earlier versions stay in the version menu.
-    func startDesignFromScratch(room: CodingPlanRoom) throws {
+    /// Publishes a blank starter for the saved platform as the next version. Earlier versions stay in the version menu.
+    func startDesignFromScratch(room: CodingPlanRoom, cwd: String = "") throws {
         loadDesigns(room)
         guard room.loadedDesigns, room.canRunDesign else { throw DesignFormatError("Wait for the current turn to finish.") }
+        let platform = room.resolvedDesignPlatform ?? .iOS
+        room.lastDesignCreationMode = .startFromScratch
+        room.lastDesignReworkRequest = nil
+        room.skipsDesignDraft = true
+        room.designError = nil
+        if platform == .web {
+            let run = UUID()
+            room.designRunID = run
+            launchWebStarterRun(run: run, room: room, clearChat: true)
+            return
+        }
+        try publishNativeScratchVersion(room: room, platform: platform)
+    }
+
+    private func publishNativeScratchVersion(room: CodingPlanRoom, platform: DesignPlatform) throws {
         let screen = DesignMock.Screen(id: "screen-1", name: String(localized: "Screen 1"), root: .init(id: "screen-1-root", kind: .vstack))
         let mock = DesignMock(title: String(localized: "Untitled Mock UI"), startScreenID: screen.id, screens: [screen])
-        let version = try threadStore.saveDesignVersion(mock, planID: room.plan.id)
+        let version = try threadStore.saveDesignVersion(mock, planID: room.plan.id, platform: platform)
         room.skipsDesignDraft = true
         room.designError = nil
         room.didPublishDesign(version)
@@ -79,32 +149,144 @@ extension AppState {
         if room.plan.designChat != nil { try updateStudioChat(\.designChat, room: room) { $0 = nil } }
     }
 
-    func generateDesign(room: CodingPlanRoom, cwd: String) {
-        startDesign(room: room, cwd: cwd, reworking: false, commentIDs: [], issues: [])
+    func generateDesign(room: CodingPlanRoom, cwd: String, platform: DesignPlatform? = nil) {
+        guard room.canRunDesign else { return }
+        loadDesigns(room)
+        guard room.loadedDesigns else { return }
+        let resolved = platform ?? room.resolvedDesignPlatform ?? .iOS
+        room.lastDesignCreationMode = .draftWithAgent
+        room.lastDesignReworkRequest = nil
+        let run = UUID()
+        room.designRunID = run
+        if resolved == .web {
+            launchWebAgentRun(run: run, room: room, cwd: cwd, baseVersionID: nil, reworking: false, commentIDs: [], issues: [])
+        } else {
+            launchNativeDesignRun(run: run, room: room, cwd: cwd, baseVersionID: nil, reworking: false, commentIDs: [], issues: [])
+        }
     }
 
-    func reworkDesign(room: CodingPlanRoom, commentIDs: Set<UUID>, issues: [DesignIssue] = [], message: String = "", cwd: String) {
+    /// Reuses the saved platform and requested creation mode (or failed rework request) on Retry.
+    func retryDesign(room: CodingPlanRoom, cwd: String) {
+        guard room.canRunDesign else { return }
+        loadDesigns(room)
+        guard room.loadedDesigns else { return }
+        if let failedRework = room.lastDesignReworkRequest, !room.designVersions.isEmpty {
+            let platform = room.resolvedDesignPlatform ?? .iOS
+            let run = UUID()
+            room.designRunID = run
+            if platform == .web {
+                launchWebAgentRun(
+                    run: run,
+                    room: room,
+                    cwd: cwd,
+                    baseVersionID: failedRework.baseVersionID,
+                    reworking: true,
+                    commentIDs: failedRework.commentIDs,
+                    issues: failedRework.issues,
+                    message: failedRework.message,
+                    history: failedRework.history
+                )
+            } else {
+                launchNativeDesignRun(
+                    run: run,
+                    room: room,
+                    cwd: cwd,
+                    baseVersionID: failedRework.baseVersionID,
+                    reworking: true,
+                    commentIDs: failedRework.commentIDs,
+                    issues: failedRework.issues,
+                    message: failedRework.message,
+                    history: failedRework.history
+                )
+            }
+            return
+        }
+        let mode = room.lastDesignCreationMode ?? .draftWithAgent
+        switch mode {
+        case .startFromScratch:
+            do { try startDesignFromScratch(room: room, cwd: cwd) }
+            catch { room.designError = error.localizedDescription }
+        case .draftWithAgent:
+            generateDesign(room: room, cwd: cwd)
+        }
+    }
+
+    func reworkDesign(
+        room: CodingPlanRoom,
+        baseVersionID: UUID? = nil,
+        commentIDs: Set<UUID>,
+        issues: [DesignIssue] = [],
+        message: String = "",
+        cwd: String
+    ) {
         let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !commentIDs.isEmpty || !issues.isEmpty || !message.isEmpty, room.canRunDesign, !room.designVersions.isEmpty else { return }
+        let targetBaseID = baseVersionID ?? room.designVersions.last?.id
         let history = PlanStudioMessage.history(room.plan.designChat)
         let items = room.designComments.filter { commentIDs.contains($0.id) }
             .map { PlanStudioMessage.Item(id: $0.id, title: $0.nodeLabel, note: $0.text) }
             + issues.map { PlanStudioMessage.Item(id: UUID(), title: $0.message, note: "") }
         do { try appendStudioMessage(.init(isUser: true, text: message, items: items), to: \.designChat, room: room) }
         catch { room.designError = error.localizedDescription; return }
-        startDesign(room: room, cwd: cwd, reworking: true, commentIDs: commentIDs, issues: issues, message: message, history: history)
-    }
 
-    private func startDesign(room: CodingPlanRoom, cwd: String, reworking: Bool, commentIDs: Set<UUID>, issues: [DesignIssue],
-                             message: String = "", history: String = "") {
-        guard room.canRunDesign else { return }
-        loadDesigns(room)
-        guard room.loadedDesigns else { return }
-        let old = reworking ? room.designVersions.last?.mock : nil
-        guard !reworking || old != nil else { return }
-        let plan = room.plan
+        room.lastDesignReworkRequest = .init(
+            baseVersionID: targetBaseID,
+            commentIDs: commentIDs,
+            issues: issues,
+            message: message,
+            history: history
+        )
+        let platform = room.resolvedDesignPlatform ?? .iOS
         let run = UUID()
         room.designRunID = run
+        if platform == .web {
+            launchWebAgentRun(
+                run: run,
+                room: room,
+                cwd: cwd,
+                baseVersionID: targetBaseID,
+                reworking: true,
+                commentIDs: commentIDs,
+                issues: issues,
+                message: message,
+                history: history
+            )
+        } else {
+            launchNativeDesignRun(
+                run: run,
+                room: room,
+                cwd: cwd,
+                baseVersionID: targetBaseID,
+                reworking: true,
+                commentIDs: commentIDs,
+                issues: issues,
+                message: message,
+                history: history
+            )
+        }
+    }
+
+    // MARK: - Native Design Pipeline
+
+    private func launchNativeDesignRun(
+        run: UUID,
+        room: CodingPlanRoom,
+        cwd: String,
+        baseVersionID: UUID?,
+        reworking: Bool,
+        commentIDs: Set<UUID>,
+        issues: [DesignIssue],
+        message: String = "",
+        history: String = ""
+    ) {
+        let baseVersion = baseVersionID.flatMap { id in room.designVersions.first(where: { $0.id == id }) } ?? room.designVersions.last
+        let old = reworking ? baseVersion?.mock : nil
+        guard !reworking || old != nil else {
+            finishDesignRun(room)
+            return
+        }
+        let plan = room.plan
+        let platform = room.resolvedDesignPlatform ?? .iOS
         room.designProgress = String(localized: "Writing screen outline…")
         room.designError = nil
         room.designTask = Task {
@@ -120,7 +302,7 @@ extension AppState {
                 let affected = old?.screens.filter { redraw.contains($0.id) } ?? []
                 let prompt = old.map { plan.designReworkPrompt(outline: .init($0), feedback: history + notes + "\n" + DesignReply.json(affected)) }
                     ?? plan.designOutlinePrompt
-                var outline: DesignOutline = try await designReply(prompt, plan: plan, cwd: cwd) { text in
+                var outline: DesignOutline = try await designReply(prompt, plan: plan, cwd: cwd, room: room, run: run) { text in
                     let outline = try DesignReply.decode(DesignOutline.self, from: text)
                     try outline.check()
                     return outline
@@ -146,7 +328,7 @@ extension AppState {
                     let prior = old?.screen(entry.id).map(DesignReply.json) ?? ""
                     let prompt = plan.designScreenPrompt(entry, outline: outline, feedback: notes + "\n" + prior)
                     let existingIDs = used
-                    let screen: DesignMock.Screen = try await designReply(prompt, plan: plan, cwd: cwd) { text in
+                    let screen: DesignMock.Screen = try await designReply(prompt, plan: plan, cwd: cwd, room: room, run: run) { text in
                         let screen = try DesignReply.decode(DesignMock.Screen.self, from: text)
                         guard screen.id == entry.id, screen.name == entry.name else { throw DesignFormatError("Expected screen \(entry.id) named \(entry.name).") }
                         var ids = existingIDs
@@ -162,13 +344,14 @@ extension AppState {
                 guard room.designRunID == run else { return }
                 let mock = DesignMock(title: outline.title, startScreenID: outline.startScreenID,
                                       screens: outline.screens.compactMap { screens[$0.id] }, initialState: outline.initialState)
-                let version = try threadStore.saveDesignVersion(mock, planID: plan.id, sending: commentIDs)
+                let version = try threadStore.saveDesignVersion(mock, planID: plan.id, platform: platform, sending: commentIDs)
+                room.lastDesignReworkRequest = nil
                 room.didPublishDesign(version)
                 room.designComments = try threadStore.designComments(planID: plan.id)
-                if reworking {
+                if reworking || !room.designToolCalls.isEmpty {
                     let published = String(localized: "Published v\(version.number).")
                     let text = [reply, published].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                    try appendStudioMessage(.init(isUser: false, text: text), to: \.designChat, room: room)
+                    try appendStudioMessage(.init(isUser: false, text: text, toolCalls: room.designToolCalls), to: \.designChat, room: room)
                 }
             } catch {
                 if room.designRunID == run && !Task.isCancelled { room.designError = error.localizedDescription }
@@ -176,13 +359,289 @@ extension AppState {
         }
     }
 
-    private func designReply<T>(_ original: String, plan: CodingPlan, cwd: String, parse: (String) throws -> T) async throws -> T {
+    // MARK: - Web Design Pipeline
+
+    private func launchWebStarterRun(run: UUID, room: CodingPlanRoom, clearChat: Bool) {
+        let plan = room.plan
+        let storageRoot = threadStore.storageRootURL
+        room.designProgress = String(localized: "Preparing Web starter…")
+        room.designError = nil
+        room.designTask = Task {
+            defer { if room.designRunID == run { finishDesignRun(room) } }
+            var candidateServer: WebDesignPreviewServer?
+            var verifiedPreview: WebDesignVerifiedPreview?
+            do {
+                let candidate = try await WebDesignBuilder.buildStarterCandidate(baseURL: storageRoot) { stage in
+                    await MainActor.run {
+                        guard room.designRunID == run else { return }
+                        room.designProgress = stage
+                    }
+                }
+                candidateServer = candidate.server
+                try Task.checkCancellation()
+                guard room.designRunID == run else {
+                    candidate.server.stop(removeWorkingDirectory: true)
+                    return
+                }
+
+                room.designProgress = String(localized: "Verifying rendered preview…")
+                let verified = try await WebDesignRenderVerifier.verify(candidate: candidate, captureSnapshot: true)
+                verifiedPreview = verified
+                candidateServer = nil
+                try Task.checkCancellation()
+                guard room.designRunID == run else {
+                    verified.release()
+                    return
+                }
+
+                room.designProgress = String(localized: "Saving Web design version…")
+                let versionID = UUID()
+                let metadata = try await Task.detached(priority: .userInitiated) {
+                    try WebDesignBuilder.publishImmutableVersion(
+                        baseURL: storageRoot,
+                        planID: plan.id,
+                        versionID: versionID,
+                        candidate: candidate,
+                        snapshotPNG: verified.snapshotPNG,
+                        routeElementIDs: verified.routeElementIDs,
+                        elementLabels: verified.elementLabels
+                    )
+                }.value
+                try Task.checkCancellation()
+                guard room.designRunID == run else {
+                    verified.release()
+                    WebDesignStorage.deleteVersionArtifacts(sourceFolderPath: metadata.sourceFolderPath)
+                    return
+                }
+
+                let saved = try threadStore.saveWebDesignVersion(id: versionID, metadata: metadata, planID: plan.id)
+                WebDesignPreparedRegistry.shared.store(verified, for: saved.id, planID: plan.id)
+                verifiedPreview = nil
+                room.designError = nil
+                room.lastDesignReworkRequest = nil
+                room.didPublishDesign(saved)
+                room.designComments = try threadStore.designComments(planID: plan.id)
+                if clearChat, room.plan.designChat != nil {
+                    try updateStudioChat(\.designChat, room: room) { $0 = nil }
+                }
+            } catch {
+                verifiedPreview?.release()
+                candidateServer?.stop(removeWorkingDirectory: true)
+                if room.designRunID == run && !Task.isCancelled {
+                    room.designError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func launchWebAgentRun(
+        run: UUID,
+        room: CodingPlanRoom,
+        cwd: String,
+        baseVersionID: UUID?,
+        reworking: Bool,
+        commentIDs: Set<UUID>,
+        issues: [DesignIssue],
+        message: String = "",
+        history: String = ""
+    ) {
+        let baseVersion = baseVersionID.flatMap { id in room.designVersions.first(where: { $0.id == id }) } ?? room.designVersions.last
+        let baseWeb = reworking ? baseVersion?.web : nil
+        guard !reworking || baseWeb != nil else {
+            finishDesignRun(room)
+            return
+        }
+        let plan = room.plan
+        let storageRoot = threadStore.storageRootURL
+        room.designProgress = String(localized: "Checking Node.js and npm…")
+        room.designError = nil
+        room.designTask = Task {
+            defer { if room.designRunID == run { finishDesignRun(room) } }
+            var candidateServer: WebDesignPreviewServer?
+            var verifiedPreview: WebDesignVerifiedPreview?
+            do {
+                // Verify local Node.js & npm before invoking the agent so missing runtime fails immediately.
+                let templateDir = try WebDesignTemplate.resolveDirectory()
+                let requiredRange = WebDesignTemplate.supportedNodeRange(in: templateDir)
+                _ = try await WebDesignToolchain.discover(requiredNodeRange: requiredRange)
+                try Task.checkCancellation()
+                guard room.designRunID == run else { return }
+
+                room.designProgress = reworking
+                    ? String(localized: "Refining website files…")
+                    : String(localized: "Drafting website files…")
+
+                let prompt: String
+                let baseSourceURL: URL?
+                if let baseWeb {
+                    let sourceURL = URL(fileURLWithPath: baseWeb.sourceFolderPath, isDirectory: true)
+                    baseSourceURL = sourceURL
+                    let comments = room.designComments.filter { commentIDs.contains($0.id) }
+                    let carried = WebDesignVersionMetadata.carryForward(comments: comments, to: baseWeb)
+                    var feedbackLines = carried.map { note in
+                        let origin = note.webOriginSummary.map { " [\($0)]" } ?? ""
+                        return "Page \(note.screenID), element \(note.nodeID) (\(note.nodeLabel))\(origin): \(note.text)"
+                    }
+                    feedbackLines += issues.map { "Page \($0.screenID ?? "/"): \($0.message)" }
+                    if !message.isEmpty { feedbackLines.append("Request: " + message) }
+                    let summary = await Task.detached(priority: .userInitiated) {
+                        Self.summarizeWebSourceFiles(in: sourceURL, paths: baseWeb.fileFingerprints.keys.sorted())
+                    }.value
+                    prompt = plan.webDesignReworkPrompt(
+                        baseMetadata: baseWeb,
+                        existingFilesSummary: summary,
+                        feedback: history + feedbackLines.joined(separator: "\n")
+                    )
+                } else {
+                    baseSourceURL = nil
+                    prompt = plan.webDesignDraftPrompt
+                }
+
+                let site = await Task.detached(priority: .userInitiated) {
+                    WebDesignWorkspace.websiteContext(cwd: cwd)
+                }.value
+                try Task.checkCancellation()
+                if !site.isEmpty {
+                    room.designToolCalls.append(ToolCall(id: UUID().uuidString, name: "Read",
+                        input: ["file_path": .string(cwd)], result: site))
+                }
+                let context = site.isEmpty ? prompt : prompt + "\n\nLocal website source excerpts:\n" + site
+                let payload = try await designReply(context, plan: plan, cwd: cwd, room: room, run: run,
+                                                    validateText: WebDesignCandidatePayload.checkStreamingSize,
+                                                    parse: WebDesignCandidatePayload.decode)
+                let images = try await resolveWebImages(payload.images ?? [], cwd: cwd, room: room, run: run)
+                try Task.checkCancellation()
+                guard room.designRunID == run else { return }
+
+                let candidate = try await WebDesignBuilder.buildAgentCandidate(
+                    baseURL: storageRoot,
+                    baseSourceFolder: baseSourceURL,
+                    payload: payload,
+                    imageData: images
+                ) { stage in
+                    await MainActor.run {
+                        guard room.designRunID == run else { return }
+                        room.designProgress = stage
+                    }
+                }
+                candidateServer = candidate.server
+                try Task.checkCancellation()
+                guard room.designRunID == run else {
+                    candidate.server.stop(removeWorkingDirectory: true)
+                    return
+                }
+
+                room.designProgress = String(localized: "Verifying rendered preview…")
+                let verified = try await WebDesignRenderVerifier.verify(candidate: candidate, verifyImages: true)
+                verifiedPreview = verified
+                candidateServer = nil
+                try Task.checkCancellation()
+                guard room.designRunID == run else {
+                    verified.release()
+                    return
+                }
+
+                room.designProgress = String(localized: "Saving Web design version…")
+                let versionID = UUID()
+                let metadata = try await Task.detached(priority: .userInitiated) {
+                    try WebDesignBuilder.publishImmutableVersion(
+                        baseURL: storageRoot,
+                        planID: plan.id,
+                        versionID: versionID,
+                        candidate: candidate,
+                        snapshotPNG: verified.snapshotPNG,
+                        routeElementIDs: verified.routeElementIDs,
+                        elementLabels: verified.elementLabels
+                    )
+                }.value
+                try Task.checkCancellation()
+                guard room.designRunID == run else {
+                    verified.release()
+                    WebDesignStorage.deleteVersionArtifacts(sourceFolderPath: metadata.sourceFolderPath)
+                    return
+                }
+
+                let saved = try threadStore.saveWebDesignVersion(id: versionID, metadata: metadata, planID: plan.id, sending: commentIDs)
+                WebDesignPreparedRegistry.shared.store(verified, for: saved.id, planID: plan.id)
+                verifiedPreview = nil
+                room.designError = nil
+                room.lastDesignReworkRequest = nil
+                room.didPublishDesign(saved)
+                room.designComments = try threadStore.designComments(planID: plan.id)
+                if reworking || !room.designToolCalls.isEmpty {
+                    let reply = payload.reply?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let published = String(localized: "Published v\(saved.number).")
+                    let text = [reply, published].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                    try appendStudioMessage(.init(isUser: false, text: text, toolCalls: room.designToolCalls), to: \.designChat, room: room)
+                }
+            } catch {
+                verifiedPreview?.release()
+                candidateServer?.stop(removeWorkingDirectory: true)
+                if room.designRunID == run && !Task.isCancelled {
+                    room.designError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private nonisolated static func summarizeWebSourceFiles(in sourceURL: URL, paths: [String]) -> String {
+        let assets = paths.filter { $0.hasPrefix("public/") }
+        var sections = ["Existing public assets:\n" + assets.joined(separator: "\n")]
+        var remaining = 120_000
+        for rel in paths where rel.hasPrefix("src/") && remaining > 0 {
+            guard let fileURL = try? WebDesignFingerprints.resolveFileURL(relativePath: rel, inside: sourceURL),
+                  let handle = try? FileHandle(forReadingFrom: fileURL) else { continue }
+            defer { try? handle.close() }
+            guard let bytes = try? handle.read(upToCount: min(remaining, 40_000)) else { continue }
+            remaining -= bytes.count
+            sections.append("--- \(rel) ---\n" + String(decoding: bytes, as: UTF8.self))
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    private func resolveWebImages(_ images: [WebDesignCandidatePayload.ImageAsset], cwd: String,
+                                  room: CodingPlanRoom, run: UUID) async throws -> [String: Data] {
+        var resolved: [String: Data] = [:]
+        for image in images {
+            try Task.checkCancellation()
+            if let source = image.projectPath {
+                resolved[image.path] = try await Task.detached {
+                    try Data(contentsOf: WebDesignWorkspace.projectImage(source, cwd: cwd))
+                }.value
+            } else if let prompt = image.prompt {
+                room.designProgress = "Generating \(image.path)…"
+                let arguments: JSONValue = .object(["kind": .string("image"), "prompt": .string(prompt)])
+                let id = UUID().uuidString
+                room.designToolCalls.append(ToolCall(id: id, name: "ide__generate_media", input: arguments.objectValue ?? [:]))
+                let output = try await handleMediaTool(name: "ide__generate_media", arguments: arguments, sessionKey: run.uuidString)
+                try Task.checkCancellation()
+                guard let path = output["savedPath"]?.stringValue else { throw DesignFormatError("Image generation returned no file.") }
+                resolved[image.path] = try await Task.detached {
+                    try WebDesignWorkspace.generatedPNG(at: URL(fileURLWithPath: path))
+                }.value
+                if let index = room.designToolCalls.firstIndex(where: { $0.id == id }) {
+                    room.designToolCalls[index].result = image.path
+                }
+            }
+        }
+        return resolved
+    }
+
+    private func designReply<T>(_ original: String, plan: CodingPlan, cwd: String, room: CodingPlanRoom, run: UUID,
+                                validateText: @escaping @Sendable (String) throws -> Void = DesignReply.checkStreamingSize,
+                                parse: (String) throws -> T) async throws -> T {
         var prompt = original
         for attempt in 0...1 {
             try Task.checkCancellation()
             do {
+                let earlier = room.designToolCalls
                 let reply = try await planningTurn(model: plan.configuration.host, prompt: prompt, cwd: cwd,
-                                                   validateText: DesignReply.checkStreamingSize)
+                                                   validateText: validateText) { turn in
+                    guard room.designRunID == run else { return }
+                    room.designToolCalls = earlier + turn.toolCalls
+                }
+                try Task.checkCancellation()
+                room.designToolCalls = earlier + reply.toolCalls
                 return try parse(reply.text)
             } catch {
                 try Task.checkCancellation()
@@ -193,4 +652,3 @@ extension AppState {
         throw CancellationError()
     }
 }
-

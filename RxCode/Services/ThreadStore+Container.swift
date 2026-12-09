@@ -34,10 +34,12 @@ extension ThreadStore {
     }
 
     /// In-memory store over the full schema, for tests.
-    static func inMemory() -> ThreadStore {
+    static func inMemory(baseURL: URL? = nil) -> ThreadStore {
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         let container = try! ModelContainer(for: schema, configurations: [config])
-        return ThreadStore(container: container)
+        let storageRoot = baseURL ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("RxCodeInMemory-\(UUID().uuidString)", isDirectory: true)
+        return ThreadStore(container: container, storageRootURL: storageRoot)
     }
 
     /// Convenience initializer creating its own `ModelContainer` rooted at the
@@ -48,7 +50,7 @@ extension ThreadStore {
         let config = ModelConfiguration(schema: schema, url: url)
         do {
             let container = try ModelContainer(for: schema, configurations: [config])
-            let store = ThreadStore(container: container)
+            let store = ThreadStore(container: container, storageRootURL: baseURL)
             // Sweep hook cards left mid-run by a previous launch so they don't
             // rebuild as a perpetual spinner.
             store.finalizeInterruptedHooks()
@@ -58,12 +60,15 @@ extension ThreadStore {
             store.pruneUsageBuckets()
             store.pruneRateLimitHistory()
             store.backfillThreadSummaryCreatedAt()
+            Task.detached(priority: .utility) {
+                WebDesignStorage.recoverAbandonedTemporaryDirectories(baseURL: baseURL)
+            }
             return store
         } catch {
             // Fall back to an in-memory container so the app still launches.
             let fallback = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
             let container = try! ModelContainer(for: schema, configurations: [fallback])
-            let store = ThreadStore(container: container)
+            let store = ThreadStore(container: container, storageRootURL: baseURL)
             store.logger.error("Falling back to in-memory ChatThread store: \(error.localizedDescription)")
             return store
         }

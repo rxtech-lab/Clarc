@@ -41,8 +41,14 @@ final class PermissionAutoReviewService {
     /// Never throws: a reviewer that can't decide yields a high-risk review whose
     /// reason tells the user why they are being asked.
     func review(_ request: PermissionReviewRequest) async -> PermissionReview {
-        if let review = PermissionReviewRules.readOnlyReview(for: request) { return review }
-        switch reviewer() {
+        let settings = PermissionReviewSettings.load()
+        let immediateReview = if settings.reviewer == .appleIntelligence {
+            AppleIntelligencePermissionReviewer.preflight(request)
+        } else {
+            PermissionReviewRules.readOnlyReview(for: request)
+        }
+        if let immediateReview { return immediateReview }
+        switch reviewer(settings: settings) {
         case .failure(let error):
             logger.info("auto review unavailable: \(error.localizedDescription, privacy: .public)")
             return PermissionReview(risk: .high, reason: error.localizedDescription, lowRiskProbability: nil, reviewer: "RxCode")

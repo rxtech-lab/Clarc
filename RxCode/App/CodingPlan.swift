@@ -77,6 +77,7 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
     var implementationReview: CodingPlanImplementationReview?
     var approvedVersionID: UUID?
     var approvedDesignVersionID: UUID?
+    var designPlatform: DesignPlatform?
     var lastError: String?
     var updatedAt: Date?
     var storyboardChat: [PlanStudioMessage]?
@@ -430,7 +431,11 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         }
     }
 
-    static func implementationPrompt(for version: Version, design: DesignVersion? = nil) -> String {
+    static func implementationPrompt(
+        for version: Version,
+        design: DesignVersion? = nil,
+        designComments: [DesignComment] = []
+    ) -> String {
         var plan = "Implement this approved plan and verify the result.\n\n\(handoffMarkdown(for: version, design: design))"
         if let scenes = version.storyboard {
             let sequence = scenes.enumerated().map { index, scene in
@@ -440,8 +445,49 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
             plan += "\n\n## Storyboard\n\n" + sequence.joined(separator: "\n")
         }
         guard let design else { return plan }
-        let screens = design.mock.screens.map { "- \($0.name) (\($0.id))" }.joined(separator: "\n")
-        return plan + "\n\n## Approved design v\(design.number)\n\nStart at \(design.mock.startScreenID).\n\n" +
+        if let web = design.web {
+            let routes = web.routes.map { "- \($0.name) (`\($0.path)`)" }.joined(separator: "\n")
+            let files = web.fileFingerprints.keys.sorted().map { "- `\($0)`" }.joined(separator: "\n")
+            let deps = web.dependencyVersions.keys.sorted().map { key in
+                "- `\(key)`: `\(web.dependencyVersions[key] ?? "")`"
+            }.joined(separator: "\n")
+            let relevantFeedback = designComments.filter { $0.status == .open || $0.status == .orphaned }
+            let feedbackSection: String
+            if relevantFeedback.isEmpty {
+                feedbackSection = "None."
+            } else {
+                feedbackSection = relevantFeedback.map { note in
+                    let origin = note.webOriginSummary.map { " [\($0)]" } ?? ""
+                    let missing = note.status == .orphaned ? " (target no longer present)" : ""
+                    return "- \(note.nodeLabel) (`\(note.nodeID)`)\(origin)\(missing): \(note.text)"
+                }.joined(separator: "\n")
+            }
+            return plan + """
+
+            ## Approved Web design v\(design.number)
+
+            Use this approved Web design as your visual and interactive reference. Read the durable source folder below without modifying any file inside it. Apply all implementation edits exclusively inside the target project, adapting the appearance and behavior to the target project's existing framework, components, and file layout.
+
+            - Durable source folder: `\(web.sourceFolderPath)`
+            - Entry page: `\(web.entryRoute)`
+            - Verification runtime: `Node.js \(web.verifiedNodeVersion)`
+
+            ### Named routes
+            \(routes)
+
+            ### Source files
+            \(files)
+
+            ### Locked dependency versions (package-lock.json)
+            \(deps)
+
+            ### Open feedback for v\(design.number)
+            \(feedbackSection)
+            """
+        }
+        guard let mock = design.mock else { return plan }
+        let screens = mock.screens.map { "- \($0.name) (\($0.id))" }.joined(separator: "\n")
+        return plan + "\n\n## Approved design v\(design.number)\n\nStart at \(mock.startScreenID).\n\n" +
             screens + "\n\n" + DesignReply.fence + "\n" + design.json + "\n" + DesignReply.endFence
     }
 }

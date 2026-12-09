@@ -8,10 +8,24 @@ final class CodingPlanRoom {
     var plan: CodingPlan { didSet { if !keepsRevision { revision = UUID() } } }
     var designRunID: UUID?
     var designProgress: String?
+    var designToolCalls: [ToolCall] = []
     var designError: String?
+    struct DesignReworkRequest {
+        let baseVersionID: UUID?
+        let commentIDs: Set<UUID>
+        let issues: [DesignIssue]
+        let message: String
+        let history: String
+    }
+
     var designVersions: [DesignVersion] = []
     var designComments: [DesignComment] = []
     var designSimulatorStatus: DesignSimulatorStatus = .idle
+    /// Set when post-debate or manual-edit auto-drafting is waiting for the user's one-time platform choice.
+    var awaitingDesignPlatform = false
+    /// Preserves the creation mode (agent draft vs scratch) across retries.
+    var lastDesignCreationMode: DesignCreationMode?
+    @ObservationIgnored var lastDesignReworkRequest: DesignReworkRequest?
     @ObservationIgnored var designTask: Task<Void, Never>?
     @ObservationIgnored var loadedDesigns = false
     /// The agent is drawing the first mock UI from the plan. Continuing the debate or
@@ -19,6 +33,7 @@ final class CodingPlanRoom {
     var isDraftingDesign = false
     /// Set once the user stops the first draft or starts from scratch.
     @ObservationIgnored var skipsDesignDraft = false
+    var resolvedDesignPlatform: DesignPlatform? { plan.designPlatform ?? designVersions.last?.platform }
     var canRunDesign: Bool { runID == nil && designRunID == nil && !isHandingOff }
     var canContinuePlan: Bool { runID == nil && !isHandingOff && (designRunID == nil || isDraftingDesign) }
 
@@ -388,10 +403,38 @@ extension AppState {
         guard window.currentSessionId == originID else { return nil }
         var approved = sourceRoom.plan
         var design: DesignVersion?
+        var approvedFeedback: [DesignComment] = []
+        var designImages: [Attachment] = []
         if let id = approved.approvedDesignVersionID {
             guard let saved = try? threadStore.designVersion(id: id), saved.planID == approved.id else {
                 room.plan.lastError = String(localized: "The approved design is missing. Reopen Design Studio to approve a version.")
                 return nil
+            }
+            if let web = saved.web {
+                do {
+                    try WebDesignFingerprints.verify(
+                        expected: web.fileFingerprints,
+                        in: URL(fileURLWithPath: web.sourceFolderPath, isDirectory: true),
+                        versionNumber: saved.number
+                    )
+                } catch {
+                    room.plan.lastError = error.localizedDescription
+                    return nil
+                }
+                if let snapshotPath = web.snapshotPath, FileManager.default.fileExists(atPath: snapshotPath) {
+                    designImages.append(Attachment(type: .image, name: "design-v\(saved.number)-preview.png", path: snapshotPath))
+                }
+            }
+            let allVersions = (try? threadStore.designVersions(planID: approved.id)) ?? []
+            let originIDs = Set(allVersions.filter { $0.number <= saved.number }.map(\.id))
+            let storedComments = ((try? threadStore.designComments(planID: approved.id)) ?? [])
+                .filter { originIDs.contains($0.versionID) }
+            if let web = saved.web {
+                approvedFeedback = WebDesignVersionMetadata.carryForward(comments: storedComments, to: web)
+                    .filter { $0.status == .open || $0.status == .orphaned }
+            } else if let mock = saved.mock {
+                approvedFeedback = DesignMock.carryForward(comments: storedComments, to: mock)
+                    .filter { $0.status == .open || $0.status == .orphaned }
             }
             design = saved
         }
@@ -421,8 +464,8 @@ extension AppState {
         let sceneImages = (version.storyboard ?? []).filter { $0.medium == .image }.map { scene in
             Attachment(type: .image, name: scene.image.lastPathComponent, path: scene.image.path)
         }
-        let attachments = images + sceneImages
-        let prompt = CodingPlan.implementationPrompt(for: version, design: design)
+        let attachments = images + sceneImages + designImages
+        let prompt = CodingPlan.implementationPrompt(for: version, design: design, designComments: approvedFeedback)
         let stream = await sendPrompt(buildPromptWithAttachments(prompt, attachments: attachments),
                                       displayText: display ?? prompt, attachments: attachments,
                                       implementationPlan: approved, in: window)

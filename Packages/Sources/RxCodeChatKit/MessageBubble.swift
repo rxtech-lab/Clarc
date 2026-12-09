@@ -315,9 +315,11 @@ struct MessageBubble: View {
                         userActionButton(systemName: isCopied ? "checkmark" : "doc.on.doc") {
                             copyToClipboard(message.content, feedback: $isCopied)
                         }
-                        userActionButton(systemName: "pencil") {
-                            editText = message.content
-                            isEditing = true
+                        if chatBridge.editAndResendHandler != nil {
+                            userActionButton(systemName: "pencil") {
+                                editText = message.content
+                                isEditing = true
+                            }
                         }
                     }
                     .padding(5)

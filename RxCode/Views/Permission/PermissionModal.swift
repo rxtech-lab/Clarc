@@ -14,7 +14,6 @@ struct PermissionModal: View {
             headerSection
             ClaudeThemeDivider()
             detailsSection
-            Spacer()
             buttonSection
         }
         .padding(24)
@@ -54,6 +53,7 @@ struct PermissionModal: View {
                 Text(request.toolName)
                     .font(.headline)
                     .foregroundStyle(ClaudeTheme.textPrimary)
+                    .lineLimit(2)
             }
 
             Spacer()
@@ -114,9 +114,9 @@ struct PermissionModal: View {
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(ClaudeTheme.textPrimary)
                     .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 120)
             .padding(8)
             .background(ClaudeTheme.codeBackground)
             .clipShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall))

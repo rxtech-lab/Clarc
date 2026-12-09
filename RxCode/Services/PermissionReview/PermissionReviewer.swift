@@ -23,6 +23,7 @@ nonisolated struct PermissionReviewRequest: Sendable, Equatable {
     /// ACP tool kind: read, edit, delete, move, search, execute, think, fetch, other.
     var toolKind: String?
     var toolInput: [String: JSONValue]
+    var toolPaths: [String] = []
 
     /// What a reviewer reads. Long inputs are cut so a reviewer stays fast and
     /// a pasted file can't crowd out the action itself.
