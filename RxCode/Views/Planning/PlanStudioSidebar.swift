@@ -121,13 +121,42 @@ struct PlanStudioSidebar: View {
             if let tools = message.toolCalls, !tools.isEmpty {
                 ChatTransientToolSummaryView(tools: tools)
             }
-            let content = ([message.text] + message.items.map(\.instruction)).filter { !$0.isEmpty }.joined(separator: "\n\n")
-            if !content.isEmpty {
-                ChatMessageBubble(message: ChatMessage(id: message.id, role: message.isUser ? .user : .assistant, content: content))
+            if message.isUser && !message.items.isEmpty {
+                designRefinementBubble(message)
+            } else if !message.text.isEmpty {
+                ChatMessageBubble(message: ChatMessage(id: message.id, role: message.isUser ? .user : .assistant, content: message.text))
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(message.isUser ? "studio-chat-user" : "studio-chat-agent")
+    }
+
+    private func designRefinementBubble(_ message: PlanStudioMessage) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !message.text.isEmpty {
+                MarkdownContentView(text: message.text, style: .rxCodeChatUser, expandsHorizontally: false)
+            }
+            ForEach(message.items) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(item.title, systemImage: "text.bubble.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ClaudeTheme.accentText)
+                        .lineLimit(2)
+                        .help(item.title)
+                    if !item.note.isEmpty {
+                        MarkdownContentView(text: item.note, style: .rxCodeChatUser, expandsHorizontally: false)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(9)
+                .background(ClaudeTheme.accent.opacity(0.10), in: .rect(cornerRadius: ClaudeTheme.cornerRadiusSmall))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("studio-chat-sent-item")
+            }
+        }
+        .bubbleStyle(.user)
+        .padding(.leading, 26)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private func row(_ message: PlanStudioMessage) -> some View {

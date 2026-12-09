@@ -27,6 +27,57 @@ extension CodingPlanTests {
         XCTAssertThrowsError(try payload.validate())
     }
 
+    func testWebRefinementMovesSubmittedCommentOutOfComposerUntilStopped() throws {
+        let room = try savedDesignRoom(designPlatform: .web)
+        let title = "Plan the big idea. Let your agents ship it."
+        let metadata = WebDesignVersionMetadata(
+            title: "Home", entryRoute: "/", routes: [.init(name: "Home", path: "/")],
+            sourceFolderPath: repo.path, snapshotPath: nil, fileFingerprints: [:],
+            dependencyVersions: [:], verifiedNodeVersion: "v22.19.0",
+            routeElementIDs: ["/": ["hero-heading"]], elementLabels: ["hero-heading": title]
+        )
+        let version = try state.threadStore.saveWebDesignVersion(metadata: metadata, planID: room.plan.id)
+        state.loadDesigns(room)
+        let note = "“RxCode is the native macOS workspace for coding with AI agents.”\n\nShorten the supporting copy."
+        let comment = DesignComment(planID: room.plan.id, versionID: version.id, screenID: "/",
+                                    nodeID: "hero-heading", nodeLabel: title, text: note, source: .web)
+        try state.addDesignComment(comment, room: room)
+        let studio = DesignStudioView(room: room)
+        XCTAssertEqual(studio.queuedComments.map(\.id), [comment.id])
+
+        let request = "Simplify the hero section."
+        state.reworkDesign(room: room, baseVersionID: version.id, commentIDs: [comment.id], message: request, cwd: repo.path)
+        defer { state.stopDesign(room) }
+        XCTAssertNotNil(room.designRunID)
+        XCTAssertTrue(studio.queuedComments.isEmpty)
+        let sent = try XCTUnwrap(room.plan.designChat?.last)
+        XCTAssertEqual(sent.text, request)
+        XCTAssertEqual(sent.items, [.init(id: comment.id, title: title, note: note)])
+        XCTAssertEqual(try state.threadStore.designComments(planID: room.plan.id).first?.status, .open)
+
+        if let path = ProcessInfo.processInfo.environment["RXCODE_STUDIO_REVIEW_PNG"] {
+            let content = NSHostingView(rootView: studio.sidePanel
+                .environment(state).environment(ChatBridge())
+                .background(Color(nsColor: .windowBackgroundColor))
+                .environment(\.colorScheme, .dark))
+            content.appearance = NSAppearance(named: .darkAqua)
+            content.frame.size = .init(width: 425, height: 480)
+            content.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            let pixels = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try pixels.write(to: URL(fileURLWithPath: path), options: .atomic)
+        }
+
+        let next = DesignComment(planID: room.plan.id, versionID: version.id, screenID: "/",
+                                 nodeID: "hero-heading", nodeLabel: title, text: "Keep the button visible.", source: .web)
+        try state.addDesignComment(next, room: room)
+        XCTAssertEqual(studio.queuedComments.map(\.id), [next.id])
+
+        state.stopDesign(room)
+        XCTAssertEqual(Set(studio.queuedComments.map(\.id)), [comment.id, next.id])
+    }
+
     func testWebSelectionOpensRefinementForExactPhrase() async throws {
         _ = isolatedWebStoreRoot()
         let room = try savedDesignRoom(designPlatform: .web)

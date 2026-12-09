@@ -41,6 +41,25 @@ final class PermissionAutoReviewTests: XCTestCase {
         XCTAssertNil(PermissionReviewRules.readOnlyReview(for: action))
     }
 
+    func testAppleIntelligenceSendsLongACPCommandOnce() throws {
+        let command = "python3 - <<'PY'\n" + String(repeating: "# A line in a long project-local script.\n", count: 120)
+            + "print('end of script')\nPY"
+        var action = request(kind: "execute", input: ["CommandLine": .string(command), "Cwd": .string("/tmp/project")])
+        action.toolTitle = command
+        XCTAssertGreaterThan(command.utf8.count, PermissionReviewRequest.maxInputCharacters)
+        XCTAssertNil(AppleIntelligencePermissionReviewer.preflight(action))
+
+        let prompt = try AppleIntelligencePermissionReviewer().prompt(for: action)
+        let encodedAction = try XCTUnwrap(prompt.split(separator: "\n").last)
+        let reviewText = try JSONDecoder().decode(String.self, from: Data(encodedAction.utf8))
+        XCTAssertEqual(reviewText.components(separatedBy: command).count, 2)
+        XCTAssertTrue(reviewText.contains(#""Cwd":"/tmp/project""#))
+        XCTAssertTrue(reviewText.hasSuffix(command))
+
+        action.toolInput["CommandLine"] = .string(command + "\nsudo systemsetup -settimezone UTC")
+        XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(action)?.risk, .high)
+    }
+
     func testAppleIntelligenceChecksACPCommandLineWorkingDirectory() {
         var action = request(kind: "execute", input: [
             "CommandLine": .string("rm -rf build"),
@@ -50,6 +69,26 @@ final class PermissionAutoReviewTests: XCTestCase {
 
         action.toolInput["Cwd"] = .string("/tmp")
         XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(action)?.risk, .high)
+    }
+
+    func testAppleIntelligenceChecksInlinePythonWriteDestinations() {
+        let cases: [(String, PermissionReview.Risk?)] = [
+            (#""Tests/ExampleTests.swift""#, nil),
+            (#""/tmp/outside-project/ExampleTests.swift""#, .high),
+            ("input()", .high),
+        ]
+        for (path, risk) in cases {
+            let command = """
+            python3 - <<'PY'
+            from pathlib import Path
+            path = Path(\(path))
+            path.write_text(path.read_text().replace('old', 'new'))
+            print('Updated Tests/ExampleTests.swift')
+            PY
+            """
+            let action = request(kind: "execute", input: ["CommandLine": .string(command), "Cwd": .string("/tmp/project")])
+            XCTAssertEqual(AppleIntelligencePermissionReviewer.preflight(action)?.risk, risk, path)
+        }
     }
 
     func testAppleIntelligenceRequiresApprovalForUnsafeOrUnclearCommands() {

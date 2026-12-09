@@ -5020,9 +5020,6 @@
         }
       }
     },
-    "Auto review could not inspect the full command." : {
-
-    },
     "Auto review could not resolve the working directory." : {
 
     },
@@ -32442,6 +32439,9 @@
 
     },
     "This action changes files outside the project or has an unclear target." : {
+
+    },
+    "This action is too large for Apple Intelligence to review. Review the input before allowing it." : {
 
     },
     "This agent didn't advertise a model selector. The model picker shows a single \"Default\" entry — the agent picks its own model at runtime. Click Fetch to retry." : {

@@ -37,8 +37,10 @@ extension DesignStudioView {
     }
 
     /// Open comments for the currently displayed version go with the next refinement message.
-    private var queuedComments: [DesignComment] {
-        (displayedVersion ?? room.designVersions.last).map { notes(for: $0).filter { $0.status == .open } } ?? []
+    var queuedComments: [DesignComment] {
+        guard let version = displayedVersion ?? room.designVersions.last else { return [] }
+        let submitted = room.designRunID == nil ? [] : (room.lastDesignReworkRequest?.commentIDs ?? [])
+        return notes(for: version).filter { $0.status == .open && !submitted.contains($0.id) }
     }
 
     private var chat: some View {
