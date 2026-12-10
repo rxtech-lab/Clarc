@@ -29,6 +29,7 @@ struct VideoTake: Identifiable, Equatable {
     var path: String? { output["savedPath"]?.stringValue }
     var width: Int? { output["width"]?.numberValue.map(Int.init) }
     var height: Int? { output["height"]?.numberValue.map(Int.init) }
+    var frames: Int? { output["frames"]?.numberValue.flatMap { Int(exactly: $0) } }
     var elapsedSeconds: Int? { output["elapsedSeconds"]?.numberValue.map(Int.init) }
     var model: String? { output["model"]?.stringValue }
     /// The start frame this clip continued from: recorded by the tool, else
@@ -270,7 +271,7 @@ private struct VideoStage: View {
         switch take.phase {
         case .ready:
             if let player {
-                VideoPlayer(player: player)
+                ChatVideoPlayer(player: player)
                     .aspectRatio(take.aspectRatio, contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel(Text("Generated video player", bundle: .module))
@@ -386,6 +387,7 @@ private struct VideoStage: View {
     private var metaLine: String? {
         var parts: [String] = []
         if let width = take.width, let height = take.height { parts.append("\(width)×\(height)") }
+        if let frames = take.frames { parts.append(String(localized: "\(frames) frames", bundle: .module)) }
         if let seconds = take.elapsedSeconds { parts.append(VideoStudioFormat.madeIn(seconds)) }
         if let model = take.model { parts.append(model) }
         if parts.isEmpty, take.phase == .generating {
@@ -477,7 +479,7 @@ private struct VideoStudioEmptyStage: View {
         ContentUnavailableView {
             Label { Text("Make a Video", bundle: .module) } icon: { Image(systemName: "film") }
         } description: {
-            Text("Describe a scene below and \(chatBridge.modelDisplayName) renders a short clip with sound.", bundle: .module)
+            Text("Describe a scene below and \(chatBridge.modelDisplayName) renders a short clip.", bundle: .module)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

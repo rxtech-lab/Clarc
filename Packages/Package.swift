@@ -38,6 +38,7 @@ let package = Package(
             name: "RxCodeCore",
             dependencies: [
                 "CExternalDataReader",
+                "RxCodeExtensionSDK",
                 .product(name: "RxAttachmentField", package: "RxAttachmentField"),
                 .product(name: "libwebp", package: "libwebp-Xcode"),
             ],
@@ -52,6 +53,7 @@ let package = Package(
                 .product(name: "RxAttachmentField", package: "RxAttachmentField"),
                 "DiffView",
                 "RxCodeCore",
+                "RxCodeExtensionSDK",
                 .product(name: "RxAgentSDK", package: "RxAgentSDK"),
             ],
             path: "Sources/RxCodeChatKit",

@@ -155,16 +155,31 @@ public struct QueuedMessage: Identifiable, Sendable {
 public enum GeneralRoute: String, Codable, Sendable, CaseIterable, Hashable {
     case tasks
     case briefing
-    case chat
     /// Personal agents, their subagents, memory and schedules.
     case agents
     /// Kept so saved windows and links still decode. Schedules now live in the
     /// Agents tab, which this route opens.
     case scheduled
 
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let value = try container.decode(String.self)
+        if value == "chat" {
+            self = .agents
+        } else if let route = Self(rawValue: value) {
+            self = route
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown workspace route: \(value)")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
     public var displayName: LocalizedStringResource {
         switch self {
-        case .chat: return "Chat"
         case .tasks: return "Projects"
         case .briefing: return "Briefing"
         case .agents: return "Agents"
@@ -178,7 +193,6 @@ public enum GeneralRoute: String, Codable, Sendable, CaseIterable, Hashable {
 
     public var systemImage: String {
         switch self {
-        case .chat: return "bubble.left.and.bubble.right"
         case .tasks: return "checklist"
         case .briefing: return "text.page"
         case .agents: return "person.2.badge.gearshape"
@@ -188,7 +202,18 @@ public enum GeneralRoute: String, Codable, Sendable, CaseIterable, Hashable {
 
     /// Routes whose page hosts a chat, so a pending thread load must survive
     /// navigating to them.
-    public var hostsChat: Bool { self == .chat || self == .agents }
+    public var hostsChat: Bool { self == .agents }
+}
+
+public enum ConversationRequest: Equatable, Sendable {
+    case workspaceHistory
+    case newWorkspaceChat(localModelID: String? = nil)
+    case thread(id: String, projectID: UUID? = nil, inAgents: Bool = false)
+}
+
+public enum ConversationOpening: Equatable, Sendable {
+    case loading(id: String, projectID: UUID?, inAgents: Bool)
+    case unavailable
 }
 
 @Observable
@@ -206,6 +231,9 @@ public final class WindowState {
 
     public var selectedProject: Project?
     public var currentSessionId: String?
+    public var showsWorkspaceConversation = false
+    public var conversationOpening: ConversationOpening?
+    public var pendingConversationRequest: ConversationRequest?
 
     // MARK: - Pending Worktree (new-chat view)
 
@@ -462,6 +490,12 @@ public final class WindowState {
 
     public func cancelSessionSwitchTask() {
         sessionSwitchTask?.cancel()
+        finishSessionSwitchTask()
+    }
+
+    public func finishSessionSwitchTask() {
+        sessionSwitchTask = nil
+        if conversationOpening != nil { conversationOpening = nil }
     }
 
     public func setSessionSwitchTask(_ task: Task<Void, Never>) {

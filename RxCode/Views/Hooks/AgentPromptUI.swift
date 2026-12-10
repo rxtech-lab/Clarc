@@ -22,13 +22,13 @@ struct AgentPromptUIModifier: ViewModifier {
     }
 
     private var presentedPrompt: Prompt? {
-        if (windowState.generalRoute == nil || windowState.generalRoute == .chat),
+        if (windowState.generalRoute?.hostsChat ?? true),
            let confirmation = appState.agentConfirmations(forSession: windowState.currentSessionId ?? windowState.newSessionKey).first,
            !confirmation.isMinimized {
             return .confirmation(confirmation)
         }
         let sessionKey = appState.resolveCurrentSessionId(windowState.currentSessionId ?? windowState.newSessionKey)
-        if (windowState.generalRoute == nil || windowState.generalRoute == .chat),
+        if (windowState.generalRoute?.hostsChat ?? true),
            let request = appState.extensionEnablementRequests.first(where: {
                appState.resolveCurrentSessionId($0.sessionKey) == sessionKey
            }) {

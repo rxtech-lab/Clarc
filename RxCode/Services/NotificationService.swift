@@ -4,6 +4,12 @@ import RxCodeCore
 import RxCodeSync
 import os.log
 
+struct ThreadNotificationLink: Equatable {
+    let workspaceID: String?
+    let projectID: UUID
+    let sessionID: String
+}
+
 /// Thin wrapper around UNUserNotificationCenter for "response complete" banners.
 /// Notifications carry the project ID in userInfo so taps can route back to the
 /// correct project window.
@@ -22,9 +28,16 @@ final class NotificationService: NSObject {
     /// Which platforms each notification goes to. Mirrors `AppState.notificationRouting`.
     var routing = NotificationRouting()
 
-    /// Invoked on the main actor when the user clicks a notification.
-    /// Parameters: projectId, sessionId
-    var onNotificationTapped: ((UUID, String) -> Void)?
+    private var onNotificationTapped: ((ThreadNotificationLink) -> Void)?
+    private var pendingThreadLink: ThreadNotificationLink?
+
+    func handleThreadLinks(_ handler: @escaping (ThreadNotificationLink) -> Void) {
+        onNotificationTapped = handler
+        if let pendingThreadLink {
+            self.pendingThreadLink = nil
+            handler(pendingThreadLink)
+        }
+    }
 
     override init() {
         super.init()
@@ -45,7 +58,7 @@ final class NotificationService: NSObject {
 
     /// Post a "permission needed" notification when the CLI queues a tool approval.
     /// Silently no-ops if the user hasn't granted notification permission.
-    func postPermissionNeeded(toolName: String, projectName: String?, projectId: UUID?, sessionId: String?) async {
+    func postPermissionNeeded(toolName: String, projectName: String?, projectId: UUID?, sessionId: String?, workspaceID: String?) async {
         guard !isRunningTests else { return }
         let projectSuffixForMirror: String = projectName.map { " — \($0)" } ?? ""
         await fanoutToMobile(for: .permissionRequest, .init(
@@ -71,6 +84,7 @@ final class NotificationService: NSObject {
         content.body = String(format: bodyFormat, toolName)
         content.sound = .default
         var userInfo: [String: Any] = [:]
+        if let workspaceID { userInfo["workspaceId"] = workspaceID }
         if let projectId { userInfo["projectId"] = projectId.uuidString }
         if let sessionId { userInfo["sessionId"] = sessionId }
         content.userInfo = userInfo
@@ -90,7 +104,7 @@ final class NotificationService: NSObject {
 
     /// Post a "question needed" notification when the CLI invokes AskUserQuestion.
     /// Silently no-ops if the user hasn't granted notification permission.
-    func postQuestionNeeded(projectName: String?, projectId: UUID?, sessionId: String?) async {
+    func postQuestionNeeded(projectName: String?, projectId: UUID?, sessionId: String?, workspaceID: String?) async {
         guard !isRunningTests else { return }
         let projectSuffixForMirror: String = projectName.map { " — \($0)" } ?? ""
         await fanoutToMobile(for: .question, .init(
@@ -115,6 +129,7 @@ final class NotificationService: NSObject {
         )
         content.sound = .default
         var userInfo: [String: Any] = [:]
+        if let workspaceID { userInfo["workspaceId"] = workspaceID }
         if let projectId { userInfo["projectId"] = projectId.uuidString }
         if let sessionId { userInfo["sessionId"] = sessionId }
         content.userInfo = userInfo
@@ -299,7 +314,7 @@ final class NotificationService: NSObject {
     /// Mobile fan-out always runs; the local macOS banner is skipped when
     /// `postLocalBanner` is false (e.g. the desktop app is foregrounded).
     func postResponseComplete(
-        title: String, body: String, projectId: UUID, sessionId: String,
+        title: String, body: String, projectId: UUID, sessionId: String, workspaceID: String?,
         postLocalBanner: Bool = true
     ) async {
         guard !isRunningTests else { return }
@@ -323,11 +338,14 @@ final class NotificationService: NSObject {
         let desktopBody = cleanBody.isEmpty
             ? NSLocalizedString("Response complete", comment: "Notification body when Claude finishes a response")
             : cleanBody
-        await postDesktopResponse(payload, body: desktopBody)
+        await postDesktopResponse(payload, workspaceID: workspaceID, body: desktopBody)
     }
 
     /// Each bubble is a separate notification containing its original Markdown text.
-    func postAgentReplies(title: String, replies: [String], projectId: UUID, sessionId: String, postLocalBanner: Bool) {
+    func postAgentReplies(
+        title: String, replies: [String], projectId: UUID, sessionId: String, workspaceID: String?, postLocalBanner: Bool,
+        shouldPostToMobile: @escaping @MainActor () -> Bool
+    ) {
         guard !isRunningTests else { return }
         let payloads = replies.map { reply in
             NotificationPayload(
@@ -342,18 +360,21 @@ final class NotificationService: NSObject {
             let postToDevices = routing[.agentResponseComplete].contains(.pairedDevices)
             let postToDesktop = postLocalBanner ? await canPostDesktopBanner(for: .agentResponseComplete) : false
             for payload in payloads {
-                if postToDesktop { await postDesktopResponse(payload) }
-                if postToDevices { await MobileSyncService.shared.deliverNotification(payload) }
+                if postToDesktop { await postDesktopResponse(payload, workspaceID: workspaceID) }
+                if postToDevices, shouldPostToMobile() {
+                    await MobileSyncService.shared.deliverNotification(payload)
+                }
             }
         }
     }
 
-    private func postDesktopResponse(_ payload: NotificationPayload, body: String? = nil) async {
+    private func postDesktopResponse(_ payload: NotificationPayload, workspaceID: String?, body: String? = nil) async {
         let content = UNMutableNotificationContent()
         content.title = payload.title
         content.body = body ?? payload.body
         content.sound = .default
         var userInfo: [String: Any] = [:]
+        if let workspaceID { userInfo["workspaceId"] = workspaceID }
         if let projectId = payload.projectID { userInfo["projectId"] = projectId.uuidString }
         if let sessionId = payload.sessionID { userInfo["sessionId"] = sessionId }
         content.userInfo = userInfo
@@ -374,7 +395,7 @@ final class NotificationService: NSObject {
     /// Post a message an agent sent to the user. Goes to paired devices and/or
     /// this Mac per its routing; the banner shows even while RxCode is active
     /// because the agent explicitly asked for the user's attention.
-    func postAgentMessage(title: String, body: String, projectId: UUID?, sessionId: String?) async {
+    func postAgentMessage(title: String, body: String, projectId: UUID?, sessionId: String?, workspaceID: String?) async {
         guard !isRunningTests else { return }
         let cleanBody = stripMarkdown(body)
         await fanoutToMobile(for: .agentMessage, .init(
@@ -391,6 +412,7 @@ final class NotificationService: NSObject {
         content.body = cleanBody
         content.sound = .default
         var userInfo: [String: Any] = [:]
+        if let workspaceID { userInfo["workspaceId"] = workspaceID }
         if let projectId { userInfo["projectId"] = projectId.uuidString }
         if let sessionId { userInfo["sessionId"] = sessionId }
         content.userInfo = userInfo
@@ -470,9 +492,15 @@ extension NotificationService: UNUserNotificationCenterDelegate {
               let projectId = UUID(uuidString: projectIdString),
               let sessionId = userInfo["sessionId"] as? String else { return }
 
+        let workspaceID = userInfo["workspaceId"] as? String
         await MainActor.run {
             NSApp.activate(ignoringOtherApps: true)
-            self.onNotificationTapped?(projectId, sessionId)
+            let link = ThreadNotificationLink(workspaceID: workspaceID, projectID: projectId, sessionID: sessionId)
+            if let handler = self.onNotificationTapped {
+                handler(link)
+            } else {
+                self.pendingThreadLink = link
+            }
         }
     }
 }

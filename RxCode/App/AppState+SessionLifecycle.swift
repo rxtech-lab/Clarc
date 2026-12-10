@@ -21,6 +21,7 @@ extension AppState {
     /// Leaves the current thread for an empty composer, without the agent
     /// redirect of `startNewChat`.
     func beginNewChat(in window: WindowState) {
+        window.cancelSessionSwitchTask()
         if isStreaming(in: window) { detachCurrentStream(in: window) }
         saveDraft(in: window)
         saveQueue(in: window)
@@ -33,6 +34,7 @@ extension AppState {
            let project = projects.first(where: { $0.id == projectId }) {
             window.selectedProject = project
         }
+        window.showsWorkspaceConversation = window.selectedProject?.isGlobalChat == true
         window.generalRoute = chatRoute(for: window.selectedProject)
         window.currentSessionId = nil
         window.sessionAgentProvider = nil

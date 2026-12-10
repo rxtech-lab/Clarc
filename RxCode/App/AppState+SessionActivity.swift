@@ -43,6 +43,11 @@ extension AppState {
         if let sessionID { markCompletionRead(for: sessionID) }
     }
 
+    func isViewingChat(_ sessionID: String) -> Bool {
+        let id = resolveCurrentSessionId(sessionID)
+        return viewedChatSessions.values.contains { resolveCurrentSessionId($0) == id }
+    }
+
     func markCompletionRead(for sessionID: String) {
         let id = resolveCurrentSessionId(sessionID)
         guard sessionActivity[id]?.hasUncheckedCompletion == true else { return }

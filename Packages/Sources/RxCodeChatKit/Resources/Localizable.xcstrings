@@ -231,6 +231,12 @@
     "%lld files changed" : {
 
     },
+    "%lld fps (checkpoint)" : {
+
+    },
+    "%lld frames" : {
+
+    },
     "%lld lines added" : {
 
     },
@@ -1097,6 +1103,9 @@
 
     },
     "Auto" : {
+
+    },
+    "Auto can choose values for unset controls when you generate." : {
 
     },
     "Auto-fix PR CI failures and review comments" : {
@@ -2235,7 +2244,7 @@
     "Describe a picture below and %@ paints it. Attach an image to refine it." : {
 
     },
-    "Describe a scene below and %@ renders a short clip with sound." : {
+    "Describe a scene below and %@ renders a short clip." : {
 
     },
     "Describe a video…" : {
@@ -2755,6 +2764,9 @@
     "Edit Value" : {
 
     },
+    "Effective Frame Count" : {
+
+    },
     "Emphasize" : {
 
     },
@@ -3101,10 +3113,10 @@
     "First Page" : {
 
     },
-    "Frame rate: %lld fps" : {
+    "Frame Rate (fps)" : {
 
     },
-    "Frames: %lld" : {
+    "Frames" : {
 
     },
     "from %@" : {
@@ -3187,6 +3199,9 @@
     "Generating video" : {
 
     },
+    "Generation" : {
+
+    },
     "Generation activity" : {
 
     },
@@ -3199,19 +3214,16 @@
     "Guidance: %@" : {
 
     },
-    "H3 guidance is fixed at 1.0. A fixed seed helps compare settings. Quality settings apply to future local video generations across windows." : {
+    "Ha ha" : {
 
     },
-    "Ha ha" : {
+    "Height (px)" : {
 
     },
     "Height: %lld px" : {
 
     },
     "Hidden Views" : {
-
-    },
-    "Higher presets increase resolution and sampling work, using more memory and time. Results depend on the model; these presets do not add an upscaling pass." : {
 
     },
     "How can I help you?" : {
@@ -5608,6 +5620,9 @@
         }
       }
     },
+    "Sampling Steps" : {
+
+    },
     "Sampling steps: %lld" : {
 
     },
@@ -5862,6 +5877,9 @@
         }
       }
     },
+    "Set by the checkpoint" : {
+
+    },
     "Set model effort level" : {
       "localizations" : {
         "en" : {
@@ -5980,6 +5998,9 @@
           }
         }
       }
+    },
+    "Settings Mode" : {
+
     },
     "Share free 1-week passes" : {
       "localizations" : {
@@ -6302,6 +6323,9 @@
         }
       }
     },
+    "Start image required" : {
+
+    },
     "Start in plan mode" : {
       "localizations" : {
         "ko" : {
@@ -6547,6 +6571,19 @@
       }
     },
     "The model will load again when you send the next message." : {
+
+    },
+    "The saved value of %lld frames resolves to %lld for this model." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The saved value of %1$lld frames resolves to %2$lld for this model."
+          }
+        }
+      }
+    },
+    "The saved value of %lld is ignored for this model." : {
 
     },
     "The setup agent is reading this model's README to build its settings" : {
@@ -6970,6 +7007,9 @@
     "Unable to Save" : {
 
     },
+    "Unsupported" : {
+
+    },
     "Untitled prompt" : {
 
     },
@@ -7123,10 +7163,16 @@
     "Video Not Found" : {
 
     },
-    "Video quality and advanced settings" : {
+    "Video quality and generation settings" : {
 
     },
     "Video Settings" : {
+
+    },
+    "Video Settings Unavailable" : {
+
+    },
+    "Video Settings…" : {
 
     },
     "View" : {
@@ -7349,6 +7395,9 @@
           }
         }
       }
+    },
+    "Width (px)" : {
+
     },
     "Width, height, steps and guidance apply when the preset is Custom. Distilled models usually want guidance 1.0." : {
 

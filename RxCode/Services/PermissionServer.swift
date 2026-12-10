@@ -46,6 +46,7 @@ actor PermissionServer {
         var continuations: [CheckedContinuation<DecisionOutcome, Never>]
         let request: PermissionRequest
         let autoApproveReadOnlyBash: Bool
+        let sdkTurnID: UUID?
         /// Populated by `respondAskUserQuestion` so the hook response can carry back
         /// the user's answer as `updatedInput`.
         var updatedInput: JSONValue?
@@ -54,6 +55,7 @@ actor PermissionServer {
         var reasonOverride: String?
     }
     private var pending: [String: Pending] = [:]
+    private var sdkTurnModes: [UUID: PermissionMode] = [:]
 
     /// In-memory only; cleared on `stop()`.
     private var sessionToolAllows: Set<String> = []
@@ -77,8 +79,33 @@ actor PermissionServer {
         return "\(sid)::\(scope)"
     }
 
-    /// Subscribers observe each newly queued request.
-    private var subscribers: [UUID: AsyncStream<PermissionRequest>.Continuation] = [:]
+    enum RequestChange: Sendable {
+        case queued(PermissionRequest)
+        case withdrawn(PermissionRequest)
+    }
+
+    private enum Subscriber {
+        case requests(AsyncStream<PermissionRequest>.Continuation)
+        case changes(AsyncStream<RequestChange>.Continuation)
+
+        func yield(_ change: RequestChange) {
+            switch self {
+            case .requests(let continuation):
+                if case .queued(let request) = change { continuation.yield(request) }
+            case .changes(let continuation):
+                continuation.yield(change)
+            }
+        }
+
+        func finish() {
+            switch self {
+            case .requests(let continuation): continuation.finish()
+            case .changes(let continuation): continuation.finish()
+            }
+        }
+    }
+
+    private var subscribers: [UUID: Subscriber] = [:]
 
     // MARK: - Init
 
@@ -89,10 +116,7 @@ actor PermissionServer {
     func subscribe() -> (token: UUID, stream: AsyncStream<PermissionRequest>) {
         let token = UUID()
         let stream = AsyncStream<PermissionRequest> { continuation in
-            self.subscribers[token] = continuation
-            for entry in pending.values where !Self.isExitPlanModeTool(entry.request.toolName) {
-                continuation.yield(entry.request)
-            }
+            addSubscriber(.requests(continuation), token: token)
             continuation.onTermination = { [weak self] _ in
                 Task { await self?.unsubscribe(token: token) }
             }
@@ -100,13 +124,30 @@ actor PermissionServer {
         return (token, stream)
     }
 
+    func subscribeToChanges() -> AsyncStream<RequestChange> {
+        let token = UUID()
+        return AsyncStream { continuation in
+            addSubscriber(.changes(continuation), token: token)
+            continuation.onTermination = { [weak self] _ in
+                Task { await self?.unsubscribe(token: token) }
+            }
+        }
+    }
+
+    private func addSubscriber(_ subscriber: Subscriber, token: UUID) {
+        subscribers[token] = subscriber
+        for entry in pending.values where !Self.isExitPlanModeTool(entry.request.toolName) {
+            subscriber.yield(.queued(entry.request))
+        }
+    }
+
     func unsubscribe(token: UUID) {
         subscribers.removeValue(forKey: token)?.finish()
     }
 
-    private func broadcast(_ request: PermissionRequest) {
-        for continuation in subscribers.values {
-            continuation.yield(request)
+    private func broadcast(_ change: RequestChange) {
+        for subscriber in subscribers.values {
+            subscriber.yield(change)
         }
     }
 
@@ -168,6 +209,7 @@ actor PermissionServer {
             }
         }
         pending.removeAll()
+        sdkTurnModes.removeAll()
         for continuation in subscribers.values {
             continuation.finish()
         }
@@ -294,7 +336,8 @@ actor PermissionServer {
                 sessionId: request.sessionId,
                 toolName: request.toolName,
                 toolInput: request.toolInput,
-                autoApproveReadOnlyBash: entry.autoApproveReadOnlyBash
+                autoApproveReadOnlyBash: entry.autoApproveReadOnlyBash,
+                agentReviewsAuto: entry.sdkTurnID != nil
             ) else { continue }
             // Re-check: the entry may have been resolved while awaiting the allowlist load.
             guard pending[id]?.request.promptID == request.promptID,
@@ -319,15 +362,17 @@ actor PermissionServer {
         mode: PermissionMode?,
         autoApproveReadOnlyBash: Bool = true,
         agentReviewsAuto: Bool = false,
-        reviewNote: String? = nil
+        reviewNote: String? = nil,
+        sdkTurnID: UUID? = nil
     ) async -> PermissionDecision {
+        if sdkAllows(sdkTurnID, toolName: toolName) { return .allow }
         // Honor grants the user already made ("Allow this tool for the session",
         // "Always allow this command", auto mode) so non-Claude transports don't
         // re-prompt for every call.
         if pending[toolUseId] == nil,
            let reason = await autoApproveReason(sessionId: sessionId, toolName: toolName, toolInput: toolInput,
                                                 autoApproveReadOnlyBash: autoApproveReadOnlyBash,
-                                                agentReviewsAuto: agentReviewsAuto) {
+                                                agentReviewsAuto: agentReviewsAuto || sdkTurnID != nil) {
             logger.info("Auto-approved \(toolName) \(toolUseId): \(reason)")
             return .allow
         }
@@ -341,11 +386,56 @@ actor PermissionServer {
             reviewNote: reviewNote
         )
         let outcome = await withTaskCancellationHandler {
-            await waitForDecision(request, autoApproveReadOnlyBash: autoApproveReadOnlyBash)
+            await waitForDecision(request, autoApproveReadOnlyBash: autoApproveReadOnlyBash, sdkTurnID: sdkTurnID)
         } onCancel: {
-            Task { await self.respond(to: request, decision: .deny) }
+            Task { await self.cancelRequest(request, sdkTurnID: sdkTurnID) }
         }
         return outcome.decision
+    }
+
+    func beginSDKTurn(_ id: UUID, mode: PermissionMode) -> PermissionMode {
+        if let latest = sdkTurnModes[id] { return latest }
+        sdkTurnModes[id] = mode
+        return mode
+    }
+
+    func updateSDKTurn(_ id: UUID, mode: PermissionMode) -> [String] {
+        sdkTurnModes[id] = mode
+        let approved = pending.values.filter { $0.sdkTurnID == id && sdkAllows(id, toolName: $0.request.toolName) }
+        for entry in approved {
+            pending.removeValue(forKey: entry.request.id)
+            let outcome = DecisionOutcome(decision: .allow, updatedInput: entry.updatedInput, reasonOverride: nil)
+            for continuation in entry.continuations { continuation.resume(returning: outcome) }
+        }
+        return approved.map { $0.request.id }
+    }
+
+    func endSDKTurn(_ id: UUID) {
+        sdkTurnModes[id] = nil
+        let expired = pending.values.filter { $0.sdkTurnID == id }.map(\.request)
+        for request in expired { withdrawSDKRequest(request) }
+    }
+
+    private func cancelRequest(_ request: PermissionRequest, sdkTurnID: UUID?) async {
+        if sdkTurnID != nil {
+            withdrawSDKRequest(request)
+        } else {
+            _ = await respond(to: request, decision: .deny)
+        }
+    }
+
+    private func withdrawSDKRequest(_ request: PermissionRequest) {
+        guard let entry = pending[request.id], entry.sdkTurnID != nil,
+              entry.request.promptID == request.promptID else { return }
+        pending.removeValue(forKey: request.id)
+        let outcome = DecisionOutcome(decision: .deny, updatedInput: nil, reasonOverride: nil)
+        for continuation in entry.continuations { continuation.resume(returning: outcome) }
+        broadcast(.withdrawn(request))
+    }
+
+    private func sdkAllows(_ id: UUID?, toolName: String) -> Bool {
+        guard let id, sdkTurnModes[id] == .bypassPermissions else { return false }
+        return toolName != "AskUserQuestion" && !Self.isExitPlanModeTool(toolName) && !ComputerUsePresentation.recognizes(toolName)
     }
 
     /// Desktop commands run in a real shell. Ask and Accept Edits require an explicit
@@ -371,7 +461,8 @@ actor PermissionServer {
     func requestAskUserAnswers(
         toolUseId: String,
         sessionId: String?,
-        toolInput: [String: JSONValue]
+        toolInput: [String: JSONValue],
+        sdkTurnID: UUID? = nil
     ) async -> JSONValue? {
         let request = PermissionRequest(
             id: toolUseId,
@@ -382,9 +473,9 @@ actor PermissionServer {
             sessionId: sessionId
         )
         let outcome = await withTaskCancellationHandler {
-            await waitForDecision(request)
+            await waitForDecision(request, sdkTurnID: sdkTurnID)
         } onCancel: {
-            Task { await self.respond(to: request, decision: .deny) }
+            Task { await self.cancelRequest(request, sdkTurnID: sdkTurnID) }
         }
         guard outcome.decision == .allow else { return nil }
         return outcome.updatedInput
@@ -617,14 +708,21 @@ actor PermissionServer {
     /// continuation, so the eventual answer reaches whichever HTTP connection is live.
     private func waitForDecision(
         _ request: PermissionRequest,
-        autoApproveReadOnlyBash: Bool = true
+        autoApproveReadOnlyBash: Bool = true,
+        sdkTurnID: UUID? = nil
     ) async -> DecisionOutcome {
-        guard !Task.isCancelled else { return DecisionOutcome(decision: .deny, updatedInput: nil, reasonOverride: nil) }
+        guard !Task.isCancelled, sdkTurnID.map({ sdkTurnModes[$0] != nil }) ?? true else {
+            return DecisionOutcome(decision: .deny, updatedInput: nil, reasonOverride: nil)
+        }
+        if sdkAllows(sdkTurnID, toolName: request.toolName) {
+            return DecisionOutcome(decision: .allow, updatedInput: nil, reasonOverride: nil)
+        }
         let toolUseId = request.id
         return await withCheckedContinuation { continuation in
             if var entry = pending[toolUseId] {
                 // A retry can share the decision only with the original tool and session.
-                guard entry.request.sessionId == request.sessionId, entry.request.toolName == request.toolName else {
+                guard entry.request.sessionId == request.sessionId, entry.request.toolName == request.toolName,
+                      entry.sdkTurnID == sdkTurnID else {
                     continuation.resume(returning: DecisionOutcome(decision: .deny, updatedInput: nil, reasonOverride: nil))
                     return
                 }
@@ -635,10 +733,11 @@ actor PermissionServer {
                     continuations: [continuation],
                     request: request,
                     autoApproveReadOnlyBash: autoApproveReadOnlyBash,
+                    sdkTurnID: sdkTurnID,
                     updatedInput: nil,
                     reasonOverride: nil
                 )
-                if !Self.isExitPlanModeTool(request.toolName) { broadcast(request) }
+                if !Self.isExitPlanModeTool(request.toolName) { broadcast(.queued(request)) }
             }
         }
     }

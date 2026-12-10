@@ -519,7 +519,10 @@ private struct GitWorkflowView: View {
         case .push(.tag(let tag)):
             GitPushTagSheet(store: store, tag: tag)
         case .createBranch(let start, let label):
-            GitCreateBranchSheet(store: store, startPoint: start, label: label)
+            let checkout = projectPicker.checkout
+            let project = appState.projects.first { $0.id == checkout.projectID }
+                ?? appState.projects.first { $0.path == checkout.path || $0.path == store.root }
+            GitCreateBranchSheet(store: store, startPoint: start, label: label, project: project)
         case .renameBranch(let name):
             GitRenameBranchSheet(store: store, branch: name)
         case .deleteBranches(let branches, let remotes):

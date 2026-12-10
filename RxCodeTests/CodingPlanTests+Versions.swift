@@ -118,10 +118,16 @@ extension CodingPlanTests {
         func find(_ identifier: String, sheet: Bool = false) async throws -> AnyObject {
             let deadline = ContinuousClock.now + .seconds(5)
             repeat {
-                var nodes: [AnyObject] = (sheet ? panel.attachedSheet : panel).map { [$0] } ?? []
+                let target = sheet ? panel.attachedSheet : panel
+                var nodes: [AnyObject] = target.map { [$0] } ?? []
+                if let content = target?.contentView { nodes.append(content) }
+                var visited = Set<ObjectIdentifier>()
                 while let node = nodes.popLast() {
+                    guard visited.insert(ObjectIdentifier(node)).inserted else { continue }
                     if node.accessibilityIdentifier?() == identifier { return node }
                     nodes.append(contentsOf: (node.accessibilityChildren?() ?? []).map { $0 as AnyObject })
+                    // Native transcript rows host their own SwiftUI accessibility trees.
+                    if let view = node as? NSView { nodes.append(contentsOf: view.subviews) }
                 }
                 try await Task.sleep(for: .milliseconds(50))
             } while ContinuousClock.now < deadline

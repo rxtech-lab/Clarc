@@ -8,6 +8,7 @@ import SwiftUI
 struct MobileChatComposer: View {
     @Environment(\.isAgentConversation) private var isAgentConversation
     @EnvironmentObject private var state: MobileAppState
+    let sessionID: String
     let attachment: MobileAgentAttachmentDraft
     let attachmentAgent: AgentHubAgent?
     @Binding var replyQuote: String?
@@ -56,7 +57,12 @@ struct MobileChatComposer: View {
                         MobileHaptics.connectionError()
                     }
                 }
-            }, onStop: onStop, onResume: onResume, canSendWithoutText: attachment.hasAttachments, attachmentDraft: attachmentAgent == nil ? nil : attachment, projectCandidates: projectCandidates, selectedProjectMentions: $selectedProjectMentions)
+            }, onStop: onStop, onResume: onResume, canSendWithoutText: attachment.hasAttachments,
+               attachmentDraft: attachmentAgent == nil ? nil : attachment,
+               projectCandidates: projectCandidates, selectedProjectMentions: $selectedProjectMentions,
+               messageHistory: isAgentConversation ? {
+                   ComposerMessageHistory.agentMessages(in: state.messages(sessionID: sessionID))
+               } : nil)
         }
         .mobileAttachmentFeedback(attachment)
         .animation(.snappy(duration: 0.2), value: replyQuote)

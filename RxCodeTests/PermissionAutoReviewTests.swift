@@ -251,6 +251,30 @@ final class PermissionAutoReviewTests: XCTestCase {
         XCTAssertTrue(output.contains("selected:allow"), output)
     }
 
+    func testSDKAutoLeavesAnEscalatedApprovalPendingUntilBypass() async {
+        let permission = PermissionServer()
+        let turn = UUID()
+        _ = await permission.beginSDKTurn(turn, mode: .auto)
+        let subscription = await permission.subscribe()
+        let observed = Task {
+            for await request in subscription.stream {
+                let approvedInAuto = await permission.updateSDKTurn(turn, mode: .auto)
+                XCTAssertTrue(approvedInAuto.isEmpty)
+                let approvedInBypass = await permission.updateSDKTurn(turn, mode: .bypassPermissions)
+                return approvedInBypass == [request.id]
+            }
+            return false
+        }
+        let decision = await permission.requestDecision(
+            toolUseId: "sdk-edit", sessionId: "sdk-session", toolName: "Edit", toolInput: [:],
+            mode: .auto, sdkTurnID: turn
+        )
+        await permission.unsubscribe(token: subscription.token)
+        let approvedBypass = await observed.value
+        XCTAssertTrue(approvedBypass)
+        XCTAssertEqual(decision, .allow)
+    }
+
     func testSwitchingToAskWhileReviewIsRunningDiscardsAutoApproval() async throws {
         let (service, spec, cwd) = try fixture(modes: false)
         let permissions = PermissionServer()

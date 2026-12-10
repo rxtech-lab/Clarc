@@ -168,6 +168,7 @@ struct GeneratedVideoToolView: View {
     private var readyDetail: String {
         var parts: [String] = []
         if let width = output["width"]?.numberValue.map(Int.init), let height = output["height"]?.numberValue.map(Int.init) { parts.append("\(width)×\(height)") }
+        if let frames = output["frames"]?.numberValue.flatMap({ Int(exactly: $0) }) { parts.append(String(localized: "\(frames) frames", bundle: .module)) }
         if let seconds = output["elapsedSeconds"]?.numberValue.map(Int.init) {
             parts.append(seconds >= 60
                 ? String(localized: "made in \(seconds / 60) min \(seconds % 60) s")
@@ -184,7 +185,7 @@ struct GeneratedVideoToolView: View {
         switch phase {
         case .ready:
             if let player {
-                VideoPlayer(player: player)
+                ChatVideoPlayer(player: player)
                     .aspectRatio(aspectRatio, contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: 360)
                     .clipShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall))
@@ -222,7 +223,7 @@ struct GeneratedVideoToolView: View {
         NavigationStack {
             Group {
                 if let path {
-                    VideoPlayer(player: AVPlayer(url: URL(fileURLWithPath: path)))
+                    ChatVideoPlayer(player: AVPlayer(url: URL(fileURLWithPath: path)))
                 } else {
                     ContentUnavailableView("Video not available", systemImage: "film")
                 }
@@ -249,6 +250,30 @@ struct GeneratedVideoToolView: View {
         player = AVPlayer(url: URL(fileURLWithPath: path))
     }
 }
+
+#if os(macOS)
+struct ChatVideoPlayer: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView(frame: .zero)
+        view.controlsStyle = .inline
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
+        view.player?.pause()
+        view.player = nil
+    }
+}
+#else
+typealias ChatVideoPlayer = VideoPlayer<EmptyView>
+#endif
 
 /// Film-strip shimmer shown while a clip renders.
 private struct GeneratingVideoPlaceholder: View {

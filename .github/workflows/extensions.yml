@@ -47,7 +47,7 @@ jobs:
         run: swift build --package-path Packages --product rxcode-extension
       - name: Test first-party providers
         run: swift test --package-path Extensions
-      - name: Verify the nine signed Debug archives and bundled revocation baseline
+      - name: Verify signed Debug archives and bundled revocation baseline
         run: |
           cli="$(swift build --package-path Packages --show-bin-path)/rxcode-extension"
           python3 scripts/ci/extension-distribution.py debug --cli "$cli" --output "$RUNNER_TEMP/BundledExtensions"

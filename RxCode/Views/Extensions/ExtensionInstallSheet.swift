@@ -43,6 +43,15 @@ struct ExtensionInstallSheet: View {
         case .enable: "Enable"
         }
     }
+    private var appWideAdapter: Bool {
+        switch operation {
+        case .install(let release, _):
+            return VideoModelAdapterHost.bundledReleaseIDs.contains(release.id)
+                || catalog.installed[release.id]?.manifest?.contributes.modelAdapters?.isEmpty == false
+        case .enable(let item):
+            return item.manifest?.contributes.modelAdapters?.isEmpty == false
+        }
+    }
     @Environment(WorkspaceManager.self) private var workspaces
     @Environment(\.dismiss) private var dismiss
     @State private var workspace: URL?
@@ -57,7 +66,9 @@ struct ExtensionInstallSheet: View {
             Form {
                 LabeledContent("Extension", value: name)
                 LabeledContent("Version", value: version)
-                if let fixedWorkspace {
+                if appWideAdapter {
+                    LabeledContent("Availability", value: "Video Studio")
+                } else if let fixedWorkspace {
                     LabeledContent("Project or worktree", value: fixedWorkspace.path)
                 } else {
                     Picker("Project or worktree", selection: $workspace) {
@@ -106,6 +117,7 @@ struct ExtensionInstallSheet: View {
         .overlay { if installing { ProgressView().padding().background(.regularMaterial, in: Capsule()) } }
         .frame(minWidth: 500, idealWidth: 620, maxWidth: .infinity, minHeight: 380, idealHeight: 460, maxHeight: .infinity)
         .onAppear {
+            if appWideAdapter { workspace = AppSupport.bundleScopedURL; return }
             if let fixedWorkspace { workspace = fixedWorkspace; return }
             let state = workspaces.frontmostAppState
             let open = state.registeredWindows().compactMap { state.effectiveCwd(in: $0) }

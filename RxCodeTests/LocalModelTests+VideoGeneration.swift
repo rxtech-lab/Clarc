@@ -5,6 +5,7 @@ import os
 import RxAgentCore
 import RxAgentHarness
 import struct RxCodeCore.VideoGenerationSettings
+import struct RxCodeCore.VideoModelRules
 @testable import RxCode
 
 extension LocalModelTests {
@@ -23,8 +24,9 @@ extension LocalModelTests {
             audioVAE: .init(repoID: "test/vae", file: "audio.safetensors")
         )
         let directory = URL(filePath: "/models/h3")
-        let arguments = small.arguments(denoiser: directory.appending(path: "d.gguf"), directory: directory,
-                                        prompt: "a fox", output: URL(filePath: "/out/a.webm"))
+        let arguments = try small.arguments(denoiser: directory.appending(path: "d.gguf"), directory: directory,
+                                        prompt: "a fox", output: URL(filePath: "/out/a.webm"),
+                                        settings: VideoModelRules.builtIn(.stableDiffusion).resolve(.init(), hasStartImage: false))
         for (flag, value) in [("--mode", "vid_gen"), ("--cfg-scale", "1.0"), ("--backend", "te=cpu"),
                               ("--llm", "/models/h3/encoder.gguf"),
                               ("--audio-vae", "/models/h3/audio.safetensors"),
@@ -45,9 +47,9 @@ extension LocalModelTests {
         settings.frames = 49
         settings.fps = 30
         settings.seed = 123
-        let arguments = recipe.arguments(denoiser: URL(filePath: "/d.gguf"),
+        let arguments = try recipe.arguments(denoiser: URL(filePath: "/d.gguf"),
             directory: URL(filePath: "/models"), prompt: "snowman", output: URL(filePath: "/a.avi"),
-            settings: settings)
+            settings: VideoModelRules.builtIn(.stableDiffusion).resolve(settings, hasStartImage: false))
         for (flag, value) in [("--width", "1280"), ("--height", "768"), ("--steps", "24"),
                               ("--video-frames", "49"), ("--fps", "30"), ("--seed", "123")] {
             let index = try XCTUnwrap(arguments.firstIndex(of: flag))
@@ -189,6 +191,12 @@ extension LocalModelTests {
         XCTAssertEqual(Set(kinds), [.video, .audio])
         let seconds = try await asset.load(.duration).seconds
         XCTAssertEqual(seconds, 0.5, accuracy: 0.05)
+        let result = try await VideoGenerationResult.inspect(mp4, prompt: "Fixture", model: "Test",
+                                                             started: .now, sourcePath: nil)
+        XCTAssertEqual(result.frames, 12)
+        XCTAssertEqual(result.width, 64)
+        let decoded = try JSONDecoder().decode(VideoGenerationResult.self, from: Data(result.json.utf8))
+        XCTAssertEqual(decoded.frames, 12)
         XCTAssertThrowsError(try AVIToMP4Converter.parse(Data("not a video".utf8)))
     }
 }

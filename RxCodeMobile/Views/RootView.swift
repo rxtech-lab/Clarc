@@ -334,7 +334,7 @@ struct RemoteWorkspaceView: View {
     /// Projects → Threads → Chat, so back returns to the thread list.
     private func phoneProjectsPath(toSession sessionID: String, projectID: UUID?) -> [MobileProjectDestination] {
         var path: [MobileProjectDestination] = []
-        if let projectID = resolvedProjectID(forSession: sessionID, projectID: projectID) {
+        if let projectID = resolvedProjectID(forSession: sessionID, projectID: projectID), projectID != Project.globalChatID {
             path.append(.project(projectID))
         }
         path.append(.chat(sessionID))

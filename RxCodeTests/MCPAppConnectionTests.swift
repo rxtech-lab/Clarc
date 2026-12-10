@@ -135,7 +135,8 @@ private final class MCPFormFixture {
         for _ in 0..<200 where !FileManager.default.fileExists(atPath: portURL.path) && process.isRunning {
             try await Task.sleep(for: .milliseconds(25))
         }
-        let port = try String(contentsOf: portURL, encoding: .utf8)
+        let portText = try String(contentsOf: portURL, encoding: .utf8)
+        let port = try XCTUnwrap(UInt16(portText), "The MCP test server did not publish a valid port")
         let endpoint = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/mcp"))
         let credential = MCPOAuthService.Credential(accessToken: "first", refreshToken: "rotate-me", expiresAt: .distantFuture,
             clientID: "native-fixture", tokenEndpoint: endpoint.deletingLastPathComponent().appendingPathComponent("token"),
@@ -262,7 +263,9 @@ private final class MCPFormFixture {
             self.reply(200, response)
 
     server = HTTPServer(('127.0.0.1', 0), Provider)
-    Path('port').write_text(str(server.server_port))
+    port = Path('port.pending')
+    port.write_text(str(server.server_port))
+    port.replace('port')
     server.serve_forever()
     """#
 }

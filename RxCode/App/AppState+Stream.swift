@@ -389,11 +389,11 @@ extension AppState {
         let key = window.currentSessionId ?? window.newSessionKey
         let project = window.selectedProject
         let provider = sessionStates[key]?.agentProvider ?? effectiveModelSelection(in: window).provider
-        let agent = backend(for: provider)
+        let streamToCancel = sessionStates[key]?.activeStreamId
+        let agent = backend(for: provider, streamID: streamToCancel)
         let hasACPSession = sessionStates[key]?.providerSessionIds[AgentProvider.acp.rawValue] != nil
         usageLimitResumeTasks.removeValue(forKey: key)?.cancel()
         sessionStates[key]?.todoContinuationSource = nil
-        let streamToCancel = sessionStates[key]?.activeStreamId
         sessionStates[key]?.streamTask?.cancel()
 
         // Finalize the in-progress turn *before* the await below, in a single
@@ -557,7 +557,7 @@ extension AppState {
     }
 
     /// A retry can reuse a tool ID while a decision crosses the actor boundary.
-    private func clearResolvedPermissionRequests(_ requests: [PermissionRequest]) {
+    func clearResolvedPermissionRequests(_ requests: [PermissionRequest]) {
         let matching = requests.filter { mobilePendingRequests[$0.id]?.promptID == $0.promptID }
         clearAutoResolvedPermissions(matching.map(\.id))
     }

@@ -14,7 +14,7 @@ struct MainWindowRoot: View {
 
     var body: some View {
         ZStack {
-            if appState.isInitialized {
+            if appState.isInitialized, windowState.isInitialized {
                 MainView()
                     .environment(workspaceManager)
                     .environment(chatBridge)
@@ -66,21 +66,28 @@ struct MainWindowRoot: View {
         .onChange(of: appState.desktopWidgetNavigationURL) { _, _ in
             consumeDesktopWidgetNavigation()
         }
+        .onChange(of: appState.desktopThreadNotification, initial: true) { _, link in
+            guard let link else { return }
+            appState.desktopThreadNotification = nil
+            appState.handleNotificationTap(projectId: link.projectID, sessionId: link.sessionID, mainWindow: windowState)
+        }
         .animation(.easeInOut(duration: 0.3), value: appState.isInitialized)
-        .onAppear { workspaceManager.markFrontmost(workspaceID) }
+        .onAppear {
+            workspaceManager.markFrontmost(workspaceID)
+            NotificationService.shared.handleThreadLinks(routeThreadNotification)
+        }
         .onChange(of: controlActiveState) { _, state in
             if state == .key { workspaceManager.markFrontmost(workspaceID) }
         }
         .task {
+            guard !windowState.isInitialized else { return }
             await appState.initialize()
+            guard !Task.isCancelled else { return }
             appState.setupChatBridge(chatBridge, for: windowState)
             await appState.initializeWindow(windowState)
             consumeDesktopWidgetNavigation()
             if !AppSupport.isUnitTesting {
                 await NotificationService.shared.requestAuthorizationIfNeeded()
-            }
-            NotificationService.shared.onNotificationTapped = { projectId, sessionId in
-                appState.handleNotificationTap(projectId: projectId, sessionId: sessionId, mainWindow: windowState)
             }
         }
     }
@@ -89,5 +96,19 @@ struct MainWindowRoot: View {
         guard windowState.isInitialized, let url = appState.desktopWidgetNavigationURL else { return }
         appState.desktopWidgetNavigationURL = nil
         _ = appState.handleDesktopWidgetURL(url, in: windowState)
+    }
+
+    private func routeThreadNotification(_ link: ThreadNotificationLink) {
+        let workspace: String
+        if let requested = link.workspaceID {
+            guard workspaceManager.workspaces.contains(where: { $0.id == requested }) else { return }
+            workspace = requested
+        } else {
+            workspace = workspaceManager.loadedAppStates.first(where: {
+                $0.threadStore.fetch(id: link.sessionID)?.projectId == link.projectID
+            })?.activeWorkspace.id ?? workspaceManager.frontmostWorkspaceID
+        }
+        workspaceManager.appState(for: workspace).desktopThreadNotification = link
+        openWindow(id: "workspace-window", value: WorkspaceWindowValue(workspaceID: workspace))
     }
 }

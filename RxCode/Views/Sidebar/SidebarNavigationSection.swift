@@ -9,7 +9,7 @@ import TipKit
 /// leftover full-width entry.
 struct SidebarNavigationSection: View {
     /// Display order: the two routes people switch between most come first.
-    private static let routes: [GeneralRoute] = [.tasks, .chat, .briefing, .agents]
+    private static let routes: [GeneralRoute] = [.tasks, .agents, .briefing]
 
     var body: some View {
         VStack(spacing: 1) {
@@ -44,9 +44,8 @@ private struct SidebarNavigationRow: View {
     private var help: LocalizedStringKey {
         switch route {
         case .tasks: "Open the project task board"
-        case .chat: "Chat with any agent"
         case .briefing: "Open project branch briefing"
-        case .agents: "Open agents and schedules"
+        case .agents: "Open conversations, agents, and schedules"
         case .scheduled: "Open tasks that run on a cron schedule"
         }
     }
@@ -89,11 +88,10 @@ private struct SidebarNavigationRow: View {
     @ViewBuilder
     private var trailingAccessory: some View {
         switch route {
-        case .chat:
-            AttentionBadge(attention: appState.projectAttention(projectId: Project.globalChatID, in: windowState))
         case .tasks:
             countLabel(appState.projects.filter { !$0.isGlobalChat }.count, label: "projects")
         case .agents:
+            AttentionBadge(attention: appState.projectAttention(projectId: Project.globalChatID, in: windowState))
             countLabel(appState.agentProfiles.count, label: "agents")
         case .scheduled:
             countLabel(appState.scheduledTasks.filter(\.isEnabled).count, label: "enabled schedules")
@@ -115,38 +113,34 @@ private struct SidebarNavigationRow: View {
     // MARK: Actions
 
     private func open() {
-        if route == .chat {
-            appState.openGlobalChat(in: windowState)
-        } else {
-            if route == .tasks { windowState.taskDetailProjectId = nil }
-            windowState.generalRoute = route
-        }
+        windowState.cancelSessionSwitchTask()
+        if route == .tasks { windowState.taskDetailProjectId = nil }
+        windowState.generalRoute = route
     }
 
     @ViewBuilder
     private var contextMenu: some View {
-        if route == .chat {
+        if route == .agents {
             Button {
                 openWindow(
                     id: "chat-window",
                     value: ChatWindowValue(instanceId: UUID(), workspaceID: appState.activeWorkspace.id)
                 )
             } label: {
-                Label("Chat in New Window", systemImage: "macwindow.badge.plus")
+                Label("New Chat in New Window", systemImage: "macwindow.badge.plus")
             }
-        } else {
-            Button {
-                openWindow(
-                    id: "route-window",
-                    value: GeneralRouteWindowValue(
-                        route: route,
-                        instanceId: UUID(),
-                        workspaceID: appState.activeWorkspace.id
-                    )
+        }
+        Button {
+            openWindow(
+                id: "route-window",
+                value: GeneralRouteWindowValue(
+                    route: route,
+                    instanceId: UUID(),
+                    workspaceID: appState.activeWorkspace.id
                 )
-            } label: {
-                Label("Open in New Window", systemImage: "macwindow.badge.plus")
-            }
+            )
+        } label: {
+            Label("Open in New Window", systemImage: "macwindow.badge.plus")
         }
     }
 }

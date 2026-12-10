@@ -6,6 +6,26 @@ import Testing
 @Suite("Agent conversation bubbles")
 @MainActor
 struct AgentConversationBubbleTests {
+    @Test("Composer arrows recall sent text and restore the draft")
+    func composerMessageHistory() {
+        let newest = "First line\nSecond line"
+        let history = ComposerMessageHistory.agentMessages(in: [
+            ChatMessage(role: .user, content: "Earlier message"),
+            ChatMessage(role: .assistant, content: "Agent response"),
+            ChatMessage(role: .user, content: AgentMessageMarkup.reply(to: "Agent response", text: newest)),
+            ChatMessage(role: .user, content: AgentMessageMarkup.tapback(.like, on: "Agent response")),
+            ChatMessage(role: .user, content: "[RxCode event] Something you follow happened:\nEvent details")
+        ])
+        var navigation = ComposerMessageHistory()
+        #expect(navigation.next(in: history) == nil)
+        #expect(navigation.previous(in: history, currentText: "Unsent draft") == newest)
+        #expect(navigation.previous(in: history, currentText: newest) == "Earlier message")
+        #expect(navigation.previous(in: history, currentText: "Earlier message") == "Earlier message")
+        #expect(navigation.next(in: history) == newest)
+        #expect(navigation.next(in: history) == "Unsent draft")
+        #expect(navigation.next(in: history) == nil)
+    }
+
     @Test("Agent chat hides the checklist pause footer and keeps the actual question")
     func waitingFooter() {
         let footer = TodoContinuation.waitingMessage

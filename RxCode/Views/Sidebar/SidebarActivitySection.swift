@@ -144,11 +144,11 @@ struct SidebarActivitySection: View {
     }
 
     private func runButton(_ run: SidebarRun, showsSelection: Bool = false) -> some View {
-        let isCurrent = showsSelection && (windowState.generalRoute == nil || windowState.generalRoute == .chat)
+        let isCurrent = showsSelection && (windowState.generalRoute?.hostsChat ?? true)
             && windowState.currentSessionId == run.id
         return SidebarRunButton(run: run, isCurrent: isCurrent) {
             showAll = false
-            appState.selectSession(id: appState.resolveCurrentSessionId(run.id), inChatTab: run.project.isGlobalChat, in: windowState)
+            appState.selectSession(id: appState.resolveCurrentSessionId(run.id), inAgents: run.project.isGlobalChat, in: windowState)
         }
     }
 }

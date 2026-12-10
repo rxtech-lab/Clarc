@@ -30,8 +30,9 @@ AppState.send(in:)
 
 ## Status
 
-**Phase 1 — done.** SDK-backed implementations of all three providers exist and
-are selectable at runtime. They are **off by default**:
+SDK-backed implementations of Claude Code, Codex, and ACP can be exercised
+one provider at a time by launching RxCode with `RXCODE_AGENT_SDK_PROVIDER`
+set to the provider’s raw identifier. The existing all-provider trial uses:
 
 ```bash
 defaults write com.rxlab.RxCode UseAgentSDK -bool YES
@@ -43,11 +44,11 @@ answerable by running the same thread both ways on the same build.
 
 | File | Role |
 | --- | --- |
-| `RxCode/Services/AgentSDK/SDKAgentBackend.swift` | `AgentBackend` actor; one turn per `streamId`, which doubles as the SDK's `turnID` |
-| `RxCode/Services/AgentSDK/AgentEventBridge.swift` | `AgentEvent` → `StreamEvent`, holding session id / usage / context window for the terminal `ResultEvent` |
-| `RxCode/Services/AgentSDK/AgentSDKConversions.swift` | The 15 colliding type names between `RxCodeCore` and `RxAgentCore` |
-| `RxCode/Services/AgentSDK/SDKPermissionResolver.swift` | `PermissionResolving` → `PermissionServer.requestDecision` |
-| `RxCode/Services/AgentSDK/SDKBackendFactory.swift` | Builds the three clients; ACP resolves per turn from `ACPClientSpec` |
+| `RxCode/Services/AgentSDK/Backend/SDKAgentBackend.swift` | `AgentBackend` actor; one turn per `streamId`, which doubles as the SDK's `turnID` |
+| `RxCode/Services/AgentSDK/Bridge/AgentEventBridge.swift` | `AgentEvent` → `StreamEvent`, holding session id / usage / context window for the terminal `ResultEvent` |
+| `RxCode/Services/AgentSDK/Bridge/AgentSDKConversions.swift` | The 15 colliding type names between `RxCodeCore` and `RxAgentCore` |
+| `RxCode/Services/AgentSDK/Bridge/SDKPermissionResolver.swift` | `PermissionResolving` → `PermissionServer.requestDecision` |
+| `RxCode/Services/AgentSDK/Backend/SDKBackendFactory.swift` | Builds the three clients; ACP resolves per turn from `ACPClientSpec` |
 
 Supporting changes outside that folder:
 
@@ -96,10 +97,12 @@ target until the duplicates are retired.
    - Codex config overrides and ACP `session/new` MCP payloads are still
      rendered by `MCPService` for the legacy path; the SDK renders its own from
      `mcpServers`.
-   - `SDKAgentBackend.steer` declines. The pinned SDK release has no steering
-     entry point on `AgentClient`; since `streamId` is already the SDK's
-     `turnID`, it is a one-line forward once that ships. See
-     [steering.md](steering.md).
+   - RxCode forwards steering to the client that owns the turn. The pinned
+     native clients use the SDK’s default implementation, which declines.
+   - The pinned ACP runtime needs native session loading after relaunch and
+     live native permission-mode changes. Codex needs its interactive
+     user-input requests bridged through the SDK. Verify these flows before
+     selecting the SDK providers by default.
 3. **Retire the legacy layer.** Delete `ClaudeService*`, `CodexAppServer*`,
    `ACPService*` and `PermissionServer`; drop `StreamEvent.unknown` and
    `handlePartialEvent(_:for:)`; collapse the duplicate `RxCodeCore` types into
@@ -153,7 +156,7 @@ available for diagnostics. Collapse the duplicate types when they are retired.
 
 ## Dependency
 
-Pinned to `1.0.4` (up to next minor) in `RxCode.xcodeproj` **and** in
+Pinned to `1.5.0` (up to next minor) in `RxCode.xcodeproj` **and** in
 `Packages/Package.swift`, which also raised the package platforms to
 macOS 26 / iOS 26 to match the SDK. Note that local RxAgentSDK work ahead of
 that tag is not picked up until it is tagged and pushed — add a local package

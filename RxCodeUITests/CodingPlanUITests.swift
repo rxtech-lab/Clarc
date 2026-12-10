@@ -80,7 +80,7 @@ final class CodingPlanUITests: XCTestCase {
         app.activate()
         let whatsNew = app.sheets.containing(.staticText, identifier: "New in RxCode").firstMatch
         if whatsNew.waitForExistence(timeout: 3) { whatsNew.buttons["xmark"].click() }
-        let chat = app.buttons["general-route-chat"]
+        let chat = app.buttons["general-route-agents"]
         XCTAssertTrue(chat.waitForExistence(timeout: 25))
         chat.click()
     }
@@ -412,7 +412,7 @@ final class CodingPlanUITests: XCTestCase {
         if expand.exists { expand.click() }
         let projects = app.scrollViews.containing(.button, identifier: "Collapse chats in Test Repository").firstMatch
         XCTAssertTrue(text(title, in: projects).waitForExistence(timeout: 5))
-        app.buttons["global-chat-sidebar-toggle"].click()
+        app.buttons["agent-hub-sidebar-toggle"].click()
         let historyRow = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'history-thread-'")).firstMatch
         XCTAssertTrue(historyRow.waitForExistence(timeout: 5))
         XCTAssertFalse(text("Interrupted", in: app).exists)
@@ -574,7 +574,7 @@ final class CodingPlanUITests: XCTestCase {
             XCTAssertLessThan(pending.frame.width, initialSize.width)
             XCTAssertEqual(pending.frame.height, initialSize.height, accuracy: 1)
             checkBannerPlacement()
-            app.buttons["global-chat-sidebar-toggle"].click()
+            app.buttons["agent-hub-sidebar-toggle"].click()
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             checkBannerPlacement()
         }

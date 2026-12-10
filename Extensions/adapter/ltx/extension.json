@@ -1,0 +1,24 @@
+{
+  "id": "app.rxlab.extensions.ltx-video-adapter",
+  "name": "LTX Video Adapter",
+  "version": "1.0.0",
+  "pluginAPI": "2.0",
+  "readme": "README.md",
+  "permissions": [],
+  "contributes": {
+    "model.adapter": [
+      {
+        "family": "ltx-dev",
+        "tasks": ["text-to-video", "image-to-video"],
+        "engine": "mlx-video",
+        "engineVersions": ["87db56a51758"]
+      },
+      {
+        "family": "ltx-distilled",
+        "tasks": ["text-to-video", "image-to-video"],
+        "engine": "mlx-video",
+        "engineVersions": ["87db56a51758"]
+      }
+    ]
+  }
+}

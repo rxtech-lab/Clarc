@@ -185,14 +185,16 @@ extension CodexAppServer {
         return cleanSummary(raw, limit: 1800)
     }
 
-    func generateCodexPlainSummary(prompt: String, model: String?) async -> String? {
+    func generateCodexPlainSummary(
+        prompt: String, model: String?, readOnly: Bool = false, configOverrides: [String] = []
+    ) async -> String? {
         guard let binary = await findCodexBinary() else { return nil }
         let streamId = UUID()
         var summary = ""
 
         do {
             let cwd = FileManager.default.homeDirectoryForCurrentUser.path
-            let handles = try await spawnAppServer(binary: binary, streamId: streamId, cwd: cwd)
+            let handles = try await spawnAppServer(binary: binary, streamId: streamId, cwd: cwd, configOverrides: configOverrides)
             defer { finalize(streamId: streamId) }
 
             try Self.writeJSONLine(Self.request(id: 1, method: "initialize", params: initializeParams()), to: handles.stdin)
@@ -207,13 +209,20 @@ extension CodexAppServer {
                     switch id {
                     case "1":
                         try Self.writeJSONLine(Self.notification(method: "initialized", params: [:]), to: handles.stdin)
-                        try Self.writeJSONLine(Self.request(id: 2, method: "thread/start", params: threadParams(threadId: nil, cwd: cwd)), to: handles.stdin)
+                        let params = readOnly
+                            ? threadStartParams(threadId: nil, cwd: cwd, permissionMode: .default, planMode: true,
+                                                ideInstructions: nil, isEphemeral: true)
+                            : threadParams(threadId: nil, cwd: cwd)
+                        try Self.writeJSONLine(Self.request(id: 2, method: "thread/start", params: params), to: handles.stdin)
                     case "2":
                         if let result = object["result"] {
                             activeThreadId = Self.threadId(from: result) ?? UUID().uuidString
                         }
                         if let activeThreadId, !turnStarted {
-                            try Self.writeJSONLine(Self.request(id: 3, method: "turn/start", params: turnParams(threadId: activeThreadId, prompt: prompt, cwd: cwd, model: model, permissionMode: .default, planMode: false)), to: handles.stdin)
+                            var params = turnParams(threadId: activeThreadId, prompt: prompt, cwd: cwd, model: model,
+                                                    permissionMode: .default, planMode: readOnly)
+                            if readOnly { params["approvalPolicy"] = .string("never") }
+                            try Self.writeJSONLine(Self.request(id: 3, method: "turn/start", params: params), to: handles.stdin)
                             turnStarted = true
                         }
                     default:

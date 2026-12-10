@@ -6,6 +6,8 @@ import os
 
 public typealias ExtensionUsageHandler = @Sendable (ExtensionUsageIntegration, RxCodeHost) async throws -> ExtensionUsageSnapshot
 
+public typealias ExtensionModelAdapterHandler = @Sendable (ModelAdapterRequest) async throws -> ModelAdapterResponse
+
 /// Use as a headless configuration, or as the connection handler in an AppExtensionSceneConfiguration.
 public enum ExtensionService {
     @MainActor public static func configuration(
@@ -17,9 +19,16 @@ public enum ExtensionService {
     @MainActor public static func configuration(
         scenes: [String], test: @escaping @Sendable (String) -> String, fetchUsage: ExtensionUsageHandler?
     ) -> ConnectionHandler {
+        configuration(scenes: scenes, test: test, fetchUsage: fetchUsage, modelAdapter: nil)
+    }
+
+    @MainActor public static func configuration(
+        scenes: [String], test: @escaping @Sendable (String) -> String, fetchUsage: ExtensionUsageHandler?,
+        modelAdapter: ExtensionModelAdapterHandler?
+    ) -> ConnectionHandler {
         let info = Bundle.main.infoDictionary
         let generation = (info?["RxCodeDevelopmentGeneration"] ?? info?["RxCodeSourceDigest"]) as? String
-        let service = ServiceDispatcher(scenes: scenes, generation: generation, test: test, fetchUsage: fetchUsage)
+        let service = ServiceDispatcher(scenes: scenes, generation: generation, test: test, fetchUsage: fetchUsage, modelAdapter: modelAdapter)
         return ConnectionHandler { (incoming: XPCListener.IncomingSessionRequest) in
             incoming.accept { connection in ServicePeer(connection: connection, service: service) }
         }
@@ -31,6 +40,7 @@ struct ServiceDispatcher: Sendable {
     let generation: String?
     let test: @Sendable (String) -> String
     let fetchUsage: ExtensionUsageHandler?
+    let modelAdapter: ExtensionModelAdapterHandler?
 
     func reply(to request: ExtensionRequest, host: RxCodeHost) async -> ExtensionResponse {
         do {
@@ -49,6 +59,10 @@ struct ServiceDispatcher: Sendable {
                 guard snapshot.id == integration.id, snapshot.pluginID == integration.pluginID,
                       snapshot.projectID == integration.projectID else { throw ExtensionCallError.invalidRequest }
                 return try ExtensionResponse(replyingTo: request, value: snapshot)
+            case .modelAdapter:
+                let input = try request.decode(ModelAdapterRequest.self)
+                guard let modelAdapter, input.version == ModelAdapterRequest.currentVersion else { throw ExtensionCallError.invalidRequest }
+                return try await ExtensionResponse(replyingTo: request, value: modelAdapter(input))
             default: throw ExtensionCallError.invalidRequest
             }
         } catch let error as ExtensionCallError { return ExtensionResponse(replyingTo: request, error: error) }

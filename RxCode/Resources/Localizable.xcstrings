@@ -5797,6 +5797,9 @@
         }
       }
     },
+    "Branch name generation failed" : {
+
+    },
     "Branch name is required." : {
       "localizations" : {
         "zh-Hans" : {
@@ -5806,6 +5809,9 @@
           }
         }
       }
+    },
+    "Branch name model" : {
+
     },
     "Branch or Ref" : {
       "localizations" : {
@@ -14555,7 +14561,13 @@
     "Generate Video" : {
 
     },
+    "Generate with Agent" : {
+
+    },
     "Generates notification summaries and translations independently of the General Agent. Defaults to Apple Intelligence. Supports Claude Code, Codex, ACP clients, and installed local text models (MLX / GGUF). During calls, the voice assistant announces updates. If generation fails, the original text is preserved." : {
+
+    },
+    "Generating branch name…" : {
 
     },
     "Generating message…" : {
@@ -23700,6 +23712,9 @@
         }
       }
     },
+    "Project Default" : {
+
+    },
     "Project Hooks" : {
       "localizations" : {
         "ko" : {
@@ -31586,6 +31601,9 @@
     "That display is not connected." : {
 
     },
+    "The agent didn't return a valid branch name. Try again or enter a name manually." : {
+
+    },
     "The agent didn't return any code. Try rephrasing the filter." : {
       "localizations" : {
         "zh-Hans" : {
@@ -31830,6 +31848,9 @@
           }
         }
       }
+    },
+    "The coding model couldn't suggest a branch name. Try again or enter a name manually." : {
+
     },
     "The command exited with status %d." : {
 
@@ -32350,6 +32371,9 @@
     "The subagent ran longer than the time limit and was stopped." : {
 
     },
+    "The suggested name “%@” conflicts with an existing local branch." : {
+
+    },
     "The suggestion agent did not respond. Review the schedule before creating it." : {
       "localizations" : {
         "zh-Hans" : {
@@ -32471,6 +32495,9 @@
           }
         }
       }
+    },
+    "There are no local changes or recent unlinked thread messages to use." : {
+
     },
     "There are no tasks to run %@." : {
       "localizations" : {

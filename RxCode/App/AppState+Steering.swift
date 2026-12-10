@@ -9,7 +9,7 @@ extension AppState {
 
     func canSteer(sessionID: String, fallbackProvider: AgentProvider) -> Bool {
         let state = stateForSession(sessionID)
-        let backend = backend(for: state.agentProvider ?? fallbackProvider)
+        let backend = backend(for: state.agentProvider ?? fallbackProvider, streamID: state.activeStreamId)
         if backend is ACPService {
             return state.isStreaming && state.activeStreamId != nil && state.acpSteeringStreamId == state.activeStreamId
         }
@@ -37,7 +37,7 @@ extension AppState {
         if isAgentProject(projectID) { message.agentHasRead = false }
         let prompt = preparedPrompt ?? buildPromptWithAttachments(trimmed, attachments: resolved)
         let provider = state.agentProvider ?? fallbackProvider
-        let backend = backend(for: provider)
+        let backend = backend(for: provider, streamID: streamId)
 
         if let service = backend as? ACPService {
             let outcome = await service.steer(streamId: streamId, prompt: prompt, message: message)

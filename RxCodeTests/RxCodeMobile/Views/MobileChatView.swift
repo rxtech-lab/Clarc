@@ -11,21 +11,8 @@ struct MobileChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ChatMessageListView(messages: messages)
-                        Color.clear
-                            .frame(height: 1)
-                            .id("message-list-bottom")
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                }
-                .onChange(of: messages.last?.id) { _, _ in
-                    withAnimation { proxy.scrollTo("message-list-bottom", anchor: .bottom) }
-                }
-            }
+            ChatTranscriptList(items: ChatTranscriptListItem.items(for: messages)) { _ in EmptyView() }
+                .mobileDismissesKeyboardOnScroll(.interactively)
             Divider()
             MobileInputBar(text: $composer) { trimmed in
                 Task {

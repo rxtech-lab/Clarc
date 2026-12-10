@@ -17,7 +17,7 @@ struct ProjectWindowRoot: View {
 
     var body: some View {
         ZStack {
-            if appState.isInitialized {
+            if appState.isInitialized, windowState.isInitialized {
                 MainView()
                     .environment(workspaceManager)
                     .environment(chatBridge)
@@ -43,24 +43,20 @@ struct ProjectWindowRoot: View {
         }
         .onDisappear { appState.unregisterOpenProjectWindow(projectId) }
         .task {
-            // Wait for the main window's AppState.initialize() to finish before
-            // running per-window setup. State-restoration can spawn this window
-            // before the main window has finished booting.
-            while !appState.isInitialized {
-                try? await Task.sleep(nanoseconds: 50000000)
-            }
+            await appState.initialize()
+            guard !Task.isCancelled else { return }
             windowState.isProjectWindow = true
             appState.setupChatBridge(chatBridge, for: windowState)
             await appState.initializeWindow(windowState, selectingProjectId: projectId)
             // Apply pending notification navigation (new window case)
             if let sessionId = appState.pendingNotificationSession.removeValue(forKey: projectId) {
-                windowState.currentSessionId = sessionId
+                appState.openConversation(.thread(id: sessionId, projectID: projectId), in: windowState)
             }
         }
         // Apply pending notification navigation (already-open window case)
         .onChange(of: appState.pendingNotificationSession[projectId]) { _, sessionId in
             guard let sessionId else { return }
-            windowState.currentSessionId = sessionId
+            appState.openConversation(.thread(id: sessionId, projectID: projectId), in: windowState)
             appState.pendingNotificationSession.removeValue(forKey: projectId)
         }
     }
@@ -68,7 +64,7 @@ struct ProjectWindowRoot: View {
 
 // MARK: - Chat Window Root
 
-/// Standalone window hosting only the global Chat tab, with its own
+/// Dedicated conversation window, with its own
 /// `WindowState` so it chats independently of the main window.
 struct ChatWindowRoot: View {
     let workspaceManager: WorkspaceManager
@@ -79,13 +75,20 @@ struct ChatWindowRoot: View {
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var windowState = WindowState()
     @State private var chatBridge = ChatBridge()
+    @SceneStorage("conversationWindowSession") private var restoredSessionID: String?
 
     private var appState: AppState { workspaceManager.appState(for: workspaceID) }
+    private var workspaceAvailable: Bool {
+        workspaceManager.workspaces.contains { $0.id == workspaceID }
+    }
 
     var body: some View {
         ZStack {
-            if appState.isInitialized, windowState.isInitialized {
-                GlobalChatView()
+            if !workspaceAvailable {
+                ContentUnavailableView("Workspace Unavailable", systemImage: "folder.badge.questionmark")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if appState.isInitialized, windowState.isInitialized {
+                AgentHubView()
                     .modifier(WindowRepositoryStatus())
                     .fileInspectorSheet(windowState)
                     .hookUI()
@@ -116,25 +119,23 @@ struct ChatWindowRoot: View {
         }
         .frame(minWidth: 480, minHeight: 400)
         .animation(.easeInOut(duration: 0.3), value: windowState.isInitialized)
-        .onAppear { workspaceManager.markFrontmost(workspaceID) }
+        .onAppear { if workspaceAvailable { workspaceManager.markFrontmost(workspaceID) } }
         .onChange(of: controlActiveState) { _, state in
-            if state == .key { workspaceManager.markFrontmost(workspaceID) }
+            if state == .key, workspaceAvailable { workspaceManager.markFrontmost(workspaceID) }
+        }
+        .onChange(of: windowState.currentSessionId) { _, id in
+            if windowState.isInitialized { restoredSessionID = id ?? "" }
         }
         .task {
-            // The main window may still be booting AppState (e.g. on state restoration).
-            while !appState.isInitialized {
-                try? await Task.sleep(nanoseconds: 50000000)
-            }
+            guard workspaceAvailable, !windowState.isInitialized else { return }
+            await appState.initialize()
+            guard !Task.isCancelled else { return }
             appState.setupChatBridge(chatBridge, for: windowState)
+            let threadID = (restoredSessionID ?? sessionId).flatMap { $0.isEmpty ? nil : $0 }
+            let request: ConversationRequest = threadID.map { .thread(id: $0, inAgents: true) }
+                ?? .newWorkspaceChat(localModelID: localModelID)
+            appState.openConversation(request, in: windowState)
             await appState.initializeWindow(windowState)
-            appState.openGlobalChat(in: windowState)
-            if let sessionId {
-                appState.selectSession(id: sessionId, inChatTab: true, in: windowState)
-            } else if let localModelID {
-                windowState.sessionAgentProvider = .localAgent
-                windowState.sessionModel = localModelID
-                windowState.requestInputFocus = true
-            }
         }
     }
 

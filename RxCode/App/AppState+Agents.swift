@@ -25,6 +25,10 @@ extension AppState {
         }
     }
 
+    func backend(for provider: AgentProvider, streamID: UUID?) -> any AgentBackend {
+        streamID.flatMap { activeTurnBackends[$0] } ?? backend(for: provider)
+    }
+
     // MARK: - ACP Actions
 
     func loadACPClientsFromDisk() async {

@@ -1,0 +1,18 @@
+{
+  "id": "app.rxlab.extensions.wan-video-adapter",
+  "name": "Wan Video Adapter",
+  "version": "1.0.0",
+  "pluginAPI": "2.0",
+  "readme": "README.md",
+  "permissions": [],
+  "contributes": {
+    "model.adapter": [
+      {
+        "family": "wan",
+        "tasks": ["text-to-video", "image-to-video"],
+        "engine": "mlx-video",
+        "engineVersions": ["87db56a51758"]
+      }
+    ]
+  }
+}

@@ -42,12 +42,12 @@ import XCTest
         app.activate()
         let new = app.sheets.containing(.staticText, identifier: "New in RxCode").firstMatch
         if new.waitForExistence(timeout: 2) { new.buttons["xmark"].click() }
-        let chat = item("general-route-chat")
+        let chat = item("general-route-agents")
         XCTAssertTrue(chat.waitForExistence(timeout: 25))
         chat.click()
         if !item("open-design-studio").exists {
             let row = item("history-thread-\(id.uuidString)")
-            if !row.waitForExistence(timeout: 2) { item("global-chat-sidebar-toggle").click() }
+            if !row.waitForExistence(timeout: 2) { item("agent-hub-sidebar-toggle").click() }
             XCTAssertTrue(row.waitForExistence(timeout: 8), app.windows.firstMatch.debugDescription)
             row.click()
         }

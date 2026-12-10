@@ -7,10 +7,11 @@ extension AppState {
     func finalizeAgentStream(agentProvider: AgentProvider, streamId: UUID) async {
         // Claude needs an explicit stdin close before finalize so the CLI
         // sees EOF; other backends manage stdin internally.
-        if agentProvider == .claudeCode {
-            await claude.closeStdin(streamId: streamId)
+        let turnBackend = backend(for: agentProvider, streamID: streamId)
+        if let service = turnBackend as? ClaudeService {
+            await service.closeStdin(streamId: streamId)
         }
-        await backend(for: agentProvider).finalize(streamId: streamId)
+        await turnBackend.finalize(streamId: streamId)
     }
 
     /// Release the per-session IDE-MCP listener allocated for ACP turns.
@@ -20,7 +21,7 @@ extension AppState {
     }
 
     func consumeAgentStderr(agentProvider: AgentProvider, streamId: UUID) async -> String? {
-        await backend(for: agentProvider).consumeStderr(for: streamId)
+        await backend(for: agentProvider, streamID: streamId).consumeStderr(for: streamId)
     }
 
     static func formatModelId(_ raw: String) -> String {

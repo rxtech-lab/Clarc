@@ -245,13 +245,15 @@ final class ProjectEffortTests: XCTestCase {
         appState.projects = [project]
         appState.selectProject(project, in: window)
         appState.setSessionEffort("high", in: window)
-        appState.openGlobalChat(in: window)
+        window.isInitialized = true
+        appState.openWorkspaceConversations(in: window)
         XCTAssertNil(effort)
         appState.setSessionEffort("low", in: window)
 
         let reopened = makeAppState()
         let reopenedWindow = WindowState()
-        reopened.openGlobalChat(in: reopenedWindow)
+        reopenedWindow.isInitialized = true
+        reopened.openWorkspaceConversations(in: reopenedWindow)
         XCTAssertEqual(reopened.effectiveSessionEffort(in: reopenedWindow), "low")
         appState.selectProject(project, in: window)
         XCTAssertEqual(effort, "high")

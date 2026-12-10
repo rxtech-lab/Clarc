@@ -89,7 +89,7 @@ extension ACPService {
         return selector.baselineModeId
     }
 
-    func updatePermissionMode(streamId: UUID, mode: PermissionMode) -> [String] {
+    func updatePermissionMode(streamId: UUID, mode: PermissionMode) async -> [String] {
         guard turnTasks[streamId] != nil else { return [] }
         permissionModeOverrides[streamId] = mode
         guard let key = streamToKey[streamId], sessions[key]?.currentStreamId == streamId else { return [] }

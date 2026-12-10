@@ -8,7 +8,7 @@ final class ChatHistoryTests: XCTestCase {
         let app = XCUIApplication()
         defer { app.terminate() }
         app.launchArguments = ["-onboardingCompleted", "YES", "-showMenuBarExtra", "NO", "-SUEnableAutomaticChecks", "NO",
-                               "-ApplePersistenceIgnoreState", "YES", "-AppleLanguages", "(en)", "-globalChatSidebarVisible", "YES"]
+                               "-ApplePersistenceIgnoreState", "YES", "-AppleLanguages", "(en)", "-agentHubSidebarVisible", "YES"]
         app.launchEnvironment = [
             "RXCODE_UI_TESTING": "1", "RXCODE_UNIT_TESTING": "1",
             "RXCODE_UI_TEST_SAVED_THREAD": title
@@ -16,7 +16,7 @@ final class ChatHistoryTests: XCTestCase {
         app.launch()
         let whatsNew = app.sheets.containing(.staticText, identifier: "New in RxCode").firstMatch
         if whatsNew.waitForExistence(timeout: 3) { whatsNew.buttons["xmark"].click() }
-        let chat = app.buttons["general-route-chat"]
+        let chat = app.buttons["general-route-agents"]
         XCTAssertTrue(chat.waitForExistence(timeout: 20))
         chat.click()
         let saved = app.staticTexts[title].firstMatch
@@ -57,96 +57,79 @@ final class ChatHistoryTests: XCTestCase {
             app.typeKey(.escape, modifierFlags: [])
         }
 
-        let chat = app.buttons["general-route-chat"]
+        let chat = app.buttons["general-route-agents"]
         XCTAssertTrue(chat.waitForExistence(timeout: 10))
         chat.click()
-        XCTAssertTrue(app.buttons["global-new-chat"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["agents-new-chat"].firstMatch.waitForExistence(timeout: 10))
         assertPreviewCommand(enabled: true)
         app.buttons["general-route-tasks"].click()
         XCTAssertTrue(app.buttons["task-board-add"].waitForExistence(timeout: 10))
         assertPreviewCommand(enabled: false)
     }
 
-    func testBrowseHistoryInsideChatTab() throws {
+    func testBrowseHistoryInsideAgents() {
         continueAfterFailure = false
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ChatHistory-\(UUID())")
-        let project = root.appendingPathComponent("Repository")
-        let support = root.appendingPathComponent("AppSupport")
-        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
-        let projectID = UUID().uuidString
-        let globalID = "28D14445-94B0-4474-BA4D-BFAD56F93B01"
-        let date = ISO8601DateFormatter().string(from: Date())
-
-        func write(_ value: Any, to path: String) throws {
-            let url = support.appendingPathComponent(path)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONSerialization.data(withJSONObject: value).write(to: url)
-        }
-
-        try write([["id": projectID, "name": "History Repository", "path": project.path]], to: "projects.json")
-        for (id, owner, title, message, archived) in [
-            ("project-chat", projectID, "Saved repository chat", "Repository transcript content", false),
-            ("global-chat", globalID, "Saved global chat", "Global transcript content", false),
-            ("archived-chat", globalID, "Archived conversation", "Archived transcript content", true),
-        ] {
-            try write([
-                "id": id, "projectId": owner, "title": title,
-                "createdAt": date, "updatedAt": date, "origin": "legacyRxCode",
-                "isArchived": archived,
-                "messages": [["id": UUID().uuidString, "role": "user", "content": message, "timestamp": date]],
-            ], to: "sessions/\(id).json")
-        }
-
         let app = XCUIApplication()
-        defer {
-            app.terminate()
-            try? FileManager.default.removeItem(at: root)
-        }
+        defer { app.terminate() }
         app.launchArguments = [
             "-onboardingCompleted", "YES", "-showMenuBarExtra", "NO",
+            "-SUEnableAutomaticChecks", "NO", "-ApplePersistenceIgnoreState", "YES",
             "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-            "-historyShowAllProjects", "NO", "-historyShowArchived", "NO",
-            "-autoArchiveEnabled", "NO", "-globalChatSidebarVisible", "YES",
+            "-autoArchiveEnabled", "NO",
         ]
-        app.launchEnvironment = ["RXCODE_APP_SUPPORT_DIR": support.path, "RXCODE_UI_TESTING": "1"]
+        app.launchEnvironment = [
+            "RXCODE_UNIT_TESTING": "1",
+            "RXCODE_UI_TESTING": "1",
+            "RXCODE_UI_TEST_AGENTS_HISTORY": "1",
+        ]
         app.launch()
+        let releaseNotes = app.sheets.containing(.staticText, identifier: "New in RxCode").firstMatch
+        if releaseNotes.waitForExistence(timeout: 3) { releaseNotes.buttons["xmark"].click() }
 
-        let chatTab = app.buttons["general-route-chat"]
-        XCTAssertTrue(chatTab.waitForExistence(timeout: 30))
-        chatTab.click()
+        let agents = app.buttons["general-route-agents"]
+        XCTAssertTrue(agents.waitForExistence(timeout: 30))
+        agents.click()
 
-        // History lives in a collapsible sidebar inside the Chat tab, scoped
-        // to chats started from the Chat tab.
-        let history = app.descendants(matching: .any)["global-chat-history"].firstMatch
+        // The current-project filter starts with the workspace conversation history.
+        let history = app.descendants(matching: .any)["agents-conversation-history"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["global-chat-welcome-history"].exists)
-        let globalChat = history.staticTexts["Saved global chat"].firstMatch
+        XCTAssertFalse(app.buttons["general-route-chat"].exists)
+        let globalChat = history.descendants(matching: .any)["history-thread-global-chat"].firstMatch
         XCTAssertTrue(globalChat.waitForExistence(timeout: 10))
-        XCTAssertFalse(history.staticTexts["Saved repository chat"].firstMatch.exists)
-        XCTAssertFalse(history.staticTexts["Archived conversation"].firstMatch.exists)
+        XCTAssertFalse(history.descendants(matching: .any)["history-thread-project-chat"].firstMatch.exists)
+        let archivedChat = history.descendants(matching: .any)["history-thread-archived-chat"].firstMatch
+        XCTAssertFalse(archivedChat.exists)
+        let archive = history.buttons["history-archive-filter"]
+        archive.click()
+        XCTAssertTrue(archivedChat.waitForExistence(timeout: 5))
+        archive.click()
 
         // Picking a thread opens it while the sidebar stays visible.
         globalChat.click()
         XCTAssertTrue(app.staticTexts["Global transcript content"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(history.exists)
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Agents conversation history"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
 
         // The toggle collapses and restores the sidebar.
-        let toggle = app.buttons["global-chat-sidebar-toggle"]
+        let toggle = app.buttons["agent-hub-sidebar-toggle"]
         toggle.click()
         XCTAssertFalse(history.waitForExistence(timeout: 2))
         toggle.click()
         XCTAssertTrue(history.waitForExistence(timeout: 5))
 
-        app.buttons["global-new-chat"].click()
+        app.buttons["agents-new-chat"].click()
         XCTAssertFalse(app.staticTexts["Global transcript content"].firstMatch.exists)
 
-        // Switching back to Projects must dismiss the global chat surface,
+        // Switching to Tasks must dismiss the workspace conversation pane,
         // including when its history list has an active selection.
         globalChat.click()
         XCTAssertTrue(app.staticTexts["Global transcript content"].firstMatch.waitForExistence(timeout: 10))
         app.buttons["general-route-tasks"].click()
-        XCTAssertTrue(app.buttons["task-board-add"].waitForExistence(timeout: 10))
-        XCTAssertFalse(history.exists)
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: history)
+        wait(for: [dismissed], timeout: 5)
     }
 }
 

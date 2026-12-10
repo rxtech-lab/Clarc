@@ -14,11 +14,26 @@ struct AgentHubView: View {
     @State private var showsRemoteAccess = false
     @State private var status: String?
 
+    private var selection: Binding<AgentHubPage> {
+        Binding(
+            get: { window.showsWorkspaceConversation ? .conversations : page },
+            set: { destination in
+                if destination == .conversations {
+                    state.openWorkspaceConversations(in: window)
+                } else {
+                    window.cancelSessionSwitchTask()
+                    window.showsWorkspaceConversation = false
+                    page = destination
+                }
+            }
+        )
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             if showsSidebar {
                 AgentHubSidebar(
-                    page: $page,
+                    page: selection,
                     onNew: newAgent,
                     onEdit: { draft = $0 },
                     onDelete: { deleting = $0 },
@@ -33,8 +48,15 @@ struct AgentHubView: View {
                 .background(ClaudeTheme.background)
         }
         .clipped()
-        .onAppear(perform: syncPageWithWindow)
+        .onAppear {
+            syncPageWithWindow()
+            if state.agentProfiles.isEmpty, window.conversationOpening == nil,
+               !window.showsWorkspaceConversation {
+                state.openWorkspaceConversations(in: window)
+            }
+        }
         .onChange(of: window.selectedProject?.id) { _, _ in syncPageWithWindow() }
+        .onChange(of: window.currentSessionId) { _, _ in syncPageWithWindow() }
         .onChange(of: state.agentProfiles.map(\.id)) { _, ids in
             if case .agent(let id) = page, !ids.contains(id) { page = .team }
         }
@@ -56,7 +78,18 @@ struct AgentHubView: View {
 
     @ViewBuilder
     private var pageContent: some View {
-        switch page {
+        if window.conversationOpening != nil {
+            ConversationOpeningView()
+        } else {
+            selectedPage
+        }
+    }
+
+    @ViewBuilder
+    private var selectedPage: some View {
+        switch selection.wrappedValue {
+        case .conversations:
+            AgentWorkspaceConversationView(sidebarVisible: $showsSidebar)
         case .team:
             AgentTeamOverview(
                 sidebarVisible: $showsSidebar,
@@ -93,7 +126,8 @@ struct AgentHubView: View {
     /// Follows the window when something else (a notification, search or the
     /// phone) opens one of an agent's threads.
     private func syncPageWithWindow() {
-        guard let projectId = window.selectedProject?.id, let owner = state.agentOwning(projectId: projectId) else { return }
+        guard !window.showsWorkspaceConversation, let projectId = window.selectedProject?.id,
+              let owner = state.agentOwning(projectId: projectId) else { return }
         if page != .agent(owner.agent.id) { page = .agent(owner.agent.id) }
     }
 
@@ -120,6 +154,7 @@ struct AgentHubView: View {
 
 enum AgentHubPage: Hashable {
     case team
+    case conversations
     case agent(UUID)
     case schedules
 }
@@ -177,6 +212,18 @@ private struct AgentHubSidebar: View {
     let onRemoteAccess: () -> Void
 
     var body: some View {
+        Group {
+            if page == .conversations {
+                conversationHistory
+            } else {
+                navigation
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .background(ClaudeTheme.sidebarBackground)
+    }
+
+    private var navigation: some View {
         VStack(spacing: 0) {
             HStack {
                 Text("Agents")
@@ -200,6 +247,8 @@ private struct AgentHubSidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     navigationRow(.team, title: "Team", systemImage: "person.3.sequence.fill", badge: activeCollaborations)
+                    navigationRow(.conversations, title: "Conversations", systemImage: "bubble.left.and.bubble.right", badge: 0)
+                        .accessibilityIdentifier("agents-conversations")
 
                     sectionHeader("Agents")
                     if state.agentProfiles.isEmpty {
@@ -227,8 +276,27 @@ private struct AgentHubSidebar: View {
                 .padding(8)
             }
         }
-        .frame(maxHeight: .infinity)
-        .background(ClaudeTheme.sidebarBackground)
+    }
+
+    private var conversationHistory: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button { page = .team } label: {
+                    Label("Agents", systemImage: "chevron.left")
+                }
+                .accessibilityIdentifier("agents-back-to-team")
+                Spacer()
+                AgentWorkspaceNewChatButton()
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 14)
+            .frame(height: AgentHubLayout.headerHeight)
+            ClaudeThemeDivider()
+            HistoryListView(opensInAgents: true)
+                .scrollContentBackground(.hidden)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("agents-conversation-history")
+        }
     }
 
     private var activeCollaborations: Int {

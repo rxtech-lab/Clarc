@@ -18,6 +18,9 @@ PROVIDERS = {"github-ci", "neon", "turso", "vercel", "cloudflare",
              "ai-usage", "ai-limits", "acp-opencode", "acp-antigravity"}
 
 
+ADAPTERS = {"ltx-video-adapter", "wan-video-adapter"}
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -56,7 +59,8 @@ def check_bundles(args):
     lock = load(args.lock)
     if isinstance(lock, dict):
         lock = lock.get("extensions")
-    require(isinstance(lock, list) and len(lock) == 9, "Expected nine locked releases")
+    require(isinstance(lock, list) and len(lock) in (len(PROVIDERS), len(PROVIDERS | ADAPTERS)),
+            "The lock must include all providers and may include both adapters")
     actual = set()
     for release in lock:
         ident = release["id"]
@@ -70,7 +74,8 @@ def check_bundles(args):
                       "--keys", args.keys, "--revocations", folder / "revocations.json",
                       "--revocation-signature", folder / "revocations.json.sig",
                       "--revocation-key", args.revocation_key.read_text().strip()).strip())
-    require(actual == PROVIDERS, "Locked archives do not cover all nine providers")
+    require(len(actual) == len(lock) and actual in (PROVIDERS, PROVIDERS | ADAPTERS),
+            "Locked archives do not cover the expected contributors")
 
 
 def by_id(items):
@@ -197,7 +202,7 @@ host = modes.add_parser("host", help="verify the installed release host, OS and 
 host.add_argument("app", type=Path)
 host.add_argument("arch", choices=["arm64", "x86_64"])
 host.set_defaults(check=check_host)
-bundles = modes.add_parser("bundles", help="verify the nine pinned archives and signed baseline")
+bundles = modes.add_parser("bundles", help="verify the pinned archives and signed baseline")
 for name in ("app", "lock", "keys", "revocation_key", "cli"):
     bundles.add_argument(name, type=Path)
 bundles.set_defaults(check=check_bundles)

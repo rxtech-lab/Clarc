@@ -207,6 +207,16 @@ final class iPhoneNavigationUITests: XCTestCase {
         XCTAssertEqual(goal.value as? String, "Plan backups")
         r.tap(r.app.buttons["Start Debate"], "Start Debate")
         r.assertExists(r.app.staticTexts["Draft from the Mac"], "Mac debate contribution")
+        let input = r.app.textViews["chat-input"]
+        r.tap(input, "Debate composer")
+        input.typeText("Consider offline use")
+        r.navigateBack()
+        let debate = r.app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "thread-row-", "Plan backups"
+        )).firstMatch
+        r.tap(debate, "Reopen debate")
+        r.assertExists(input, "Reopened debate composer")
+        XCTAssertEqual(input.value as? String, "Consider offline use")
         r.tap(r.app.buttons["Plan"], "Plan tab")
         let passage = r.app.descendants(matching: .any).matching(identifier: "debate-plan-passage").element(boundBy: 1)
         r.assertExists(passage, "Plan passage")
@@ -217,12 +227,10 @@ final class iPhoneNavigationUITests: XCTestCase {
         comment.typeText("Run hourly")
         r.tap(r.app.buttons["debate-add-comment"], "Add comment")
         r.assertExists(r.app.descendants(matching: .any)["debate-queued-comments"].firstMatch, "Queued comments pill")
-        let input = r.app.descendants(matching: .any)["chat-input"].firstMatch
-        r.tap(input, "Debate composer")
-        input.typeText("Consider offline use")
         r.tap(r.app.buttons["send-button"], "Send message")
         r.assertExists(r.app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Consider offline use")).firstMatch,
                        "Saved user contribution")
+        XCTAssertTrue(r.app.buttons["send-button"].waitForNonExistence(timeout: 8), "Sent draft should clear")
         r.navigateBack()
         r.assertExists(r.app.descendants(matching: .any)["thread-plan-label"].firstMatch, "Plan label on the thread row")
     }
