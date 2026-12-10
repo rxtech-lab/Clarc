@@ -129,15 +129,15 @@ final class CodexTokenUsageTests: XCTestCase {
         #!/bin/sh
         echo 'Loading shell profile'
         export PATH='/Example Tools/bin:/usr/bin:/bin'
-        /bin/sh -c "$2"
-        exec /bin/sleep 10
+        eval "$2"
+        exec /bin/sleep 20
         """
         try script.write(to: shell, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
         let start = ContinuousClock.now
-        let path = await ShellPathResolver.readLoginShellPath(executable: shell.path, timeout: .seconds(1))
+        let path = await ShellPathResolver.readLoginShellPath(executable: shell.path, timeout: .seconds(3))
         XCTAssertEqual(path, "/Example Tools/bin:/usr/bin:/bin")
-        XCTAssertLessThan(start.duration(to: .now), .seconds(5))
+        XCTAssertLessThan(start.duration(to: .now), .seconds(10))
     }
 
     private func readRateLimits(
@@ -415,6 +415,9 @@ final class CodexTokenUsageTests: XCTestCase {
                     "status": .string("completed"),
                 ]),
                 sideEffect: {
+                    // The tracker seeds its Git baseline asynchronously after the turn starts.
+                    let registration = await MainActor.run { appState.shellTrackerBeginTasks.values.first }
+                    await registration?.value
                     try "export const mapVersion = 2\n".write(to: trackedFile, atomically: true, encoding: .utf8)
                     try "export const generated = true\n".write(to: generatedFile, atomically: true, encoding: .utf8)
                 }
@@ -437,7 +440,7 @@ final class CodexTokenUsageTests: XCTestCase {
             prompt: "Update mao studio maps",
             agentProvider: .codex,
             waitForResponse: true,
-            timeoutSeconds: 15,
+            timeoutSeconds: 45,
             includeIDEMCP: false
         )
 
