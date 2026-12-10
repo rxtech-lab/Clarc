@@ -331,15 +331,20 @@ final class CodexTokenUsageTests: XCTestCase {
         try FileManager.default.createDirectory(at: repoURL, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: repoURL) }
 
-        try Self.runZsh(
-            "git init -q && git config user.email 'test@rxcode.local' && git config user.name 'RxCode Test'",
-            cwd: repoURL.path
-        )
+        func git(_ arguments: String...) async throws {
+            if let error = await GitHelper.runWithError(arguments, at: repoURL.path) {
+                throw AppError.streamFailed(error)
+            }
+        }
+        try await git("init", "-q")
         let mapsDir = repoURL.appendingPathComponent("src/maps", isDirectory: true)
         try FileManager.default.createDirectory(at: mapsDir, withIntermediateDirectories: true)
         let trackedFile = mapsDir.appendingPathComponent("studio.ts")
+        let generatedFile = mapsDir.appendingPathComponent("generated.ts")
         try "export const mapVersion = 1\n".write(to: trackedFile, atomically: true, encoding: .utf8)
-        try Self.runZsh("git add . && git commit -m 'seed'", cwd: repoURL.path)
+        try await git("add", ".")
+        try await git("-c", "user.email=test@rxcode.local", "-c", "user.name=RxCode Test",
+                      "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "seed")
 
         let appState = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let backend = MockAgentBackend(provider: .codex)
@@ -399,7 +404,7 @@ final class CodexTokenUsageTests: XCTestCase {
             // 3. Emit assistant commentary AFTER `exec-2` completed -> splits into a NEW `ChatMessage` bubble
             //    while `exec-1` in the EARLIER bubble is still running (`result == nil`)!
             .assistantText("Updating studio maps via Python script…", delay: 0.04),
-            // 4. Execute the actual script mutation on disk while `exec-1` is active, then emit
+            // 4. Apply the script's file changes while `exec-1` is active, then emit
             //    Codex's completion `toolCallInput` sync + `UserMessage` result for `exec-1`.
             MockAgentBackend.Step(
                 delay: 0.05,
@@ -410,16 +415,8 @@ final class CodexTokenUsageTests: XCTestCase {
                     "status": .string("completed"),
                 ]),
                 sideEffect: {
-                    try CodexTokenUsageTests.runZsh(
-                        """
-                        python3 - <<'PY'
-                        from pathlib import Path
-                        Path('src/maps/studio.ts').write_text('export const mapVersion = 2\\n')
-                        Path('src/maps/generated.ts').write_text('export const generated = true\\n')
-                        PY
-                        """,
-                        cwd: repoPath
-                    )
+                    try "export const mapVersion = 2\n".write(to: trackedFile, atomically: true, encoding: .utf8)
+                    try "export const generated = true\n".write(to: generatedFile, atomically: true, encoding: .utf8)
                 }
             ),
             MockAgentBackend.Step(
@@ -444,6 +441,10 @@ final class CodexTokenUsageTests: XCTestCase {
             includeIDEMCP: false
         )
 
+        guard outcome.done, outcome.error == nil else {
+            XCTFail(outcome.error ?? "The mock Codex turn did not complete")
+            return
+        }
         let threadKey = outcome.threadId
         await appState.awaitPendingShellDetections(for: threadKey)
 
@@ -525,19 +526,5 @@ final class CodexTokenUsageTests: XCTestCase {
             "inputTokens": .number(10), "outputTokens": .number(5),
         ])
         XCTAssertNil(CodexAppServer.usageDelta(from: usage, to: usage))
-    }
-
-    nonisolated private static func runZsh(_ command: String, cwd: String) throws {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        proc.arguments = ["-lc", command]
-        proc.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        proc.standardOutput = Pipe()
-        proc.standardError = Pipe()
-        try proc.run()
-        proc.waitUntilExit()
-        if proc.terminationStatus != 0 {
-            throw NSError(domain: "CodexTokenUsageTests", code: Int(proc.terminationStatus))
-        }
     }
 }
