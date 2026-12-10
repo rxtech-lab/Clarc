@@ -105,8 +105,10 @@ public struct WebDesignVersionMetadata: Codable, Equatable, Sendable {
     public var fileFingerprints: [String: String]
     /// Locked package versions parsed from `package-lock.json` (and manifest fallback).
     public var dependencyVersions: [String: String]
-    /// Actual Node.js runtime version used during verification (kept separate from lockfile versions).
+    /// Node.js verification version recorded by older RxCode releases.
     public var verifiedNodeVersion: String
+    /// Bun verification version, absent in designs published before Bun support.
+    public var verifiedBunVersion: String?
     /// Stable `data-rxcode-id` identifiers discovered per normalized route path.
     public var routeElementIDs: [String: [String]]
     /// Human-readable labels for known stable element identifiers.
@@ -120,7 +122,8 @@ public struct WebDesignVersionMetadata: Codable, Equatable, Sendable {
         snapshotPath: String?,
         fileFingerprints: [String: String],
         dependencyVersions: [String: String],
-        verifiedNodeVersion: String,
+        verifiedNodeVersion: String = "",
+        verifiedBunVersion: String? = nil,
         routeElementIDs: [String: [String]] = [:],
         elementLabels: [String: String] = [:]
     ) {
@@ -132,6 +135,7 @@ public struct WebDesignVersionMetadata: Codable, Equatable, Sendable {
         self.fileFingerprints = fileFingerprints
         self.dependencyVersions = dependencyVersions
         self.verifiedNodeVersion = verifiedNodeVersion
+        self.verifiedBunVersion = verifiedBunVersion
         self.routeElementIDs = routeElementIDs
         self.elementLabels = elementLabels
     }

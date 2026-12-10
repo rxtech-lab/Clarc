@@ -40,6 +40,49 @@ final class MCPConnectionRoutingTests: XCTestCase {
         XCTAssertTrue(settings.allSatisfy(\.effectiveEnabled))
     }
 
+    func testMarketplaceInstallPersistsMetadataAndDefersCredentials() async throws {
+        let data = Data("""
+        {
+          "slug": "catalog-server",
+          "title": "Catalog Server",
+          "description": "An MCP server",
+          "category": "Developer Tools",
+          "iconUrl": "/api/v1/mcp-marketplace/assets/icons/server.png",
+          "screenshots": [],
+          "transport": "http",
+          "config": { "url": "https://example.com/mcp?tools=all", "defaultScope": "project" },
+          "authType": "api_key",
+          "authConfig": { "apiKey": { "placement": "query", "queryParam": "token" } }
+        }
+        """.utf8)
+        let entry = try JSONDecoder().decode(MCPMarketplaceClient.Entry.self, from: data)
+        let definition = try entry.record(client: MCPMarketplaceClient())
+        try await service.installMarketplaceServer(definition, scope: .project, projectPath: project)
+
+        let list = try await service.list(projectPath: project)
+        let row = try XCTUnwrap(list.first { $0.name == entry.slug })
+        XCTAssertEqual(row.marketplace?.iconURL?.host, "www.flowcy.dev")
+        XCTAssertEqual(row.projectOverride, .enabled)
+        XCTAssertFalse(row.isGloballyEnabled)
+        XCTAssertEqual(row.endpoint, "https://example.com/mcp?tools=all")
+        let probe = await service.probe(info: row)
+        XCTAssertTrue(probe.requiresAuthentication)
+
+        let connection = try definition.applyingMarketplaceCredentials(["query:token": "a+b&c"])
+        let url = try XCTUnwrap(connection.url)
+        let query = try XCTUnwrap(URLComponents(string: url)?.queryItems)
+        XCTAssertEqual(query, [URLQueryItem(name: "tools", value: "all"), URLQueryItem(name: "token", value: "a+b&c")])
+        XCTAssertEqual(URLComponents(string: url)?.percentEncodedQuery, "tools=all&token=a%2Bb%26c")
+
+        do {
+            try await service.installMarketplaceServer(definition, scope: .user, projectPath: nil)
+            XCTFail("An install must preserve the existing configuration")
+        } catch {
+            let records = try await service.globalRecords()
+            XCTAssertFalse(try XCTUnwrap(records.first { $0.name == entry.slug }).isGloballyEnabled)
+        }
+    }
+
     func testMentionContextResolvesWholeServerNames() {
         let names = ["git", "git tools", "issues.v2"]
         let context = AppState.mcpMentionContext(in: "@git tools check @issues.v2, then @git tools", names: names)

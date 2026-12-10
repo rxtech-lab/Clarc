@@ -111,7 +111,8 @@ public struct MCPServerInfo: Identifiable, Sendable, Equatable, Hashable {
     public let name: String
     public let transport: MCPTransport
     public let endpoint: String   // url for http/sse, command line for stdio
-    public let status: MCPStatus
+    public var status: MCPStatus
+    public var marketplace: MCPMarketplaceMetadata?
     public var scope: MCPScope?
     public var projectPath: String?
     public var isGloballyEnabled: Bool
@@ -127,12 +128,14 @@ public struct MCPServerInfo: Identifiable, Sendable, Equatable, Hashable {
         projectPath: String? = nil,
         isGloballyEnabled: Bool = true,
         projectOverride: MCPProjectOverride = .inherit,
-        effectiveEnabled: Bool = true
+        effectiveEnabled: Bool = true,
+        marketplace: MCPMarketplaceMetadata? = nil
     ) {
         self.name = name
         self.transport = transport
         self.endpoint = endpoint
         self.status = status
+        self.marketplace = marketplace
         self.scope = scope
         self.projectPath = projectPath
         self.isGloballyEnabled = isGloballyEnabled
@@ -247,6 +250,7 @@ public struct MCPServerRecord: Codable, Sendable, Equatable, Identifiable {
     /// Tools the user mapped for agents, by tool name. Optional so that
     /// configurations written before it still decode.
     public var toolAccess: [String: MCPToolAccess]?
+    public var marketplace: MCPMarketplaceMetadata?
 
     public init(
         name: String,

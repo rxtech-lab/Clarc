@@ -339,41 +339,16 @@ struct ChatToolbarControls: View {
     private var modelTitle: String { appState.modelDisplayLabel(effectiveModel, provider: effectiveProvider) }
 
     private func modelChoices(showsSectionLabels: Bool) -> some View {
-        ForEach(appState.availableAgentModelSections(in: windowState), id: \.id) { section in
-            Section {
-                if showsSectionLabels {
-                    Text(section.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.top, 4)
-                }
-                ForEach(section.models, id: \.key) { model in
-                    Button {
-                        appState.setSessionModel(model.id, provider: model.provider, in: windowState)
-                        selectedSetting = nil
-                    } label: {
-                        let isSelected = effectiveProvider == model.provider && effectiveModel == model.id
-                        let title = isSelected ? "\(model.displayName) ✓" : model.displayName
-                        if let iconURL = section.iconURL {
-                            Label {
-                                Text(title)
-                            } icon: {
-                                ACPIconView(url: iconURL, size: 14)
-                            }
-                        } else {
-                            Text(title)
-                        }
-                    }
-                }
-                if section.provider == .flowcy, appState.isSignedIn {
-                    Button("Reload Flowcy Models") { Task { await appState.refreshFlowcyModels() } }
-                        .disabled(appState.flowcyModelRequestID != nil)
-                        .help(appState.flowcyModelError ?? "Refresh the model list from Flowcy.")
-                }
-            } header: {
-                if !showsSectionLabels { Text(section.title) }
-            }
+        let sections = appState.availableAgentModelSections(in: windowState).map {
+            AgentModelSection(id: $0.id, title: $0.title, provider: $0.provider, iconURL: $0.iconURL, models: $0.models)
+        }
+        return AgentModelMenuRows(
+            sections: sections,
+            selectedKey: AgentModel.key(for: effectiveModel, provider: effectiveProvider),
+            showsSectionLabels: showsSectionLabels
+        ) { model in
+            appState.setSessionModel(model.id, provider: model.provider, in: windowState)
+            selectedSetting = nil
         }
     }
 
@@ -408,6 +383,51 @@ struct ChatToolbarControls: View {
             ToolbarChipLabel(title: title, icon: icon, isActive: isActive)
         case .composer:
             ComposerControlLabel(title: title, icon: icon, isAccent: isAccent, isActive: isActive)
+        }
+    }
+}
+
+struct AgentModelMenuRows: View {
+    @Environment(AppState.self) private var appState
+    let sections: [AgentModelSection]
+    let selectedKey: String?
+    var showsSectionLabels = false
+    let onSelect: (AgentModel) -> Void
+
+    var body: some View {
+        ForEach(sections) { section in
+            Section {
+                if showsSectionLabels {
+                    Text(section.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
+                }
+                ForEach(section.models, id: \.key) { model in
+                    Button {
+                        onSelect(model)
+                    } label: {
+                        let title = selectedKey == model.key ? "\(model.displayName) ✓" : model.displayName
+                        if let iconURL = section.iconURL {
+                            Label {
+                                Text(title)
+                            } icon: {
+                                ACPIconView(url: iconURL, size: 14)
+                            }
+                        } else {
+                            Text(title)
+                        }
+                    }
+                }
+                if section.provider == .flowcy, appState.isSignedIn {
+                    Button("Reload Flowcy Models") { Task { await appState.refreshFlowcyModels() } }
+                        .disabled(appState.flowcyModelRequestID != nil)
+                        .help(appState.flowcyModelError ?? "Refresh the model list from Flowcy.")
+                }
+            } header: {
+                if !showsSectionLabels { Text(section.title) }
+            }
         }
     }
 }

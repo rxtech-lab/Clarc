@@ -90,10 +90,17 @@ extension CodingPlanTests {
         XCTAssertTrue(requests.last?.prompt.contains("Return exactly one fenced") == true)
         let c = DesignComment(planID: room.plan.id, versionID: first.id, screenID: "home", nodeID: "favorites", nodeLabel: "", text: "Rename the toggle")
         try state.addDesignComment(c, room: room)
+        let designerBackend = self.backend(.acp)
+        let revision = room.revision
+        try state.setDesignModel(reviewer, room: room)
+        XCTAssertEqual(room.revision, revision)
+        let stored = try XCTUnwrap(state.threadStore.codingPlan(for: room.plan.id.uuidString))
+        XCTAssertEqual(stored.designModel, reviewer)
+        XCTAssertEqual(stored.configuration.host, planner)
         var home = mock.screens[0]
         home.root.children[0].props["label"] = "Favorite books"
-        await answer(fenced(DesignOutline(mock).json), using: backend)
-        await answer(fenced(DesignReply.json(home)), using: backend)
+        await answer(fenced(DesignOutline(mock).json), using: designerBackend)
+        await answer(fenced(DesignReply.json(home)), using: designerBackend)
         state.reworkDesign(room: room, commentIDs: [c.id], cwd: repo.path)
         await room.designTask?.value
         let last = try XCTUnwrap(room.designVersions.last, room.designError ?? "")
@@ -103,7 +110,11 @@ extension CodingPlanTests {
         XCTAssertEqual(room.designComments.first?.versionID, first.id)
         XCTAssertNil(room.plan.approvedDesignVersionID)
         let after = await backend.receivedRequests
-        XCTAssertEqual(after.count, requests.count + 2)
+        XCTAssertEqual(after.count, requests.count)
+        let refinementRequests = await designerBackend.receivedRequests
+        XCTAssertEqual(refinementRequests.map(\.model), ["review", "review"])
+        try state.setDesignModel(nil, room: room)
+        XCTAssertEqual(state.threadStore.codingPlan(for: room.plan.id.uuidString)?.designModel, planner)
     }
 
     func testDesignApprovalHandoffAndLegacyPlan() async throws {

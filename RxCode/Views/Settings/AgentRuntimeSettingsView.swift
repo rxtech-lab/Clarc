@@ -77,6 +77,7 @@ struct AgentRuntimeSettingsView: View {
         let signedIn = runtime == .claude ? appState.claudeSignedIn : appState.codexSignedIn
         let path = runtime == .claude ? appState.claudeBinaryPath : appState.codexBinaryPath
         return Menu("Manage…") {
+            AgentMemorySettingsLink()
             if let availableUpdate {
                 Button("Update to \(availableUpdate)…") {
                     installRequest = InstallRequest(version: availableUpdate)

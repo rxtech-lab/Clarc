@@ -18,6 +18,8 @@ struct MemorySettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
+            AgentMemoryDatabaseSettings()
+            ClaudeThemeDivider()
             controlsSection
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -44,7 +44,7 @@ public enum IDEToolRegistry {
     public static let mcpToolPrefix = "mcp__rxcode-ide__"
     public static let qualifiedAskUserName = mcpToolPrefix + askUser.name
 
-    public static let readOnlyToolNames: Set<String> = [
+    public static let readOnlyToolNames: Set<String> = Set([
         "ide__flowcy_catalog", "ide__get_ci_status", "ide__search_docs",
         "ide__get_running_jobs", "ide__get_job_output", "ide__get_projects", "ide__get_stories",
         "ide__get_tasks", "ide__list_agent_models", JSONUITool.ideName, "ide__get_task_status",
@@ -53,7 +53,7 @@ public enum IDEToolRegistry {
         "ide__memory_search", "memory_search", "ide__get_usage", "ide__get_integration_usage",
         "ide__briefing_list", "ide__briefing_get", "ide__project_briefings", "ide__project_briefing_get",
         "ide__skill_get",
-    ]
+    ]).union(memoryDatabaseReadTools)
 
     /// Registered tools can skip the backend prompt. Their handlers continue
     /// to enforce availability, role restrictions, and action-specific consent.
@@ -64,7 +64,7 @@ public enum IDEToolRegistry {
         return toolNamesWithoutApproval.contains(String(name.dropFirst(mcpToolPrefix.count)))
     }
 
-    public static let allTools: [IDETool] = extensionDevelopmentTools + designTools + petCaptureTools + petInteractionTools + flowcyTools + mediaTools + [
+    public static let allTools: [IDETool] = memoryDatabaseTools + extensionDevelopmentTools + designTools + petCaptureTools + petInteractionTools + flowcyTools + mediaTools + [
         usageCardsTool,
         integrationUsageTool,
         taskViewsTool,

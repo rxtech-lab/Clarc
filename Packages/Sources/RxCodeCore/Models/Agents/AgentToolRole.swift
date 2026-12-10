@@ -84,6 +84,10 @@ public enum AgentToolRoles {
 
     /// Why `role` may not use `name`, or `nil` when it may.
     public static func denial(of name: String, role: AgentToolRole) -> String? {
+        if IDEToolRegistry.memoryDatabaseReadTools.contains(name) { return nil }
+        if IDEToolRegistry.memoryDatabaseWriteTools.contains(name) {
+            return role == .direct || role == .mainAgent ? nil : "This assignment has read-only access to the agent memory database."
+        }
         switch role {
         case .direct:
             return helperTools.contains(name) ? "\(name) is only available while working on an assignment." : nil

@@ -1,3 +1,5 @@
+import RxAuthSwift
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeDesignKit
 import SwiftUI
@@ -61,11 +63,21 @@ extension DesignStudioView {
                     : "Right-click an element or a screen to comment on it, or describe a change here."),
             placeholder: "Ask for a change…",
             isEnabled: room.canRunDesign && !room.designVersions.isEmpty,
+            modelControl: .init(
+                host: room.plan.configuration.host,
+                selection: room.plan.designModelOverride,
+                sections: app.codingModelSections,
+                isEnabled: room.canRunDesign
+            ) { model in
+                do { try app.setDesignModel(model, room: room) } catch { self.error = error.localizedDescription }
+            },
             openItem: { id in
                 guard let current = displayedVersion ?? room.designVersions.last,
                       let note = queuedComments.first(where: { $0.id == id }) else { return }
                 if isWebDesign {
-                    webPreview.navigate(to: note.screenID)
+                    let route = current.web?.route(for: note.screenID)
+                        ?? WebDesignRoute(name: note.screenID, path: note.screenID)
+                    webPreview.navigate(to: route)
                 } else {
                     if !activeSimulatorMode, versionID != current.id { versionID = current.id }
                     selectScreen(note.screenID)
@@ -84,6 +96,9 @@ extension DesignStudioView {
                 message: message,
                 cwd: cwd
             )
+        }
+        .task(id: app.rxUser?.id) {
+            if app.isSignedIn { await app.refreshFlowcyModels() }
         }
     }
 

@@ -5,6 +5,43 @@ import SwiftUI
 /// The refinement chat beside a studio. Comments left on a scene or an element queue above the
 /// composer and go to the agent with the next message.
 struct PlanStudioSidebar: View {
+    struct ModelControl: View {
+        let host: AgentModel
+        let selection: AgentModel?
+        let sections: [AgentModelSection]
+        let isEnabled: Bool
+        let select: (AgentModel?) -> Void
+
+        var body: some View {
+            let model = selection ?? host
+            let title = model.provider == .codex ? "Codex · \(model.displayName)" : model.displayName
+            Menu {
+                Button {
+                    select(nil)
+                } label: {
+                    if selection == nil {
+                        Text("Use plan host (\(host.displayName)) ✓")
+                    } else {
+                        Text("Use plan host (\(host.displayName))")
+                    }
+                }
+                Divider()
+                Section("Model Picker") {
+                    AgentModelMenuRows(sections: sections, selectedKey: selection?.key) { select($0) }
+                }
+            } label: {
+                ComposerControlLabel(title: title, isAccent: false)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize(horizontal: false, vertical: true)
+            .disabled(!isEnabled)
+            .help("Choose the model for Design Studio")
+            .accessibilityLabel("Designer Model")
+            .accessibilityValue(title)
+            .accessibilityIdentifier("studio-chat-designer-model")
+        }
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var designActivity: [ToolCall]? = nil
     let messages: [PlanStudioMessage]
@@ -15,6 +52,7 @@ struct PlanStudioSidebar: View {
     let placeholder: LocalizedStringKey
     /// False while the plan is closed to changes or another turn is running.
     let isEnabled: Bool
+    var modelControl: ModelControl? = nil
     let openItem: (UUID) -> Void
     let removeItem: (UUID) -> Void
     let stop: () -> Void
@@ -186,36 +224,55 @@ struct PlanStudioSidebar: View {
                     HStack(spacing: 6) { ForEach(queued) { chip($0) } }
                 }
                 .scrollIndicators(.never)
+                .disabled(!isEnabled && progress == nil)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(placeholder, text: $draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...7)
-                    .focused($focused)
-                    .onSubmit(submit)
-                    .padding(.vertical, 4)
-                    .accessibilityIdentifier("studio-chat-text")
-                Group {
-                    if progress != nil {
-                        Button("Stop", systemImage: "stop.circle.fill", action: stop)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("studio-chat-stop")
-                    } else {
-                        Button("Send", systemImage: "arrow.up.circle.fill", action: submit)
-                            .foregroundStyle(ClaudeTheme.accent)
-                            .disabled(!canSend)
-                            .accessibilityIdentifier("studio-chat-send")
-                    }
+            if let modelControl {
+                composerInput
+                HStack(spacing: 8) {
+                    modelControl
+                    Spacer(minLength: 0)
+                    composerAction
                 }
-                .font(.title2)
+            } else {
+                HStack(alignment: .bottom, spacing: 8) {
+                    composerInput
+                    composerAction
+                }
             }
-            .labelStyle(.iconOnly).buttonStyle(.plain)
         }
         .padding(.leading, 14)
         .padding(.trailing, 10)
         .padding(.vertical, 10)
         .glassEffect(.regular, in: .rect(cornerRadius: ClaudeTheme.cornerRadiusPill))
-        .disabled(!isEnabled && progress == nil)
+    }
+
+    private var composerInput: some View {
+        TextField(placeholder, text: $draft, axis: .vertical)
+            .textFieldStyle(.plain)
+            .lineLimit(1...7)
+            .focused($focused)
+            .onSubmit(submit)
+            .padding(.vertical, 4)
+            .disabled(!isEnabled && progress == nil)
+            .accessibilityIdentifier("studio-chat-text")
+    }
+
+    private var composerAction: some View {
+        Group {
+            if progress != nil {
+                Button("Stop", systemImage: "stop.circle.fill", action: stop)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("studio-chat-stop")
+            } else {
+                Button("Send", systemImage: "arrow.up.circle.fill", action: submit)
+                    .foregroundStyle(ClaudeTheme.accent)
+                    .disabled(!canSend)
+                    .accessibilityIdentifier("studio-chat-send")
+            }
+        }
+        .font(.title2)
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
     }
 
     private func chip(_ item: PlanStudioMessage.Item) -> some View {

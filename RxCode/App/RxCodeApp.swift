@@ -185,6 +185,7 @@ struct RxCodeApp: App {
             if let value {
                 DesignStudioRoot(app: workspaceManager.appState(for: value.workspaceID), planID: value.planID)
                     .modifier(CacheStoragePresenter(workspaceManager: workspaceManager))
+                    .modifier(DownloadWindowPresenter())
                     .appThemeForeground()
             }
         }

@@ -822,6 +822,7 @@ final class AppState: IDEToolHandling {
 
     // MARK: - Services
 
+    @ObservationIgnored var memoryDatabaseRouterInstance: MemoryDatabaseRouter?
     var rxAuth: RxAuthService
     let flowcyCloudBackend: FlowcyCloudBackend
     var autopilot: AutopilotService

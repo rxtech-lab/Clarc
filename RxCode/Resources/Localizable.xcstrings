@@ -439,6 +439,9 @@
         }
       }
     },
+    "%@ · Applies when this agent opens a project" : {
+
+    },
     "%@ · change in each limit between a task's start and finish." : {
       "localizations" : {
         "zh-Hans" : {
@@ -601,6 +604,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ %2$@ · %3$@"
+          }
+        }
+      }
+    },
+    "%@ → %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ → %2$@"
           }
         }
       }
@@ -814,6 +827,16 @@
     },
     "%@ proactively reacts when coding sessions finish, request permissions or answers, or when CI fails." : {
 
+    },
+    "%@ redirected to %@. Try opening it from the site preview." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ redirected to %2$@. Try opening it from the site preview."
+          }
+        }
+      }
     },
     "%@ saves preferences, facts and decisions here as you talk." : {
 
@@ -2720,6 +2743,7 @@
       }
     },
     "Add a project to start tracking tasks." : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3044,6 +3068,9 @@
       }
     },
     "Add items to context menus" : {
+
+    },
+    "Add Manually…" : {
 
     },
     "Add MCP Server" : {
@@ -3567,6 +3594,16 @@
     "Adding worktree…" : {
 
     },
+    "Affects %lld agents following the default: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Affects %1$lld agents following the default: %2$@"
+          }
+        }
+      }
+    },
     "After a successful session, the agent is asked to commit the changed files and push them (choosing a new or existing branch). The commit turn itself won't re-trigger this hook. If a Code Review hook is also enabled, the commit only happens after the review passes." : {
       "localizations" : {
         "ko" : {
@@ -3687,6 +3724,12 @@
 
     },
     "Agent Media Tools" : {
+
+    },
+    "Agent Memory Database" : {
+
+    },
+    "Agent Memory Database…" : {
 
     },
     "Agent Model" : {
@@ -4955,6 +4998,12 @@
     "Audio level" : {
 
     },
+    "Authenticate %@" : {
+
+    },
+    "Authenticate Later" : {
+
+    },
     "Authenticate on GitHub" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -4979,6 +5028,9 @@
       }
     },
     "Authenticate…" : {
+
+    },
+    "Authentication" : {
 
     },
     "Authentication Code" : {
@@ -5961,6 +6013,9 @@
         }
       }
     },
+    "Browse Marketplace…" : {
+
+    },
     "Browse parent tasks" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6247,6 +6302,9 @@
     "Cancel Request" : {
 
     },
+    "Cancel Switch" : {
+
+    },
     "Cancel this assignment?" : {
 
     },
@@ -6493,6 +6551,9 @@
     "Check your network connection and refresh the registry." : {
 
     },
+    "Checking Bun…" : {
+
+    },
     "Checking enrollment…" : {
       "localizations" : {
         "ko" : {
@@ -6513,9 +6574,6 @@
 
     },
     "Checking for Updates…" : {
-
-    },
-    "Checking Node.js and npm…" : {
 
     },
     "Checking out commit…" : {
@@ -6644,6 +6702,9 @@
       }
     },
     "Choose a remote and push options" : {
+
+    },
+    "Choose a server to view its details and install it." : {
 
     },
     "Choose a setup agent in the studio's Engine & Setup settings first. RxCode's local agent can't read model cards." : {
@@ -6822,6 +6883,9 @@
       }
     },
     "Choose the events %@ follows" : {
+
+    },
+    "Choose the model for Design Studio" : {
 
     },
     "Choose the project, prompt, agent, and timing." : {
@@ -7588,6 +7652,9 @@
           }
         }
       }
+    },
+    "Cloud Projects" : {
+
     },
     "Cloud sync failed: %@" : {
       "localizations" : {
@@ -8885,6 +8952,9 @@
         }
       }
     },
+    "Could Not Link Project" : {
+
+    },
     "Could not load published versions." : {
       "localizations" : {
         "zh-Hans" : {
@@ -8907,6 +8977,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法加载注册表。请检查网络连接。"
+          }
+        }
+      }
+    },
+    "Could not open %@. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Could not open %1$@. %2$@"
           }
         }
       }
@@ -8971,10 +9051,16 @@
     "Couldn’t initialize Git" : {
 
     },
+    "Couldn’t Install Server" : {
+
+    },
     "Couldn’t list ignored files" : {
 
     },
     "Couldn't Load Flowcy Voices" : {
+
+    },
+    "Couldn’t Load Marketplace" : {
 
     },
     "Couldn’t load page" : {
@@ -9010,6 +9096,9 @@
 
     },
     "Couldn’t save browser extensions: %@" : {
+
+    },
+    "Couldn’t Save Credentials" : {
 
     },
     "Couldn’t select this element" : {
@@ -9128,6 +9217,9 @@
           }
         }
       }
+    },
+    "Create a project to start tracking tasks." : {
+
     },
     "Create a schedule with AI or fill in the form yourself." : {
       "localizations" : {
@@ -9983,6 +10075,9 @@
           }
         }
       }
+    },
+    "Database for %@" : {
+
     },
     "Database name (optional)" : {
 
@@ -11153,6 +11248,9 @@
         }
       }
     },
+    "Designer Model" : {
+
+    },
     "Desktop" : {
 
     },
@@ -11186,6 +11284,9 @@
           }
         }
       }
+    },
+    "Destination Records Conflict" : {
+
     },
     "Detached at %@" : {
 
@@ -11820,6 +11921,9 @@
           }
         }
       }
+    },
+    "Downloading and installing Bun…" : {
+
     },
     "Downloading Chrome runtime…" : {
 
@@ -12915,6 +13019,9 @@
 
     },
     "Enter one pattern per line. Rules apply to untracked files." : {
+
+    },
+    "Enter the client ID registered with this provider." : {
 
     },
     "Enter the repositories whose workflow queue times you want to monitor." : {
@@ -14618,6 +14725,9 @@
         }
       }
     },
+    "Get Credentials" : {
+
+    },
     "Get it on Google Play" : {
       "localizations" : {
         "ko" : {
@@ -14834,6 +14944,9 @@
           }
         }
       }
+    },
+    "Global Default" : {
+
     },
     "Global default · Off" : {
       "localizations" : {
@@ -15752,6 +15865,7 @@
       }
     },
     "In the cloud. Open it in a folder on this Mac to see and run its tasks." : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -16642,6 +16756,9 @@
     "Keep at least one commit." : {
 
     },
+    "Keep Destination" : {
+
+    },
     "Keep Downloading" : {
 
     },
@@ -16960,6 +17077,9 @@
         }
       }
     },
+    "Launch command" : {
+
+    },
     "Layout" : {
       "localizations" : {
         "zh-Hans" : {
@@ -17211,6 +17331,12 @@
         }
       }
     },
+    "Link Agent Memory to Flowcy" : {
+
+    },
+    "Link Project" : {
+
+    },
     "Link to Flowcy Project" : {
       "localizations" : {
         "ko" : {
@@ -17367,6 +17493,9 @@
         }
       }
     },
+    "Load More" : {
+
+    },
     "Load more commits" : {
 
     },
@@ -17414,6 +17543,9 @@
 
     },
     "Loading commit files…" : {
+
+    },
+    "Loading credentials…" : {
 
     },
     "Loading current branches…" : {
@@ -17553,6 +17685,12 @@
           }
         }
       }
+    },
+    "Loading server details…" : {
+
+    },
+    "Loading servers…" : {
+
     },
     "Loading sign-in methods…" : {
       "localizations" : {
@@ -18337,6 +18475,9 @@
         }
       }
     },
+    "Marketplace" : {
+
+    },
     "Matched on title" : {
       "localizations" : {
         "ko" : {
@@ -18424,6 +18565,9 @@
           }
         }
       }
+    },
+    "MCP Marketplace" : {
+
     },
     "MCP Server" : {
       "localizations" : {
@@ -18514,6 +18658,9 @@
       }
     },
     "Memory & Context" : {
+
+    },
+    "Memory Database Migration" : {
 
     },
     "Memory fit" : {
@@ -18677,6 +18824,18 @@
 
     },
     "Microphone input level" : {
+
+    },
+    "Migrate" : {
+
+    },
+    "Migrate & Switch" : {
+
+    },
+    "Migrate All Affected" : {
+
+    },
+    "Migrate All Affected (%lld)" : {
 
     },
     "Milestone" : {
@@ -20261,6 +20420,9 @@
     "No file changes" : {
 
     },
+    "No Flowcy Projects" : {
+
+    },
     "No folder selected" : {
       "localizations" : {
         "ko" : {
@@ -20371,6 +20533,9 @@
           }
         }
       }
+    },
+    "No matching servers" : {
+
     },
     "No matching stories" : {
       "localizations" : {
@@ -20619,6 +20784,9 @@
           }
         }
       }
+    },
+    "No projects on this Mac" : {
+
     },
     "No projects yet" : {
       "localizations" : {
@@ -20973,6 +21141,9 @@
           }
         }
       }
+    },
+    "No servers available" : {
+
     },
     "No Speech Models" : {
 
@@ -21902,6 +22073,9 @@
     "Open %@ in the plan pane" : {
 
     },
+    "Open a cloud project in a folder on this Mac to see and run its tasks." : {
+
+    },
     "Open a new chat with this model selected" : {
 
     },
@@ -22659,6 +22833,9 @@
         }
       }
     },
+    "Overrides kept: %@" : {
+
+    },
     "Overview" : {
       "localizations" : {
         "zh-Hans" : {
@@ -22700,6 +22877,9 @@
           }
         }
       }
+    },
+    "Overwrite with Source" : {
+
     },
     "overwrites" : {
       "localizations" : {
@@ -23731,6 +23911,9 @@
       }
     },
     "Project Cards" : {
+
+    },
+    "Project cards are hidden" : {
 
     },
     "Project Dashboard" : {
@@ -25909,6 +26092,9 @@
     "Resetting…" : {
 
     },
+    "Resolve Conflict…" : {
+
+    },
     "Resolve Git Conflicts" : {
 
     },
@@ -25995,6 +26181,9 @@
         }
       }
     },
+    "Restore your cloud projects from Project Cards." : {
+
+    },
     "Result" : {
 
     },
@@ -26018,6 +26207,9 @@
 
     },
     "Resume Download" : {
+
+    },
+    "Resume Migration" : {
 
     },
     "Resume this schedule" : {
@@ -26996,6 +27188,9 @@
     "Save Comment" : {
 
     },
+    "Save Credentials" : {
+
+    },
     "Save Reviewer" : {
 
     },
@@ -27109,6 +27304,9 @@
       }
     },
     "Saving credentials and refreshing models…" : {
+
+    },
+    "Saving credentials…" : {
 
     },
     "Saving rating…" : {
@@ -27420,6 +27618,9 @@
         }
       }
     },
+    "Screenshot unavailable" : {
+
+    },
     "Script" : {
       "localizations" : {
         "ko" : {
@@ -27595,6 +27796,9 @@
           }
         }
       }
+    },
+    "Search MCP servers" : {
+
     },
     "Search memory" : {
       "localizations" : {
@@ -28066,6 +28270,9 @@
     "Select an element, then right-click to comment or refine" : {
 
     },
+    "Select an MCP server" : {
+
+    },
     "Select Effort Level" : {
       "localizations" : {
         "en" : {
@@ -28494,6 +28701,9 @@
           }
         }
       }
+    },
+    "Server URL" : {
+
     },
     "Servers" : {
       "localizations" : {
@@ -29609,6 +29819,9 @@
       }
     },
     "Sign in to download your private models and gated models you have access to" : {
+
+    },
+    "Sign in to Flowcy" : {
 
     },
     "Sign In to Flowcy" : {
@@ -31046,6 +31259,9 @@
         }
       }
     },
+    "Switch memory databases without copying records?" : {
+
+    },
     "Switch to “Browse Hugging Face TTS” to install Kokoro-82M or any compatible MLX / GGUF speech synthesis model." : {
 
     },
@@ -31059,6 +31275,9 @@
 
     },
     "Switch to WebKit" : {
+
+    },
+    "Switch Without Migrating" : {
 
     },
     "Switch Workspace" : {
@@ -31956,6 +32175,9 @@
         }
       }
     },
+    "The destination opens with its existing records. Records and retry receipts stay in the previous database." : {
+
+    },
     "The downloaded Chrome archive did not contain the Chrome executable." : {
 
     },
@@ -32234,6 +32456,9 @@
       }
     },
     "The preview uses the latest saved usage. Widget layouts adapt to the widget size." : {
+
+    },
+    "The previous database stays active until verification finishes." : {
 
     },
     "The project for this checkout is no longer available." : {
@@ -34181,6 +34406,9 @@
         }
       }
     },
+    "Use Global Default" : {
+
+    },
     "Use Hidden Views to restore a view." : {
 
     },
@@ -34844,6 +35072,9 @@
     "View hidden" : {
 
     },
+    "View Migration" : {
+
+    },
     "View options" : {
       "localizations" : {
         "zh-Hans" : {
@@ -35099,6 +35330,9 @@
 
     },
     "WebKit (Built-in)" : {
+
+    },
+    "Website" : {
 
     },
     "Week" : {

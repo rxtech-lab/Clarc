@@ -50,7 +50,11 @@ public struct DesignQuickCanvas<Annotation: View>: View {
                                     let rect = geometry[anchor.bounds]
                                     RoundedRectangle(cornerRadius: 4).strokeBorder(.tint, lineWidth: anchor.id == selectedID ? 2 : 1)
                                         .frame(width: rect.width, height: rect.height)
-                                        .popover(isPresented: Binding(get: { commenting == anchor.id }, set: { if !$0 { commenting = nil } })) {
+                                        .popover(
+                                            isPresented: Binding(get: { commenting == anchor.id }, set: { if !$0 { commenting = nil } }),
+                                            attachmentAnchor: .point(.top),
+                                            arrowEdge: .top
+                                        ) {
                                             annotation(anchor.id)
                                         }
                                         .position(x: rect.midX, y: rect.midY)

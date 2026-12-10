@@ -7,7 +7,7 @@ nonisolated struct WebDesignBuiltCandidate: @unchecked Sendable {
     let title: String
     let entryRoute: String
     let routes: [WebDesignRoute]
-    let verifiedNodeVersion: String
+    let verifiedBunVersion: String
     let dependencyVersions: [String: String]
     let reply: String?
 }
@@ -20,9 +20,7 @@ nonisolated enum WebDesignBuilder {
         onStage: @Sendable (String) async -> Void = { _ in }
     ) async throws -> WebDesignBuiltCandidate {
         let templateDir = try WebDesignTemplate.resolveDirectory()
-        let range = WebDesignTemplate.supportedNodeRange(in: templateDir)
-        await onStage("Checking Node.js and npm…")
-        let toolchain = try await WebDesignToolchain.discover(requiredNodeRange: range)
+        let toolchain = try await WebDesignToolchain.discover(onStage: onStage)
 
         let candidateDir = WebDesignStorage.candidatesRoot(baseURL: baseURL)
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -52,9 +50,7 @@ nonisolated enum WebDesignBuilder {
     ) async throws -> WebDesignBuiltCandidate {
         try payload.validate()
         let templateDir = try WebDesignTemplate.resolveDirectory()
-        let range = WebDesignTemplate.supportedNodeRange(in: templateDir)
-        await onStage("Checking Node.js and npm…")
-        let toolchain = try await WebDesignToolchain.discover(requiredNodeRange: range)
+        let toolchain = try await WebDesignToolchain.discover(onStage: onStage)
 
         let candidateDir = WebDesignStorage.candidatesRoot(baseURL: baseURL)
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -92,9 +88,7 @@ nonisolated enum WebDesignBuilder {
         onStage: @Sendable (String) async -> Void = { _ in }
     ) async throws -> WebDesignBuiltCandidate {
         let sourceURL = URL(fileURLWithPath: metadata.sourceFolderPath, isDirectory: true)
-        let range = WebDesignTemplate.supportedNodeRange(in: sourceURL)
-        await onStage("Checking Node.js and npm…")
-        let toolchain = try await WebDesignToolchain.discover(requiredNodeRange: range)
+        let toolchain = try await WebDesignToolchain.discover(onStage: onStage)
 
         let previewDir = WebDesignStorage.previewsRoot(baseURL: baseURL)
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -108,6 +102,8 @@ nonisolated enum WebDesignBuilder {
                 routes: metadata.routes,
                 reply: nil,
                 runTypecheck: false,
+                // Published versions may contain pages intended to open after an in-site flow.
+                requireDirectRoutes: false,
                 onStage: onStage
             )
         } catch {
@@ -155,7 +151,7 @@ nonisolated enum WebDesignBuilder {
                 snapshotPath: finalSnapshotPath,
                 fileFingerprints: fingerprints,
                 dependencyVersions: deps,
-                verifiedNodeVersion: candidate.verifiedNodeVersion,
+                verifiedBunVersion: candidate.verifiedBunVersion,
                 routeElementIDs: routeElementIDs,
                 elementLabels: elementLabels
             )
@@ -188,33 +184,32 @@ nonisolated enum WebDesignBuilder {
         routes: [WebDesignRoute],
         reply: String?,
         runTypecheck: Bool = true,
+        requireDirectRoutes: Bool = true,
         onStage: @Sendable (String) async -> Void
     ) async throws -> WebDesignBuiltCandidate {
-        var env = ProcessInfo.processInfo.environment
-        let existingPath = env["PATH"] ?? "/usr/bin:/bin"
-        env["PATH"] = "\(toolchain.binDirectory):\(existingPath)"
-        env["NEXT_TELEMETRY_DISABLED"] = "1"
+        var env = toolchain.environment
         env["CI"] = "1"
 
         try Task.checkCancellation()
         await onStage("Installing locked dependencies…")
+        // Bun imports the existing package-lock.json in memory and honors its pinned versions.
         let install = try await WebDesignProcess.run(
-            executable: toolchain.npmPath,
-            arguments: ["ci", "--prefer-offline", "--no-audit", "--no-fund"],
+            executable: toolchain.bunPath,
+            arguments: ["install", "--frozen-lockfile"],
             cwd: workingDirectory,
             environment: env,
             timeout: .seconds(240)
         )
         guard install.exitCode == 0 else {
-            throw WebDesignBuildError(stage: .dependencyInstall, message: conciseError(install.combinedOutput, fallback: "npm ci exited with status \(install.exitCode)."))
+            throw WebDesignBuildError(stage: .dependencyInstall, message: conciseError(install.combinedOutput, fallback: "Bun install exited with status \(install.exitCode)."))
         }
 
         if runTypecheck {
             try Task.checkCancellation()
             await onStage("Type-checking TypeScript…")
             let tc = try await WebDesignProcess.run(
-                executable: toolchain.npmPath,
-                arguments: ["run", "typecheck"],
+                executable: toolchain.bunPath,
+                arguments: ["--bun", "run", "typecheck"],
                 cwd: workingDirectory,
                 environment: env,
                 timeout: .seconds(120)
@@ -227,8 +222,8 @@ nonisolated enum WebDesignBuilder {
         try Task.checkCancellation()
         await onStage("Building Next.js site…")
         let build = try await WebDesignProcess.run(
-            executable: toolchain.npmPath,
-            arguments: ["run", "build"],
+            executable: toolchain.bunPath,
+            arguments: ["--bun", "run", "build"],
             cwd: workingDirectory,
             environment: env,
             timeout: .seconds(240)
@@ -248,7 +243,7 @@ nonisolated enum WebDesignBuilder {
         do {
             try Task.checkCancellation()
             await onStage("Verifying routes…")
-            try await verifyRoutes(routes, entryRoute: entryRoute, server: server)
+            try await verifyRoutes(routes, entryRoute: entryRoute, server: server, requireDirectRoutes: requireDirectRoutes)
         } catch {
             server.stop(removeWorkingDirectory: true)
             throw error
@@ -261,7 +256,7 @@ nonisolated enum WebDesignBuilder {
             title: title,
             entryRoute: entryRoute,
             routes: routes,
-            verifiedNodeVersion: toolchain.nodeVersion,
+            verifiedBunVersion: toolchain.bunVersion,
             dependencyVersions: deps,
             reply: reply
         )
@@ -270,11 +265,13 @@ nonisolated enum WebDesignBuilder {
     static func verifyRoutes(
         _ routes: [WebDesignRoute],
         entryRoute: String,
-        server: WebDesignPreviewServer
+        server: WebDesignPreviewServer,
+        requireDirectRoutes: Bool = true
     ) async throws {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 15
+        config.httpShouldSetCookies = !requireDirectRoutes
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
 
@@ -294,6 +291,12 @@ nonisolated enum WebDesignBuilder {
             }
             guard let http = response as? HTTPURLResponse else {
                 throw WebDesignBuildError(stage: .routeVerification, message: "Route \(path) did not return an HTTP response.")
+            }
+            if requireDirectRoutes, let destination = http.url,
+               destination.scheme != url.scheme || destination.host != url.host || destination.port != url.port
+                   || WebDesignRoute.normalizePath(destination.path) != WebDesignRoute.normalizePath(url.path) {
+                let target = destination.host == url.host && destination.port == url.port ? destination.path : destination.absoluteString
+                throw WebDesignBuildError(stage: .routeVerification, message: "Route \(path) redirects to \(target). Pages listed in Design Studio must open directly in a fresh preview session.")
             }
             guard (200..<300).contains(http.statusCode) else {
                 throw WebDesignBuildError(stage: .routeVerification, message: "Route \(path) returned HTTP \(http.statusCode).")

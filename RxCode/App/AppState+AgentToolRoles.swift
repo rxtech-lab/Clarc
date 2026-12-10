@@ -38,8 +38,11 @@ extension AppState {
     /// get this short list rather than everything RxCode offers.
     func inProcessAgentTools(sessionKey: String, role: AgentToolRole) -> BackendSendRequest.InProcessTools {
         let lookups = ["ide__get_projects", "ide__get_threads", "ide__get_thread_messages", "ide__get_tasks"]
-        let tools = agentHubTools(forSession: sessionKey) + voiceCallTools(forSession: sessionKey)
-            + (role == .helper ? IDEToolRegistry.helperTools : IDEToolRegistry.allTools.filter { lookups.contains($0.name) })
+        var tools = IDEToolRegistry.memoryDatabaseTools
+        if role != .direct {
+            tools += agentHubTools(forSession: sessionKey) + voiceCallTools(forSession: sessionKey)
+                + (role == .helper ? IDEToolRegistry.helperTools : IDEToolRegistry.allTools.filter { lookups.contains($0.name) })
+        }
         return .init(tools: tools.filter { AgentToolRoles.denial(of: $0.name, role: role) == nil }) { [weak self] name, arguments in
             guard let self else { throw CancellationError() }
             return try await ideHandleToolCall(name: name, arguments: arguments, sessionKey: sessionKey)

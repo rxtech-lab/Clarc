@@ -162,6 +162,7 @@ extension MCPService {
                 entry["command"] = record.command ?? ""
                 if !record.args.isEmpty { entry["args"] = record.args }
                 if !record.env.isEmpty { entry["env"] = record.env }
+                if let cwd = record.cwd, record.marketplace != nil { entry["cwd"] = cwd }
             case .http, .sse:
                 entry["url"] = record.url ?? ""
                 if !record.headers.isEmpty { entry["headers"] = record.headers }

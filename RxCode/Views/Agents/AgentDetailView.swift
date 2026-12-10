@@ -90,6 +90,7 @@ struct AgentDetailView: View {
                 }
                 Menu {
                     Button("Edit Agent…", systemImage: "slider.horizontal.3", action: onEdit)
+                    AgentMemorySettingsLink()
                     Divider()
                     Button("Clear All Messages…", systemImage: "trash", role: .destructive) { confirmsClear = true }
                     Button("Delete Agent…", systemImage: "trash", role: .destructive, action: onDelete)

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		ACD000000000000000000005 /* AgentMemoryDatabaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACD000000000000000000004 /* AgentMemoryDatabaseTests.swift */; };
 		02BDB3C3626849F28D3ADBB9 /* WorkspaceBrowserTests+BrowserExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C017999DD66844D88117F121 /* WorkspaceBrowserTests+BrowserExtensions.swift */; };
 		091212EB3154C7852D28AB2F /* PetVoiceAndStateTests+ToolActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1E8D55AC31D3AB571B5483 /* PetVoiceAndStateTests+ToolActivity.swift */; };
 		0B12D21F297E4FA89EACF738 /* CodingPlanTests+ImplementationReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = F52EDC20E98E424595C9A776 /* CodingPlanTests+ImplementationReview.swift */; };
@@ -90,6 +91,7 @@
 		AC2300000000000000000103 /* RxCode/Services/Docs/DocsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2300000000000000000003 /* RxCode/Services/Docs/DocsService.swift */; };
 		AC2300000000000000000104 /* RxCode/Services/Release/ReleaseService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2300000000000000000004 /* RxCode/Services/Release/ReleaseService.swift */; };
 		AC2500000000000000000100 /* RxCode/Services/MCPOAuthRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2500000000000000000000 /* RxCode/Services/MCPOAuthRelay.swift */; };
+		ACD000000000000000000003 /* CouchbaseLiteSwift in Frameworks */ = {isa = PBXBuildFile; productRef = ACD000000000000000000002 /* CouchbaseLiteSwift */; };
 		AECEF70C2F1C4AEB9A5A7E18 /* AgentHookTests+Assignments.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB66B35E5EA04310991DB837 /* AgentHookTests+Assignments.swift */; };
 		B308169FACFC557D83C59360 /* CodingPlanTests+Tools.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF8F745476D75239AA0231B7 /* CodingPlanTests+Tools.swift */; };
 		B73218100000000000000002 /* WorkspaceSidebarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B73218100000000000000001 /* WorkspaceSidebarTests.swift */; };
@@ -296,6 +298,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		ACD000000000000000000004 /* AgentMemoryDatabaseTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AgentMemoryDatabaseTests.swift; sourceTree = "<group>"; };
 		01555D784FD554D4B2E0DD0C /* CodingPlanTests+Versions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "CodingPlanTests+Versions.swift"; sourceTree = "<group>"; };
 		082D838B04830BED06204608 /* AppStateTests+ProjectSessions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AppStateTests+ProjectSessions.swift"; sourceTree = "<group>"; };
 		08E8362A4C375BE089BE79D4 /* AppStateTests+Usage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AppStateTests+Usage.swift"; sourceTree = "<group>"; };
@@ -643,6 +646,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				ACD000000000000000000003 /* CouchbaseLiteSwift in Frameworks */,
 				E6821AC12F7CEE7200829FC9 /* SwiftTerm in Frameworks */,
 				DF4628922FC611E6002D9562 /* RxAuthSwift in Frameworks */,
 				E6C001022F9B000100000001 /* Sparkle in Frameworks */,
@@ -793,6 +797,7 @@
 				DFA9E50C0000000000000001 /* ProjectEffortTests.swift */,
 				5C3333332FCB400000000007 /* ThreadStoreReaderTests.swift */,
 				5C4444442FCE100000000001 /* GeneratedTextSanitizerTests.swift */,
+				ACD000000000000000000004 /* AgentMemoryDatabaseTests.swift */,
 				E62000002FCB000100000001 /* MemoryIntentTests.swift */,
 			);
 			path = RxCodeTests;
@@ -1155,6 +1160,7 @@
 			);
 			name = RxCode;
 			packageProductDependencies = (
+				ACD000000000000000000002 /* CouchbaseLiteSwift */,
 				E6A001012F8A000100000001 /* SwiftTerm */,
 				E6C001012F9B000100000001 /* Sparkle */,
 				AB1100022FA0000100000500 /* RxCodeExtensionBuild */,
@@ -1238,6 +1244,7 @@
 			mainGroup = E673352F2F7356F600FD26C7;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				ACD000000000000000000001 /* XCRemoteSwiftPackageReference "couchbase-lite-swift" */,
 				A10000000000000000000003 /* XCRemoteSwiftPackageReference "mlx-swift" */,
 				A10000000000000000000002 /* XCRemoteSwiftPackageReference "swift-transformers" */,
 				A10000000000000000000001 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */,
@@ -1539,6 +1546,7 @@
 				DFA9E50D0000000000000001 /* ProjectEffortTests.swift in Sources */,
 				5C3333332FCB400000000008 /* ThreadStoreReaderTests.swift in Sources */,
 				5C4444442FCE100000000002 /* GeneratedTextSanitizerTests.swift in Sources */,
+				ACD000000000000000000005 /* AgentMemoryDatabaseTests.swift in Sources */,
 				E62000012FCB000100000001 /* MemoryIntentTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2445,6 +2453,14 @@
 				version = 0.32.3;
 			};
 		};
+		ACD000000000000000000001 /* XCRemoteSwiftPackageReference "couchbase-lite-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/couchbase/couchbase-lite-swift.git";
+			requirement = {
+				kind = exactVersion;
+				version = 4.1.2;
+			};
+		};
 		DF06CCCF2FB4CAB5005991E1 /* XCRemoteSwiftPackageReference "ViewInspector" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/nalexn/ViewInspector";
@@ -2578,6 +2594,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = E6D001002FA0000100000001 /* XCLocalSwiftPackageReference "Packages" */;
 			productName = RxCodeExtensionSDK;
+		};
+		ACD000000000000000000002 /* CouchbaseLiteSwift */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = ACD000000000000000000001 /* XCRemoteSwiftPackageReference "couchbase-lite-swift" */;
+			productName = CouchbaseLiteSwift;
 		};
 		BB1100000000000000000002 /* WebRTC */ = {
 			isa = XCSwiftPackageProductDependency;

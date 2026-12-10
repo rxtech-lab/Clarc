@@ -4,7 +4,7 @@ import RxCodeCore
 extension MCPService {
     // MARK: - Probe: HTTP / SSE
 
-    func probeHTTP(_ detail: MCPServerDetail) async -> MCPProbeResult {
+    func probeHTTP(_ detail: MCPServerDetail, oauthAccount configuredAccount: MCPOAuthService.Account? = nil) async -> MCPProbeResult {
         guard let urlString = detail.url, let baseURL = URL(string: urlString) else {
             return MCPProbeResult(ok: false, error: "No URL configured.")
         }
@@ -12,9 +12,14 @@ extension MCPService {
         var sessionID: String?
         do {
             let headers = detail.headers
-            let account = try await oauthAccount(name: detail.name, resource: baseURL)
+            let account: MCPOAuthService.Account
+            if let configuredAccount {
+                account = configuredAccount
+            } else {
+                account = try await oauthAccount(name: detail.name, resource: baseURL)
+            }
             let (initData, initResp, sid) = try await postMCP(
-                account: account,
+                url: baseURL, account: account,
                 body: initializeRequest(id: 1),
                 sessionID: nil,
                 headers: headers
@@ -28,7 +33,7 @@ extension MCPService {
             let (serverName, serverVersion) = parseInitializeResponse(payload)
 
             let (_, notificationResponse, _) = try await postMCP(
-                account: account,
+                url: baseURL, account: account,
                 body: initializedNotification(),
                 sessionID: sessionID,
                 headers: headers
@@ -37,7 +42,7 @@ extension MCPService {
             if let failure = httpFailure(notificationResponse) { return failure }
 
             let (toolsData, toolsResponse, _) = try await postMCP(
-                account: account,
+                url: baseURL, account: account,
                 body: toolsListRequest(id: 2),
                 sessionID: sessionID,
                 headers: headers
@@ -78,12 +83,12 @@ extension MCPService {
     }
 
     private func postMCP(
-        account: MCPOAuthService.Account,
+        url: URL, account: MCPOAuthService.Account,
         body: [String: Any],
         sessionID: String?,
         headers: [String: String] = [:]
     ) async throws -> (Data, URLResponse, String?) {
-        var req = URLRequest(url: account.resource, timeoutInterval: 10)
+        var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")

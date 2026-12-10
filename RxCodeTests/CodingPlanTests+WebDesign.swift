@@ -27,6 +27,39 @@ extension CodingPlanTests {
         XCTAssertThrowsError(try payload.validate())
     }
 
+    func testWebRefinementReusesSavedImageWhenProjectImportIsMissing() throws {
+        let projectRoot = repo.appending(path: "project")
+        let base = repo.appending(path: "selected-version")
+        let source = "website/public/workspace-hub.png"
+        let existingImage = base.appending(path: "public/workspace-hub.png")
+        let projectImage = projectRoot.appending(path: source)
+        for directory in [projectImage.deletingLastPathComponent(), existingImage.deletingLastPathComponent()] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+
+        let savedBytes = Data([1, 2, 3])
+        try savedBytes.write(to: existingImage)
+        let assets: [WebDesignCandidatePayload.ImageAsset] = [
+            .init(path: "public/workspace-hub.png", projectPath: source),
+            .init(path: "public/new-section.png", prompt: "A new visual")
+        ]
+        XCTAssertEqual(try WebDesignWorkspace.importImages(assets, cwd: projectRoot.path, baseSourceFolder: base),
+                       ["public/workspace-hub.png": savedBytes])
+        XCTAssertThrowsError(try WebDesignWorkspace.importImages(assets, cwd: projectRoot.path, baseSourceFolder: nil))
+        XCTAssertThrowsError(try WebDesignWorkspace.projectImage("website/public/../workspace-hub.png",
+                                                                 cwd: projectRoot.path, baseSourceFolder: base))
+        let escapedImage = base.appending(path: "public/escape.png")
+        try FileManager.default.createSymbolicLink(at: escapedImage, withDestinationURL: repo.appending(path: "outside.png"))
+        try savedBytes.write(to: repo.appending(path: "outside.png"))
+        XCTAssertThrowsError(try WebDesignWorkspace.projectImage("website/public/escape.png",
+                                                                 cwd: projectRoot.path, baseSourceFolder: base))
+
+        let projectBytes = Data([4, 5, 6])
+        try projectBytes.write(to: projectImage)
+        XCTAssertEqual(try WebDesignWorkspace.importImages(assets, cwd: projectRoot.path, baseSourceFolder: base),
+                       ["public/workspace-hub.png": projectBytes])
+    }
+
     func testWebRefinementMovesSubmittedCommentOutOfComposerUntilStopped() throws {
         let room = try savedDesignRoom(designPlatform: .web)
         let title = "Plan the big idea. Let your agents ship it."
@@ -102,6 +135,12 @@ extension CodingPlanTests {
             try await Task.sleep(for: .milliseconds(100))
         }
         let web = try XCTUnwrap(controller.activeWebView)
+        for _ in 0..<30 {
+            host.view.layoutSubtreeIfNeeded()
+            let width = try await web.callAsyncJavaScript("return window.innerWidth;", arguments: [:], in: nil, contentWorld: .defaultClient)
+            if web.bounds.width > 1, (width as? Double ?? 0) > 1 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
         let point = try await web.callAsyncJavaScript("""
             const node = document.querySelector('h1').firstChild;
             const start = node.textContent.indexOf('Web Design');
@@ -112,11 +151,15 @@ extension CodingPlanTests {
             selection.removeAllRanges();
             selection.addRange(range);
             const rect = range.getBoundingClientRect();
-            return [rect.x + rect.width/2, rect.y + rect.height/2];
+            return [rect.x, rect.y, rect.width, rect.height, window.innerWidth];
             """, arguments: [:], in: nil, contentWorld: .defaultClient)
         let coordinates = try XCTUnwrap(point as? [Double])
-        let y = web.isFlipped ? coordinates[1] : web.bounds.height - coordinates[1]
-        let location = web.convert(NSPoint(x: coordinates[0], y: y), to: nil)
+        XCTAssertGreaterThan(coordinates[4], 0)
+        let pointsPerCSSPixel = web.bounds.width / coordinates[4]
+        let selectedRect = CGRect(x: coordinates[0] * pointsPerCSSPixel, y: coordinates[1] * pointsPerCSSPixel,
+                                  width: coordinates[2] * pointsPerCSSPixel, height: coordinates[3] * pointsPerCSSPixel)
+        let y = web.isFlipped ? selectedRect.midY : web.bounds.height - selectedRect.midY
+        let location = web.convert(NSPoint(x: selectedRect.midX, y: y), to: nil)
         let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [],
             timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         let overlay = try XCTUnwrap(web.superview?.subviews.last)
@@ -128,6 +171,11 @@ extension CodingPlanTests {
         for _ in 0..<30 where controller.pickedElement == nil { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(controller.pickedElement?.elementID, "home-title")
         XCTAssertEqual(controller.pickedElement?.selectedText, "Web Design")
+        let anchor = try XCTUnwrap(controller.pickedElement?.anchorRect)
+        XCTAssertEqual(anchor.minX, selectedRect.minX, accuracy: 1)
+        XCTAssertEqual(anchor.minY, selectedRect.minY, accuracy: 1)
+        XCTAssertEqual(anchor.width, selectedRect.width, accuracy: 1)
+        XCTAssertEqual(anchor.height, selectedRect.height, accuracy: 1)
         let content = host.view
         content.layoutSubtreeIfNeeded()
         let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
@@ -159,7 +207,7 @@ extension CodingPlanTests {
         add(screenshot)
     }
 
-    func testWebMissingNodeFailsDistinctlyAndRetryPreservesMode() async throws {
+    func testWebUnavailableBunFailsDistinctlyAndRetryPreservesMode() async throws {
         executionTimeAllowance = 240
         _ = isolatedWebStoreRoot()
         defer {
@@ -167,7 +215,7 @@ extension CodingPlanTests {
             WebDesignPreparedRegistry.shared.releaseAll()
         }
 
-        // 1. Start from Scratch mode fails with Runtime discovery when Node is missing, then Retry finishes Starter without calling agent.
+        // Start from Scratch can recover from a failed Bun preflight without calling the agent.
         WebDesignToolchain.testOverridePath = "unavailable"
         let scratchRoom = try savedDesignRoom()
         let speaker = backend(.codex)
@@ -189,7 +237,8 @@ extension CodingPlanTests {
         let starterWeb = try XCTUnwrap(starterV1.web)
         XCTAssertEqual(starterWeb.entryRoute, "/")
         XCTAssertEqual(starterWeb.routes.map(\.path), ["/"])
-        XCTAssertFalse(starterWeb.verifiedNodeVersion.isEmpty)
+        XCTAssertFalse(try XCTUnwrap(starterWeb.verifiedBunVersion).isEmpty)
+        XCTAssertTrue(starterWeb.verifiedNodeVersion.isEmpty)
         XCTAssertNotNil(starterWeb.dependencyVersions["next"])
         let snapPath = try XCTUnwrap(starterWeb.snapshotPath)
         XCTAssertTrue(FileManager.default.fileExists(atPath: snapPath))
@@ -207,8 +256,10 @@ extension CodingPlanTests {
         XCTAssertEqual(agentRoom.lastDesignCreationMode, .draftWithAgent)
         XCTAssertTrue(agentRoom.designError?.contains(WebDesignBuildStage.runtimeDiscovery.rawValue) == true)
         let requestsWhileMissing = await speaker.receivedRequests
-        XCTAssertEqual(requestsWhileMissing.count, 0, "Missing Node should fail before calling the agent.")
+        XCTAssertEqual(requestsWhileMissing.count, 0, "Bun preflight should fail before calling the agent.")
 
+        let designer = backend(.claudeCode)
+        try state.setDesignModel(host, room: agentRoom)
         WebDesignToolchain.testOverridePath = nil
         let website = repo.appending(path: "website")
         try FileManager.default.createDirectory(at: website, withIntermediateDirectories: true)
@@ -232,16 +283,21 @@ extension CodingPlanTests {
             ],
             reply: "Created retry site."
         )
+        payload.images = [.init(path: "public/logo.svg", projectPath: "website/missing-logo.svg")]
+        await answer(try fencedWeb(payload), using: designer)
         payload.images = [.init(path: "public/logo.svg", projectPath: "website/logo.svg")]
-        await answer(try fencedWeb(payload), using: speaker)
+        await answer(try fencedWeb(payload), using: designer)
         state.retryDesign(room: agentRoom, cwd: repo.path)
         await agentRoom.designTask?.value
         XCTAssertNil(agentRoom.designError)
         XCTAssertEqual(agentRoom.designVersions.count, 1)
         XCTAssertEqual(agentRoom.designVersions.first?.web?.title, "Retry Site")
-        let requestsAfterAgent = await speaker.receivedRequests
-        XCTAssertEqual(requestsAfterAgent.count, 1)
+        let requestsAfterAgent = await designer.receivedRequests
+        XCTAssertEqual(requestsAfterAgent.map(\.model), [host.id, host.id])
+        let hostRequests = await speaker.receivedRequests
+        XCTAssertTrue(hostRequests.isEmpty)
         XCTAssertTrue(try XCTUnwrap(requestsAfterAgent.first).prompt.contains("Local project heading"))
+        XCTAssertTrue(try XCTUnwrap(requestsAfterAgent.last).prompt.contains("Image 'website/missing-logo.svg' is unavailable."))
         let saved = try XCTUnwrap(agentRoom.designVersions.first?.web)
         XCTAssertNotNil(saved.fileFingerprints["public/logo.svg"])
         let publishedLogo = URL(fileURLWithPath: saved.sourceFolderPath).appending(path: "public/logo.svg")
@@ -333,7 +389,7 @@ extension CodingPlanTests {
         XCTAssertNotNil(web1.dependencyVersions["next"])
         XCTAssertNotNil(web1.dependencyVersions["tailwindcss"])
         XCTAssertNotNil(web1.dependencyVersions["typescript"])
-        XCTAssertFalse(web1.verifiedNodeVersion.isEmpty)
+        XCTAssertFalse(try XCTUnwrap(web1.verifiedBunVersion).isEmpty)
         let v1SourceURL = URL(fileURLWithPath: web1.sourceFolderPath, isDirectory: true)
         XCTAssertFalse(FileManager.default.fileExists(atPath: v1SourceURL.appending(path: "node_modules").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: v1SourceURL.appending(path: ".next").path))
@@ -344,15 +400,13 @@ extension CodingPlanTests {
         // Completion Check 2: Reproducibility outside RxCode from the immutable v1 folder.
         let cleanCopy = repo.appending(path: "CleanExternalCopy-\(UUID().uuidString)", directoryHint: .isDirectory)
         try WebDesignFingerprints.copyCleanSource(from: v1SourceURL, to: cleanCopy)
-        let toolchain = try await WebDesignToolchain.discover(requiredNodeRange: WebDesignTemplate.supportedNodeRange(in: cleanCopy))
-        var buildEnv = ProcessInfo.processInfo.environment
-        buildEnv["PATH"] = "\(toolchain.binDirectory):\(buildEnv["PATH"] ?? "/usr/bin:/bin")"
-        buildEnv["NEXT_TELEMETRY_DISABLED"] = "1"
-        let ciOut = try await WebDesignProcess.run(executable: toolchain.npmPath, arguments: ["ci", "--prefer-offline", "--no-audit", "--no-fund"], cwd: cleanCopy, environment: buildEnv)
+        let toolchain = try await WebDesignToolchain.discover()
+        let buildEnv = toolchain.environment
+        let ciOut = try await WebDesignProcess.run(executable: toolchain.bunPath, arguments: ["install", "--frozen-lockfile"], cwd: cleanCopy, environment: buildEnv)
         XCTAssertEqual(ciOut.exitCode, 0, ciOut.combinedOutput)
-        let tcOut = try await WebDesignProcess.run(executable: toolchain.npmPath, arguments: ["run", "typecheck"], cwd: cleanCopy, environment: buildEnv)
+        let tcOut = try await WebDesignProcess.run(executable: toolchain.bunPath, arguments: ["--bun", "run", "typecheck"], cwd: cleanCopy, environment: buildEnv)
         XCTAssertEqual(tcOut.exitCode, 0, tcOut.combinedOutput)
-        let buildOut = try await WebDesignProcess.run(executable: toolchain.npmPath, arguments: ["run", "build"], cwd: cleanCopy, environment: buildEnv)
+        let buildOut = try await WebDesignProcess.run(executable: toolchain.bunPath, arguments: ["--bun", "run", "build"], cwd: cleanCopy, environment: buildEnv)
         XCTAssertEqual(buildOut.exitCode, 0, buildOut.combinedOutput)
         let externalServer = try await WebDesignPreviewServer.start(workingDirectory: cleanCopy, toolchain: toolchain, entryRoute: "/")
         defer { externalServer.stop(removeWorkingDirectory: true) }
@@ -579,7 +633,8 @@ extension CodingPlanTests {
         XCTAssertTrue(handoffReq.prompt.contains("## Approved Web design v1"))
         XCTAssertTrue(handoffReq.prompt.contains(web1.sourceFolderPath))
         XCTAssertTrue(handoffReq.prompt.contains("- Entry page: `/`"))
-        XCTAssertTrue(handoffReq.prompt.contains("- Verification runtime: `Node.js \(web1.verifiedNodeVersion)`"))
+        let bunVersion = try XCTUnwrap(web1.verifiedBunVersion)
+        XCTAssertTrue(handoffReq.prompt.contains("- Verification runtime: `Bun \(bunVersion)`"))
         XCTAssertTrue(handoffReq.prompt.contains("### Locked dependency versions (package-lock.json)"))
         XCTAssertTrue(handoffReq.prompt.contains("Make the CTA bolder"))
         XCTAssertTrue(handoffReq.prompt.contains("Apply all implementation edits exclusively inside the target project"))
@@ -629,6 +684,60 @@ extension CodingPlanTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: abandonedCandidate.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: abandonedPreview.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: tamperWeb.sourceFolderPath), "Recovery must never delete Published versions.")
+    }
+
+    func testWebSidebarReportsRedirectAndOpensDirectPage() async throws {
+        let root = isolatedWebStoreRoot()
+        let source = root.appending(path: "route-fixture", directoryHint: .isDirectory)
+        try WebDesignFingerprints.copyCleanSource(from: WebDesignTemplate.resolveDirectory(), to: source)
+        let dashboard = WebDesignRoute(name: "Dashboard", path: "/dashboard")
+        let details = WebDesignRoute(name: "Details", path: "/details")
+        for (route, contents) in [
+            (dashboard, "import { redirect } from 'next/navigation'; export default function Page() { redirect('/'); }"),
+            (details, "export default function Page() { return <h1>Details page</h1>; }")
+        ] {
+            let directory = source.appending(path: "src/app" + route.path, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try contents.write(to: directory.appending(path: "page.tsx"), atomically: true, encoding: .utf8)
+        }
+        let routes = [WebDesignRoute(name: "Home", path: "/"), dashboard, details]
+        let metadata = WebDesignVersionMetadata(
+            title: "Route Fixture", entryRoute: "/", routes: routes,
+            sourceFolderPath: source.path, snapshotPath: nil, fileFingerprints: [:],
+            dependencyVersions: [:], verifiedNodeVersion: "", routeElementIDs: [:], elementLabels: [:]
+        )
+        let candidate = try await WebDesignBuilder.preparePublishedPreview(baseURL: root, metadata: metadata)
+        defer { candidate.server.stop() }
+        try await WebDesignBuilder.verifyRoutes([routes[0], details], entryRoute: "/", server: candidate.server)
+        do {
+            try await WebDesignBuilder.verifyRoutes(routes, entryRoute: "/", server: candidate.server)
+            XCTFail("Publishing should reject a listed page that redirects to Home.")
+        } catch let error as WebDesignBuildError {
+            XCTAssertEqual(error.stage, .routeVerification)
+            XCTAssertTrue(error.localizedDescription.contains("/dashboard redirects to /"))
+        }
+
+        let version = DesignVersion(id: UUID(), planID: UUID(), number: 1, createdAt: Date(),
+                                    platform: .web, mock: nil, data: Data(), web: metadata)
+        let controller = WebDesignPreviewController()
+        defer { controller.shutdown() }
+        let verified = try await WebDesignRenderVerifier.verify(candidate: candidate, captureSnapshot: false)
+        controller.promote(verified, version: version)
+
+        controller.navigate(to: dashboard)
+        XCTAssertEqual(controller.currentPath, "/")
+        for _ in 0..<100 where controller.pageNavigationMessage == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(controller.currentPath, "/")
+        XCTAssertTrue(try XCTUnwrap(controller.pageNavigationMessage).contains("Dashboard redirected to /"))
+
+        controller.navigate(to: details)
+        for _ in 0..<100 where controller.currentPath != details.path {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(controller.currentPath, details.path)
+        XCTAssertNil(controller.pageNavigationMessage)
     }
 
     func testWebConcurrentPreviewControllersIsolatePortsAndCleanup() async throws {

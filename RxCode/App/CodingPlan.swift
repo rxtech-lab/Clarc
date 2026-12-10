@@ -78,10 +78,13 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
     var approvedVersionID: UUID?
     var approvedDesignVersionID: UUID?
     var designPlatform: DesignPlatform?
+    var designModelOverride: AgentModel?
     var lastError: String?
     var updatedAt: Date?
     var storyboardChat: [PlanStudioMessage]?
     var designChat: [PlanStudioMessage]?
+
+    var designModel: AgentModel { designModelOverride ?? configuration.host }
 
     var planningStatus: String {
         if approvedVersionID != nil { return "approved" }
@@ -451,6 +454,7 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
             let deps = web.dependencyVersions.keys.sorted().map { key in
                 "- `\(key)`: `\(web.dependencyVersions[key] ?? "")`"
             }.joined(separator: "\n")
+            let runtime = web.verifiedBunVersion.map { "Bun \($0)" } ?? "Node.js \(web.verifiedNodeVersion)"
             let relevantFeedback = designComments.filter { $0.status == .open || $0.status == .orphaned }
             let feedbackSection: String
             if relevantFeedback.isEmpty {
@@ -470,7 +474,7 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
 
             - Durable source folder: `\(web.sourceFolderPath)`
             - Entry page: `\(web.entryRoute)`
-            - Verification runtime: `Node.js \(web.verifiedNodeVersion)`
+            - Verification runtime: `\(runtime)`
 
             ### Named routes
             \(routes)

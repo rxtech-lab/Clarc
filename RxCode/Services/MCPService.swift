@@ -95,6 +95,7 @@ actor MCPService {
             return key.isEmpty ? nil : (key, kv.value)
         })
 
+        let previousCredentialID = config.servers.first(where: { $0.name == name })?.marketplace?.credentialID
         var record = MCPServerRecord(
             name: name,
             transport: spec.transport,
@@ -115,6 +116,11 @@ actor MCPService {
             let existing = config.servers[index]
             record.projectOverrides = existing.projectOverrides.merging(record.projectOverrides) { _, new in new }
             record.toolAccess = existing.toolAccess
+            if makeDetail(record: existing, projectPath: nil) == makeDetail(record: record, projectPath: nil) {
+                record.marketplace = existing.marketplace
+                record.cwd = existing.cwd
+                record.bearerTokenEnvVar = existing.bearerTokenEnvVar
+            }
             if scope == .user {
                 record.isGloballyEnabled = existing.isGloballyEnabled
             }
@@ -124,15 +130,75 @@ actor MCPService {
         }
 
         try saveConfig(config)
+        if record.marketplace?.credentialID != previousCredentialID {
+            deleteMarketplaceCredentials(previousCredentialID)
+        }
         failedConnections.removeValue(forKey: name)
         if let old = oauthRelays.removeValue(forKey: name) { await old.relay.stop() }
+    }
+
+    func installMarketplaceServer(_ definition: MCPServerRecord, scope: MCPScope, projectPath: String?) async throws {
+        try await migrateOAuthIfNeeded()
+        var config = try loadConfig()
+        guard !config.servers.contains(where: { $0.name.caseInsensitiveCompare(definition.name) == .orderedSame }) else {
+            throw MCPError.probeFailed("A server with that name is already installed.")
+        }
+        var record = definition
+        if scope != .user, let projectPath, !projectPath.isEmpty {
+            record.isGloballyEnabled = false
+            record.projectOverrides[projectPath] = .enabled
+        }
+        config.servers.append(record)
+        try saveConfig(config)
+    }
+
+    private static let marketplaceKeychainService = "com.rxlab.RxCode.mcp.marketplace"
+
+    func marketplaceCredentials(for metadata: MCPMarketplaceMetadata) -> [String: String] {
+        guard let id = metadata.credentialID,
+              let data = KeychainHelper.read(service: Self.marketplaceKeychainService, account: id.uuidString) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+
+    func saveMarketplaceCredentials(_ values: [String: String], for server: MCPServerInfo) async throws {
+        var config = try loadConfig()
+        guard let index = config.servers.firstIndex(where: { $0.name == server.name }),
+              var metadata = config.servers[index].marketplace, metadata == server.marketplace else {
+            throw MCPError.probeFailed("The server configuration changed. Reopen Authentication and try again.")
+        }
+        let id = UUID()
+        let previousID = metadata.credentialID
+        _ = try config.servers[index].applyingMarketplaceCredentials(values)
+        try KeychainHelper.save(JSONEncoder().encode(values), service: Self.marketplaceKeychainService, account: id.uuidString)
+        metadata.credentialID = id
+        config.servers[index].marketplace = metadata
+        do {
+            try saveConfig(config)
+        } catch {
+            deleteMarketplaceCredentials(id)
+            throw error
+        }
+        deleteMarketplaceCredentials(previousID)
+        failedConnections.removeValue(forKey: server.name)
+    }
+
+    private func deleteMarketplaceCredentials(_ id: UUID?) {
+        guard let id else { return }
+        try? KeychainHelper.delete(service: Self.marketplaceKeychainService, account: id.uuidString)
+    }
+
+    private func marketplaceConnection(_ record: MCPServerRecord) throws -> MCPServerRecord {
+        guard let metadata = record.marketplace, !metadata.fields.isEmpty else { return record }
+        return try record.applyingMarketplaceCredentials(marketplaceCredentials(for: metadata))
     }
 
     func remove(name: String, scope: MCPScope) async throws {
         try await migrateOAuthIfNeeded()
         var config = try loadConfig()
+        let credentialID = config.servers.first(where: { $0.name == name })?.marketplace?.credentialID
         config.servers.removeAll { $0.name == name }
         try saveConfig(config)
+        deleteMarketplaceCredentials(credentialID)
         failedConnections.removeValue(forKey: name)
         if let old = oauthRelays.removeValue(forKey: name) { await old.relay.stop() }
     }
@@ -366,8 +432,10 @@ actor MCPService {
         return records
     }
 
-    private func authorizedRecord(_ record: MCPServerRecord) async throws -> MCPServerRecord {
-        guard let account = record.oauthAccount else { return record }
+    private func authorizedRecord(_ definition: MCPServerRecord) async throws -> MCPServerRecord {
+        let record = try marketplaceConnection(definition)
+        guard let account = definition.oauthAccount,
+              record.marketplace.map({ $0.authType == "oauth" || $0.authType == "none" }) ?? true else { return record }
         try await migrateOAuthIfNeeded()
         let signedIn = try await oauth.accessToken(for: account) != nil
         let localURL: URL
@@ -375,8 +443,14 @@ actor MCPService {
             // Keep a signed-out managed connection on its named relay until it is reconfigured.
             localURL = try await existing.relay.start()
         } else {
-            guard signedIn else { return record }
-            let relay = MCPOAuthRelay(account: account, headers: record.headers, oauth: oauth)
+            guard signedIn else {
+                if record.marketplace?.authType == "oauth" {
+                    throw MCPOAuthService.AuthError.invalid("Sign in to use this MCP server.")
+                }
+                return record
+            }
+            let relay = MCPOAuthRelay(account: account, headers: record.headers, oauth: oauth,
+                                     endpoint: record.url.flatMap(URL.init(string:)))
             let old = oauthRelays.updateValue((record, relay), forKey: record.name)
             if let old { await old.relay.stop() }
             localURL = try await relay.start()
@@ -397,7 +471,8 @@ actor MCPService {
 
     /// Pins the connection to its original configuration, project and authorization grant.
     func appConnection(for record: MCPServerRecord, projectPath: String?) async throws -> MCPAppConnection {
-        let detail = makeDetail(record: record, projectPath: projectPath)
+        let connectionRecord = try marketplaceConnection(record)
+        let detail = makeDetail(record: connectionRecord, projectPath: projectPath)
         var env = detail.env
         var headers = detail.headers
         if detail.transport == .stdio || record.bearerTokenEnvVar != nil {
@@ -411,11 +486,14 @@ actor MCPService {
         let generation: UUID?
         if let account = record.oauthAccount {
             try await migrateOAuthIfNeeded()
+            if record.marketplace?.authType == "oauth", try await oauth.accessToken(for: account) == nil {
+                throw MCPOAuthService.AuthError.invalid("Sign in to use this MCP server.")
+            }
             generation = await oauth.authorizationGeneration(for: account)
         } else { generation = nil }
         let connection = MCPAppConnection(detail: MCPServerDetail(name: detail.name, scope: detail.scope, transport: detail.transport,
             url: detail.url, command: detail.command, args: detail.args, env: env, headers: headers,
-            projectPath: record.cwd ?? projectPath), oauth: oauth) { [self] in
+            projectPath: record.cwd ?? projectPath), oauth: oauth, oauthAccount: record.oauthAccount) { [self] in
             try await validateAppOrigin(record: record, projectPath: projectPath, authorization: generation)
         }
         try await validateAppOrigin(record: record, projectPath: projectPath, authorization: generation)
@@ -428,7 +506,7 @@ actor MCPService {
         }
         guard let current = try loadConfig().servers.first(where: { $0.name == record.name }),
               isAvailableToAgents(current, projectPath: projectPath),
-              current.toolAccess == record.toolAccess,
+              current.toolAccess == record.toolAccess, current.marketplace == record.marketplace,
               current.cwd == record.cwd, current.bearerTokenEnvVar == record.bearerTokenEnvVar,
               makeDetail(record: current, projectPath: projectPath) == makeDetail(record: record, projectPath: projectPath) else {
             throw MCPError.probeFailed("The originating MCP server changed or is unavailable in this project.")
@@ -454,21 +532,35 @@ actor MCPService {
     // MARK: - Probe
 
     func probe(name: String, projectPath: String?) async -> MCPProbeResult {
-        do {
-            let detail = try await get(name: name, projectPath: projectPath)
-            return await probe(detail: detail)
-        } catch {
-            return MCPProbeResult(ok: false, error: error.localizedDescription)
+        guard let record = try? loadConfig().servers.first(where: { $0.name == name }) else {
+            return MCPProbeResult(ok: false, error: "MCP server '\(name)' not found.")
         }
+        let original = makeDetail(record: record, projectPath: projectPath)
+        guard record.marketplace != nil else { return await probe(detail: original) }
+
+        let result: MCPProbeResult
+        do {
+            let connection = try marketplaceConnection(record)
+            if record.marketplace?.authType == "oauth", let account = record.oauthAccount,
+               try await oauth.accessToken(for: oauthAccount(name: name, resource: account.resource)) == nil {
+                throw MCPOAuthService.AuthError.invalid("Sign in to use this MCP server.")
+            }
+            let detail = makeDetail(record: connection, projectPath: projectPath)
+            // Keep the resolved credentials out of health snapshots and user-visible errors.
+            let tested = await testConnection(detail, cwd: record.cwd, oauthAccount: record.oauthAccount)
+            result = tested.ok || tested.requiresAuthentication
+                ? tested : MCPProbeResult(ok: false, error: "The marketplace server did not pass the connection test.")
+        } catch {
+            result = MCPProbeResult(ok: false, error: error.localizedDescription, requiresAuthentication: true)
+        }
+        if (try? loadConfig().servers.first(where: { $0.name == name })) == record {
+            await recordProbeResult(result, for: original)
+        }
+        return result
     }
 
     func probe(info: MCPServerInfo) async -> MCPProbeResult {
-        do {
-            let detail = try await get(name: info.name, projectPath: info.projectPath)
-            return await probe(detail: detail)
-        } catch {
-            return MCPProbeResult(ok: false, error: error.localizedDescription)
-        }
+        await probe(name: info.name, projectPath: info.projectPath)
     }
 
     func probe(spec: MCPServerSpec) async -> MCPProbeResult {
@@ -488,15 +580,17 @@ actor MCPService {
     }
 
     private func probe(detail: MCPServerDetail) async -> MCPProbeResult {
-        let result: MCPProbeResult
-        switch detail.transport {
-        case .stdio:
-            result = await probeStdio(detail)
-        case .http, .sse:
-            result = await probeHTTP(detail)
-        }
+        let result = await testConnection(detail)
         await recordProbeResult(result, for: detail)
         return result
+    }
+
+    private func testConnection(_ detail: MCPServerDetail, cwd: String? = nil,
+                                oauthAccount: MCPOAuthService.Account? = nil) async -> MCPProbeResult {
+        switch detail.transport {
+        case .stdio: await probeStdio(detail, cwd: cwd)
+        case .http, .sse: await probeHTTP(detail, oauthAccount: oauthAccount)
+        }
     }
 
     // MARK: - RxCode Config
@@ -568,13 +662,14 @@ actor MCPService {
             projectPath: projectPath,
             isGloballyEnabled: record.isGloballyEnabled,
             projectOverride: record.projectOverride(for: projectPath),
-            effectiveEnabled: record.isEnabled(for: projectPath)
+            effectiveEnabled: record.isEnabled(for: projectPath),
+            marketplace: record.marketplace
         )
     }
 
     // MARK: - Probe: stdio
 
-    private func probeStdio(_ detail: MCPServerDetail) async -> MCPProbeResult {
+    private func probeStdio(_ detail: MCPServerDetail, cwd: String? = nil) async -> MCPProbeResult {
         guard let command = detail.command, !command.isEmpty else {
             return MCPProbeResult(ok: false, error: "No command configured for stdio transport.")
         }
@@ -589,6 +684,7 @@ actor MCPService {
 
         proc.executableURL = URL(fileURLWithPath: resolvedCommand)
         proc.arguments = detail.args
+        proc.currentDirectoryURL = cwd.map { URL(fileURLWithPath: $0, isDirectory: true) }
         proc.environment = env
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe

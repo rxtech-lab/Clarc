@@ -6,7 +6,7 @@ import Network
 /// to one upstream origin and an unguessable local route.
 actor MCPOAuthRelay {
     private let account: MCPOAuthService.Account
-    private var resource: URL { account.resource }
+    private let resource: URL
     private let headers: [String: String]
     private let oauth: MCPOAuthService
     private let prefix = "/" + UUID().uuidString + UUID().uuidString
@@ -15,8 +15,9 @@ actor MCPOAuthRelay {
     private var localOrigin: String?
     private var connections: [UUID: NWConnection] = [:]
 
-    init(account: MCPOAuthService.Account, headers: [String: String], oauth: MCPOAuthService = .shared) {
+    init(account: MCPOAuthService.Account, headers: [String: String], oauth: MCPOAuthService = .shared, endpoint: URL? = nil) {
         self.account = account
+        self.resource = endpoint ?? account.resource
         self.headers = headers
         self.oauth = oauth
     }

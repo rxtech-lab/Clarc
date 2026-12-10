@@ -17,15 +17,17 @@ actor MCPAppConnection {
     typealias Approval = @Sendable (MCPJSONUIActionContext) async throws -> Bool
 
     private let oauth: MCPOAuthService
+    private let oauthAccount: MCPOAuthService.Account?
     private let validateOrigin: @Sendable () async throws -> Void
     private let timeoutSeconds: Int
     private var initialized = false
     private var pendingActions = Set<String>()
 
     init(detail: MCPServerDetail, timeoutSeconds: Int = 30, oauth: MCPOAuthService = .shared,
-         validateOrigin: @escaping @Sendable () async throws -> Void = {}) {
+         oauthAccount: MCPOAuthService.Account? = nil, validateOrigin: @escaping @Sendable () async throws -> Void = {}) {
         self.detail = detail
         self.oauth = oauth
+        self.oauthAccount = oauthAccount
         self.validateOrigin = validateOrigin
         self.timeoutSeconds = timeoutSeconds
     }
@@ -239,7 +241,7 @@ actor MCPAppConnection {
         request.setValue("2025-11-25", forHTTPHeaderField: "MCP-Protocol-Version")
         if let sessionID { request.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id") }
         request.httpBody = data
-        let account = MCPOAuthService.Account(serverName: detail.name, resource: url)
+        let account = oauthAccount ?? MCPOAuthService.Account(serverName: detail.name, resource: url)
         let (bytes, response) = try await oauth.bytes(for: request, account: account, beforeSend: validateOrigin)
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

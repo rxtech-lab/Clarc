@@ -213,11 +213,13 @@ actor SDKAgentBackend: AgentBackend {
         }
         if provider == .localAgent, let inProcess = request.inProcessTools {
             localTools += inProcess.tools.map { tool in
-                AnyAgentTool(name: tool.name, description: tool.description, inputSchema: SDKJSON(tool.inputSchema)) { arguments, _ in
+                AnyAgentTool(name: tool.name, description: tool.description, inputSchema: SDKJSON(tool.inputSchema),
+                             annotations: IDEToolRegistry.memoryDatabaseReadTools.contains(tool.name) ? .readOnly : .init()) { arguments, _ in
                     let result = try await inProcess.call(tool.name, AppJSON(arguments))
                     if let text = result.stringValue { return .text(text) }
                     let blocks = result["content"]?.arrayValue ?? []
-                    return .text(blocks.compactMap { $0["text"]?.stringValue }.joined(separator: "\n"))
+                    let text = blocks.compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
+                    return result["isError"]?.boolValue == true ? .error(text) : .text(text)
                 }
             }
         }

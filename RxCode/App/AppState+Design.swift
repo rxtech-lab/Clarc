@@ -11,6 +11,15 @@ extension AppState {
         } catch { room.designError = error.localizedDescription }
     }
 
+    func setDesignModel(_ model: AgentModel?, room: CodingPlanRoom) throws {
+        guard room.canRunDesign else { throw DesignFormatError("Wait for the current turn to finish.") }
+        guard model?.key != room.plan.designModelOverride?.key else { return }
+        var updated = room.plan
+        updated.designModelOverride = model
+        try threadStore.saveCodingPlan(updated, notifying: false)
+        room.replacePlanKeepingRevision(updated)
+    }
+
     func approveDesign(_ id: UUID, room: CodingPlanRoom) throws {
         guard room.canRunDesign, let saved = try threadStore.designVersion(id: id), saved.planID == room.plan.id else {
             throw DesignFormatError("Wait for the current turn and select a published design.")
@@ -302,7 +311,7 @@ extension AppState {
                 let affected = old?.screens.filter { redraw.contains($0.id) } ?? []
                 let prompt = old.map { plan.designReworkPrompt(outline: .init($0), feedback: history + notes + "\n" + DesignReply.json(affected)) }
                     ?? plan.designOutlinePrompt
-                var outline: DesignOutline = try await designReply(prompt, plan: plan, cwd: cwd, room: room, run: run) { text in
+                var outline: DesignOutline = try await designReply(prompt, model: plan.designModel, cwd: cwd, room: room, run: run) { text in
                     let outline = try DesignReply.decode(DesignOutline.self, from: text)
                     try outline.check()
                     return outline
@@ -328,7 +337,7 @@ extension AppState {
                     let prior = old?.screen(entry.id).map(DesignReply.json) ?? ""
                     let prompt = plan.designScreenPrompt(entry, outline: outline, feedback: notes + "\n" + prior)
                     let existingIDs = used
-                    let screen: DesignMock.Screen = try await designReply(prompt, plan: plan, cwd: cwd, room: room, run: run) { text in
+                    let screen: DesignMock.Screen = try await designReply(prompt, model: plan.designModel, cwd: cwd, room: room, run: run) { text in
                         let screen = try DesignReply.decode(DesignMock.Screen.self, from: text)
                         guard screen.id == entry.id, screen.name == entry.name else { throw DesignFormatError("Expected screen \(entry.id) named \(entry.name).") }
                         var ids = existingIDs
@@ -453,17 +462,21 @@ extension AppState {
         }
         let plan = room.plan
         let storageRoot = threadStore.storageRootURL
-        room.designProgress = String(localized: "Checking Node.js and npm…")
+        room.designProgress = String(localized: "Checking Bun…")
         room.designError = nil
         room.designTask = Task {
             defer { if room.designRunID == run { finishDesignRun(room) } }
             var candidateServer: WebDesignPreviewServer?
             var verifiedPreview: WebDesignVerifiedPreview?
             do {
-                // Verify local Node.js & npm before invoking the agent so missing runtime fails immediately.
-                let templateDir = try WebDesignTemplate.resolveDirectory()
-                let requiredRange = WebDesignTemplate.supportedNodeRange(in: templateDir)
-                _ = try await WebDesignToolchain.discover(requiredNodeRange: requiredRange)
+                // Provision the runtime before invoking the agent.
+                _ = try WebDesignTemplate.resolveDirectory()
+                _ = try await WebDesignToolchain.discover { stage in
+                    await MainActor.run {
+                        guard room.designRunID == run else { return }
+                        room.designProgress = stage
+                    }
+                }
                 try Task.checkCancellation()
                 guard room.designRunID == run else { return }
 
@@ -506,10 +519,17 @@ extension AppState {
                         input: ["file_path": .string(cwd)], result: site))
                 }
                 let context = site.isEmpty ? prompt : prompt + "\n\nLocal website source excerpts:\n" + site
-                let payload = try await designReply(context, plan: plan, cwd: cwd, room: room, run: run,
-                                                    validateText: WebDesignCandidatePayload.checkStreamingSize,
-                                                    parse: WebDesignCandidatePayload.decode)
-                let images = try await resolveWebImages(payload.images ?? [], cwd: cwd, room: room, run: run)
+                let (payload, importedImages) = try await designReply(
+                    context, model: plan.designModel, cwd: cwd, room: room, run: run,
+                    validateText: WebDesignCandidatePayload.checkStreamingSize
+                ) { text in
+                    let payload = try WebDesignCandidatePayload.decode(from: text)
+                    let importedImages = try await Task.detached {
+                        try WebDesignWorkspace.importImages(payload.images ?? [], cwd: cwd, baseSourceFolder: baseSourceURL)
+                    }.value
+                    return (payload, importedImages)
+                }
+                let images = try await resolveWebImages(payload.images ?? [], imported: importedImages, room: room, run: run)
                 try Task.checkCancellation()
                 guard room.designRunID == run else { return }
 
@@ -599,16 +619,12 @@ extension AppState {
         return sections.joined(separator: "\n\n")
     }
 
-    private func resolveWebImages(_ images: [WebDesignCandidatePayload.ImageAsset], cwd: String,
+    private func resolveWebImages(_ images: [WebDesignCandidatePayload.ImageAsset], imported: [String: Data],
                                   room: CodingPlanRoom, run: UUID) async throws -> [String: Data] {
-        var resolved: [String: Data] = [:]
+        var resolved = imported
         for image in images {
             try Task.checkCancellation()
-            if let source = image.projectPath {
-                resolved[image.path] = try await Task.detached {
-                    try Data(contentsOf: WebDesignWorkspace.projectImage(source, cwd: cwd))
-                }.value
-            } else if let prompt = image.prompt {
+            if let prompt = image.prompt, image.projectPath == nil {
                 room.designProgress = "Generating \(image.path)…"
                 let arguments: JSONValue = .object(["kind": .string("image"), "prompt": .string(prompt)])
                 let id = UUID().uuidString
@@ -627,22 +643,22 @@ extension AppState {
         return resolved
     }
 
-    private func designReply<T>(_ original: String, plan: CodingPlan, cwd: String, room: CodingPlanRoom, run: UUID,
+    private func designReply<T>(_ original: String, model: AgentModel, cwd: String, room: CodingPlanRoom, run: UUID,
                                 validateText: @escaping @Sendable (String) throws -> Void = DesignReply.checkStreamingSize,
-                                parse: (String) throws -> T) async throws -> T {
+                                parse: @MainActor (String) async throws -> T) async throws -> T {
         var prompt = original
         for attempt in 0...1 {
             try Task.checkCancellation()
             do {
                 let earlier = room.designToolCalls
-                let reply = try await planningTurn(model: plan.configuration.host, prompt: prompt, cwd: cwd,
+                let reply = try await planningTurn(model: model, prompt: prompt, cwd: cwd,
                                                    validateText: validateText) { turn in
                     guard room.designRunID == run else { return }
                     room.designToolCalls = earlier + turn.toolCalls
                 }
                 try Task.checkCancellation()
                 room.designToolCalls = earlier + reply.toolCalls
-                return try parse(reply.text)
+                return try await parse(reply.text)
             } catch {
                 try Task.checkCancellation()
                 guard attempt == 0 else { throw error }

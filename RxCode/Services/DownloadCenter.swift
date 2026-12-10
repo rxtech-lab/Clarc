@@ -54,6 +54,7 @@ final class DownloadCenter {
         case acpAgent
         case localModel
         case modelRuntime
+        case component
 
         var label: String {
             switch self {
@@ -61,6 +62,7 @@ final class DownloadCenter {
             case .acpAgent: "ACP agent"
             case .localModel: "Local model"
             case .modelRuntime: "Model runtime"
+            case .component: "App component"
             }
         }
 
@@ -70,6 +72,7 @@ final class DownloadCenter {
             case .acpAgent: "puzzlepiece.extension"
             case .localModel: "cpu"
             case .modelRuntime: "gearshape.2"
+            case .component: "shippingbox"
             }
         }
     }

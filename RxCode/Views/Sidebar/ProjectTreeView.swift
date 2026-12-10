@@ -204,10 +204,19 @@ struct ProjectTreeView: View {
 
     // MARK: - Empty State
 
+    @ViewBuilder
     private var emptyState: some View {
-        ContentUnavailableView("No projects yet", systemImage: "folder.badge.plus",
-                               description: Text("Use + in the toolbar to add a project."))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if windowState.showingTasks {
+            Label("No projects on this Mac", systemImage: "folder")
+                .font(.system(size: ClaudeTheme.size(12)))
+                .foregroundStyle(ClaudeTheme.textSecondary)
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            ContentUnavailableView("No projects yet", systemImage: "folder.badge.plus",
+                                   description: Text("Use + in the toolbar to add a project."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     // MARK: - Project List

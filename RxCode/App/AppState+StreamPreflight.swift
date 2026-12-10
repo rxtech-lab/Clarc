@@ -147,6 +147,7 @@ extension AppState {
                 )
             }
         }
+        sessionStates[sessionKey]?.memoryProjectID = projectId
         let toolRole = agentToolRole(forSession: sessionKey, turnID: streamId)
         if toolRole == .mainAgent, !agentProvider.supportsMainAgentRole {
             let message = AgentHubError.mainAgentProvider(agentProvider).localizedDescription
@@ -400,6 +401,7 @@ extension AppState {
             resolvedSendMode = registerMode
             if let spec = acpClients.first(where: { $0.id == resolvedClientId && $0.enabled }) {
                 acpSpec = spec
+                sessionStates[sessionKey]?.acpClientId = spec.id
             } else {
                 logger.error("[ACP] no enabled client for id=\(resolvedClientId, privacy: .public)")
                 earlyStream = AsyncStream<StreamEvent> { c in
@@ -440,7 +442,7 @@ extension AppState {
             mcpRecords: records,
             ideBridgeCommand: bridge.map { MCPBridgeCommand(command: $0.command, args: $0.args) },
             toolPolicy: toolPolicy,
-            inProcessTools: agentProvider == .localAgent && toolRole != .direct && shouldIncludeIDEMCP
+            inProcessTools: agentProvider == .localAgent && shouldIncludeIDEMCP
                 ? inProcessAgentTools(sessionKey: sessionKey, role: toolRole) : nil
         )
     }

@@ -71,6 +71,9 @@ extension AppState {
         sessionKey: String
     ) async throws -> JSONValue {
         if !allowsScheduledEmail(name, sessionKey: sessionKey) { try checkToolRole(name, sessionKey: sessionKey) }
+        if IDEToolRegistry.memoryDatabaseReadTools.contains(name) || IDEToolRegistry.memoryDatabaseWriteTools.contains(name) {
+            return try await handleMemoryDatabaseTool(name, arguments: arguments, sessionKey: sessionKey)
+        }
         if AgentToolRoles.helperTools.contains(name) {
             return try await handleHelperTool(name, arguments: arguments, sessionKey: sessionKey)
         }

@@ -463,6 +463,17 @@ final class MCPOAuthTests: XCTestCase {
         XCTAssertEqual(item("code_challenge"), expected)
     }
 
+    func testDiscoveryUsesQuerylessAudienceForConfiguredEndpoint() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [OAuthFixtureProtocol.self]
+        let service = MCPOAuthService(session: URLSession(configuration: configuration))
+        let endpoint = try XCTUnwrap(URL(string: "https://oauth-fixture.example/mcp?tools=all"))
+        let authorization = try await service.begin(for: .init(serverName: "fixture", resource: endpoint), clientID: nil)
+        let items = URLComponents(url: authorization.url, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(items?.first { $0.name == "resource" }?.value, "https://oauth-fixture.example/mcp")
+        XCTAssertEqual(authorization.account.resource, endpoint)
+    }
+
     func testFallsBackToRootResourceMetadataAndOpenIDDiscovery() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [OAuthFixtureProtocol.self]
