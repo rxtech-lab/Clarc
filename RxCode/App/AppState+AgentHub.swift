@@ -543,18 +543,17 @@ extension AppState {
 
     // MARK: Notifications
 
-    /// A tool or provider message boundary closes the last text bubble even without a blank line.
+    /// A tool or provider message boundary starts a new assistant segment.
     func finishAgentReplySegment(for sessionID: String) {
-        guard let state = sessionStates[sessionID], let startedAt = state.streamingStartDate,
+        guard let state = sessionStates[sessionID], state.streamingStartDate != nil,
               state.messages.last?.role == .assistant, state.messages.last?.isStreaming == true,
               state.messages.last?.blocks.contains(where: { $0.isText || $0.toolCall.map { AgentMessagingTool.kind(of: $0) != nil } == true }) == true,
               agentContext(forSession: sessionID)?.role == .conversation else { return }
         sessionStates[sessionID]?.needsNewMessage = true
-        notifyCompletedAgentBubbles(sessionID: sessionID, startedAt: startedAt, finishesSegment: true)
     }
 
     func notifyCompletedAgentBubbles(
-        sessionID: String, startedAt: Date, completedStreamID: UUID? = nil, finishesSegment: Bool = false
+        sessionID: String, startedAt: Date, completedStreamID: UUID? = nil
     ) {
         let channels = notificationRouting[.agentResponseComplete]
         let postLocalBanner = !hookController.isAppActive
@@ -564,8 +563,7 @@ extension AppState {
               assignment(forTurn: streamID) == nil,
               let owner = agentContext(forSession: sessionID), owner.role == .conversation else { return }
 
-        var messages = state.messages
-        if finishesSegment, let last = messages.indices.last { messages[last].isStreaming = false }
+        let messages = state.messages
         var replies: [(text: String, receipt: AssistantReplyReceipt, messageReceipt: AssistantReplyReceipt?)] = []
         let isBeingRead = isViewingChat(sessionID)
         for (messageID, texts) in ChatTranscriptListItem.completedAgentReplies(in: messages, since: startedAt) {
