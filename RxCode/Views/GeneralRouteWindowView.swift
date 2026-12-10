@@ -58,7 +58,7 @@ struct GeneralRouteWindowRoot: View {
             await appState.initializeWindow(windowState)
             windowState.taskDetailProjectId = taskDetailProjectId
             if route == .agents {
-                appState.openWorkspaceConversations(in: windowState)
+                windowState.openAgentHub()
             } else {
                 windowState.generalRoute = route
             }
@@ -162,7 +162,11 @@ private struct GeneralRouteWindowView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button {
-                    windowState.generalRoute = route
+                    if route == .agents {
+                        windowState.openAgentHub()
+                    } else {
+                        windowState.generalRoute = route
+                    }
                 } label: {
                     Label(route.displayName, systemImage: "chevron.left")
                 }
@@ -183,12 +187,7 @@ private struct GeneralRouteWindowView: View {
             ClaudeThemeDivider()
 
             ChatView(inputAccessory: {
-                HStack(spacing: 8) {
-                    ChatToolbarControls(placement: .composer)
-                    if windowState.selectedProject?.isGlobalChat == false {
-                        BranchPickerChip()
-                    }
-                }
+                ChatToolbarControls(placement: .composer, showsBranch: windowState.selectedProject?.isGlobalChat == false)
             }, aboveInputAccessory: {
                 VStack(spacing: 8) {
                     AgentConfirmationBanner()

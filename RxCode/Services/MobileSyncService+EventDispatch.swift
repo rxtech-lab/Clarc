@@ -324,6 +324,9 @@ extension MobileSyncService {
                 object: nil,
                 userInfo: ["from": inbound.fromHex, "payload": req]
             )
+        case .assistantRepliesRead(let payload):
+            guard acceptPairedOnlyPayload(from: inbound.fromHex, type: "assistant_replies_read") else { return }
+            NotificationService.shared.markAssistantRepliesRead(payload.receipts)
         case .subscribeSession(let sub):
             guard acceptPairedOnlyPayload(from: inbound.fromHex, type: "subscribe_session") else { return }
             subscribedSessions[inbound.fromHex] = sub.sessionID ?? ""

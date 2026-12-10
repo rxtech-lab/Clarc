@@ -37,14 +37,16 @@ extension MobileAppState {
         _ text: String,
         sessionID: String,
         resumeInterruptedTurn: Bool? = nil,
-        referencedProjectIDs: [UUID] = []
+        referencedProjectIDs: [UUID] = [],
+        referencedCloudProjectIDs: [String] = []
     ) async -> Bool {
         guard isPaired else { return false }
         let payload = UserMessagePayload(
             sessionID: resolveSessionID(sessionID),
             text: text,
             resumeInterruptedTurn: resumeInterruptedTurn,
-            referencedProjectIDs: referencedProjectIDs.isEmpty ? nil : referencedProjectIDs
+            referencedProjectIDs: referencedProjectIDs,
+            referencedCloudProjectIDs: referencedCloudProjectIDs
         )
         do {
             try await client.send(.userMessage(payload), toHex: pairedDesktopPubkey)
@@ -456,6 +458,11 @@ extension MobileAppState {
             if clock.now >= deadline { return }
             try? await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    func reportAssistantRepliesRead(_ receipts: [AssistantReplyReceipt], to peer: String) async {
+        guard !receipts.isEmpty, peer == pairedDesktopPubkey else { return }
+        try? await client.send(.assistantRepliesRead(.init(receipts: receipts)), toHex: peer)
     }
 
     func subscribe(to sessionID: String?, automaticallyLoadHistory: Bool = false) async {

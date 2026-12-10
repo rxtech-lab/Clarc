@@ -71,6 +71,13 @@ public struct MarkdownContentView: View {
     let fadeNewText: Bool
     let expandsHorizontally: Bool
     let onOpenLink: MarkdownView.LinkHandler?
+    private var usesConversationLayout = false
+
+    func asConversationText(_ enabled: Bool) -> Self {
+        var copy = self
+        copy.usesConversationLayout = enabled
+        return copy
+    }
     #if os(macOS)
     private var markedRanges: [NSRange] = []
     private var strikeProgress: CGFloat?
@@ -130,7 +137,44 @@ public struct MarkdownContentView: View {
     }
 
     public var body: some View {
-        content.tint(style.accentColor)
+        Group {
+            if usesConversationLayout, let reply = Self.conversationText(from: text) {
+                ChatTextContentView(attributed: reply, size: style.bodyFontSize, color: style.bodyColor,
+                                    lineSpacing: style.lineSpacing)
+            } else {
+                content
+            }
+        }
+        .tint(style.accentColor)
+    }
+
+    /// Keep the words and links, without the typography or spacing of a document.
+    /// A standalone Markdown image still uses the image renderer.
+    static func conversationText(from text: String) -> AttributedString? {
+        guard let parsed = try? AttributedString(markdown: text) else { return AttributedString(text) }
+        if parsed.runs.count == 1, parsed.runs.first?.imageURL != nil { return nil }
+
+        var result = AttributedString()
+        var previousTableRow: Int?
+        for (intent, range) in parsed.runs[\.presentationIntent] {
+            let components = intent?.components ?? []
+            if components.first?.kind == .thematicBreak { continue }
+            let tableRow = components.first { component in
+                if case .tableRow = component.kind { return true }
+                return component.kind == .tableHeaderRow
+            }?.identity
+            if !result.characters.isEmpty, result.characters.last != "\n" {
+                result += AttributedString(tableRow != nil && tableRow == previousTableRow ? " · " : "\n")
+            }
+            let block = parsed[range]
+            for run in block.runs {
+                var segment = AttributedString(String(block[run.range].characters))
+                segment.link = run.link ?? run.imageURL
+                result += segment
+            }
+            previousTableRow = tableRow
+        }
+        return result
     }
 
     @ViewBuilder

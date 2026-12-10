@@ -24,6 +24,7 @@ final class MobileAgentOutbox {
         var isUnconfirmed = false
         /// Projects explicitly referenced by `@` mention, preserved through retries.
         var referencedProjectIDs: [UUID]? = nil
+        var referencedCloudProjectIDs: [String]? = nil
     }
 
     /// The outbox's view of the paired Mac.
@@ -63,14 +64,18 @@ final class MobileAgentOutbox {
         return messages.filter { $0.agentID == agentID && $0.peer == peer }
     }
 
-    func send(_ text: String, to agentID: UUID, referencedProjectIDs: [UUID] = []) {
+    func send(
+        _ text: String, to agentID: UUID,
+        referencedProjectIDs: [UUID] = [], referencedCloudProjectIDs: [String] = []
+    ) {
         let peer = transport.peer()
         guard !peer.isEmpty else { return }
         messages.append(Message(
             peer: peer,
             agentID: agentID,
             text: text,
-            referencedProjectIDs: referencedProjectIDs.isEmpty ? nil : referencedProjectIDs
+            referencedProjectIDs: referencedProjectIDs.isEmpty ? nil : referencedProjectIDs,
+            referencedCloudProjectIDs: referencedCloudProjectIDs.isEmpty ? nil : referencedCloudProjectIDs
         ))
         save(peer)
         deliver(agentID)
@@ -215,7 +220,8 @@ extension MobileAppState {
                         operation: .sendMessage,
                         agentID: message.agentID,
                         text: message.text,
-                        referencedProjectIDs: message.referencedProjectIDs
+                        referencedProjectIDs: message.referencedProjectIDs,
+                        referencedCloudProjectIDs: message.referencedCloudProjectIDs
                     ),
                     timeout: .seconds(repeats ? 10 : 30)
                 )

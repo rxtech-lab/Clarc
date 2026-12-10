@@ -107,10 +107,15 @@ extension MobileChatView {
 
     // MARK: - Send / Stop
 
-    func handleSend(_ trimmed: String, referencedProjectIDs: [UUID] = []) async -> Bool {
+    func handleSend(
+        _ trimmed: String, referencedProjectIDs: [UUID] = [], referencedCloudProjectIDs: [String] = []
+    ) async -> Bool {
         if let attachmentAgent {
             // Listed at once, and kept there until the Mac confirms it.
-            state.agentOutbox.send(trimmed, to: attachmentAgent.id, referencedProjectIDs: referencedProjectIDs)
+            state.agentOutbox.send(
+                trimmed, to: attachmentAgent.id,
+                referencedProjectIDs: referencedProjectIDs, referencedCloudProjectIDs: referencedCloudProjectIDs
+            )
             return true
         }
         // The sent message round-trips through the desktop; when it comes back
@@ -124,7 +129,10 @@ extension MobileChatView {
         isPinningLatestTurnToTop = false
         canReleasePinnedTurnByScroll = false
         autoScrollEnabled = false
-        let sent = await state.sendUserMessage(trimmed, sessionID: sessionID, referencedProjectIDs: referencedProjectIDs)
+        let sent = await state.sendUserMessage(
+            trimmed, sessionID: sessionID,
+            referencedProjectIDs: referencedProjectIDs, referencedCloudProjectIDs: referencedCloudProjectIDs
+        )
         if !sent { awaitingSentUserMessage = false }
         return sent
     }

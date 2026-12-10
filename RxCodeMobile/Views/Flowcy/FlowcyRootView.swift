@@ -69,7 +69,7 @@ struct RootView: View {
             if request != nil && cloud.isSignedIn && state.isPaired { openRemote() }
         }
         .onChange(of: state.pendingDeepLink) { _, link in
-            if link != nil && cloud.isSignedIn && state.isPaired { openLinkedThread() }
+            if let link, cloud.isSignedIn, state.isPaired || link.opensRemoteWorkspace { openLinkedThread() }
         }
         .sheet(item: Binding(get: {
             cloud.isSignedIn && !showingRemote && !showingPairing ? cloud.pendingNotification : nil
@@ -153,12 +153,16 @@ struct RootView: View {
         }
         .environment(\.showsTranscriptMessageSlider, false)
         .environment(\.isAgentConversation, true)
+        .environment(\.openURL, OpenURLAction { url in
+            state.openLinkedThread(url) ? .handled : .systemAction
+        })
     }
 
     /// Opens an agent's thread from a notification in the Agent tab: its
     /// ongoing conversation in place, any other thread pushed on top.
     private func openLinkedThread() {
         guard let link = state.pendingDeepLink,
+              !link.opensRemoteWorkspace,
               let agent = state.agentHub.agents.first(where: {
                   (link.projectID.map($0.profile.owns(projectId:)) ?? false) || $0.primarySessionId == link.sessionID
               }) else {

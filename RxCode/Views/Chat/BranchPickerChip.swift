@@ -15,6 +15,8 @@ struct BranchPickerChip: View {
     @State private var isInitializingGit = false
     @State private var error: String?
 
+    var onCreateBranch: ((String, String) -> Void)? = nil
+
     var body: some View {
         if let path = appState.sourceControlPath(in: windowState) {
             Group {
@@ -42,17 +44,23 @@ struct BranchPickerChip: View {
                         .frame(minWidth: 420, minHeight: 360)
                     }
                 case .ready(let tree):
-                    branchMenu(tree: tree)
-                        .help(path)
-                        .task(id: tree.head) {
-                            let list = await GitHelper.listLocalBranches(at: tree.root)
-                            if !Task.isCancelled { branches = list }
+                    Group {
+                        if let onCreateBranch {
+                            branchOptions(tree: tree) { onCreateBranch(tree.head, path) }
+                        } else {
+                            branchMenu(tree: tree)
+                                .help("\(Self.branchLabel(tree))\n\(path)")
                         }
-                        .sheet(isPresented: $showCreateSheet) {
-                            CreateBranchSheet(currentBranch: tree.head) {
-                                Task { await repository.refresh(at: path) }
-                            }
+                    }
+                    .task(id: tree.head) {
+                        let list = await GitHelper.listLocalBranches(at: tree.root)
+                        if !Task.isCancelled { branches = list }
+                    }
+                    .sheet(isPresented: $showCreateSheet) {
+                        CreateBranchSheet(currentBranch: tree.head) {
+                            Task { await repository.refresh(at: path) }
                         }
+                    }
                 }
             }
             .id(path)
@@ -62,38 +70,24 @@ struct BranchPickerChip: View {
         }
     }
 
+    static func branchLabel(_ tree: GitWorkingTree) -> String {
+        tree.isDetached ? String(localized: "Detached at \(tree.head)") : tree.head
+    }
+
     private func branchMenu(tree: GitWorkingTree) -> some View {
         Menu {
             if !branches.isEmpty {
                 Section("Switch branch") {
-                    ForEach(branches, id: \.self) { name in
-                        Button {
-                            switchToBranch(name, currentBranch: tree.upstream?.branch)
-                        } label: {
-                            HStack {
-                                if name == tree.upstream?.branch {
-                                    Image(systemName: "checkmark")
-                                } else {
-                                    Image(systemName: "arrow.triangle.branch")
-                                }
-                                Text(name)
-                            }
-                        }
-                        .disabled(switchingTo != nil)
-                    }
+                    branchChoices(tree: tree)
                 }
                 Divider()
             }
-            Button {
-                showCreateSheet = true
-            } label: {
-                Label("Create new branch…", systemImage: "plus")
-            }
+            createBranchButton { showCreateSheet = true }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: ClaudeTheme.size(10)))
-                Text(tree.isDetached ? String(localized: "Detached at \(tree.head)") : tree.head)
+                Text(Self.branchLabel(tree))
                     .font(.system(size: ClaudeTheme.size(12), weight: .medium))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
@@ -107,6 +101,49 @@ struct BranchPickerChip: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .accessibilityIdentifier("composer-branch-menu")
+    }
+
+    private func branchOptions(tree: GitWorkingTree, onCreate: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if tree.isDetached || branches.isEmpty {
+                Text(Self.branchLabel(tree))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 8)
+            }
+            if !branches.isEmpty {
+                ScrollView {
+                    VStack(spacing: 2) { branchChoices(tree: tree) }
+                }
+                .frame(height: min(CGFloat(branches.count) * 32, 176))
+            }
+            Divider()
+            createBranchButton(action: onCreate)
+        }
+    }
+
+    private func branchChoices(tree: GitWorkingTree) -> some View {
+        let currentBranch = tree.isDetached ? nil : tree.head
+        return ForEach(branches, id: \.self) { name in
+            Button {
+                switchToBranch(name, currentBranch: currentBranch)
+            } label: {
+                Label(name, systemImage: name == currentBranch ? "checkmark" : "arrow.triangle.branch")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .disabled(switchingTo != nil)
+            .help(name)
+        }
+    }
+
+    private func createBranchButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("Create new branch…", systemImage: "plus")
+        }
+        .accessibilityIdentifier("composer-create-branch")
     }
 
     private func initGitButton(path: String) -> some View {

@@ -32,6 +32,7 @@ struct AgentTextBubble: View {
                     .foregroundStyle(ClaudeTheme.statusError)
             }
             MarkdownContentView(text: text, style: AgentBubblePalette.markdown(outgoing: isOutgoing), expandsHorizontally: false)
+                .asConversationText(!isOutgoing && !isError)
         }
         .padding(.vertical, AgentBubbleMetrics.verticalPadding)
         .padding(.leading, AgentBubbleMetrics.horizontalPadding + (isOutgoing ? 0 : AgentBubbleMetrics.tailWidth))

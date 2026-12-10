@@ -462,8 +462,10 @@ final class MobileSyncService: ObservableObject {
         Task { await deliverNotification(payload) }
     }
 
-    func deliverNotification(_ payload: NotificationPayload) async {
+    func deliverNotification(_ payload: NotificationPayload, shouldDeliver: @MainActor () -> Bool = { true }) async {
+        guard shouldDeliver() else { return }
         await broadcastToAllClients(.notification(payload))
+        guard shouldDeliver() else { return }
         await fanoutPush(payload)
     }
 

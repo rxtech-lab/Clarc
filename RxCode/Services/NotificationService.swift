@@ -20,6 +20,26 @@ final class NotificationService: NSObject {
     private let logger = Logger(subsystem: "com.idealapp.RxCode", category: "Notification")
     private var didRequestAuthorization = false
     private var agentReplyDelivery: Task<Void, Never>?
+    private var readAssistantReplies: [AssistantReplyReceipt] = []
+
+    func markAssistantRepliesRead(_ receipts: [AssistantReplyReceipt]) {
+        for receipt in receipts.suffix(256) where !readAssistantReplies.contains(receipt) {
+            readAssistantReplies.append(receipt)
+        }
+        if readAssistantReplies.count > 256 {
+            readAssistantReplies.removeFirst(readAssistantReplies.count - 256)
+        }
+    }
+
+    func hasReadAssistantReply(_ receipt: AssistantReplyReceipt?) -> Bool {
+        receipt.map(readAssistantReplies.contains) ?? false
+    }
+
+    /// Allow a foreground phone to render the streamed reply and send its receipt.
+    private func waitForMobileReadReceipt() async {
+        guard !MobileSyncService.shared.pairedDevices.isEmpty else { return }
+        try? await Task.sleep(for: .seconds(1.5))
+    }
 
     /// Unit and UI test launches can drive real `AppState` streams. Suppress
     /// hook-driven banners and mobile fan-out for their fixture sessions.
@@ -311,13 +331,13 @@ final class NotificationService: NSObject {
     }
 
     /// Post a "response complete" notification. Silently no-ops if unauthorized.
-    /// Mobile fan-out always runs; the local macOS banner is skipped when
-    /// `postLocalBanner` is false (e.g. the desktop app is foregrounded).
     func postResponseComplete(
         title: String, body: String, projectId: UUID, sessionId: String, workspaceID: String?,
-        postLocalBanner: Bool = true
+        receipt: AssistantReplyReceipt?, shouldDeliver: @escaping @MainActor () -> Bool
     ) async {
-        guard !isRunningTests else { return }
+        guard !isRunningTests, shouldDeliver() else { return }
+        if receipt != nil { await waitForMobileReadReceipt() }
+        guard shouldDeliver() else { return }
         // Notification banners (the APNs alert and the macOS local banner) render
         // Markdown syntax literally, so strip it from the assistant-summary body.
         let cleanBody = stripMarkdown(body)
@@ -333,8 +353,11 @@ final class NotificationService: NSObject {
             sessionID: sessionId,
             projectID: projectId
         )
-        await fanoutToMobile(for: .responseComplete, payload)
-        guard postLocalBanner, await canPostDesktopBanner(for: .responseComplete) else { return }
+        if routing[.responseComplete].contains(.pairedDevices) {
+            await MobileSyncService.shared.deliverNotification(payload, shouldDeliver: shouldDeliver)
+        }
+        guard !NSApp.isActive, await canPostDesktopBanner(for: .responseComplete),
+              !NSApp.isActive, shouldDeliver() else { return }
         let desktopBody = cleanBody.isEmpty
             ? NSLocalizedString("Response complete", comment: "Notification body when Claude finishes a response")
             : cleanBody
@@ -343,26 +366,32 @@ final class NotificationService: NSObject {
 
     /// Each bubble is a separate notification containing its original Markdown text.
     func postAgentReplies(
-        title: String, replies: [String], projectId: UUID, sessionId: String, workspaceID: String?, postLocalBanner: Bool,
-        shouldPostToMobile: @escaping @MainActor () -> Bool
+        title: String, replies: [(text: String, receipt: AssistantReplyReceipt, messageReceipt: AssistantReplyReceipt?)],
+        projectId: UUID, sessionId: String, workspaceID: String?, shouldDeliver: @escaping @MainActor () -> Bool
     ) {
         guard !isRunningTests else { return }
         let payloads = replies.map { reply in
-            NotificationPayload(
-                kind: .responseComplete, title: title, body: reply, sessionID: sessionId,
+            (receipt: reply.receipt, messageReceipt: reply.messageReceipt, payload: NotificationPayload(
+                kind: .responseComplete, title: title, body: reply.text, sessionID: sessionId,
                 projectID: projectId, notificationID: UUID()
-            )
+            ))
         }
         let previous = agentReplyDelivery
         agentReplyDelivery = Task { [weak self] in
-            await previous?.value
             guard let self else { return }
+            await waitForMobileReadReceipt()
+            await previous?.value
             let postToDevices = routing[.agentResponseComplete].contains(.pairedDevices)
-            let postToDesktop = postLocalBanner ? await canPostDesktopBanner(for: .agentResponseComplete) : false
-            for payload in payloads {
-                if postToDesktop { await postDesktopResponse(payload, workspaceID: workspaceID) }
-                if postToDevices, shouldPostToMobile() {
-                    await MobileSyncService.shared.deliverNotification(payload)
+            let postToDesktop = await canPostDesktopBanner(for: .agentResponseComplete)
+            for (receipt, messageReceipt, payload) in payloads {
+                let isUnread = { @MainActor in
+                    shouldDeliver() && !self.hasReadAssistantReply(receipt) && !self.hasReadAssistantReply(messageReceipt)
+                }
+                if postToDesktop, !NSApp.isActive, isUnread() {
+                    await postDesktopResponse(payload, workspaceID: workspaceID)
+                }
+                if postToDevices {
+                    await MobileSyncService.shared.deliverNotification(payload, shouldDeliver: isUnread)
                 }
             }
         }

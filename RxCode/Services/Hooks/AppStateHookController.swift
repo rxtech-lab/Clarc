@@ -327,10 +327,15 @@ final class AppStateHookController: HookController {
 
     // MARK: Notifications
 
-    func postResponseComplete(title: String, body: String, projectId: UUID, sessionId: String, postLocalBanner: Bool) async {
+    func shouldNotifyAssistantReply(sessionId: String, receipt: AssistantReplyReceipt?) -> Bool {
+        app?.isViewingChat(sessionId) == false && !NotificationService.shared.hasReadAssistantReply(receipt)
+    }
+
+    func postResponseComplete(title: String, body: String, projectId: UUID, sessionId: String, receipt: AssistantReplyReceipt?) async {
         await NotificationService.shared.postResponseComplete(
-            title: title, body: body, projectId: projectId, sessionId: sessionId,
-            workspaceID: app?.activeWorkspace.id, postLocalBanner: postLocalBanner
+            title: title, body: body, projectId: projectId, sessionId: app?.resolveCurrentSessionId(sessionId) ?? sessionId,
+            workspaceID: app?.activeWorkspace.id, receipt: receipt,
+            shouldDeliver: { self.shouldNotifyAssistantReply(sessionId: sessionId, receipt: receipt) }
         )
     }
 

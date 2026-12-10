@@ -23,7 +23,12 @@ struct AgentDetailView: View {
             ClaudeThemeDivider()
             Group {
                 switch tab {
-                case .chat: chat
+                case .chat:
+                    if let projectID = window.selectedProject?.id, agent.owns(projectId: projectID) {
+                        chat
+                    } else {
+                        ProgressView("Opening Conversation…")
+                    }
                 case .subagents: AgentSubagentsView(agent: agent, openThread: openThread)
                 case .activity: AgentActivityView(agent: agent, openThread: openThread)
                 case .memory: AgentMemoryView(agent: agent)
@@ -40,7 +45,8 @@ struct AgentDetailView: View {
                 try await state.ensureAgentWorkingDirectory(agent)
                 guard !Task.isCancelled else { return }
                 // Keep a thread opened from elsewhere (notification, teammate request).
-                if let projectId = window.selectedProject?.id, agent.owns(projectId: projectId) { return }
+                if window.currentSessionId != nil,
+                   let projectId = window.selectedProject?.id, agent.owns(projectId: projectId) { return }
                 state.openAgentConversation(agent.id, in: window)
             } catch {
                 window.showError = true
@@ -110,26 +116,32 @@ struct AgentDetailView: View {
     }
 
     private var tabBar: some View {
+        ViewThatFits(in: .horizontal) {
+            tabBarContent
+            ScrollView(.horizontal) {
+                tabBarContent
+            }
+        }
+        .sheet(isPresented: $showsEvents) { AgentEventsSheet(agentID: agent.id) }
+    }
+
+    private var tabBarContent: some View {
         HStack(spacing: 4) {
             ForEach(AgentDetailTab.allCases) { item in
                 Button { tab = item } label: {
                     tabLabel(item.title, systemImage: item.systemImage, count: badge(for: item) ?? 0)
                         .fontWeight(tab == item ? .semibold : .regular)
                     .foregroundStyle(tab == item ? ClaudeTheme.textPrimary : ClaudeTheme.textSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
                     .background(Capsule().fill(tab == item ? ClaudeTheme.surfaceSecondary : .clear))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("agent-\(item.rawValue)")
             }
-            Spacer()
+            Spacer(minLength: 0)
             Button { showsEvents = true } label: {
                 tabLabel("Events", systemImage: "bell", count: state.followedEventCount(agent.id))
                     .foregroundStyle(ClaudeTheme.textSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -138,7 +150,6 @@ struct AgentDetailView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .sheet(isPresented: $showsEvents) { AgentEventsSheet(agentID: agent.id) }
     }
 
     private func tabLabel(_ title: LocalizedStringKey, systemImage: String, count: Int) -> some View {
@@ -153,6 +164,11 @@ struct AgentDetailView: View {
             }
         }
         .font(.system(size: ClaudeTheme.size(12)))
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .frame(minWidth: 64)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func badge(for tab: AgentDetailTab) -> Int? {

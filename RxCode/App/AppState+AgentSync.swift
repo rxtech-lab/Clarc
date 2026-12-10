@@ -95,7 +95,8 @@ extension AppState {
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id)
         case .sendMessage:
             guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
-            let session = try await sendMessageToAgent(id, text: request.text ?? "", messageID: request.clientRequestID, referencedProjectIDs: request.referencedProjectIDs)
+            let projectIDs = resolveMobileProjectMentions(request.referencedProjectIDs, cloudIDs: request.referencedCloudProjectIDs)
+            let session = try await sendMessageToAgent(id, text: request.text ?? "", messageID: request.clientRequestID, referencedProjectIDs: projectIDs)
             var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id, sessionID: session)
             result.messageID = request.clientRequestID
             return result
@@ -130,7 +131,8 @@ extension AppState {
             let refs = request.attachments ?? request.attachment.map { [$0] } ?? []
             guard !refs.isEmpty else { throw AgentAttachmentTransfer.TransferError.invalid }
             defer { Task { for ref in refs { await AgentAttachmentTransfer.discard(ref) } } }
-            let session = try await receiveAgentMessage(id, text: request.text ?? "", messageID: request.clientRequestID, referencedProjectIDs: request.referencedProjectIDs) {
+            let projectIDs = resolveMobileProjectMentions(request.referencedProjectIDs, cloudIDs: request.referencedCloudProjectIDs)
+            let session = try await receiveAgentMessage(id, text: request.text ?? "", messageID: request.clientRequestID, referencedProjectIDs: projectIDs) {
                 try await Self.downloadAgentAttachments(refs)
             }
             var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id, sessionID: session)

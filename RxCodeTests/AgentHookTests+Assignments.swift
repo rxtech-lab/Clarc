@@ -101,6 +101,8 @@ extension AgentHookTests {
         try await waitUntil("prompt relayed to owner") { !self.queued(owner.session).isEmpty }
         XCTAssertTrue(queued(owner.session)[0].contains("approval_id: helper-edit"))
         XCTAssertTrue(queued(owner.session)[0].contains("thread_id: \(helper)"))
+        let link = ThreadDeepLink(sessionID: helper, projectID: subagents)
+        XCTAssertTrue(queued(owner.session)[0].contains("thread_url: \(link.url.absoluteString)"))
 
         // Repeats of the same prompt are told once.
         state.queuePermissionRequest(request)
@@ -174,12 +176,14 @@ extension AgentHookTests {
 
     func testAcceptedReportStaysPendingUntilReplyIsSaved() async throws {
         let agent = try addAgent("Bello", busy: true)
+        let worker = addConversation(to: project.id, busy: false)
         var job = AgentJob(
             agentId: agent.id,
             kind: .subagent,
             title: "Build",
             prompt: "Run build",
             status: .succeeded,
+            sessionKey: worker,
             parentSessionId: agent.session,
             resultSummary: "Passed"
         )
@@ -196,10 +200,15 @@ extension AgentHookTests {
 
         // When the turn later completes and saves the visible reply, settleReportTurn marks replySaved == true.
         state.updateState(agent.session) {
-            $0.isStreaming = false
+            $0.activeStreamId = report.id
             $0.lastTurnError = nil
-            $0.messages.append(ChatMessage(id: report.replyMessageID, role: .assistant, content: "Build passed."))
+            $0.messages.append(ChatMessage(id: report.replyMessageID, role: .assistant, content: "Build passed.", isStreaming: true))
         }
+        state.finalizeStreamSession(for: agent.session)
+        let link = ThreadDeepLink(sessionID: worker, projectID: project.id)
+        XCTAssertTrue(state.stateForSession(agent.session).messages.contains {
+            $0.id == report.replyMessageID && $0.content.contains("](\(link.url.absoluteString))")
+        })
         state.settleReportTurn(report.id, sessionKey: agent.session)
         let afterSave = try XCTUnwrap(state.agentJob(id: job.id)?.reports.first { $0.id == report.id })
         XCTAssertTrue(afterSave.isReplySaved)

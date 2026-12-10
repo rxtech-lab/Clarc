@@ -209,6 +209,9 @@
         }
       }
     },
+    "Attach a start image before generating with this image-to-video model." : {
+
+    },
     "Audio" : {
 
     },
@@ -826,6 +829,16 @@
     "Send message" : {
 
     },
+    "Set the frame rate to %lld–%lld fps before generating. The saved value is %lld fps." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Set the frame rate to %1$lld–%2$lld fps before generating. The saved value is %3$lld fps."
+          }
+        }
+      }
+    },
     "Shared via .mcp.json" : {
 
     },
@@ -947,6 +960,9 @@
           }
         }
       }
+    },
+    "The adapter supplied rules this engine cannot use. Update the adapter in Settings → Extensions, then try again." : {
+
     },
     "The branch changed or was removed. Refresh and review it again." : {
 

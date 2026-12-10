@@ -187,7 +187,8 @@ public enum ProjectMentionMatcher {
         cursorUTF16Offset: Int,
         candidates: [ProjectMentionCandidate] = [],
         selectedMentions: [ProjectMentionSelection] = [],
-        allowSpaceInQuery: Bool = true
+        allowSpaceInQuery: Bool = true,
+        searchesRemotely: Bool = false
     ) -> ActiveAtMention? {
         let clampedOffset = max(0, min(cursorUTF16Offset, text.utf16.count))
         guard let cursorIndex = stringIndex(forUTF16Offset: clampedOffset, in: text) else { return nil }
@@ -213,8 +214,21 @@ public enum ProjectMentionMatcher {
         let queryStart = text.index(after: atIndex)
         let query = String(text[queryStart..<cursorIndex])
 
+        let range = atIndex..<cursorIndex
+        let utf16Range = NSRange(range, in: text)
+        if searchesRemotely {
+            // Keep a selected chip closed when the user continues typing after it.
+            let followsSelection = selectedMentions.contains {
+                $0.utf16Location == utf16Range.location && query.hasPrefix($0.name + " ")
+            }
+            guard !followsSelection else { return nil }
+        }
+
         if query.contains(where: \.isWhitespace) {
             guard allowSpaceInQuery else { return nil }
+            if searchesRemotely {
+                return ActiveAtMention(range: range, utf16Range: utf16Range, query: query)
+            }
             // A trailing space after an already-selected mention closes the picker unless
             // another project name continues beyond that prefix.
             let trimmedRight = query.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
@@ -232,8 +246,6 @@ public enum ProjectMentionMatcher {
             guard !matching.isEmpty else { return nil }
         }
 
-        let range = atIndex..<cursorIndex
-        let utf16Range = NSRange(range, in: text)
         return ActiveAtMention(range: range, utf16Range: utf16Range, query: query)
     }
 

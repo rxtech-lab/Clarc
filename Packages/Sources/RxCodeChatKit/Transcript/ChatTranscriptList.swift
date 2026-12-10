@@ -147,6 +147,14 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
         completedAgentReplies(in: messages, since: startedAt, includingUnfinishedTail: true).flatMap(\.texts)
     }
 
+    @MainActor public static func agentReplyReceipts(in messages: [ChatMessage]) -> [AssistantReplyReceipt] {
+        completedAgentReplies(in: messages, since: .distantPast, includingUnfinishedTail: true).flatMap { messageID, texts in
+            texts.enumerated().map { index, text in
+                AssistantReplyReceipt(messageID: messageID, text: text, bubbleIndex: index)
+            }
+        }
+    }
+
     /// Assistant text bubbles, grouped by source message in transcript order.
     @MainActor public static func completedAgentReplies(
         in messages: [ChatMessage], since startedAt: Date, includingUnfinishedTail: Bool = false

@@ -133,12 +133,13 @@ public struct QueuedMessage: Identifiable, Sendable {
     /// The job that assigned this message to the thread. Its `id` is then the
     /// delivery's id, and it always runs as a turn of its own.
     public let assignmentJobID: UUID?
+    public let referencedProjectIDs: [UUID]
 
     public var requiresSeparateTurn: Bool { assignmentJobID != nil || reportedJobIDs != nil }
 
     public init(
         id: UUID = UUID(), text: String, attachments: [Attachment], voiceProvider: AgentProvider? = nil,
-        reportedJobIDs: [UUID]? = nil, assignmentJobID: UUID? = nil
+        reportedJobIDs: [UUID]? = nil, assignmentJobID: UUID? = nil, referencedProjectIDs: [UUID] = []
     ) {
         self.assignmentJobID = assignmentJobID
         self.id = id
@@ -146,6 +147,7 @@ public struct QueuedMessage: Identifiable, Sendable {
         self.attachments = attachments
         self.voiceProvider = voiceProvider
         self.reportedJobIDs = reportedJobIDs
+        self.referencedProjectIDs = referencedProjectIDs
     }
 }
 
@@ -231,6 +233,7 @@ public final class WindowState {
 
     public var selectedProject: Project?
     public var currentSessionId: String?
+    public var agentHubEntryRequested = false
     public var showsWorkspaceConversation = false
     public var conversationOpening: ConversationOpening?
     public var pendingConversationRequest: ConversationRequest?
@@ -405,11 +408,18 @@ public final class WindowState {
     /// either to `false` returns the window to chat, exactly as before.
     public var generalRoute: GeneralRoute? = .tasks {
         didSet {
+            if generalRoute != .agents { agentHubEntryRequested = false }
             // A pending thread load must not reopen chat after navigation.
             if let generalRoute, !generalRoute.hostsChat {
                 cancelSessionSwitchTask()
             }
         }
+    }
+
+    public func openAgentHub() {
+        cancelSessionSwitchTask()
+        agentHubEntryRequested = true
+        generalRoute = .agents
     }
 
     public var showingBriefing: Bool {

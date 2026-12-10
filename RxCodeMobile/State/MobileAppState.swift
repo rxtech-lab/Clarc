@@ -8,13 +8,12 @@ import SwiftUI
 import UIKit
 import os.log
 
-/// A pending request to open a specific thread, set when the user taps an APNs
-/// notification. `RootView` observes this and pushes the chat detail page.
-/// `requestID` makes every tap a distinct value, so `onChange` still fires when
-/// the user re-taps a notification for a thread they already navigated away from.
+/// A pending request to open a thread from a link or notification.
+/// The request ID lets tapping the same link trigger navigation again.
 struct MobileDeepLink: Equatable {
     let sessionID: String
     let projectID: UUID?
+    var opensRemoteWorkspace = false
     let requestID = UUID()
 }
 
@@ -357,8 +356,7 @@ final class MobileAppState: ObservableObject {
     /// Messages per history page — must match the desktop's expectation.
     static let messagePageSize = 30
     @Published var activeSessionID: String?
-    /// Set when the user taps an APNs notification; `RootView` observes this and
-    /// navigates to the thread's chat detail page, then clears it.
+    /// Consumed by the root navigation when it opens the linked thread.
     @Published var pendingDeepLink: MobileDeepLink?
     @Published var pendingPermission: PermissionRequestPayload?
     /// Every `AskUserQuestion` call the desktop currently has awaiting an

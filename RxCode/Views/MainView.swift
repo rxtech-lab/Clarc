@@ -345,10 +345,7 @@ struct MainView: View {
             } else if windowState.selectedProject != nil {
                 VStack(spacing: 0) {
                     ChatView(inputAccessory: {
-                        HStack(spacing: 8) {
-                            ChatToolbarControls(placement: .composer)
-                            BranchPickerChip()
-                        }
+                        ChatToolbarControls(placement: .composer, showsBranch: true)
                     }, bottomAccessory: {
                         RecentChatsSuggestionList()
                     }, aboveInputAccessory: {

@@ -261,6 +261,7 @@ public struct AgentRequestPayload: Codable, Sendable {
     public var jobID: UUID?
     public var hookName: String?
     public var referencedProjectIDs: [UUID]?
+    public var referencedCloudProjectIDs: [String]?
 
     public init(
         clientRequestID: UUID = UUID(),
@@ -279,7 +280,8 @@ public struct AgentRequestPayload: Codable, Sendable {
         enabled: Bool? = nil,
         jobID: UUID? = nil,
         hookName: String? = nil,
-        referencedProjectIDs: [UUID]? = nil
+        referencedProjectIDs: [UUID]? = nil,
+        referencedCloudProjectIDs: [String]? = nil
     ) {
         self.clientRequestID = clientRequestID
         self.operation = operation
@@ -298,6 +300,7 @@ public struct AgentRequestPayload: Codable, Sendable {
         self.jobID = jobID
         self.hookName = hookName
         self.referencedProjectIDs = referencedProjectIDs?.isEmpty == false ? referencedProjectIDs : nil
+        self.referencedCloudProjectIDs = referencedCloudProjectIDs?.isEmpty == false ? referencedCloudProjectIDs : nil
     }
 }
 

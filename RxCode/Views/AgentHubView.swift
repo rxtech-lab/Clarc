@@ -5,6 +5,8 @@ import SwiftUI
 /// The Agents tab: a sidebar to pick an agent (or the team overview and
 /// workspace schedules) beside the selected page.
 struct AgentHubView: View {
+    private static let lastOpenedAgentKey = "lastOpenedAgentID"
+
     @Environment(AppState.self) private var state
     @Environment(WindowState.self) private var window
     @SceneStorage("agentHubSidebarVisible") private var showsSidebar = true
@@ -17,15 +19,7 @@ struct AgentHubView: View {
     private var selection: Binding<AgentHubPage> {
         Binding(
             get: { window.showsWorkspaceConversation ? .conversations : page },
-            set: { destination in
-                if destination == .conversations {
-                    state.openWorkspaceConversations(in: window)
-                } else {
-                    window.cancelSessionSwitchTask()
-                    window.showsWorkspaceConversation = false
-                    page = destination
-                }
-            }
+            set: selectPage
         )
     }
 
@@ -49,12 +43,14 @@ struct AgentHubView: View {
         }
         .clipped()
         .onAppear {
-            syncPageWithWindow()
-            if state.agentProfiles.isEmpty, window.conversationOpening == nil,
-               !window.showsWorkspaceConversation {
-                state.openWorkspaceConversations(in: window)
+            if window.agentHubEntryRequested {
+                restoreEntryPage()
+            } else {
+                syncPageWithWindow()
             }
         }
+        .onChange(of: window.agentHubEntryRequested) { _, _ in restoreEntryPage() }
+        .onChange(of: state.agentHubLoaded) { _, _ in restoreEntryPage() }
         .onChange(of: window.selectedProject?.id) { _, _ in syncPageWithWindow() }
         .onChange(of: window.currentSessionId) { _, _ in syncPageWithWindow() }
         .onChange(of: state.agentProfiles.map(\.id)) { _, ids in
@@ -80,6 +76,8 @@ struct AgentHubView: View {
     private var pageContent: some View {
         if window.conversationOpening != nil {
             ConversationOpeningView()
+        } else if window.agentHubEntryRequested {
+            ProgressView()
         } else {
             selectedPage
         }
@@ -93,7 +91,7 @@ struct AgentHubView: View {
         case .team:
             AgentTeamOverview(
                 sidebarVisible: $showsSidebar,
-                onSelect: { page = .agent($0) },
+                onSelect: { selectPage(.agent($0)) },
                 onNew: newAgent
             )
         case .agent(let id):
@@ -103,7 +101,7 @@ struct AgentHubView: View {
                     sidebarVisible: $showsSidebar,
                     onEdit: { draft = agent },
                     onDelete: { deleting = agent },
-                    onSelectAgent: { page = .agent($0) }
+                    onSelectAgent: { selectPage(.agent($0)) }
                 )
                 .id(id)
             } else {
@@ -123,12 +121,42 @@ struct AgentHubView: View {
         }
     }
 
-    /// Follows the window when something else (a notification, search or the
-    /// phone) opens one of an agent's threads.
+    private func restoreEntryPage() {
+        guard window.agentHubEntryRequested, state.agentHubLoaded || AppSupport.isUnitTesting else { return }
+        if state.agentProfiles.isEmpty {
+            selectPage(.conversations)
+        } else if let saved = state.workspaceDefaults.string(for: Self.lastOpenedAgentKey),
+                  let id = UUID(uuidString: saved), state.agentProfile(id: id) != nil {
+            selectPage(.agent(id))
+        } else {
+            selectPage(.team)
+        }
+    }
+
+    private func selectPage(_ destination: AgentHubPage) {
+        window.agentHubEntryRequested = false
+        if destination == .conversations {
+            state.openWorkspaceConversations(in: window)
+        } else {
+            window.cancelSessionSwitchTask()
+            window.showsWorkspaceConversation = false
+            showPage(destination)
+        }
+    }
+
+    private func showPage(_ destination: AgentHubPage) {
+        page = destination
+        if case .agent(let id) = destination {
+            state.workspaceDefaults.set(id.uuidString, for: Self.lastOpenedAgentKey)
+        }
+    }
+
+    /// Follows the window when a notification, search or the phone opens an agent's thread.
     private func syncPageWithWindow() {
-        guard !window.showsWorkspaceConversation, let projectId = window.selectedProject?.id,
+        guard !window.agentHubEntryRequested, !window.showsWorkspaceConversation,
+              let projectId = window.selectedProject?.id,
               let owner = state.agentOwning(projectId: projectId) else { return }
-        if page != .agent(owner.agent.id) { page = .agent(owner.agent.id) }
+        showPage(.agent(owner.agent.id))
     }
 
     private func newAgent() {

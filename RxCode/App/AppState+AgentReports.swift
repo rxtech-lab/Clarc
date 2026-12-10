@@ -9,6 +9,13 @@ extension AppState {
     /// How long the main agent has to pass on a pending approval.
     static let approvalRelayLimit: Duration = .seconds(60)
 
+    func threadDeepLink(for sessionKey: String) -> ThreadDeepLink? {
+        let id = resolveCurrentSessionId(sessionKey)
+        guard let projectID = allSessionSummaries.first(where: { $0.id == id })?.projectId
+            ?? agentSessionOwners[id] ?? agentSessionOwners[sessionKey] else { return nil }
+        return ThreadDeepLink(sessionID: id, projectID: projectID)
+    }
+
     // MARK: Reports
 
     /// Saves a helper's report against its assignment, then delivers it to the
@@ -59,6 +66,7 @@ extension AppState {
                 markReportClosed(reportID, jobID: jobID)
                 return nil
             }
+            let threadLink = job.sessionKey.flatMap { threadDeepLink(for: $0) }
             let noticeText: String
             let displayText: String
             if isClosingReport && !job.isAssignment {
@@ -71,7 +79,7 @@ extension AppState {
                 displayText = String(localized: "↩︎ “\(job.displayTitle)”: \(Self.reportLabel(report.kind))")
             }
             return AgentNotice(
-                text: noticeText,
+                text: noticeText + (threadLink.map { "\nthread_url: \($0.url.absoluteString)" } ?? ""),
                 displayText: displayText,
                 jobIDs: isClosingReport ? [jobID] : [],
                 id: reportID,
@@ -257,6 +265,7 @@ extension AppState {
         guard let relay = helperPromptRelay(forSession: sessionKey),
               relayedHelperPromptIDs.insert(promptID).inserted else { return }
         let threadID = resolveCurrentSessionId(sessionKey)
+        let threadLink = threadDeepLink(for: sessionKey)
         let threadTitle = helperPromptSourceTitle(forSession: sessionKey) ?? String(localized: "Subagent")
         let asked = isQuestion
             ? "Your subagent “\(threadTitle)” asked the user a question."
@@ -272,7 +281,7 @@ extension AppState {
                     thread_id: \(threadID)
                     approval_id: \(promptID)
                     The card for it is shown in this conversation, and the user has been notified. Only the user can decide it; you can't approve it yourself. Unless the user needs more context to decide, reply with exactly "\(AgentPromptBuilder.noReply)".
-                    """,
+                    """ + (threadLink.map { "\nthread_url: \($0.url.absoluteString)" } ?? ""),
                     displayText: String(localized: "↩︎ “\(threadTitle)”: \(Self.reportLabel(isQuestion ? .question : .approval))")
                 )
             }

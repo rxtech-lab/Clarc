@@ -168,10 +168,7 @@ struct ProjectWindowView: View {
                     chatToolbarArea
                     ClaudeThemeDivider()
                     ChatView(inputAccessory: {
-                        HStack(spacing: 8) {
-                            ChatToolbarControls(placement: .composer)
-                            BranchPickerChip()
-                        }
+                        ChatToolbarControls(placement: .composer, showsBranch: true)
                     }, bottomAccessory: {
                         RecentChatsSuggestionList()
                     }, aboveInputAccessory: {

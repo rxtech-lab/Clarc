@@ -23,6 +23,7 @@ extension Payload: Codable {
         case settingsUpdate = "settings_update"
         case sessionUpdate = "session_update"
         case subscribeSession = "subscribe_session"
+        case assistantRepliesRead = "assistant_replies_read"
         case userMessage = "user_message"
         case cancelStream = "cancel_stream"
         case removeQueuedMessage = "remove_queued_message"
@@ -116,6 +117,7 @@ extension Payload: Codable {
         case .settingsUpdate: self = .settingsUpdate(try container.decode(MobileSettingsUpdatePayload.self, forKey: .data))
         case .sessionUpdate: self = .sessionUpdate(try container.decode(SessionUpdatePayload.self, forKey: .data))
         case .subscribeSession: self = .subscribeSession(try container.decode(SubscribeSessionPayload.self, forKey: .data))
+        case .assistantRepliesRead: self = .assistantRepliesRead(try container.decode(AssistantRepliesReadPayload.self, forKey: .data))
         case .userMessage: self = .userMessage(try container.decode(UserMessagePayload.self, forKey: .data))
         case .cancelStream: self = .cancelStream(try container.decode(CancelStreamPayload.self, forKey: .data))
         case .removeQueuedMessage: self = .removeQueuedMessage(try container.decode(RemoveQueuedMessagePayload.self, forKey: .data))
@@ -205,6 +207,7 @@ extension Payload: Codable {
         case .settingsUpdate(let p): try container.encode(TypeKey.settingsUpdate.rawValue, forKey: .type); try container.encode(p, forKey: .data)
         case .sessionUpdate(let p): try container.encode(TypeKey.sessionUpdate.rawValue, forKey: .type); try container.encode(p, forKey: .data)
         case .subscribeSession(let p): try container.encode(TypeKey.subscribeSession.rawValue, forKey: .type); try container.encode(p, forKey: .data)
+        case .assistantRepliesRead(let p): try container.encode(TypeKey.assistantRepliesRead.rawValue, forKey: .type); try container.encode(p, forKey: .data)
         case .userMessage(let p): try container.encode(TypeKey.userMessage.rawValue, forKey: .type); try container.encode(p, forKey: .data)
         case .cancelStream(let p): try container.encode(TypeKey.cancelStream.rawValue, forKey: .type); try container.encode(p, forKey: .data)
         case .removeQueuedMessage(let p): try container.encode(TypeKey.removeQueuedMessage.rawValue, forKey: .type); try container.encode(p, forKey: .data)

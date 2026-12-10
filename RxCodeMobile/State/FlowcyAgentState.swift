@@ -371,6 +371,7 @@ final class FlowcyAgentState {
         let idx = ensureActiveConversationExists()
         let conversationID = conversations[idx].id
         let reconciled = ProjectMentionMatcher.reconcileSelections(referencedProjects, in: prompt)
+            .filter { $0.scope == .flowcyAccount && $0.scopeID == accountID }
         let requestID = UUID()
 
         performedWriteByConversation[conversationID] = false
@@ -392,7 +393,9 @@ final class FlowcyAgentState {
         let lookup = ScopedProjectLookup(
             scope: .flowcyAccount,
             scopeID: accountID,
-            candidates: ProjectMentionCandidate.from(cloudProjects: cloud.projects, scopeID: accountID)
+            candidates: reconciled.map {
+                ProjectMentionCandidate(id: $0.id, name: $0.name, detail: $0.detail, scope: $0.scope, scopeID: $0.scopeID)
+            }
         )
         var userContent = prompt
         if let mentionContext = ProjectMentionMatcher.promptContext(for: reconciled.map(\.id), lookup: lookup) {

@@ -455,8 +455,9 @@ extension AppState {
         // shared (threadStore-backed) queue so it flushes once the current turn
         // ends — same behavior as the macOS InputBarView's enqueue path.
         let isAgentChat = isAgentProject(project.id)
+        let projectIDs = resolveMobileProjectMentions(message.referencedProjectIDs, cloudIDs: message.referencedCloudProjectIDs)
         if !isAgentChat && (stateForSession(sessionID).isStreaming || stateForSession(sessionID).queueDispatchInProgress) {
-            let queued = QueuedMessage(text: text, attachments: [])
+            let queued = QueuedMessage(text: text, attachments: [], referencedProjectIDs: projectIDs)
             threadStore.appendQueued(sessionKey: sessionID, message: queued)
             appendToWindowQueueMirrors(sessionID: sessionID, message: queued)
             broadcastMobileSessionStatus(sessionID: sessionID)
@@ -466,7 +467,7 @@ extension AppState {
         // The ongoing conversation has one intake for the Mac and every phone.
         if let agent = agentProfile(id: project.id), agentConversationSummary(agent)?.id == sessionID {
             do {
-                try await receiveAgentMessage(agent.id, text: text, messageID: message.clientMessageID, referencedProjectIDs: message.referencedProjectIDs)
+                try await receiveAgentMessage(agent.id, text: text, messageID: message.clientMessageID, referencedProjectIDs: projectIDs)
             } catch {
                 logger.error("[MobileSync] agent message failed: \(error.localizedDescription, privacy: .public)")
             }
@@ -480,8 +481,20 @@ extension AppState {
         if sessionID.hasPrefix("pending-mobile-") {
             window.insertPendingPlaceholder(sessionID)
         }
-        _ = await sendPrompt(text, displayText: text, deliverToActiveTurn: isAgentChat, referencedProjectIDs: message.referencedProjectIDs ?? [], in: window)
+        _ = await sendPrompt(text, displayText: text, deliverToActiveTurn: isAgentChat, referencedProjectIDs: projectIDs, in: window)
         await sendMobileSnapshot(toHex: fromHex, activeSessionID: window.currentSessionId)
+    }
+
+    func resolveMobileProjectMentions(_ localIDs: [UUID]?, cloudIDs: [String]?) -> [UUID] {
+        var result = localIDs ?? []
+        guard let cloudIDs, !cloudIDs.isEmpty else { return result }
+        let cloud = Set(cloudIDs)
+        var seen = Set(result)
+        for project in projects where !project.isGlobalChat {
+            guard let id = project.cloudId, cloud.contains(id), seen.insert(project.id).inserted else { continue }
+            result.append(project.id)
+        }
+        return result
     }
 
     func handleMobileQueueAction(_ payload: QueueMessageActionPayload) async {
@@ -584,6 +597,7 @@ extension AppState {
             attachments: attachments, messageID: next.id,
             skipAppendingUserMessage: next.reportedJobIDs != nil, tempFilePaths: temporaryPaths,
             streamId: next.id,
+            referencedProjectIDs: next.referencedProjectIDs,
             assistantMessageID: reportReplyID,
             in: window
         )

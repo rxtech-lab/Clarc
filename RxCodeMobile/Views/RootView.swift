@@ -374,13 +374,6 @@ struct RemoteWorkspaceView: View {
                 .environmentObject(state)
                 .mobileSheetPresentation()
         }
-        .onChange(of: selectedProject) { _, newValue in
-            if newValue != nil {
-                selectedSession = nil
-                showingBriefing = false
-                showingTasks = false
-            }
-        }
     }
 
     private var briefingSplitView: some View {
@@ -490,7 +483,14 @@ struct RemoteWorkspaceView: View {
 
     private var projectSidebar: some View {
         ProjectsSidebar(
-            selected: $selectedProject,
+            selected: Binding(get: { selectedProject }, set: { projectID in
+                if let projectID, selectedProject != projectID {
+                    selectedSession = nil
+                    showingBriefing = false
+                    showingTasks = false
+                }
+                selectedProject = projectID
+            }),
             showingBriefing: $showingBriefing,
             showingTasks: $showingTasks
         )
@@ -558,13 +558,11 @@ struct RemoteWorkspaceView: View {
             && (selectedBriefingGroup != nil || !briefingDetailPath.isEmpty)
     }
 
-    /// Consume a pending APNs deep link (set by a notification tap) and navigate
-    /// to its thread. Called both when the link changes and when the paired view
-    /// first appears, since a link can already be set at cold launch.
+    /// Open a pending thread link as it arrives or when the paired workspace appears.
     func consumePendingDeepLink() {
         guard let link = state.pendingDeepLink else { return }
         state.pendingDeepLink = nil
-        navigate(toSession: link.sessionID, projectID: link.projectID)
+        navigate(toSession: state.resolveSessionID(link.sessionID), projectID: link.projectID)
     }
 
     /// Push the chat detail page for `sessionID`. Shared by desktop-driven

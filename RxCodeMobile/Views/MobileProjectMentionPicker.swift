@@ -17,39 +17,6 @@ enum MobileProjectMentionHelper {
         }
     }
 
-    static func activeMention(
-        in text: String,
-        selection: TextSelection?,
-        candidates: [ProjectMentionCandidate],
-        selectedMentions: [ProjectMentionSelection]
-    ) -> ActiveAtMention? {
-        guard !candidates.isEmpty, text.contains("@") else { return nil }
-        let offset = cursorUTF16Offset(in: text, selection: selection)
-        return ProjectMentionMatcher.activeMention(
-            in: text,
-            cursorUTF16Offset: offset,
-            candidates: candidates,
-            selectedMentions: selectedMentions
-        )
-    }
-
-    static func matchingCandidates(
-        in text: String,
-        selection: TextSelection?,
-        candidates: [ProjectMentionCandidate],
-        selectedMentions: [ProjectMentionSelection]
-    ) -> (active: ActiveAtMention, matches: [ProjectMentionCandidate])? {
-        guard let active = activeMention(
-            in: text,
-            selection: selection,
-            candidates: candidates,
-            selectedMentions: selectedMentions
-        ) else { return nil }
-        let matches = ProjectMentionMatcher.matchingCandidates(for: active.query, in: candidates)
-        guard !matches.isEmpty else { return nil }
-        return (active, matches)
-    }
-
     /// Replaces only `active` with `@<candidate.name> `, places the insertion point right after it,
     /// and updates the tracked selections list.
     static func apply(
@@ -161,55 +128,114 @@ struct MobileProjectMentionList: View {
 }
 
 extension View {
-    /// Floats a capped, scrollable project suggestion list directly above a mobile composer
-    /// without altering the composer's layout height or dismissing the keyboard.
+    /// Floats project suggestions directly above a composer without changing its height.
     func floatingProjectMentions(
         text: Binding<String>,
         selection: Binding<TextSelection?>,
         selectedMentions: Binding<[ProjectMentionSelection]>,
-        candidates: [ProjectMentionCandidate],
+        candidates: [ProjectMentionCandidate] = [],
+        cloudAccountID: String? = nil,
         isEnabled: Bool = true
     ) -> some View {
-        let match = isEnabled
-            ? MobileProjectMentionHelper.matchingCandidates(
-                in: text.wrappedValue,
-                selection: selection.wrappedValue,
-                candidates: candidates,
-                selectedMentions: selectedMentions.wrappedValue
-            )
-            : nil
+        modifier(MobileProjectMentionPicker(
+            text: text, selection: selection, selectedMentions: selectedMentions,
+            candidates: candidates, cloudAccountID: cloudAccountID, isEnabled: isEnabled
+        ))
+    }
+}
 
-        return self
+private struct MobileProjectMentionPicker: ViewModifier {
+    @Environment(MobileCloudState.self) private var cloud
+    @Binding var text: String
+    @Binding var selection: TextSelection?
+    @Binding var selectedMentions: [ProjectMentionSelection]
+    let candidates: [ProjectMentionCandidate]
+    let cloudAccountID: String?
+    let isEnabled: Bool
+
+    private struct Search: Hashable, Sendable {
+        let accountID: String
+        let query: String
+    }
+
+    @State private var result: (search: Search, candidates: [ProjectMentionCandidate])?
+
+    func body(content: Content) -> some View {
+        let active = activeMention
+        let search = active.flatMap(searchRequest)
+        let matches = matches(for: active, search: search)
+
+        content
             .overlay(alignment: .top) {
-                if let match {
+                if active != nil, !matches.isEmpty {
                     MobileProjectMentionList(
-                        candidates: match.matches,
-                        allCandidates: candidates
+                        candidates: matches,
+                        allCandidates: cloudAccountID == nil ? candidates : matches
                     ) { chosen in
-                        var draft = text.wrappedValue
-                        var sel = selection.wrappedValue
-                        var tracked = selectedMentions.wrappedValue
-                        MobileProjectMentionHelper.apply(
-                            chosen,
-                            active: match.active,
-                            text: &draft,
-                            selection: &sel,
-                            selectedMentions: &tracked
-                        )
-                        text.wrappedValue = draft
-                        selection.wrappedValue = sel
-                        selectedMentions.wrappedValue = tracked
+                        guard active == activeMention else { return }
+                        apply(chosen)
                     }
                     .padding(.horizontal, 12)
                     .alignmentGuide(.top) { $0[.bottom] + 8 }
                     .transition(.opacity.combined(with: .offset(y: 6)))
                 }
             }
-            .onChange(of: text.wrappedValue) { _, newValue in
-                let reconciled = ProjectMentionMatcher.reconcileSelections(selectedMentions.wrappedValue, in: newValue)
-                if reconciled != selectedMentions.wrappedValue {
-                    selectedMentions.wrappedValue = reconciled
+            .task(id: search) {
+                guard !Task.isCancelled else { return }
+                result = nil
+                guard let search else { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(250))
+                    let candidates = try await cloud.searchProjectMentions(search.query, accountID: search.accountID)
+                    try Task.checkCancellation()
+                    result = (search, candidates)
+                } catch {
+                    // Suggestions are optional. A new query starts a fresh request.
                 }
             }
+            .onChange(of: text) { _, newValue in
+                let reconciled = ProjectMentionMatcher.reconcileSelections(selectedMentions, in: newValue)
+                if reconciled != selectedMentions { selectedMentions = reconciled }
+            }
+    }
+
+    private var activeMention: ActiveAtMention? {
+        guard isEnabled, text.contains("@"), cloudAccountID != nil || !candidates.isEmpty else { return nil }
+        return ProjectMentionMatcher.activeMention(
+            in: text,
+            cursorUTF16Offset: MobileProjectMentionHelper.cursorUTF16Offset(in: text, selection: selection),
+            candidates: candidates,
+            selectedMentions: selectedMentions,
+            searchesRemotely: cloudAccountID != nil
+        )
+    }
+
+    private func searchRequest(for active: ActiveAtMention) -> Search? {
+        guard let cloudAccountID else { return nil }
+        let query = active.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.utf16.count <= 200 else { return nil }
+        return Search(accountID: cloudAccountID, query: query)
+    }
+
+    private func matches(for active: ActiveAtMention?, search: Search?) -> [ProjectMentionCandidate] {
+        guard let active else { return [] }
+        if cloudAccountID == nil {
+            return ProjectMentionMatcher.matchingCandidates(for: active.query, in: candidates)
+        }
+        guard let result, result.search == search else { return [] }
+        return result.candidates
+    }
+
+    private func apply(_ candidate: ProjectMentionCandidate) {
+        guard let active = activeMention else { return }
+        var draft = text
+        var cursor = selection
+        var tracked = selectedMentions
+        MobileProjectMentionHelper.apply(
+            candidate, active: active, text: &draft, selection: &cursor, selectedMentions: &tracked
+        )
+        text = draft
+        selection = cursor
+        selectedMentions = tracked
     }
 }

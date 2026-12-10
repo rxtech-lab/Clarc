@@ -58,6 +58,9 @@ sealed class Payload {
     data class SubscribeSession(val data: SubscribeSessionPayload) : Payload() {
         override val type = "subscribe_session"
     }
+    data class AssistantRepliesRead(val data: AssistantRepliesReadPayload) : Payload() {
+        override val type = "assistant_replies_read"
+    }
     data class UserMessage(val data: UserMessagePayload) : Payload() {
         override val type = "user_message"
     }
@@ -258,6 +261,16 @@ data class SnapshotPayload(
 
 @Serializable
 data class SubscribeSessionPayload(val sessionID: String?)
+
+@Serializable
+data class AssistantReplyReceipt(
+    @Serializable(with = UuidSerializer::class) val messageID: UUID,
+    val textDigest: String,
+    val bubbleIndex: Int? = null,
+)
+
+@Serializable
+data class AssistantRepliesReadPayload(val receipts: List<AssistantReplyReceipt>)
 
 @Serializable
 data class UserMessagePayload(
@@ -663,6 +676,7 @@ object PayloadSerializer : KSerializer<Payload> {
             "snapshot" -> Payload.Snapshot(json.decodeFromJsonElement(SnapshotPayload.serializer(), data))
             "session_update" -> Payload.SessionUpdate(json.decodeFromJsonElement(SessionUpdatePayload.serializer(), data))
             "subscribe_session" -> Payload.SubscribeSession(json.decodeFromJsonElement(SubscribeSessionPayload.serializer(), data))
+            "assistant_replies_read" -> Payload.AssistantRepliesRead(json.decodeFromJsonElement(AssistantRepliesReadPayload.serializer(), data))
             "user_message" -> Payload.UserMessage(json.decodeFromJsonElement(UserMessagePayload.serializer(), data))
             "cancel_stream" -> Payload.CancelStream(json.decodeFromJsonElement(CancelStreamPayload.serializer(), data))
             "new_session_request" -> Payload.NewSessionRequest(json.decodeFromJsonElement(NewSessionRequestPayload.serializer(), data))
@@ -728,6 +742,7 @@ object PayloadSerializer : KSerializer<Payload> {
             is Payload.Snapshot -> value.type to json.encodeToJsonElement(SnapshotPayload.serializer(), value.data)
             is Payload.SessionUpdate -> value.type to json.encodeToJsonElement(SessionUpdatePayload.serializer(), value.data)
             is Payload.SubscribeSession -> value.type to json.encodeToJsonElement(SubscribeSessionPayload.serializer(), value.data)
+            is Payload.AssistantRepliesRead -> value.type to json.encodeToJsonElement(AssistantRepliesReadPayload.serializer(), value.data)
             is Payload.UserMessage -> value.type to json.encodeToJsonElement(UserMessagePayload.serializer(), value.data)
             is Payload.CancelStream -> value.type to json.encodeToJsonElement(CancelStreamPayload.serializer(), value.data)
             is Payload.NewSessionRequest -> value.type to json.encodeToJsonElement(NewSessionRequestPayload.serializer(), value.data)

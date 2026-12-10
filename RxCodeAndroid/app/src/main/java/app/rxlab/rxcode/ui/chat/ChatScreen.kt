@@ -66,6 +66,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -79,11 +80,14 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import app.rxlab.rxcode.proto.ChatMessage
 import app.rxlab.rxcode.proto.MenuAction
 import app.rxlab.rxcode.proto.MenuCommandKind
@@ -92,6 +96,7 @@ import app.rxlab.rxcode.proto.MenuItem
 import app.rxlab.rxcode.proto.MessageBlock
 import app.rxlab.rxcode.proto.PendingQuestionPayload
 import app.rxlab.rxcode.proto.Role
+import app.rxlab.rxcode.relay.RelayClient
 import app.rxlab.rxcode.proto.ToolCall
 import app.rxlab.rxcode.state.MobileAppState
 import app.rxlab.rxcode.state.MobileState
@@ -223,6 +228,33 @@ fun ChatScreen(
     val pendingQuestion = state.pendingQuestions.firstOrNull { it.sessionID == resolvedId }
 
     val listState = rememberLazyListState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var chatResumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, _ ->
+            chatResumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val latestReply = remember(messages) {
+        messages.asReversed().asSequence().takeWhile { it.role != Role.USER }
+            .firstOrNull { it.role == Role.ASSISTANT && !it.isError && it.textContent.isNotBlank() }
+    }
+    val replyVisible by remember(listState, latestReply?.id) {
+        derivedStateOf {
+            listState.layoutInfo.visibleItemsInfo.any { it.key == latestReply?.id?.toString() }
+        }
+    }
+    val replyToAcknowledge = latestReply?.takeIf {
+        chatResumed && replyVisible && !isDraftSession && state.connectionState == RelayClient.ConnectionState.CONNECTED
+    }
+    LaunchedEffect(replyToAcknowledge, state.activeDesktopPubkey) {
+        if (replyToAcknowledge != null) {
+            delay(120)
+            viewModel.reportAssistantReplyRead(replyToAcknowledge, state.activeDesktopPubkey)
+        }
+    }
     LaunchedEffect(resolvedId) {
         minimumThreadLoadElapsed = false
         threadLoadingOverlayVisible = true

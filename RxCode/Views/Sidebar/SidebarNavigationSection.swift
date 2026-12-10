@@ -113,6 +113,10 @@ private struct SidebarNavigationRow: View {
     // MARK: Actions
 
     private func open() {
+        if route == .agents {
+            windowState.openAgentHub()
+            return
+        }
         windowState.cancelSessionSwitchTask()
         if route == .tasks { windowState.taskDetailProjectId = nil }
         windowState.generalRoute = route
