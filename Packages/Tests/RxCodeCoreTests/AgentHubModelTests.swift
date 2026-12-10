@@ -212,9 +212,23 @@ struct AgentHubModelTests {
             provider: .codex, model: nil, hasIDETools: true, hasPairedPhone: false
         )
         #expect(chat.contains("# How you write"))
-        #expect(chat.contains("its own chat bubble"))
-        #expect(chat.contains("Write replies in plain text."))
-        #expect(chat.contains("Acknowledge the latest user message with a tapback"))
+        #expect(chat.contains("Your plain reply text is private"))
+        #expect(chat.contains("`ide__agent_send_text` sends one chat message, shown as its own bubble."))
+        #expect(chat.contains("call `ide__agent_send_text` several times in a row"))
+        #expect(chat.contains("Acknowledge the latest user message with `ide__agent_tapback`"))
+        let claude = AgentPromptBuilder.context(
+            agent: agent, role: .conversation, memory: [], jobs: [], schedules: [],
+            provider: .claudeCode, model: nil, hasIDETools: true, hasPairedPhone: false
+        )
+        #expect(claude.contains("`mcp__rxcode-ide__ide__agent_send_image`"))
+        // Without RxCode's tools the agent's reply text is what the user reads.
+        let withoutTools = AgentPromptBuilder.context(
+            agent: agent, role: .conversation, memory: [], jobs: [], schedules: [],
+            provider: .codex, model: nil, hasIDETools: false, hasPairedPhone: false
+        )
+        #expect(withoutTools.contains("its own chat bubble"))
+        #expect(withoutTools.contains("Acknowledge the latest user message with a tapback"))
+        #expect(!withoutTools.contains("ide__agent_send_text"))
         let teammateReply = AgentPromptBuilder.context(
             agent: agent, role: .conversation, memory: [], jobs: [], schedules: [],
             provider: .codex, model: nil, hasIDETools: true, hasPairedPhone: false, chatsWithUser: false

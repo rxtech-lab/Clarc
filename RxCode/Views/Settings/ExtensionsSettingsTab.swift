@@ -1,10 +1,12 @@
 import ExtensionFoundation
+import RxAuthSwift
 import RxCodeChatKit
 import RxCodeCore
 import RxCodeExtensionBuild
 import SwiftUI
 
 struct ExtensionsSettingsTab: View {
+    @Environment(AppState.self) private var appState
     @State private var installing: ExtensionCatalogItem?
     @State private var catalogError: String?
     @State private var refreshing = false
@@ -27,7 +29,10 @@ struct ExtensionsSettingsTab: View {
                 }
                 .frame(minWidth: 540, minHeight: 480)
             }
-            .task { if ExtensionPluginAPI.v2Enabled { await refreshCatalog() } }
+            .task(id: appState.rxUser?.id) {
+                installing = nil
+                if ExtensionPluginAPI.v2Enabled { await refreshCatalog() }
+            }
             .overlay {
                 if refreshing { ProgressView().padding().background(.regularMaterial, in: Capsule()) }
             }

@@ -187,6 +187,35 @@ extension ACPService {
         return nil
     }
 
+    struct ThinkingSelector: Sendable {
+        let id: String
+        var currentValue: String?
+        let levels: [ReasoningLevel]
+    }
+
+    static func parseThinkingSelector(from result: JSONValue) -> ThinkingSelector? {
+        for config in result["configOptions"]?.arrayValue ?? [] {
+            guard config["category"]?.stringValue == "thought_level",
+                  config["type"]?.stringValue == "select",
+                  let id = config["id"]?.stringValue, !id.isEmpty else { continue }
+            var seen = Set<String>()
+            let levels = (config["options"]?.arrayValue ?? []).flatMap { entry in
+                (entry["options"]?.arrayValue ?? [entry]).compactMap { option -> ReasoningLevel? in
+                    guard let value = option["value"]?.stringValue, !value.isEmpty,
+                          seen.insert(value).inserted else { return nil }
+                    return ReasoningLevel(
+                        id: value, displayName: option["name"]?.stringValue ?? value,
+                        levelDescription: option["description"]?.stringValue
+                    )
+                }
+            }
+            if !levels.isEmpty {
+                return ThinkingSelector(id: id, currentValue: config["currentValue"]?.stringValue, levels: levels)
+            }
+        }
+        return nil
+    }
+
     // MARK: - Tool Call Normalization
 
     struct NormalizedToolCall {
@@ -378,6 +407,7 @@ extension ACPService: AgentBackend {
             cwd: request.cwd,
             sessionId: request.sessionId,
             model: request.model,
+            effort: request.effort,
             spec: spec,
             permissionMode: request.permissionMode,
             clientSessionKey: request.clientSessionKey,

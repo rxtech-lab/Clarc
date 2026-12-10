@@ -102,14 +102,12 @@ extension ChatTranscriptListItem {
     }
 
     /// Whether an agent conversation shows the typing bubble: the agent is
-    /// working, but no reply text is arriving yet (it is thinking or running
-    /// tools, which the conversation doesn't show).
+    /// calling a messaging tool that will show a bubble, and the bubble isn't
+    /// there yet. Thinking and other tools show nothing, because the user
+    /// only sees what the agent sends.
     @MainActor public static func agentShowsTyping(messages: [ChatMessage], isStreaming: Bool) -> Bool {
-        guard isStreaming else { return false }
-        guard let last = messages.last, last.role == .assistant, last.isStreaming else { return true }
-        guard let block = last.blocks.last else { return true }
-        if let tool = block.toolCall, JSONUITool.matches(tool) { return false }
-        return !(block.isText && block.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        guard isStreaming, let last = messages.last(where: { $0.role == .assistant }) else { return false }
+        return AgentConversationProjection.isDeliveringBubble(last)
     }
 
     /// Accessory id of the typing bubble.
@@ -123,26 +121,20 @@ extension ChatTranscriptListItem {
         var deliveries: [UUID: AgentTapbackDelivery] = [:]
         for var message in messages {
             if message.role == .assistant, !message.isError,
-               let block = message.blocks.firstIndex(where: { $0.text?.isEmpty == false }),
-               let text = message.blocks[block].text, text.hasPrefix(AgentMessageMarkup.tapbackPrefix) {
-                let parts = text.components(separatedBy: "\n\n")
-                if let tapback = AgentMessageMarkup.parseTapback(parts[0].trimmingCharacters(in: .whitespacesAndNewlines)),
-                   !tapback.quote.isEmpty,
-                   let target = kept.last(where: { candidate in
-                       guard candidate.role == .user else { return false }
-                       let displayed = ChatSession.extractDisplayedContent(from: candidate.content)
-                       let body = AgentMessageMarkup.parseReply(displayed.text).text
-                       return AgentMessageMarkup.quote(body) == AgentMessageMarkup.quote(tapback.quote) || candidate.containsImageQuote(tapback.quote)
-                   }) {
-                    let key = AgentMessageMarkup.key(tapback.quote)
-                    reactions[target.id, default: [:]][key, default: .init()].agent = tapback.tapback
-                    if reactions[target.id]?[key]?.isEmpty == true { reactions[target.id]?[key] = nil }
-                    if tapback.tapback != nil {
-                        deliveries[target.id] = AgentTapbackDelivery(messageID: message.id, timestamp: message.timestamp)
-                    } else {
-                        deliveries[target.id] = nil
-                    }
-                    message.blocks[block].text = parts.dropFirst().joined(separator: "\n\n")
+               let block = message.blocks.firstIndex(where: { $0.text?.contains(where: { !$0.isWhitespace }) == true }),
+               let text = message.blocks[block].text, AgentMessageMarkup.startsAssistantTapback(text) {
+                let body = text.drop(while: \.isWhitespace)
+                let lineEnd = body.firstIndex(where: \.isNewline) ?? body.endIndex
+                let line = body[..<lineEnd].trimmingCharacters(in: .whitespaces)
+                let hasClosingQuote = line.hasSuffix("”")
+                let isCompleteLine = lineEnd != body.endIndex || !message.isStreaming
+                message.blocks[block].text = String(body[lineEnd...].drop(while: \.isNewline))
+                if hasClosingQuote || isCompleteLine,
+                   let tapback = AgentMessageMarkup.parseTapback(hasClosingQuote ? line : line + "”"),
+                   let (id, key) = assistantTapbackTarget(tapback.quote, in: kept, exactQuote: hasClosingQuote, allowPrefix: isCompleteLine) {
+                    reactions[id, default: [:]][key, default: .init()].agent = tapback.tapback
+                    if reactions[id]?[key]?.isEmpty == true { reactions[id]?[key] = nil }
+                    deliveries[id] = tapback.tapback.map { _ in AgentTapbackDelivery(messageID: message.id, timestamp: message.timestamp) }
                 }
             }
             guard message.role == .user,
@@ -161,6 +153,26 @@ extension ChatTranscriptListItem {
             }
         }
         return (kept, reactions, deliveries)
+    }
+
+    @MainActor private static func assistantTapbackTarget(
+        _ quote: String, in messages: [ChatMessage], exactQuote: Bool, allowPrefix: Bool
+    ) -> (UUID, String)? {
+        let quoted = AgentMessageMarkup.quote(quote)
+        guard !quoted.isEmpty else { return nil }
+        var prefixMatch: (UUID, String)?
+        var ambiguous = false
+        for message in messages.reversed() where message.role == .user && !message.isLegacyAgentNotice {
+            if message.containsImageQuote(quoted) { return (message.id, quoted) }
+            let displayed = ChatSession.extractDisplayedContent(from: message.content)
+            let body = AgentMessageMarkup.quote(AgentMessageMarkup.parseReply(displayed.text).text)
+            if exactQuote && body == quoted { return (message.id, AgentMessageMarkup.key(body)) }
+            if allowPrefix && body.hasPrefix(quoted) {
+                ambiguous = prefixMatch != nil
+                prefixMatch = (message.id, AgentMessageMarkup.key(body))
+            }
+        }
+        return ambiguous ? nil : prefixMatch
     }
 }
 

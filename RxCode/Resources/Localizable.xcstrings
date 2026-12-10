@@ -5371,6 +5371,9 @@
         }
       }
     },
+    "Availability" : {
+
+    },
     "Available" : {
 
     },
@@ -5478,6 +5481,9 @@
       }
     },
     "Back to %@" : {
+
+    },
+    "Back to Chat Settings" : {
 
     },
     "Back to Conversation" : {
@@ -6375,6 +6381,7 @@
       }
     },
     "Chat in New Window" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -6390,19 +6397,19 @@
         }
       }
     },
+    "Chat settings" : {
+
+    },
+    "Chat Settings" : {
+
+    },
     "Chat Unavailable" : {
 
     },
     "Chat with %@" : {
 
     },
-    "Chat with any agent" : {
-
-    },
     "Chat with Model" : {
-
-    },
-    "Chats" : {
 
     },
     "Check Again" : {
@@ -6545,6 +6552,9 @@
           }
         }
       }
+    },
+    "Checking…" : {
+
     },
     "Checkout" : {
 
@@ -6690,6 +6700,9 @@
 
     },
     "Choose an integration" : {
+
+    },
+    "Choose another conversation from history or start a new chat." : {
 
     },
     "Choose Apple voice" : {
@@ -8703,6 +8716,12 @@
     "Conversation Language" : {
 
     },
+    "Conversation Unavailable" : {
+
+    },
+    "Conversations" : {
+
+    },
     "Copied" : {
       "localizations" : {
         "en" : {
@@ -9003,6 +9022,9 @@
 
     },
     "Couldn’t start Chrome: %@" : {
+
+    },
+    "Couldn't Start Git Repair" : {
 
     },
     "Couldn’t switch branches" : {
@@ -13994,6 +14016,9 @@
         }
       }
     },
+    "Fix Git Error" : {
+
+    },
     "Fix with Agent" : {
 
     },
@@ -14967,9 +14992,6 @@
 
     },
     "Hide Chat" : {
-
-    },
-    "Hide chat sidebar" : {
 
     },
     "Hide Cloud Project" : {
@@ -19248,6 +19270,9 @@
         }
       }
     },
+    "New Chat in New Window" : {
+
+    },
     "New cloud project…" : {
       "localizations" : {
         "ko" : {
@@ -21899,9 +21924,6 @@
     "Open Accessibility Settings…" : {
 
     },
-    "Open agents and schedules" : {
-
-    },
     "Open Briefing" : {
       "localizations" : {
         "zh-Hans" : {
@@ -21939,6 +21961,9 @@
 
     },
     "Open Companion" : {
+
+    },
+    "Open conversations, agents, and schedules" : {
 
     },
     "Open Design Studio" : {
@@ -22422,6 +22447,9 @@
         }
       }
     },
+    "Open thread" : {
+
+    },
     "Open Thread" : {
 
     },
@@ -22446,6 +22474,9 @@
           }
         }
       }
+    },
+    "Opening Conversation…" : {
+
     },
     "Opening v%lld…" : {
 
@@ -25642,6 +25673,9 @@
     "Render Updated Storyboard" : {
 
     },
+    "Repair Download…" : {
+
+    },
     "Replace RELEASE_TOKEN secret" : {
       "localizations" : {
         "ko" : {
@@ -25875,6 +25909,9 @@
     "Resetting…" : {
 
     },
+    "Resolve Git Conflicts" : {
+
+    },
     "Resolve the conflicts and stage the files in Local Changes." : {
 
     },
@@ -26101,6 +26138,9 @@
 
     },
     "Review" : {
+
+    },
+    "Review approval" : {
 
     },
     "Review Command" : {
@@ -29036,9 +29076,6 @@
     "Show chat or drag to move" : {
 
     },
-    "Show chat sidebar" : {
-
-    },
     "Show Cloud Project" : {
       "localizations" : {
         "ko" : {
@@ -30318,6 +30355,9 @@
     "Stage All" : {
 
     },
+    "Stage Files" : {
+
+    },
     "Stage Selected" : {
 
     },
@@ -30404,6 +30444,9 @@
       }
     },
     "Start Rebase" : {
+
+    },
+    "Start Repair" : {
 
     },
     "Start this mock UI from scratch?" : {
@@ -31957,6 +32000,9 @@
         }
       }
     },
+    "The Git repair agent couldn't start." : {
+
+    },
     "The helper may already have acted on this message. Sending it again could repeat a command or a pull request. Open the thread to check first." : {
 
     },
@@ -33351,6 +33397,9 @@
           }
         }
       }
+    },
+    "Toggle Sidebar" : {
+
     },
     "Token usage" : {
       "localizations" : {
@@ -34827,6 +34876,9 @@
         }
       }
     },
+    "View question" : {
+
+    },
     "View restored" : {
 
     },
@@ -35517,6 +35569,9 @@
       }
     },
     "Workspace Schedules" : {
+
+    },
+    "Workspace Unavailable" : {
 
     },
     "Worktree" : {

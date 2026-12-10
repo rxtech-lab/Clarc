@@ -2,6 +2,7 @@ import Foundation
 import RxAgentCore
 import RxAgentClients
 import RxAgentVoice
+import RxCodeChatKit
 import RxCodeCore
 
 extension DesktopThreadCall {
@@ -68,7 +69,7 @@ extension AppState {
         launch.includesIDEToolEvents = true
         launch.realtimeContext = "You are speaking directly with the user in your ongoing conversation.\n" + persona
         launch.threadInstructions = persona
-        launch.recentConversation = state.messages.suffix(24).compactMap { message in
+        launch.recentConversation = AgentConversationProjection.visibleMessages(Array(state.messages.suffix(24))).compactMap { message in
             guard !message.isError, [.user, .assistant].contains(message.role), !message.content.isEmpty else { return nil }
             return .init(role: message.role == .user ? .user : .assistant, text: String(message.content.prefix(1000)))
         }

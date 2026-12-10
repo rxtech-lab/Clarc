@@ -1,0 +1,166 @@
+import Foundation
+
+/// The tools an agent uses to talk to the user in its own conversation. In an
+/// agent conversation only these calls reach the user: each text call is one
+/// chat bubble, files arrive as attachments and a tapback reacts to one of the
+/// user's messages. The agent's plain reply text stays private.
+public enum AgentMessagingTool {
+    public enum Kind: String, CaseIterable, Sendable {
+        case text = "ide__agent_send_text"
+        case image = "ide__agent_send_image"
+        case attachment = "ide__agent_send_attachment"
+        case tapback = "ide__agent_tapback"
+
+        /// Whether the call shows a bubble, so the conversation shows the
+        /// typing indicator while it is on its way.
+        public var deliversBubble: Bool { self != .tapback }
+    }
+
+    /// Every tool name, as RxCode's IDE server offers them.
+    public static let names: Set<String> = Set(Kind.allCases.map(\.rawValue))
+
+    /// Days the phone copy of a sent file stays in storage.
+    public static let fileRetentionDays = 7
+
+    /// Longest text one bubble carries.
+    public static let textLimit = 4000
+
+    /// Reactions the tapback tool accepts; `remove` takes a reaction back.
+    public static let reactions = ["love", "like", "dislike", "laugh", "emphasize", "question", "remove"]
+
+    /// The messaging tool a chat call is, however the runtime prefixed it
+    /// (`mcp__rxcode-ide__ide__agent_send_text`, a Codex MCP wrapper, …).
+    public static func kind(of toolCall: ToolCall) -> Kind? {
+        let identifier = toolCall.actionNameIdentifier.lowercased()
+        let name = toolCall.name.lowercased()
+        return Kind.allCases.first { identifier.hasSuffix($0.rawValue) || name.hasSuffix($0.rawValue) }
+    }
+
+    /// The call's own arguments. A raw Codex item carries them under `arguments`.
+    public static func arguments(of toolCall: ToolCall) -> [String: JSONValue] {
+        switch toolCall.input["arguments"] {
+        case .object(let arguments):
+            return arguments
+        case .string(let json):
+            if let data = json.data(using: .utf8),
+               let arguments = try? JSONDecoder().decode([String: JSONValue].self, from: data) {
+                return arguments
+            }
+            return toolCall.input
+        default:
+            return toolCall.input
+        }
+    }
+
+    /// The text a text call sends, or `nil` before its arguments arrive or when it failed.
+    public static func text(of toolCall: ToolCall) -> String? {
+        guard kind(of: toolCall) == .text, toolCall.result == nil || !toolCall.isError else { return nil }
+        let text = arguments(of: toolCall)["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
+    }
+
+    /// The user message a text call replies to, when it quotes one.
+    public static func replyQuote(of toolCall: ToolCall) -> String? {
+        let quote = arguments(of: toolCall)["reply_to"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return quote.isEmpty ? nil : quote
+    }
+
+    /// The reaction and quoted user message of a tapback call. `reaction` is
+    /// `remove` when the agent takes its reaction back.
+    public static func tapback(of toolCall: ToolCall) -> (reaction: String, quote: String)? {
+        guard kind(of: toolCall) == .tapback, toolCall.result == nil || !toolCall.isError else { return nil }
+        let arguments = arguments(of: toolCall)
+        guard let reaction = arguments["reaction"]?.stringValue?.lowercased(), reactions.contains(reaction),
+              let quote = arguments["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !quote.isEmpty else { return nil }
+        return (reaction, quote)
+    }
+
+    /// The file an image or attachment call delivered, read from its result.
+    public static func sentFile(of toolCall: ToolCall) -> AgentSentFile? {
+        guard let kind = kind(of: toolCall), kind == .image || kind == .attachment,
+              !toolCall.isError, let result = toolCall.result else { return nil }
+        return AgentSentFile.decode(result)
+    }
+}
+
+/// What an image or attachment call returns: the copy RxCode keeps on the Mac
+/// and when the phone copy expires. The encrypted phone copy's capability is
+/// added only to the copy of the message sent to paired devices.
+public struct AgentSentFile: Codable, Sendable, Equatable {
+    public var kind: String
+    public var name: String
+    /// The copy on the Mac, which the conversation shows.
+    public var file: String
+    public var expiresAt: Date?
+    public var transfer: AgentFileTransfer?
+
+    public var isImage: Bool { kind == "image" }
+
+    public init(kind: String, name: String, file: String, expiresAt: Date? = nil, transfer: AgentFileTransfer? = nil) {
+        self.kind = kind
+        self.name = name
+        self.file = file
+        self.expiresAt = expiresAt
+        self.transfer = transfer
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, name, file, transfer
+        case expiresAt = "phone_copy_expires_at"
+    }
+
+    /// Reads a result, also when a runtime kept the MCP envelope
+    /// (`{"content":[{"type":"text","text":"…"}]}`) around it.
+    public static func decode(_ json: String) -> AgentSentFile? {
+        let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = trimmed.data(using: .utf8) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let file = try? decoder.decode(AgentSentFile.self, from: data), !file.file.isEmpty { return file }
+        if let envelope = try? JSONDecoder().decode(JSONValue.self, from: data) {
+            let texts = (envelope["content"]?.arrayValue ?? envelope.arrayValue ?? []).compactMap { $0["text"]?.stringValue }
+            for text in texts where text != json {
+                if let file = decode(text) { return file }
+            }
+        }
+        return nil
+    }
+
+    public func encoded() -> String {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+}
+
+/// An encrypted copy of a file in Flowcy's transfer storage. The ticket reads
+/// it and the key decrypts it; both travel only over the paired channel.
+public struct AgentFileTransfer: Codable, Sendable, Equatable, Hashable {
+    public var ticket: String
+    public var key: Data
+    public var size: Int
+    public var filename: String
+    public var expiresAt: Date?
+
+    public init(ticket: String, key: Data, size: Int, filename: String, expiresAt: Date?) {
+        self.ticket = ticket
+        self.key = key
+        self.size = size
+        self.filename = filename
+        self.expiresAt = expiresAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ticket, key, size, filename
+        case expiresAt = "expires_at"
+    }
+}
+
+extension ChatMessage {
+    /// Whether the agent talked to the user through the messaging tools here.
+    public var usesAgentMessagingTools: Bool {
+        blocks.contains { $0.toolCall.map { AgentMessagingTool.kind(of: $0) != nil } ?? false }
+    }
+}

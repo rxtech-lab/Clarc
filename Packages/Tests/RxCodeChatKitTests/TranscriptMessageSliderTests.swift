@@ -24,6 +24,28 @@ struct TranscriptMessageSliderTests {
     }
 
     #if os(macOS)
+    @Test func scrollingInvalidatesTheVisibleDocument() {
+        _ = NSApplication.shared
+        let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 440, height: 340))
+        let table = RedrawTrackingTable()
+        scroll.documentView = table
+        table.frame.size = CGSize(width: 440, height: 1_200)
+        let clip = scroll.contentView
+        // Deliver bounds changes explicitly, so the AppKit scroll operation's
+        // own invalidations cannot satisfy the transcript's redraw assertion.
+        clip.postsBoundsChangedNotifications = false
+        let surface = TranscriptScrollSurface { _, _ in }
+        surface.attach(to: table)
+
+        for offset in [400.0, 200.0] {
+            clip.scroll(to: CGPoint(x: 0, y: offset))
+            table.invalidatedRects.removeAll()
+            NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip)
+            #expect(abs(clip.documentVisibleRect.minY - offset) < 0.5)
+            #expect(table.invalidatedRects.contains(clip.documentVisibleRect))
+        }
+    }
+
     @Test func multilineUserCardFitsItsTranscriptCell() async throws {
         _ = NSApplication.shared
         let model = SliderTestModel()
@@ -225,9 +247,12 @@ struct TranscriptMessageSliderTests {
         center.post(name: NSView.boundsDidChangeNotification, object: clip)
         center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
         #expect(abs(clip.bounds.minY - target) < 2)
-        let visibleRow = table.row(at: CGPoint(x: clip.bounds.midX, y: target))
+        // Let the transcript apply the deferred native scroll update before the turn ends.
+        try #require(await waitForLayout(in: host) { sliderTakesPointer(in: host, over: scroll) })
+        let readingOffset = clip.bounds.minY
+        let visibleRow = table.row(at: CGPoint(x: clip.bounds.midX, y: readingOffset))
         try #require(visibleRow >= 0)
-        let offsetInRow = target - table.rect(ofRow: visibleRow).minY
+        let offsetInRow = readingOffset - table.rect(ofRow: visibleRow).minY
 
         let reply = bridge.messages.count - 1
         bridge.messages[reply].isStreaming = false
@@ -245,7 +270,7 @@ struct TranscriptMessageSliderTests {
         let rowOffset = table.rect(ofRow: visibleRow).minY + offsetInRow
         let expectedOffset = min(rowOffset, table.bounds.height - clip.bounds.height)
         #expect(abs(clip.bounds.minY - expectedOffset) < 2,
-                "Finishing a turn must keep the same part of the message in view.")
+                "Finishing a turn must keep the same part of the message in view. Expected \(expectedOffset), got \(clip.bounds.minY).")
         let beforeWheel = clip.bounds.minY
         let point = host.convert(CGPoint(x: scroll.bounds.midX, y: scroll.bounds.midY), from: scroll)
         try scrollWheel(4, at: point, in: host)
@@ -260,6 +285,12 @@ struct TranscriptMessageSliderTests {
     func scrollingRespectsMessageSliderVisibility(showsSlider: Bool) async throws {
         _ = NSApplication.shared
         let model = SliderTestModel()
+        if showsSlider {
+            // Fill the viewport with the live reply so the slider can receive a wheel event at the bottom.
+            for part in 1...12 {
+                model.items.append(.message(ChatMessage(role: .assistant, content: "Reply segment \(part)")))
+            }
+        }
         let host = NSHostingView(rootView: SliderTestChat(model: model)
             .environment(ChatBridge())
             .environment(\.showsTranscriptMessageSlider, showsSlider)
@@ -273,12 +304,8 @@ struct TranscriptMessageSliderTests {
         let table = try #require(await waitForScrollableTable(in: host))
         let scroll = try #require(table.enclosingScrollView)
         try await Task.sleep(for: .milliseconds(350))
-        let middle = CGPoint(x: host.bounds.maxX - 10, y: host.bounds.midY)
-        func sliderTakesPointer() -> Bool {
-            guard let hit = host.hitTest(middle) else { return false }
-            return !hit.isDescendant(of: scroll)
-        }
-        try #require(!sliderTakesPointer())
+        let middle = sliderPoint(in: host)
+        try #require(!sliderTakesPointer(in: host, over: scroll))
 
         // Move just a few points from the pinned live turn. The slider must be
         // able to detach from that turn even while the list is still near bottom.
@@ -300,27 +327,27 @@ struct TranscriptMessageSliderTests {
         if !showsSlider {
             #expect(clip.bounds.minY < initialOffset)
             #expect(!scroll.hasVerticalScroller)
-            #expect(!model.isAtBottom)
+            try #require(await waitForLayout(in: host) { !model.isAtBottom })
             model.isStreaming = false
             try await Task.sleep(for: .milliseconds(350))
             #expect(abs(clip.bounds.minY - top) < 2)
-            #expect(!sliderTakesPointer())
+            #expect(!sliderTakesPointer(in: host, over: scroll))
 
             moveViewport(to: table.bounds.maxY)
-            #expect(model.isAtBottom)
+            try #require(await waitForLayout(in: host) { model.isAtBottom })
             let idleOffset = clip.bounds.minY - 24
             moveViewport(to: idleOffset)
-            #expect(!model.isAtBottom)
+            try #require(await waitForLayout(in: host) { !model.isAtBottom })
             model.items.append(.message(ChatMessage(role: .assistant, content: "Request failed", isError: true)))
             try #require(await waitForLayout(in: host) { table.numberOfRows == model.items.count + 1 })
             try await Task.sleep(for: .milliseconds(350))
             #expect(abs(clip.bounds.minY - idleOffset) < 2)
             return
         }
-        let appeared = try await waitForLayout(in: host, until: sliderTakesPointer)
+        let appeared = try await waitForLayout(in: host) { sliderTakesPointer(in: host, over: scroll) }
         try #require(appeared, "The slider must receive the pointer over the trailing edge after scrolling.")
         moveViewport(to: table.bounds.maxY)
-        try #require(model.isAtBottom)
+        try #require(await waitForLayout(in: host) { model.isAtBottom && sliderTakesPointer(in: host, over: scroll) })
         let beforeWheel = clip.bounds.minY
         try scrollWheel(1, at: middle, in: host)
         try #require(await waitForLayout(in: host) { !model.isAtBottom && clip.bounds.minY < beforeWheel },
@@ -344,7 +371,7 @@ struct TranscriptMessageSliderTests {
         try send(.leftMouseDown, at: CGPoint(x: middle.x, y: middle.y - 64))
         // The slider must stay interactive past its one-second auto-hide interval.
         try await Task.sleep(for: .milliseconds(1100))
-        #expect(sliderTakesPointer())
+        #expect(sliderTakesPointer(in: host, over: scroll))
         try send(.leftMouseDragged, at: middle)
         try send(.leftMouseUp, at: middle)
         try #require(await waitForLayout(in: host, until: selectedRowIsAligned))
@@ -355,7 +382,7 @@ struct TranscriptMessageSliderTests {
             table.numberOfRows == model.items.count + 1 && selectedRowIsAligned()
         })
         model.isStreaming = false
-        try #require(await waitForLayout(in: host) { !sliderTakesPointer() && selectedRowIsAligned() })
+        try #require(await waitForLayout(in: host) { !sliderTakesPointer(in: host, over: scroll) && selectedRowIsAligned() })
 
         model.items.append(.message(ChatMessage(role: .user, content: "A new turn")))
         model.isStreaming = true
@@ -363,6 +390,15 @@ struct TranscriptMessageSliderTests {
             table.numberOfRows == model.items.count + 1 && model.isAtBottom
                 && abs(clip.bounds.minY - table.rect(ofRow: model.items.count - 1).minY) < 40
         })
+    }
+
+    private func sliderPoint(in host: NSView) -> CGPoint {
+        CGPoint(x: host.bounds.maxX - 10, y: host.bounds.midY)
+    }
+
+    private func sliderTakesPointer(in host: NSView, over scroll: NSScrollView) -> Bool {
+        guard let hit = host.hitTest(sliderPoint(in: host)) else { return false }
+        return !hit.isDescendant(of: scroll)
     }
 
     private func scrollWheel(_ lines: Int32, at point: CGPoint, in host: NSView) throws {
@@ -402,6 +438,15 @@ struct TranscriptMessageSliderTests {
 }
 
 #if os(macOS)
+private final class RedrawTrackingTable: NSTableView {
+    var invalidatedRects: [CGRect] = []
+
+    override func setNeedsDisplay(_ invalidRect: NSRect) {
+        invalidatedRects.append(invalidRect)
+        super.setNeedsDisplay(invalidRect)
+    }
+}
+
 @MainActor @Observable
 private final class SliderTestModel {
     var isAtBottom = true

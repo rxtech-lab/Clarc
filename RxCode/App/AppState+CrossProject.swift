@@ -528,6 +528,9 @@ extension AppState {
                     logger.info("[Stream:UI] event #\(eventCount) .acpModelsDiscovered clientId=\(event.clientId, privacy: .public) configId=\(event.config.configId, privacy: .public) models=\(event.config.options.count) [\(Self.acpModelListDescription(event.config.options), privacy: .public)]")
                     applyDiscoveredACPModels(clientId: event.clientId, config: event.config)
 
+                case .acpThinkingLevelsDiscovered(let clientId, let model, let levels):
+                    recordACPThinkingLevels(levels, clientId: clientId, model: model)
+
                 case .acpSteeringAvailable(let supported):
                     updateState(sessionKey) { $0.acpSteeringStreamId = supported ? streamId : nil }
                     broadcastMobileSessionStatus(sessionID: sessionKey)

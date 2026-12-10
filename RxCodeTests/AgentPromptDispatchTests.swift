@@ -46,27 +46,36 @@ final class AgentPromptDispatchTests: XCTestCase {
             $0.isStreaming = true
         }
 
-        state.applyTextDelta("First bubble\n", for: sessionID)
+        state.applyTextDelta("Private notes\n\nMore private notes", for: sessionID)
         state.flushPendingUpdates(for: sessionID)
-        let messageID = try XCTUnwrap(state.stateForSession(sessionID).messages.last?.id)
-        XCTAssertNil(state.stateForSession(sessionID).handledAgentBubbles[messageID])
+        XCTAssertTrue(state.stateForSession(sessionID).handledAgentBubbles.isEmpty)
 
-        state.applyTextDelta("\nSecond bubble", for: sessionID)
-        state.flushPendingUpdates(for: sessionID)
-        XCTAssertEqual(state.stateForSession(sessionID).handledAgentBubbles[messageID], 1)
-        XCTAssertTrue(state.stateForSession(sessionID).isStreaming)
+        var expectedBubbles: [UUID: Int] = [:]
+        for text in ["First bubble", "Second bubble"] {
+            let toolID = UUID().uuidString
+            state.beginToolCall(id: toolID, name: AgentMessagingTool.Kind.text.rawValue, for: sessionID)
+            state.applyToolCallInput(id: toolID, input: ["text": .string(text)], for: sessionID)
+            let messageID = try XCTUnwrap(state.stateForSession(sessionID).messages.last?.id)
+            XCTAssertEqual(state.stateForSession(sessionID).handledAgentBubbles, expectedBubbles)
+
+            state.updateState(sessionID) { $0.pendingToolResults.append((toolID, "Sent.", false)) }
+            state.flushPendingUpdates(for: sessionID)
+            expectedBubbles[messageID, default: 0] += 1
+            XCTAssertEqual(state.stateForSession(sessionID).handledAgentBubbles, expectedBubbles)
+            XCTAssertTrue(state.stateForSession(sessionID).isStreaming)
+        }
 
         state.finalizeStreamSession(for: sessionID)
         let viewID = UUID()
         state.setViewedChat(sessionID, for: viewID)
         XCTAssertTrue(state.isViewingChat(sessionID))
         state.notifyCompletedAgentBubbles(sessionID: sessionID, startedAt: startedAt, completedStreamID: streamID)
-        XCTAssertEqual(state.stateForSession(sessionID).handledAgentBubbles, [messageID: 2])
+        XCTAssertEqual(state.stateForSession(sessionID).handledAgentBubbles, expectedBubbles)
 
         state.setViewedChat(nil, for: viewID)
         XCTAssertFalse(state.isViewingChat(sessionID))
         state.notifyCompletedAgentBubbles(sessionID: sessionID, startedAt: startedAt, completedStreamID: streamID)
-        XCTAssertEqual(state.stateForSession(sessionID).handledAgentBubbles, [messageID: 2])
+        XCTAssertEqual(state.stateForSession(sessionID).handledAgentBubbles, expectedBubbles)
     }
 
     func testClearMessagesScopesDeletionAndProtectsNewMessagesFromRetries() async throws {

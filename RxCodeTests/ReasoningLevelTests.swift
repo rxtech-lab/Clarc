@@ -55,11 +55,24 @@ final class ReasoningLevelTests: XCTestCase {
         XCTAssertNil(rejected)
     }
 
-    /// ACP has no standard reasoning control, and an empty list is what makes
-    /// the picker hide itself rather than render an empty menu.
-    func testACPReportsNoLevels() async {
-        let acp = await appState.backend(for: .acp).availableReasoningLevels()
-        XCTAssertTrue(acp.isEmpty)
+    func testACPLevelsAreEmptyWithoutASelectedModel() {
+        XCTAssertTrue(appState.reasoningLevels(for: .acp).isEmpty)
+    }
+
+    func testACPThinkingLevelsStayWithTheirClientAndModel() {
+        let launch = ACPClientSpec.LaunchKind.binary(path: "/usr/bin/true", args: [], env: [:])
+        appState.acpClients = [
+            ACPClientSpec(id: "one", displayName: "One", launch: launch),
+            ACPClientSpec(id: "two", displayName: "Two", launch: launch)
+        ]
+        appState.recordACPThinkingLevels(.levels(["deep"]), clientId: "one", model: "shared")
+        appState.recordACPThinkingLevels(.levels(["quick"]), clientId: "two", model: "shared")
+        appState.recordACPThinkingLevels(.levels(["minimal"]), clientId: "one", model: "other")
+
+        XCTAssertEqual(appState.reasoningLevels(for: .acp, model: "one::shared").map(\.id), ["deep"])
+        XCTAssertEqual(appState.reasoningLevels(for: .acp, model: "two::shared").map(\.id), ["quick"])
+        XCTAssertEqual(appState.reasoningLevels(for: .acp, model: "one::other").map(\.id), ["minimal"])
+        XCTAssertTrue(appState.reasoningLevels(for: .acp, model: "two::other").isEmpty)
     }
 
     /// The Settings default is picked before any provider is known, so it is

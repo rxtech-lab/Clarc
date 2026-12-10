@@ -48,6 +48,7 @@ struct WorkspaceSwitcher: View {
             }
             .font(.system(size: ClaudeTheme.size(13), weight: .medium))
             .frame(maxWidth: 180)
+            .toolbarLabelForeground()
         }
         .help("Switch Workspace")
     }

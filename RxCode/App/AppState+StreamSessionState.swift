@@ -109,16 +109,30 @@ extension AppState {
             }
             if !interrupted, let report = reportContext?.report, let reportLink,
                let index = state.messages.lastIndex(where: { $0.id == report.replyMessageID && !$0.isError }) {
-                let text = state.messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines)
                 let destination = reportLink.url.absoluteString
-                if !text.isEmpty, AgentMessageMarkup.parseTapback(text) == nil,
-                   !text.contains("](\(destination))") {
-                    let label = switch report.kind {
-                    case .approval: String(localized: "Review approval")
-                    case .question where report.approvalID != nil: String(localized: "View question")
-                    default: String(localized: "Open thread")
+                let label = switch report.kind {
+                case .approval: String(localized: "Review approval")
+                case .question where report.approvalID != nil: String(localized: "View question")
+                default: String(localized: "Open thread")
+                }
+                let reply = state.messages[index...].prefix { $0.role == .assistant }
+                if reply.contains(where: \.usesAgentMessagingTools) {
+                    // The user sees only messaging calls, so the link becomes one more message.
+                    let sent = AgentConversationProjection.visibleMessages(Array(reply)).map(\.content).joined(separator: "\n")
+                    if let last = reply.indices.last(where: { !state.messages[$0].isError }),
+                       reply.contains(where: { $0.toolCalls.contains { AgentMessagingTool.text(of: $0) != nil } }),
+                       !sent.contains("](\(destination))") {
+                        state.messages[last].blocks.append(.toolCall(ToolCall(
+                            id: "report-link-\(UUID().uuidString)", name: AgentMessagingTool.Kind.text.rawValue,
+                            input: ["text": .string("[\(label)](\(destination))")], result: "Sent.", isError: false
+                        )))
                     }
-                    state.messages[index].blocks.append(.text("[\(label)](\(destination))"))
+                } else {
+                    let text = state.messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty, AgentMessageMarkup.parseTapback(text) == nil,
+                       !text.contains("](\(destination))") {
+                        state.messages[index].blocks.append(.text("[\(label)](\(destination))"))
+                    }
                 }
             }
             state.streamingStartDate = nil

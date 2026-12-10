@@ -5,6 +5,36 @@ import RxCodeCore
 
 @MainActor
 final class ACPServiceSteeringTests: XCTestCase {
+    func testACPThinkingLevelsFollowTheModelAndResetOnTheSameSession() async throws {
+        let (service, spec, directory) = try fixture(mode: "thinking")
+        let levels = try await service.probeThinkingLevels(spec: spec, cwd: directory.path, model: "expert")
+        XCTAssertEqual(levels.map(\.id), ["quick", "deep"])
+        let defaultLevels = try await service.probeThinkingLevels(spec: spec, cwd: directory.path, model: "")
+        XCTAssertEqual(defaultLevels.map(\.id), ["quick"])
+
+        let sessionID = directory.lastPathComponent
+        let choices: [(String?, String)] = [("deep", "deep"), (nil, "quick"), ("deep", "deep"), ("unknown", "quick")]
+        for (effort, expected) in choices {
+            let stream = await service.send(BackendSendRequest(
+                streamId: UUID(), prompt: "hello", cwd: directory.path, sessionId: sessionID,
+                model: "expert", effort: effort, permissionMode: .default, acpSpec: spec, clientSessionKey: sessionID
+            ))
+            var chunks: [String] = []
+            var failed: Bool?
+            var advertisedLevels: [String] = []
+            for await event in stream {
+                if case .unknown(let frame) = event { chunks.append(frame) }
+                if case .result(let result) = event { failed = result.isError }
+                if case .acpThinkingLevelsDiscovered(_, _, let levels) = event {
+                    advertisedLevels = levels.map(\.id)
+                }
+            }
+            XCTAssertEqual(failed, false)
+            XCTAssertEqual(advertisedLevels, ["quick", "deep"])
+            XCTAssertTrue(chunks.contains(where: { $0.contains("expert:\(expected)") }))
+        }
+    }
+
     func testInterruptWaitsForTheOriginalPromptBeforeContinuingTheSameSession() async throws {
         let (service, spec, directory) = try fixture(mode: "permission")
         let sessionID = directory.lastPathComponent
@@ -261,6 +291,7 @@ final class ACPServiceSteeringTests: XCTestCase {
         initial = None
         current = None
         cancelling = False
+        model, effort = "default", "quick"
         deadline = threading.Timer(15, lambda: os._exit(1))
         deadline.daemon = True
         deadline.start()
@@ -282,6 +313,15 @@ final class ACPServiceSteeringTests: XCTestCase {
             id, current = current, None
             reply(id, stopReason="cancelled")
 
+        def thinking_config():
+            return [
+                {"id": "model", "category": "model", "type": "select", "currentValue": model,
+                 "options": [{"value": value, "name": value} for value in ("default", "expert")]},
+                {"id": "depth", "category": "thought_level", "type": "select", "currentValue": effort,
+                 "options": [{"value": value, "name": value}
+                             for value in (("quick", "deep") if model == "expert" else ("quick",))]},
+            ]
+
         for line in sys.stdin:
             request = json.loads(line)
             method, id = request.get("method"), request.get("id")
@@ -294,7 +334,21 @@ final class ACPServiceSteeringTests: XCTestCase {
                 reply(id, **init)
             elif method == "session/new":
                 assert initial is None, "Expected same ACP session"
-                reply(id, sessionId=sid)
+                if mode == "thinking":
+                    reply(id, sessionId=sid, configOptions=thinking_config())
+                else:
+                    reply(id, sessionId=sid)
+            elif mode == "thinking" and method == "session/set_config_option":
+                params = request["params"]
+                if params["configId"] == "model":
+                    assert model != params["value"], "Model was set again on the pooled turn"
+                    model = params["value"]
+                elif params["configId"] == "depth":
+                    effort = params["value"]
+                reply(id, configOptions=thinking_config())
+            elif mode == "thinking" and method == "session/prompt":
+                chunk(model + ":" + effort)
+                reply(id, stopReason="end_turn")
             elif method == "session/cancel":
                 assert request["params"]["sessionId"] == sid
                 assert not cancelling, "Repeated cancellation"

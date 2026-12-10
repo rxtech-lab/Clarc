@@ -241,15 +241,34 @@ final class iPhoneNavigationUITests: XCTestCase {
         r.tap(r.projectsTab, "Projects")
         r.tap(r.anyProjectRow, "Project")
         r.tap(r.app.buttons["project-new-thread"], "New Thread")
-        r.tap(r.app.buttons["Plan mode"], "Plan mode")
+        let draft = r.app.descendants(matching: .any)["new-thread-input"].firstMatch
+        r.tap(draft, "Thread prompt")
+        draft.typeText("Plan backups for project files, with a nightly schedule and a restore checklist.")
+        let planMode = r.app.buttons["Plan mode"]
+        if !planMode.isHittable {
+            draft.swipeUp()
+        }
+        XCTAssertTrue(r.waitForHittable(planMode, timeout: 5), "Plan mode should be reachable below the composer")
+        planMode.tap()
         let goal = r.app.descendants(matching: .any)["debate-goal"].firstMatch
-        r.tap(goal, "Planning request")
-        goal.typeText("Plan backups")
+        r.assertExists(goal, "Planning request")
         r.tap(r.app.buttons["Start Debate"], "Start Debate")
         r.tap(r.app.buttons["debate-implement"], "Implement")
         r.assertExists(r.app.descendants(matching: .any)["debate-implement-model"].firstMatch, "Implementation model")
         r.tap(r.app.buttons["debate-implement-start"], "Start implementation")
         r.assertExists(r.app.descendants(matching: .any)["chat-screen"].firstMatch, "Implementation thread")
+
+        r.navigateBack()
+        let debate = r.app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "thread-row-", "Plan backups"
+        )).firstMatch
+        r.tap(debate, "Reopen approved debate")
+        let implementation = r.app.buttons["debate-open-implementation"]
+        r.assertExists(implementation, "Open Implementation")
+        XCTAssertTrue(implementation.label.contains("Plan approved"))
+        attachScreenshot(r.app, name: "Approved plan implementation footer")
+        r.tap(implementation, "Open Implementation")
+        r.assertExists(r.chatScreen, "Reopened implementation thread")
     }
 
     @MainActor

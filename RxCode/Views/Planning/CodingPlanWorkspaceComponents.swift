@@ -68,7 +68,7 @@ struct CodingPlanImplementationSheet: View {
         }
         .frame(minWidth: 420, idealWidth: 480, minHeight: 240, idealHeight: 280, maxHeight: .infinity)
         .task(id: model.key) {
-            await appState.loadReasoningLevels(for: model.provider)
+            await appState.loadReasoningLevels(for: model.provider, model: model.id)
             guard !Task.isCancelled, let effort,
                   !appState.reasoningLevels(for: model.provider, model: model.id).contains(where: { $0.id == effort }) else { return }
             self.effort = nil

@@ -25,7 +25,7 @@ struct TranscriptMessageStop: Identifiable {
 @Observable
 final class TranscriptMessageNavigation {
     @ObservationIgnored lazy var surface = TranscriptScrollSurface { [weak self] row, atBottom in
-        self?.userDidScroll(to: row, atBottom: atBottom)
+        self?.scheduleScrollUpdate(to: row, atBottom: atBottom)
     }
 
     private(set) var isVisible = false
@@ -41,6 +41,17 @@ final class TranscriptMessageNavigation {
     @ObservationIgnored var showsSlider = true
     @ObservationIgnored private var isInteracting = false
     @ObservationIgnored private var hideTimer: Timer?
+    @ObservationIgnored private var pendingScrollUpdate: Task<Void, Never>?
+
+    private func scheduleScrollUpdate(to row: Int, atBottom: Bool) {
+        pendingScrollUpdate?.cancel()
+        // Native scroll notifications can arrive during a SwiftUI update.
+        pendingScrollUpdate = Task { @MainActor [weak self] in
+            guard !Task.isCancelled, let self else { return }
+            pendingScrollUpdate = nil
+            userDidScroll(to: row, atBottom: atBottom)
+        }
+    }
 
     func userDidScroll(to row: Int, atBottom: Bool) {
         guard !isInteracting else { return }
@@ -73,6 +84,8 @@ final class TranscriptMessageNavigation {
     }
 
     func select(row: Int, latestUserID: String) -> Bool {
+        pendingScrollUpdate?.cancel()
+        pendingScrollUpdate = nil
         readingPosition = ReadingPosition(latestUserID: latestUserID, reservedTailHeight: 0, releasesPin: true)
         visibleRow = row
         scheduleHide()
@@ -90,6 +103,8 @@ final class TranscriptMessageNavigation {
     }
 
     func reset(latestUserID: String? = nil, isAtBottom: Binding<Bool>? = nil) {
+        pendingScrollUpdate?.cancel()
+        pendingScrollUpdate = nil
         hideTimer?.invalidate()
         hideTimer = nil
         isInteracting = false

@@ -38,6 +38,8 @@ actor ACPService {
         var agentSessionId: String?
         var modelConfigId: String?
         var model: String?
+        var thinkingSelector: ThinkingSelector?
+        var thinkingDefaults: [String: String] = [:]
         /// The agent's session-mode control, used to enter its native auto mode.
         var modeSelector: ModeSelector?
         /// RxCode's current permission selection, including changes during the turn.

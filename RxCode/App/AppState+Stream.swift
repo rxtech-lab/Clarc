@@ -128,7 +128,10 @@ extension AppState {
 
         sessionStates[key] = state
         broadcastMobileMessageDiff(sessionKey: key, prev: prevMessages, next: state.messages, isStreaming: state.isStreaming)
-        if hasAgentParagraphBoundary, let startedAt = state.streamingStartDate {
+        // A finished messaging call is a delivered bubble: notify right away
+        // instead of waiting for the next tool call or the end of the turn.
+        let deliveredMessage = hasToolResults && state.messages.last(where: { $0.role == .assistant })?.usesAgentMessagingTools == true
+        if hasAgentParagraphBoundary || deliveredMessage, let startedAt = state.streamingStartDate {
             notifyCompletedAgentBubbles(sessionID: key, startedAt: startedAt)
         }
     }

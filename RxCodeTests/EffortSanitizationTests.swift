@@ -129,8 +129,7 @@ final class EffortSanitizationTests: XCTestCase {
         XCTAssertEqual(sent, .some(nil), "Claude must not be launched with --effort minimal")
     }
 
-    /// ACP has no reasoning control at all, so there is no level to forward.
-    func testNoLevelSurvivesForAProviderWithNoReasoningControl() async {
+    func testACPEffortRequiresASelectedClient() async {
         let sanitized = await appState.sanitizedEffort("high", for: .acp)
         XCTAssertNil(sanitized)
     }

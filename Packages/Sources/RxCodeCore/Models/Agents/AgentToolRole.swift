@@ -55,10 +55,10 @@ extension AgentProvider {
 /// when a tool is called.
 public enum AgentToolRoles {
     /// Ways to reach the user directly. A helper reports to its main agent instead.
-    public static let contactTools: Set<String> = [
+    public static let contactTools: Set<String> = Set([
         IDEToolRegistry.agentNotifyUserTool.name, IDEToolRegistry.callUserTool.name,
         IDEToolRegistry.agentSuppliedToolsTool.name, "ide__send_notification",
-    ]
+    ]).union(AgentMessagingTool.names)
 
     /// Tools only a turn doing assigned work can use.
     public static let helperTools: Set<String> = [
@@ -72,7 +72,7 @@ public enum AgentToolRoles {
         IDEToolRegistry.agentRenameTool.name, IDEToolRegistry.agentContactTool.name,
     ]
 
-    private static let conversationTools = mainAgentTools.union([
+    private static let conversationTools = mainAgentTools.union(AgentMessagingTool.names).union([
         IDEToolRegistry.agentMemoryTool.name, IDEToolRegistry.agentNotifyUserTool.name,
         IDEToolRegistry.callUserTool.name, IDEToolRegistry.agentSuppliedToolsTool.name,
         "ide__ask_user", "ide__show_ui", "ide__set_todos", "ide__get_projects", "ide__get_stories",

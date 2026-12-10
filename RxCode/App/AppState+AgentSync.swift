@@ -1,4 +1,5 @@
 import Foundation
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
 
@@ -188,12 +189,13 @@ extension AppState {
     private func uploadChatImage(_ request: AgentRequestPayload.ChatImage) async throws -> AgentAttachmentReference {
         let session = resolveCurrentSessionId(request.sessionID)
         guard let message = await fullMobileMessages(for: session)?.first(where: { $0.id == request.messageID }),
-              message.localChatImagePaths.contains(request.path),
+              message.localChatImagePaths.contains(request.path)
+                || AgentConversationProjection.visibleMessage(message).attachmentPaths.contains(where: { $0.isImage && $0.path == request.path }),
               let summary = allSessionSummaries.first(where: { $0.id == session }),
               let project = sessionProject(id: summary.projectId) else { throw AgentAttachmentTransfer.TransferError.invalid }
         let root = URL(fileURLWithPath: summary.worktreePath ?? project.path, isDirectory: true)
         let url = URL(fileURLWithPath: request.path, relativeTo: root).standardizedFileURL.resolvingSymlinksInPath()
-        let roots = [root, URL(fileURLWithPath: project.path), AttachmentFactory.attachmentsDirectory]
+        let roots = [root, URL(fileURLWithPath: project.path), AttachmentFactory.attachmentsDirectory, AgentSentFileStore.directory]
         let attached = message.attachmentPaths.contains { $0.isImage && $0.path == url.path }
         guard attached || Self.isPath(url.path, underAnyProject: roots.map { $0.resolvingSymlinksInPath().path }) else {
             throw AgentHubError.sendFailed("Save the image in the conversation’s project to share it.")

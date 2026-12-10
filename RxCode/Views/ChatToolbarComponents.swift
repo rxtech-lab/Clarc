@@ -133,7 +133,8 @@ struct ChatToolbarControls: View {
         }
         .task(id: "\(effectiveProvider.rawValue):\(effectiveModel)") {
             let provider = effectiveProvider
-            await appState.loadReasoningLevels(for: provider)
+            await appState.loadReasoningLevels(for: provider, model: effectiveModel,
+                                               cwd: windowState.selectedProject?.path ?? NSHomeDirectory())
             guard !Task.isCancelled else { return }
             appState.reconcileSessionEffort(in: windowState, provider: provider)
         }

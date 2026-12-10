@@ -150,21 +150,23 @@ extension AppState {
             return true
         case "effort":
             if parts.count > 1 {
-                let arg = String(parts[1]).trimmingCharacters(in: .whitespaces).lowercased()
-                if arg == "auto" {
+                let arg = String(parts[1]).trimmingCharacters(in: .whitespaces)
+                if arg.lowercased() == "auto" {
                     setSessionEffort(nil, in: window)
                 } else {
                     let selection = effectiveModelSelection(in: window)
                     let projectId = window.selectedProject?.id
                     let sessionId = window.currentSessionId
                     // This command can run before the picker has loaded levels.
-                    await loadReasoningLevels(for: selection.provider)
+                    await loadReasoningLevels(for: selection.provider, model: selection.model,
+                                              cwd: window.selectedProject?.path ?? NSHomeDirectory())
                     guard window.selectedProject?.id == projectId,
                           window.currentSessionId == sessionId,
                           effectiveModelSelection(in: window) == selection else { return true }
                     let levels = reasoningLevels(for: selection.provider, model: selection.model)
-                    if levels.contains(where: { $0.id == arg }) {
-                        setSessionEffort(arg, in: window)
+                    if let level = levels.first(where: { $0.id == arg })
+                        ?? levels.first(where: { $0.id.caseInsensitiveCompare(arg) == .orderedSame }) {
+                        setSessionEffort(level.id, in: window)
                     } else {
                         updateSessionEffort(nil, in: window)
                     }

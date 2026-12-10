@@ -192,9 +192,8 @@ extension AppState {
             window.sessionAgentProvider = provider
         }
         if let effort = agent.effort, !effort.isEmpty {
-            let provider = effectiveModelSelection(in: window).provider
-            await loadReasoningLevels(for: provider)
-            updateSessionEffort(await sanitizedEffort(effort, for: provider), in: window)
+            let selection = effectiveModelSelection(in: window)
+            updateSessionEffort(await sanitizedEffort(effort, for: selection.provider, model: selection.model), in: window)
         }
         if let mode = agent.permissionMode {
             setSessionPermissionMode(mode, in: window)

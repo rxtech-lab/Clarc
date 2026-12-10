@@ -303,10 +303,15 @@ struct MobileDraftPhotoPicker: ViewModifier {
     }
 }
 
-/// The selected attachment sits inside the glass composer above the caption.
+/// A single row of attachments sits inside the composer above the caption.
 struct MobileAttachmentComposerContent<Content: View>: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let draft: MobileAgentAttachmentDraft?
     @ViewBuilder let content: () -> Content
+
+    private var previewWidth: CGFloat { horizontalSizeClass == .compact ? 136 : 180 }
+    private var previewHeight: CGFloat { verticalSizeClass == .compact ? 60 : 112 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -352,6 +357,8 @@ struct MobileAttachmentComposerContent<Content: View>: View {
                         }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                .contentMargins(.horizontal, 6, for: .scrollContent)
                 .scrollIndicators(.hidden)
                 Divider().padding(.horizontal, 8)
             }
@@ -363,17 +370,17 @@ struct MobileAttachmentComposerContent<Content: View>: View {
         Group {
             if let image {
                 let size = CGSize(width: image.width, height: image.height)
-                let scale = min(180 / size.width, 156 / size.height)
+                let scale = min(previewWidth / size.width, previewHeight / size.height)
                 Image(decorative: image, scale: 1)
                     .resizable()
                     .frame(width: size.width * scale, height: size.height * scale)
                     .blur(radius: isPreparing ? 6 : 0)
-                    .frame(minWidth: isPreparing ? 64 : nil, minHeight: isPreparing ? 44 : nil)
+                    .frame(minWidth: isPreparing ? 64 : 44, minHeight: 44)
             } else {
                 Image(systemName: "photo")
                     .font(.title2)
                     .foregroundStyle(.secondary)
-                    .frame(width: 112, height: 86)
+                    .frame(width: 112, height: min(86, previewHeight))
             }
         }
         .background(.quaternary)
@@ -406,7 +413,7 @@ struct MobileAttachmentComposerContent<Content: View>: View {
             .truncationMode(.middle)
             .padding(.leading, 12)
             .padding(.trailing, 44)
-            .frame(minHeight: 50)
+            .frame(maxWidth: previewWidth, minHeight: 50, maxHeight: previewHeight, alignment: .leading)
             .background(.quaternary, in: .rect(cornerRadius: 12))
     }
 

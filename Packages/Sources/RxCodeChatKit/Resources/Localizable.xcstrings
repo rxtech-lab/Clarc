@@ -1071,6 +1071,9 @@
         }
       }
     },
+    "Attach a required start image" : {
+
+    },
     "Attach file…" : {
       "localizations" : {
         "en" : {
@@ -2012,6 +2015,9 @@
 
     },
     "Couldn't Make Audio" : {
+
+    },
+    "Couldn’t Open File" : {
 
     },
     "Couldn't reach the current response — still queued, sends when it ends." : {
@@ -3176,6 +3182,9 @@
 
     },
     "Generate Settings from README…" : {
+
+    },
+    "Generate Video" : {
 
     },
     "Generated" : {
@@ -4579,6 +4588,9 @@
         }
       }
     },
+    "Opens the file" : {
+
+    },
     "Optional longer description shown in command details" : {
       "localizations" : {
         "en" : {
@@ -5812,6 +5824,9 @@
           }
         }
       }
+    },
+    "Send Message" : {
+
     },
     "Send now — cancels current response" : {
       "extractionState" : "stale",

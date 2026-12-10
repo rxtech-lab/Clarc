@@ -427,10 +427,10 @@ final class MobileAgentConversationUITests: XCTestCase {
         let thread = UUID().uuidString
         var question = ChatMessage(role: .user, content: "Check the calendar")
         question.agentHasRead = false
-        let reply = ChatMessage(role: .assistant, blocks: [
+        var reply = ChatMessage(role: .assistant, blocks: [
             .text("I am checking the dates."),
             .toolCall(ToolCall(id: "lookup", name: "InternalCalendarLookup", input: [:]))
-        ])
+        ], isStreaming: true)
         let session = SessionSummary(id: thread, projectId: agent.id, title: agent.name, updatedAt: .now,
                                      isPinned: false, isArchived: false, isStreaming: true,
                                      queuedMessages: [.init(id: UUID(), text: "Legacy queued message")])
@@ -463,9 +463,13 @@ final class MobileAgentConversationUITests: XCTestCase {
         question.markAgentRead(at: readAt)
         server.sendMessageUpdate(question, in: thread)
         XCTAssertTrue(app.staticTexts["Read \(readAt.formatted(date: .omitted, time: .shortened))"].waitForExistence(timeout: 5))
-        XCTAssertTrue(typing.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Delivered"].exists)
+        XCTAssertFalse(typing.exists)
         XCTAssertEqual(bubble.frame.size, deliveredSize)
+
+        reply.appendToolCall(ToolCall(id: "send-text", name: AgentMessagingTool.Kind.text.rawValue))
+        server.sendMessageUpdate(reply, in: thread)
+        XCTAssertTrue(typing.waitForExistence(timeout: 5))
 
         let input = app.textViews["chat-input"]
         input.tap()

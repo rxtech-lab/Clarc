@@ -90,7 +90,7 @@ private struct GitCheckoutView: View {
         Group {
             if case .ready(let tree) = repository.state {
                 GitWorkflowView(root: tree.root, projectPicker: projectPicker)
-                    .id(tree.root)
+                    .id(projectPicker.checkout)
             } else {
                 Group {
                     if case .unavailable(let reason) = repository.state {
@@ -207,6 +207,7 @@ private struct GitWorkflowView: View {
     @State private var commitTab: GitCommitDetailTab = .changes
     @State private var pullRequestRefreshCount = 0
     @State private var showsPullRequestTip = false
+    @State private var showsConflictRepair = false
     @Environment(RepositoryStatus.self) private var repository
     @Environment(AppState.self) private var appState
     @Environment(\.openURL) private var openURL
@@ -214,7 +215,8 @@ private struct GitWorkflowView: View {
     private let projectPicker: GitProjectPicker
 
     init(root: String, projectPicker: GitProjectPicker) {
-        _store = State(initialValue: GitWorkflowStore(root: root))
+        let checkout = projectPicker.checkout
+        _store = State(initialValue: GitWorkflowStore(root: root, projectID: checkout.projectID, projectPath: checkout.path))
         self.projectPicker = projectPicker
     }
 
@@ -234,7 +236,7 @@ private struct GitWorkflowView: View {
         .toolbar(removing: .title)
         .safeAreaInset(edge: .top, spacing: 0) {
             if store.snapshot.pendingOperation != nil || store.snapshot.hasUnmergedFiles {
-                GitPendingOperationBanner(store: store, fixConflicts: fixConflictsWithAgent)
+                GitPendingOperationBanner(store: store) { showsConflictRepair = true }
             }
         }
         .disabled(store.operation != nil)
@@ -270,37 +272,15 @@ private struct GitWorkflowView: View {
         } message: { confirmation in
             Text(confirmationMessage(confirmation))
         }
-        .sheet(isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
-            if let error = store.error {
-                GitOperationFailureView(output: error, fixConflicts: conflictAction) { store.error = nil }
+        .sheet(isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
+            if let failure = store.failure {
+                GitOperationFailureView(store: store, failure: failure) { store.failure = nil }
                     .appThemeForeground()
             }
         }
-    }
-
-    private var conflictAction: (() -> Void)? {
-        guard store.snapshot.hasUnmergedFiles else { return nil }
-        return { fixConflictsWithAgent() }
-    }
-
-    private func fixConflictsWithAgent() {
-        let checkout = projectPicker.checkout
-        store.sheet = nil
-        store.error = nil
-        store.perform("Starting agent…") {
-            guard let project = appState.projects.first(where: { $0.id == checkout.projectID })
-                    ?? appState.projects.first(where: { $0.path == checkout.path }) else {
-                return String(localized: "The project for this checkout is no longer available.")
-            }
-            do {
-                let threadID = try await store.startConflictResolution(for: project, using: appState)
-                openWindow(id: "chat-window", value: ChatWindowValue(
-                    instanceId: UUID(), workspaceID: appState.activeWorkspace.id, sessionId: threadID
-                ))
-                return nil
-            } catch {
-                return error.localizedDescription
-            }
+        .sheet(isPresented: $showsConflictRepair) {
+            GitRepairSheet(store: store, failure: nil, back: nil) { showsConflictRepair = false }
+                .appThemeForeground()
         }
     }
 
@@ -510,10 +490,10 @@ private struct GitWorkflowView: View {
         switch sheet {
         case .commit(let amend):
             if case .ready(let tree) = repository.state {
-                GitWindowCommitSheet(tree: tree, amend: amend)
+                GitWindowCommitSheet(store: store, tree: tree, amend: amend)
             }
         case .pull:
-            GitPullSheet(store: store, fixConflicts: fixConflictsWithAgent)
+            GitPullSheet(store: store)
         case .push(.branch(let branch)):
             GitPushSheet(store: store, initialBranch: branch)
         case .push(.tag(let tag)):
@@ -536,7 +516,7 @@ private struct GitWorkflowView: View {
         case .reword(let commit):
             GitRewordSheet(store: store, commit: commit)
         case .interactiveRebase(let base, let steps):
-            GitInteractiveRebaseSheet(store: store, base: base, steps: steps, fixConflicts: fixConflictsWithAgent)
+            GitInteractiveRebaseSheet(store: store, base: base, steps: steps)
         case .stash:
             GitStashSheet(store: store)
         case .editGitIgnore(let patterns):
@@ -620,18 +600,20 @@ private struct GitWorkflowView: View {
 
 /// Owns the commit message for this Git window.
 private struct GitWindowCommitSheet: View {
+    let store: GitWorkflowStore
     let tree: GitWorkingTree
     let amend: GitAmendDraft?
     @State private var message: String
 
-    init(tree: GitWorkingTree, amend: GitAmendDraft?) {
+    init(store: GitWorkflowStore, tree: GitWorkingTree, amend: GitAmendDraft?) {
+        self.store = store
         self.tree = tree
         self.amend = amend
         _message = State(initialValue: amend?.message ?? "")
     }
 
     var body: some View {
-        GitCommitSheet(tree: tree, message: $message, amend: amend)
+        GitCommitSheet(tree: tree, message: $message, amend: amend, repairStore: store)
     }
 }
 

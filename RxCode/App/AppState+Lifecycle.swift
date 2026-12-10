@@ -444,24 +444,6 @@ extension AppState {
             ?? AppStorageKeys.rightInspectorLayout
         window.restoreInspectorLayout(forKey: workspaceDefaults.key(inspectorKey))
 
-        // Install the AskUserQuestion handlers. The question sheet calls submit when the
-        // user finishes answering, and skip when they dismiss without answering.
-        window.submitQuestionAnswersHandler = { [weak self, weak window] toolUseId, answers in
-            guard let self, let window else { return }
-            Task { await self.respondToAskUserQuestion(toolUseId: toolUseId, answers: answers, in: window) }
-        }
-        window.skipQuestionHandler = { [weak self, weak window] toolUseId in
-            guard let self, let window else { return }
-            Task { await self.skipAskUserQuestion(toolUseId: toolUseId, in: window) }
-        }
-
-        // Install the plan-card decision handler. The buttons on `PlanCardView` route
-        // through here to resolve the ExitPlanMode hook and apply any follow-up mode change.
-        window.planDecisionHandler = { [weak self, weak window] toolUseId, action in
-            guard let self, let window else { return }
-            Task { await self.respondToPlanDecision(toolUseId: toolUseId, action: action, in: window) }
-        }
-
         // Install the review-countdown handler. The Stop / Start-now buttons on
         // the countdown card route through here to the review scheduler.
         window.reviewCountdownHandler = { [weak self] parentSessionKey, action in
@@ -584,6 +566,18 @@ extension AppState {
     /// the bridge's state properties in sync with the underlying `sessionStates`.
     func setupChatBridge(_ bridge: ChatBridge, for window: WindowState) {
         registerLiveWindow(window)
+        window.submitQuestionAnswersHandler = { [weak self, weak window] toolUseId, answers in
+            guard let self, let window else { return }
+            Task { await self.respondToAskUserQuestion(toolUseId: toolUseId, answers: answers, in: window) }
+        }
+        window.skipQuestionHandler = { [weak self, weak window] toolUseId in
+            guard let self, let window else { return }
+            Task { await self.skipAskUserQuestion(toolUseId: toolUseId, in: window) }
+        }
+        window.planDecisionHandler = { [weak self, weak window] toolUseId, action in
+            guard let self, let window else { return }
+            Task { await self.respondToPlanDecision(toolUseId: toolUseId, action: action, in: window) }
+        }
         bridge.resolveVideoRules = { [weak self, weak window] settings, config in
             guard let self, let window,
                   let model = self.localModels.model(id: self.effectiveModelSelection(in: window).model),
@@ -722,9 +716,12 @@ extension AppState {
     /// Runs a reactive observation loop: reads AppState + WindowState properties into the bridge,
     /// then re-registers after each change. Stops when the bridge or window is deallocated.
     func startBridgeObservation(_ bridge: ChatBridge, for window: WindowState) {
+        weak var observedBridge = bridge
+        weak var observedWindow = window
         // Streaming state and global settings are observed in separate loops so that frequent
         // streaming updates don't trigger settings re-pushes (and vice versa).
         func observeStream() {
+            guard let bridge = observedBridge, let window = observedWindow else { return }
             withObservationTracking {
                 let state = streamState(in: window)
                 if bridge.messages.count != state.messages.count || bridge.isLoadingFromDisk != state.isLoadingFromDisk {
@@ -794,6 +791,7 @@ extension AppState {
             }
         }
         func observeSettings() {
+            guard let bridge = observedBridge else { return }
             withObservationTracking {
                 bridge.autoPreviewSettings = self.autoPreviewSettings
                 bridge.appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"

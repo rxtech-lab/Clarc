@@ -56,6 +56,11 @@ struct TaskCardModelRow: View {
                     footerLabel
                 }
             }
+            .task(id: selectedModelId) {
+                guard agent.isAssigned, provider == .acp else { return }
+                let selection = appState.taskModelSelection(for: task)
+                await appState.loadReasoningLevels(for: selection.provider, model: selection.model)
+            }
         }
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
 import ViewInspector
@@ -19,11 +20,13 @@ final class GitPullConflictTests: XCTestCase {
 
         let store = GitWorkflowStore(root: repo.path)
         await store.reload()
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        state.projects = [Project(name: "Pull checkout", path: repo.path)]
         var fixCount = 0
         let host = NSHostingController(rootView: Color.clear
             .frame(width: 900, height: 560)
             .sheet(item: Bindable(store).sheet) { _ in
-                GitPullSheet(store: store) { fixCount += 1 }
+                GitPullSheet(store: store).environment(state)
             })
         let window = NSWindow(contentViewController: host)
         window.center()
@@ -38,6 +41,8 @@ final class GitPullConflictTests: XCTestCase {
         let pull = String(localized: "Pull")
         let ok = String(localized: "OK")
         let fix = String(localized: "Fix with Agent")
+        let startRepair = String(localized: "Start Repair")
+        let back = String(localized: "Back")
         func press(_ title: String) async throws {
             let button = try await waitForButton(title, in: window)
             XCTAssertEqual(button.accessibilityPerformPress?(), true, title)
@@ -45,7 +50,10 @@ final class GitPullConflictTests: XCTestCase {
         try await press(pull)
         _ = try await waitForButton(ok, in: window)
         XCTAssertFalse(store.snapshot.hasUnmergedFiles)
-        XCTAssertNil(button(fix, in: window.attachedSheet))
+        try await press(fix)
+        _ = try await waitForButton(startRepair, in: window)
+        XCTAssertTrue(state.allSessionSummaries.isEmpty)
+        try await press(back)
         try await press(ok)
         try await press(String(localized: "Merge"))
         try await press(pull)
@@ -71,12 +79,13 @@ final class GitPullConflictTests: XCTestCase {
         XCTAssertEqual(agentButton.accessibilityFrame?(), agentFrame)
         XCTAssertEqual(okButton.accessibilityFrame?(), okFrame)
         try await press(fix)
-        XCTAssertEqual(fixCount, 1)
+        _ = try await waitForButton(startRepair, in: window)
+        try await press(back)
         try await press(ok)
 
         let banner = GitPendingOperationBanner(store: store) { fixCount += 1 }
         try banner.inspect().find(button: fix).tap()
-        XCTAssertEqual(fixCount, 2)
+        XCTAssertEqual(fixCount, 1)
         try await git("checkout", "--ours", "--", ".", at: repo)
         try await git("add", "--update", at: repo)
         await store.reload()
@@ -111,25 +120,93 @@ final class GitPullConflictTests: XCTestCase {
         state.agentBackendOverrides[.codex] = backend
         let sessionID = UUID().uuidString
         await backend.enqueueScript([.systemInit(sessionId: sessionID), .result(sessionId: sessionID)], forCwd: linked.path)
-        let thread = try await store.startConflictResolution(for: project, using: state)
-        await state.sessionStates[thread]?.streamTask?.value
-        XCTAssertEqual(thread, sessionID)
+        let model = try XCTUnwrap(AppState.availableCodexModels(state.codexModels).first)
+        let window = WindowState()
+        try await store.startRepair(failure: nil, model: model, project: project, using: state, in: window)
+        await state.sessionStates[try XCTUnwrap(window.currentSessionId)]?.streamTask?.value
+        XCTAssertEqual(window.currentSessionId, sessionID)
         let requests = await backend.receivedRequests
         XCTAssertEqual(requests.map(\.cwd), [linked.path])
         XCTAssertTrue(requests.first?.prompt.contains("stage only the resolved files") == true)
-        let summary = try XCTUnwrap(state.allSessionSummaries.first { $0.id == thread })
+        let summary = try XCTUnwrap(state.allSessionSummaries.first { $0.id == sessionID })
         XCTAssertEqual(summary.projectId, project.id)
         XCTAssertEqual(summary.worktreePath, linked.path)
 
         try Data("resolved".utf8).write(to: linked.appending(path: "conflicted-file-0.txt"))
         try await git("add", "conflicted-file-0.txt", at: linked)
         do {
-            _ = try await store.startConflictResolution(for: project, using: state)
+            try await store.startRepair(failure: nil, model: model, project: project, using: state, in: WindowState())
             XCTFail("A resolved index started another agent.")
         } catch AppError.streamFailed {
             let count = await backend.receivedRequests.count
             XCTAssertEqual(count, 1)
         }
+    }
+
+    func testNonConflictRepairUsesTheSelectedModelAndRoutesQuestionsToItsChat() async throws {
+        let repo = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: repo) }
+        try await initialize(repo)
+        let project = Project(name: "Repair checkout", path: repo.path)
+        let store = GitWorkflowStore(root: repo.path, projectID: project.id)
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        state.projects = [project]
+        state.selectedAgentProvider = .claudeCode
+        let backend = MockAgentBackend(provider: .codex)
+        state.agentBackendOverrides[.codex] = backend
+        let model = try XCTUnwrap(AppState.availableCodexModels(state.codexModels).last)
+        let sessionID = UUID().uuidString
+        let finish = AsyncStream<Void>.makeStream()
+        defer { finish.continuation.finish() }
+        await backend.enqueueScript([
+            .systemInit(sessionId: sessionID),
+            MockAgentBackend.Step(delay: 0, event: .assistant(AssistantMessage(role: "assistant", content: [
+                .toolUse(id: "status", name: "Bash", input: ["command": .string("git status --short")]),
+            ]))),
+            .result(sessionId: sessionID, sideEffect: {
+                for await _ in finish.stream {}
+            }),
+        ], forCwd: repo.path)
+
+        let bridge = ChatBridge()
+        let window = WindowState()
+        state.setupChatBridge(bridge, for: window)
+        let failure = GitOperationFailure(output: "Rejected https://test-user:test-secret@example.test/repo", operation: "Push")
+        try await store.startRepair(failure: failure, model: model, project: project, using: state, in: window)
+        let pendingID = try XCTUnwrap(window.currentSessionId)
+        if pendingID != sessionID {
+            _ = await state.awaitSessionRename(pendingKey: pendingID, timeout: 5)
+        }
+        XCTAssertEqual(window.currentSessionId, sessionID)
+        let requests = await backend.receivedRequests
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.model, model.id)
+        XCTAssertEqual(request.permissionMode, .default)
+        XCTAssertEqual(request.cwd, repo.path)
+        XCTAssertTrue(request.prompt.contains("Rejected https://example.test/repo"))
+        XCTAssertFalse(request.prompt.contains("test-secret"))
+        XCTAssertFalse(request.prompt.contains("stage only the resolved files"))
+
+        let (token, pending) = await state.permission.subscribe()
+        let question = Task {
+            try await state.handleAskUser(arguments: .object([
+                "question": .string("Which branch should I keep?"),
+                "options": .array([.string("Current"), .string("Incoming")]),
+            ]), sessionKey: sessionID)
+        }
+        let queued = await pending.first { @Sendable request in request.toolName == "AskUserQuestion" }
+        await state.permission.unsubscribe(token: token)
+        let tool = try XCTUnwrap(queued)
+        state.queuePermissionRequest(tool)
+        XCTAssertEqual(window.presentedPermissionId, tool.id)
+        let answer = try XCTUnwrap(window.submitQuestionAnswersHandler)
+        answer(tool.id, [0: .single("Current")])
+        let result = try await question.value
+        XCTAssertEqual(result["content"]?.arrayValue?.first?["text"]?.stringValue, "User answered: Current")
+        XCTAssertTrue(state.isStreaming(in: window))
+        XCTAssertEqual(bridge.messages.reversed().lazy.compactMap { $0.toolCalls.last }.first?.id, "status")
+        finish.continuation.finish()
+        await state.sessionStates[sessionID]?.streamTask?.value
     }
 
     private func initialize(_ repo: URL, fileCount: Int = 1) async throws {

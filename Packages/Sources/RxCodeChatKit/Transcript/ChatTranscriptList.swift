@@ -97,41 +97,7 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
         agentConversation: Bool = false
     ) -> [ChatTranscriptListItem] {
         if agentConversation {
-            let folded = foldingTapbacks(messages)
-            let rows = applyingAgentLayout(folded.messages.compactMap { message in
-                guard !message.isLegacyAgentNotice, !message.isCompactBoundary else { return nil }
-                var visible = message
-                // show_ui is a message to the user. Its rendered content, like
-                // text and attachments, remains part of the conversation.
-                visible.blocks.removeAll { block in
-                    if let tool = block.toolCall { return !JSONUITool.matches(tool) }
-                    let text = block.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    return text.isEmpty || (message.role == .assistant && CLIMetaEnvelope.isNoResponseRequested(text))
-                }
-                // The checklist reads the original reply. Its pause signal is
-                // redundant after the agent's question in the conversation.
-                if visible.role == .assistant, !visible.isError,
-                   let index = visible.blocks.indices.last,
-                   let text = visible.blocks[index].text,
-                   let body = removingWaitingFooter(from: text) {
-                    if body.isEmpty {
-                        visible.blocks.remove(at: index)
-                    } else {
-                        visible.blocks[index].text = body
-                    }
-                }
-                guard !visible.blocks.isEmpty || !visible.attachmentPaths.isEmpty else { return nil }
-                visible.duration = nil
-                return .message(visible)
-            })
-            guard !folded.reactions.isEmpty else { return rows }
-            return rows.map { row in
-                guard case .message(let message) = row.kind, let reactions = folded.reactions[message.id] else { return row }
-                var row = row
-                row.agentLayout?.reactions = reactions
-                row.agentLayout?.receivedTapback = folded.deliveries[message.id]
-                return row
-            }
+            return agentItems(for: AgentConversationProjection.visibleMessages(messages))
         }
         return chatMessageGroups(messages, minGroupSize: transientGroupMinSize).compactMap { group in
             if group.isTransientGroup {
@@ -139,6 +105,45 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
             }
             guard let message = group.messages.first else { return nil }
             return .message(message)
+        }
+    }
+
+    /// Rows of an agent conversation whose messages are already projected.
+    @MainActor private static func agentItems(for messages: [ChatMessage]) -> [ChatTranscriptListItem] {
+        let folded = foldingTapbacks(messages)
+        let rows = applyingAgentLayout(folded.messages.compactMap { message in
+            guard !message.isLegacyAgentNotice, !message.isCompactBoundary else { return nil }
+            var visible = message
+            // show_ui is a message to the user. Its rendered content, like
+            // text and attachments, remains part of the conversation.
+            visible.blocks.removeAll { block in
+                if let tool = block.toolCall { return !JSONUITool.matches(tool) }
+                let text = block.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return text.isEmpty || (message.role == .assistant && CLIMetaEnvelope.isNoResponseRequested(text))
+            }
+            // The checklist reads the original reply. Its pause signal is
+            // redundant after the agent's question in the conversation.
+            if visible.role == .assistant, !visible.isError,
+               let index = visible.blocks.indices.last,
+               let text = visible.blocks[index].text,
+               let body = removingWaitingFooter(from: text) {
+                if body.isEmpty {
+                    visible.blocks.remove(at: index)
+                } else {
+                    visible.blocks[index].text = body
+                }
+            }
+            guard !visible.blocks.isEmpty || !visible.attachmentPaths.isEmpty else { return nil }
+            visible.duration = nil
+            return .message(visible)
+        })
+        guard !folded.reactions.isEmpty else { return rows }
+        return rows.map { row in
+            guard case .message(let message) = row.kind, let reactions = folded.reactions[message.id] else { return row }
+            var row = row
+            row.agentLayout?.reactions = reactions
+            row.agentLayout?.receivedTapback = folded.deliveries[message.id]
+            return row
         }
     }
 
@@ -159,17 +164,14 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
     @MainActor public static func completedAgentReplies(
         in messages: [ChatMessage], since startedAt: Date, includingUnfinishedTail: Bool = false
     ) -> [(messageID: UUID, texts: [String])] {
-        // Keep earlier user messages so tapbacks can still find the bubbles they refer to.
-        let turn = messages.compactMap { message -> ChatMessage? in
-            if message.role == .user { return message }
-            guard message.role == .assistant, !message.isError, message.timestamp >= startedAt else { return nil }
-            guard !includingUnfinishedTail, message.isStreaming, let index = message.blocks.lastIndex(where: \.isText),
-                  let text = message.blocks[index].text else { return message }
-            var finished = message
-            finished.blocks[index].text = agentMessageParagraphs(text, includingUnfinishedTail: false).joined(separator: "\n\n")
-            return finished
+        // Project the whole conversation first: whether plain text shows
+        // depends on earlier turns. Keep earlier user messages so tapbacks can
+        // still find the bubbles they refer to. Streaming turns show only
+        // completed messaging calls, so there is no unfinished text to trim.
+        let turn = AgentConversationProjection.visibleMessages(messages).filter { message in
+            message.role == .user || (message.role == .assistant && !message.isError && message.timestamp >= startedAt)
         }
-        return items(for: turn, agentConversation: true).compactMap { row in
+        return agentItems(for: turn).compactMap { row in
             guard case .message(let message) = row.kind, message.role == .assistant else { return nil }
             let texts = agentTextParagraphs(of: message).filter { AgentMessageMarkup.parseTapback($0) == nil }
             return texts.isEmpty ? nil : (message.id, texts)

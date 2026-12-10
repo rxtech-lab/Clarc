@@ -176,6 +176,8 @@ struct MobileInputBar: View {
         .padding(.trailing, 6)
         .padding(.vertical, 6)
         .frame(minHeight: 48)
+        // The transcript yields space to the bounded composer as the keyboard opens.
+        .fixedSize(horizontal: false, vertical: true)
         .background(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(isStreaming ? AnyShapeStyle(animatedBackgroundGradient) : AnyShapeStyle(.clear))
@@ -195,6 +197,8 @@ struct MobileInputBar: View {
             x: 0,
             y: 0
         )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mobile-chat-composer-panel")
     }
 
     private var inputField: some View {
