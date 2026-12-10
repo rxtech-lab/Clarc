@@ -14,6 +14,7 @@ extension ACPService {
         cwd: String,
         sessionId: String?,
         model: String?,
+        effort: String? = nil,
         spec: ACPClientSpec,
         permissionMode: PermissionMode,
         clientSessionKey: String,
@@ -30,6 +31,7 @@ extension ACPService {
                     cwd: cwd,
                     incomingSessionId: sessionId,
                     model: model,
+                    effort: effort,
                     spec: spec,
                     permissionMode: permissionMode,
                     clientSessionKey: clientSessionKey,
@@ -64,7 +66,22 @@ extension ACPService {
             try await self.runProbeSequence(
                 key: key, spec: spec, cwd: cwd,
                 allowSessionFailure: allowSessionFailure
-            )
+            )?.model
+        }
+    }
+
+    func probeThinkingLevels(spec: ACPClientSpec, cwd: String, model: String) async throws -> [ReasoningLevel] {
+        try await withEphemeralAgent(spec: spec, cwd: cwd, label: "thinking-probe", timeout: .seconds(15), model: model) { key in
+            guard let result = try await self.runProbeSequence(key: key, spec: spec, cwd: cwd) else { return [] }
+            let config = result.model
+            if let config, !model.isEmpty, model != config.currentValue {
+                guard config.options.contains(where: { $0.value == model }) else { return [] }
+                let updated = try await self.setConfigOption(key: key, sessionId: result.sessionId, id: config.configId, value: model)
+                if updated["configOptions"]?.arrayValue != nil {
+                    return Self.parseThinkingSelector(from: updated)?.levels ?? []
+                }
+            }
+            return result.thinking?.levels ?? []
         }
     }
 
@@ -76,13 +93,14 @@ extension ACPService {
         cwd: String,
         label: String,
         timeout: Duration,
+        model: String? = nil,
         body: @escaping @Sendable (String) async throws -> T
     ) async throws -> T {
         let streamId = UUID()
         let key = "\(label)-\(streamId.uuidString)"
         logger.info("[ACP] \(label, privacy: .public) start: \(spec.displayName, privacy: .public) (launch=\(spec.launch.displayKind, privacy: .public)) cwd=\(cwd, privacy: .public)")
 
-        let (process, stdin, stdout, stderr) = try await spawn(spec: spec, model: nil, cwd: cwd)
+        let (process, stdin, stdout, stderr) = try await spawn(spec: spec, model: model.flatMap { $0.isEmpty ? nil : $0 }, cwd: cwd)
         logger.info("[ACP] \(label, privacy: .public) spawned pid=\(process.processIdentifier) for \(spec.displayName, privacy: .public)")
 
         var entry = SessionEntry(
@@ -135,9 +153,9 @@ extension ACPService {
         spec: ACPClientSpec,
         cwd: String,
         allowSessionFailure: Bool = false
-    ) async throws -> ACPModelConfig? {
+    ) async throws -> (sessionId: String, model: ACPModelConfig?, thinking: ThinkingSelector?)? {
         logger.info("[ACP] probe → initialize \(spec.displayName, privacy: .public)")
-        _ = try await sendRequest(
+        let initialized = try await sendRequest(
             key: key,
             method: "initialize",
             params: Self.initializeParams(for: spec)
@@ -147,14 +165,9 @@ extension ACPService {
         logger.info("[ACP] probe → session/new \(spec.displayName, privacy: .public)")
         let newResult: JSONValue
         do {
-            newResult = try await sendRequest(
-                key: key,
-                method: "session/new",
-                params: [
-                    "cwd": .string(cwd),
-                    "mcpServers": .array([])
-                ]
-            )
+            newResult = try await createSession(key: key, spec: spec, initialized: initialized, params: [
+                "cwd": .string(cwd), "mcpServers": .array([])
+            ])
         } catch {
             guard allowSessionFailure else { throw error }
             logger.info("[ACP] package launched but session/new failed for \(spec.displayName, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -169,7 +182,10 @@ extension ACPService {
         } else {
             logger.info("[ACP] probe found no model selector for \(spec.displayName, privacy: .public)")
         }
-        return config
+        guard let sessionId = newResult["sessionId"]?.stringValue else {
+            throw ACPError.protocolMismatch("session/new returned no sessionId")
+        }
+        return (sessionId, config, Self.parseThinkingSelector(from: newResult))
     }
 
     // MARK: - Turn Runner
@@ -180,6 +196,7 @@ extension ACPService {
         cwd: String,
         incomingSessionId: String?,
         model: String?,
+        effort: String? = nil,
         spec: ACPClientSpec,
         permissionMode: PermissionMode,
         clientSessionKey: String,
@@ -225,6 +242,7 @@ extension ACPService {
                     poolKey: resolvedKey,
                     prompt: prompt,
                     model: model,
+                    effort: effort,
                     permissionMode: permissionMode,
                     useThreadModelForAutoReview: useThreadModelForAutoReview,
                     continuation: continuation
@@ -245,6 +263,7 @@ extension ACPService {
                 cwd: cwd,
                 incomingSessionId: incomingSessionId,
                 model: model,
+                effort: effort,
                 spec: spec,
                 permissionMode: permissionMode,
                 mcpServers: mcpServers,
@@ -306,6 +325,7 @@ extension ACPService {
         cwd: String,
         incomingSessionId: String?,
         model: String?,
+        effort: String? = nil,
         spec: ACPClientSpec,
         permissionMode: PermissionMode,
         mcpServers: [JSONValue] = [],
@@ -395,28 +415,13 @@ extension ACPService {
             "cwd": .string(cwd),
             "mcpServers": .array(filteredMCPServers)
         ]
-        let newResult: JSONValue
-        do {
-            newResult = try await sendRequest(key: bootstrapKey, method: "session/new", params: newParams)
-        } catch ACPError.agentError(let code, _) where code == ACPError.authRequiredCode {
-            // Replay the method the user signed in with; the agent may keep
-            // credentials per process rather than persisting them.
-            guard let methodId = spec.authMethodId,
-                  ACPAuthMethod.parse(initializeResult: initResult).contains(where: { $0.id == methodId })
-            else { throw ACPError.authRequired(clientName: spec.displayName) }
-            logger.info("[ACP] session/new requires auth; replaying authenticate methodId=\(methodId, privacy: .public)")
-            _ = try await sendRequest(key: bootstrapKey, method: "authenticate", params: ["methodId": .string(methodId)])
-            do {
-                newResult = try await sendRequest(key: bootstrapKey, method: "session/new", params: newParams)
-            } catch ACPError.agentError(let code, _) where code == ACPError.authRequiredCode {
-                throw ACPError.authRequired(clientName: spec.displayName)
-            }
-        }
+        let newResult = try await createSession(key: bootstrapKey, spec: spec, initialized: initResult, params: newParams)
         guard let agentSessionId = newResult.objectValue?["sessionId"]?.stringValue else {
             throw ACPError.protocolMismatch("session/new returned no sessionId")
         }
         let modelConfig = Self.parseModelConfig(from: newResult)
         let modeSelector = Self.parseModeSelector(from: newResult)
+        let thinkingSelector = Self.parseThinkingSelector(from: newResult)
         _ = incomingSessionId
 
         // Re-key the pool entry to the agent's sessionId so subsequent turns
@@ -430,6 +435,7 @@ extension ACPService {
                 moved.agentSessionId = agentSessionId
                 moved.modelConfigId = modelConfig?.configId
                 moved.modeSelector = modeSelector
+                moved.thinkingSelector = thinkingSelector
                 sessions[canonicalKey] = moved
             }
             streamToKey[streamId] = canonicalKey
@@ -439,6 +445,7 @@ extension ACPService {
                 $0.agentSessionId = agentSessionId
                 $0.modelConfigId = modelConfig?.configId
                 $0.modeSelector = modeSelector
+                $0.thinkingSelector = thinkingSelector
             }
         }
 
@@ -462,6 +469,8 @@ extension ACPService {
         if !isEphemeral {
             await applyPermissionMode(key: canonicalKey, streamId: streamId)
         }
+        await applyThinking(effort, key: canonicalKey, sessionId: agentSessionId)
+        publishThinkingLevels(key: canonicalKey, requestedModel: model)
 
         continuation.yield(.system(SystemEvent(
             subtype: "session_started",
@@ -485,6 +494,7 @@ extension ACPService {
         poolKey: String,
         prompt: String,
         model: String?,
+        effort: String?,
         permissionMode: PermissionMode,
         useThreadModelForAutoReview: Bool,
         continuation: AsyncStream<StreamEvent>.Continuation
@@ -523,7 +533,7 @@ extension ACPService {
 
         // Apply model change if the user picked a different one for this turn.
         if let modelConfigId, let model, !model.isEmpty {
-            let cfg = ACPModelConfig(configId: modelConfigId, currentValue: nil, options: [
+            let cfg = ACPModelConfig(configId: modelConfigId, currentValue: sessions[poolKey]?.model, options: [
                 ACPModelOption(value: model, name: model, description: nil)
             ])
             try await applyModelSelection(
@@ -534,6 +544,8 @@ extension ACPService {
             )
         }
         await applyPermissionMode(key: poolKey, streamId: streamId)
+        await applyThinking(effort, key: poolKey, sessionId: agentSessionId)
+        publishThinkingLevels(key: poolKey, requestedModel: model)
 
         continuation.yield(.system(SystemEvent(
             subtype: "session_started",
@@ -568,18 +580,75 @@ extension ACPService {
               modelConfig.currentValue != model
         else { return }
         do {
-            let response = try await sendRequest(
-                key: key,
-                method: "session/set_config_option",
-                params: [
-                    "sessionId": .string(agentSessionId),
-                    "configId": .string(modelConfig.configId),
-                    "value": .string(model)
-                ]
-            )
+            let response = try await setConfigOption(key: key, sessionId: agentSessionId, id: modelConfig.configId, value: model)
+            recordThinkingConfig(key: key, response: response)
             mutateSession(key) { $0.model = Self.parseModelConfig(from: response)?.currentValue ?? model }
         } catch {
             logger.warning("[ACP] session/set_config_option failed for model \(model, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func createSession(key: String, spec: ACPClientSpec, initialized: JSONValue, params: [String: JSONValue]) async throws -> JSONValue {
+        do {
+            return try await sendRequest(key: key, method: "session/new", params: params)
+        } catch ACPError.agentError(let code, _) where code == ACPError.authRequiredCode {
+            guard let methodId = spec.authMethodId,
+                  ACPAuthMethod.parse(initializeResult: initialized).contains(where: { $0.id == methodId })
+            else { throw ACPError.authRequired(clientName: spec.displayName) }
+            _ = try await sendRequest(key: key, method: "authenticate", params: ["methodId": .string(methodId)])
+            do {
+                return try await sendRequest(key: key, method: "session/new", params: params)
+            } catch ACPError.agentError(let code, _) where code == ACPError.authRequiredCode {
+                throw ACPError.authRequired(clientName: spec.displayName)
+            }
+        }
+    }
+
+    func setConfigOption(key: String, sessionId: String, id: String, value: String) async throws -> JSONValue {
+        try await sendRequest(key: key, method: "session/set_config_option", params: [
+            "sessionId": .string(sessionId), "configId": .string(id), "value": .string(value)
+        ])
+    }
+
+    func recordThinkingConfig(key: String, response: JSONValue) {
+        guard response["configOptions"]?.arrayValue != nil else { return }
+        mutateSession(key) { $0.thinkingSelector = Self.parseThinkingSelector(from: response) }
+    }
+
+    func publishThinkingLevels(key: String, requestedModel: String? = nil) {
+        guard let entry = sessions[key], !entry.isEphemeral else { return }
+        let model = requestedModel ?? entry.model ?? ""
+        entry.continuation?.yield(.acpThinkingLevelsDiscovered(
+            clientId: entry.spec.id, model: model, levels: entry.thinkingSelector?.levels ?? []
+        ))
+    }
+
+    func applyThinking(_ requested: String?, key: String, sessionId: String) async {
+        guard let entry = sessions[key], let selector = entry.thinkingSelector else { return }
+        let defaultKey = "\(entry.model ?? "")::\(selector.id)"
+        let explicit = selector.levels.first { $0.id == requested }?.id
+        guard let target = explicit ?? entry.thinkingDefaults[defaultKey],
+              selector.levels.contains(where: { $0.id == target }) else { return }
+
+        if selector.currentValue != target {
+            do {
+                let response = try await setConfigOption(key: key, sessionId: sessionId, id: selector.id, value: target)
+                recordThinkingConfig(key: key, response: response)
+                if response["configOptions"]?.arrayValue != nil {
+                    guard sessions[key]?.thinkingSelector?.currentValue == target else { return }
+                } else {
+                    mutateSession(key) { $0.thinkingSelector?.currentValue = target }
+                }
+                if explicit != nil, entry.thinkingDefaults[defaultKey] == nil {
+                    mutateSession(key) { $0.thinkingDefaults[defaultKey] = selector.currentValue }
+                }
+            } catch {
+                logger.warning("[ACP] could not change thinking level: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+        }
+        if explicit == nil {
+            mutateSession(key) { $0.thinkingDefaults.removeValue(forKey: defaultKey) }
         }
     }
 

@@ -11,6 +11,7 @@ public enum StreamEvent: Sendable {
     case todoSnapshot(TodoSnapshotEvent)
     case computerUseWindows([ComputerUseMonitorWindow])
     case acpModelsDiscovered(ACPModelsDiscoveredEvent)
+    case acpThinkingLevelsDiscovered(clientId: String, model: String, levels: [ReasoningLevel])
     case acpSteeringAvailable(Bool)
     case acpSteeredMessage(ChatMessage, confirmed: Bool)
 

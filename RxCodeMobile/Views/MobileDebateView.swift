@@ -342,28 +342,60 @@ struct MobileDebateView: View {
         let threads = (snapshot.implementationThreadIDs ?? []).compactMap { id in
             state.sessions.first { $0.id == id }
         }
-        HStack(spacing: 10) {
-            Label("Plan approved", systemImage: "checkmark.seal.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(ClaudeTheme.statusSuccess)
-            Spacer(minLength: 8)
+        Group {
             if threads.count == 1, let thread = threads.first {
-                Button("Open Implementation") { open(thread) }
-                    .buttonStyle(.glassProminent)
-                    .accessibilityIdentifier("debate-open-implementation")
+                Button {
+                    open(thread)
+                } label: {
+                    implementationLabel("Open Implementation", indicator: "chevron.forward")
+                }
+                .buttonStyle(MobileCardButtonStyle())
+                .accessibilityIdentifier("debate-open-implementation")
             } else if !threads.isEmpty {
-                Menu("Implementations") {
+                Menu {
                     ForEach(threads) { thread in
                         Button(thread.title) { open(thread) }
                     }
+                } label: {
+                    implementationLabel("Implementations", indicator: "chevron.up.chevron.down")
+                        .mobileCardSurface()
                 }
-                .buttonStyle(.glassProminent)
                 .accessibilityIdentifier("debate-open-implementation")
+            } else {
+                implementationLabel("Plan approved")
+                    .mobileCardSurface()
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .glassEffect(in: .rect(cornerRadius: 24))
-        .padding(.horizontal, 12).padding(.bottom, 8)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func implementationLabel(_ title: LocalizedStringKey, indicator: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            MobileCardIconTile(systemImage: "checkmark", tint: ClaudeTheme.statusSuccess)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                if indicator != nil {
+                    Text("Plan approved")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let indicator {
+                Image(systemName: indicator)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     private func open(_ thread: SessionSummary) {

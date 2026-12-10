@@ -438,7 +438,7 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
         case let .read(id, _):
             let goal = dynamicSessions.first { $0.id == id }?.title ?? ""
             return try encoder.encode(DebateSnapshot(goal: goal, revision: UUID(), messages: debateMessages,
-                                                     speaker: nil, liveText: nil, error: nil, approved: false,
+                                                     speaker: nil, liveText: nil, error: nil, approved: !debateImplementations.isEmpty,
                                                      versions: debateVersion.map { [$0] } ?? [],
                                                      approvedVersionID: debateImplementations.isEmpty ? nil : debateVersion?.id,
                                                      canResume: false, canImplement: debateVersion != nil,

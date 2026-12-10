@@ -24,6 +24,28 @@ struct TranscriptMessageSliderTests {
     }
 
     #if os(macOS)
+    @Test func scrollingInvalidatesTheVisibleDocument() {
+        _ = NSApplication.shared
+        let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 440, height: 340))
+        let table = RedrawTrackingTable()
+        scroll.documentView = table
+        table.frame.size = CGSize(width: 440, height: 1_200)
+        let clip = scroll.contentView
+        // Deliver bounds changes explicitly, so the AppKit scroll operation's
+        // own invalidations cannot satisfy the transcript's redraw assertion.
+        clip.postsBoundsChangedNotifications = false
+        let surface = TranscriptScrollSurface { _, _ in }
+        surface.attach(to: table)
+
+        for offset in [400.0, 200.0] {
+            clip.scroll(to: CGPoint(x: 0, y: offset))
+            table.invalidatedRects.removeAll()
+            NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip)
+            #expect(abs(clip.documentVisibleRect.minY - offset) < 0.5)
+            #expect(table.invalidatedRects.contains(clip.documentVisibleRect))
+        }
+    }
+
     @Test func multilineUserCardFitsItsTranscriptCell() async throws {
         _ = NSApplication.shared
         let model = SliderTestModel()
@@ -402,6 +424,15 @@ struct TranscriptMessageSliderTests {
 }
 
 #if os(macOS)
+private final class RedrawTrackingTable: NSTableView {
+    var invalidatedRects: [CGRect] = []
+
+    override func setNeedsDisplay(_ invalidRect: NSRect) {
+        invalidatedRects.append(invalidRect)
+        super.setNeedsDisplay(invalidRect)
+    }
+}
+
 @MainActor @Observable
 private final class SliderTestModel {
     var isAtBottom = true

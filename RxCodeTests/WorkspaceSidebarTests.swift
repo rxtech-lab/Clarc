@@ -398,7 +398,7 @@ final class WorkspaceSidebarTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         XCTAssertNil(store.operation)
-        XCTAssertNil(store.error)
+        XCTAssertNil(store.failure)
     }
 
     func testGitSidebarSectionContextMenusCreateBranchAndTag() async throws {

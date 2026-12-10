@@ -142,7 +142,8 @@ extension ACPService {
             params["value"] = .string(target)
         }
         do {
-            _ = try await sendRequest(key: key, method: method, params: params)
+            let response = try await sendRequest(key: key, method: method, params: params)
+            recordThinkingConfig(key: key, response: response)
             logger.info("[ACP] mode → \(target, privacy: .public)")
             return true
         } catch {

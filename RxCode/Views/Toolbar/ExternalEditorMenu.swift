@@ -227,6 +227,7 @@ struct ExternalEditorMenu: View {
             }
         } label: {
             Image(systemName: "chevron.left.forwardslash.chevron.right")
+                .toolbarLabelForeground()
         }
         .help("Open in External Editor")
         .disabled(windowState.selectedProject == nil)

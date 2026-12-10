@@ -5,11 +5,13 @@ struct GitCommitSheet: View {
     let tree: GitWorkingTree
     @Binding var message: String
     var amend: GitAmendDraft? = nil
+    var repairStore: GitWorkflowStore? = nil
     @Environment(AppState.self) private var appState
     @Environment(RepositoryStatus.self) private var repository
     @Environment(\.dismiss) private var dismiss
     @State private var operation: LocalizedStringResource?
     @State private var error: String?
+    @State private var commitFailure: GitOperationFailure?
     @FocusState private var editingMessage: Bool
 
     private var canCommit: Bool {
@@ -25,6 +27,14 @@ struct GitCommitSheet: View {
     }
 
     var body: some View {
+        if let repairStore, let commitFailure {
+            GitOperationFailureView(store: repairStore, failure: commitFailure) { self.commitFailure = nil }
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 Label(checkoutLabel, systemImage: "arrow.triangle.branch")
@@ -138,7 +148,11 @@ struct GitCommitSheet: View {
             await repository.refresh(at: path)
             operation = nil
             if let failure {
-                error = failure
+                if repairStore != nil {
+                    commitFailure = GitOperationFailure(output: failure, operation: amend == nil ? "Commit" : "Amend Commit")
+                } else {
+                    error = failure
+                }
             } else {
                 message = ""
                 dismiss()

@@ -335,7 +335,7 @@ struct TaskFormSheet: View {
         .task(id: "\(task.agent.provider?.rawValue ?? ""):\(task.agent.model ?? "")") {
             guard !isStory, task.agent.isAssigned else { return }
             let selection = appState.taskModelSelection(for: task)
-            await appState.loadReasoningLevels(for: selection.provider)
+            await appState.loadReasoningLevels(for: selection.provider, model: selection.model)
             guard !Task.isCancelled, let effort = task.agent.effort else { return }
             let levels = appState.reasoningLevels(for: selection.provider, model: selection.model)
             if appState.reasoningLevelsByProvider[selection.provider] != nil, !levels.contains(where: { $0.id == effort }) {

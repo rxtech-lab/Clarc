@@ -62,6 +62,7 @@ extension AppState {
     func updateACPClient(_ spec: ACPClientSpec) {
         guard let idx = acpClients.firstIndex(where: { $0.id == spec.id }) else { return }
         acpClients[idx] = spec
+        acpThinkingLevelsByClient[spec.id] = nil
         saveACPClients()
         reconcileACPUsageIntegrations()
         Task { await refreshUsagePlugins() }
@@ -79,6 +80,7 @@ extension AppState {
             }
         }
         acpClients.removeAll { $0.id == id }
+        acpThinkingLevelsByClient[id] = nil
         let usageIDs = Set(usageDashboard.integrations.filter { $0.pluginID.hasPrefix("acp-") && $0.resource == id }.map(\.id))
         usageDashboard.integrations.removeAll { usageIDs.contains($0.id) }
         usageDashboard.cards.removeAll { usageIDs.contains($0.integrationID) }
@@ -288,6 +290,7 @@ extension AppState {
     func refreshACPClientModels(id: String) async {
         guard let idx = acpClients.firstIndex(where: { $0.id == id }) else { return }
         let current = acpClients[idx]
+        acpThinkingLevelsByClient[id] = nil
         let updated = await probedSpec(current, agentId: current.registryId ?? current.id)
         if let liveIdx = acpClients.firstIndex(where: { $0.id == id }) {
             acpClients[liveIdx] = updated

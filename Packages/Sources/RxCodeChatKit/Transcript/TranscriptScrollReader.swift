@@ -123,10 +123,13 @@ final class TranscriptScrollSurface: NSObject {
         let offset = clip.bounds.minY
         guard offset != lastOffsetY else { return }
         lastOffsetY = offset
+        let visible = clip.documentVisibleRect
+        // AppKit normally invalidates only the newly exposed strip. Redraw the
+        // visible document so hosted SwiftUI and Markdown rows move together.
+        table.setNeedsDisplay(visible)
         guard table.bounds.height > clip.bounds.height,
               liveScrolling || hasWheelInput(in: clip) else { return }
         liveFollow.cancel()
-        let visible = clip.documentVisibleRect
         reportScroll(in: table, visible: visible, atBottom: visible.maxY >= table.bounds.maxY - 1)
     }
 

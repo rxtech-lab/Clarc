@@ -5,21 +5,23 @@ import RxCodeCore
 extension AppState {
     /// The thinking levels the given provider accepts.
     ///
-    /// Empty until `loadReasoningLevels(for:)` has answered, and empty forever
-    /// for a provider with no reasoning control — the picker reads both the
-    /// same way and hides itself, which is the right thing to show while the
-    /// answer is still in flight.
+    /// Empty while discovery is pending or when the provider has no selector.
     func reasoningLevels(for provider: AgentProvider, model: String? = nil) -> [ReasoningLevel] {
+        if provider == .acp, let selection = acpSelectionParts(for: model) {
+            return acpThinkingLevelsByClient[selection.clientId]?[selection.model] ?? []
+        }
         if provider == .codex, let model, let levels = codexLevelsByModel[model] { return levels }
         return reasoningLevelsByProvider[provider] ?? []
     }
 
-    /// Ask a provider's backend what it accepts, and cache it.
-    ///
-    /// Cached per provider rather than fetched per menu-open because the answer
-    /// is a property of the agent binary, not of the thread, and the menu would
-    /// otherwise have to render before the answer arrived.
-    func loadReasoningLevels(for provider: AgentProvider) async {
+    /// Cache backend discovery for the picker. ACP options depend on the
+    /// selected client and model.
+    func loadReasoningLevels(for provider: AgentProvider, model: String? = nil, cwd: String = NSHomeDirectory()) async {
+        if provider == .acp {
+            guard let selection = acpSelectionParts(for: model) else { return }
+            await loadACPThinkingLevels(clientId: selection.clientId, model: selection.model, cwd: cwd)
+            return
+        }
         guard reasoningLevelsByProvider[provider] == nil else { return }
         let levels = await backend(for: provider).availableReasoningLevels()
         if provider == .codex, agentBackendOverrides[provider] == nil {
@@ -30,10 +32,47 @@ extension AppState {
         }
     }
 
+    func loadACPThinkingLevels(clientId: String, model: String, cwd: String) async {
+        guard acpThinkingLevelsByClient[clientId]?[model] == nil,
+              let spec = acpClients.first(where: { $0.id == clientId && $0.enabled }) else { return }
+        let key = "\(clientId)::\(model)"
+        if let pending = acpThinkingProbes[key] {
+            if let levels = await pending.value,
+               acpThinkingLevelsByClient[clientId]?[model] == nil,
+               acpClients.contains(spec) {
+                recordACPThinkingLevels(levels, clientId: clientId, model: model)
+            }
+            return
+        }
+        let probe = Task { [acp] in
+            try? await acp.probeThinkingLevels(spec: spec, cwd: cwd, model: model)
+        }
+        acpThinkingProbes[key] = probe
+        let levels = await probe.value
+        acpThinkingProbes[key] = nil
+        if let levels, acpThinkingLevelsByClient[clientId]?[model] == nil, acpClients.contains(spec) {
+            recordACPThinkingLevels(levels, clientId: clientId, model: model)
+        }
+    }
+
+    func recordACPThinkingLevels(_ levels: [ReasoningLevel], clientId: String, model: String) {
+        guard acpClients.contains(where: { $0.id == clientId }),
+              acpThinkingLevelsByClient[clientId]?[model] != levels else { return }
+        acpThinkingLevelsByClient[clientId, default: [:]][model] = levels
+        scheduleMobileSnapshotBroadcast()
+    }
+
     /// The effort to actually send to `provider`, or `nil` if it wouldn't take it.
     func sanitizedEffort(_ effort: String?, for provider: AgentProvider, model: String? = nil) async -> String? {
         guard let effort else { return nil }
-        await loadReasoningLevels(for: provider)
+        if provider == .acp {
+            guard let selection = acpSelectionParts(for: model),
+                  acpClients.contains(where: { $0.id == selection.clientId && $0.enabled }) else { return nil }
+            // The live session validates against the selector after changing
+            // models. A discovery probe may be unavailable or out of date.
+            return effort.isEmpty ? nil : effort
+        }
+        await loadReasoningLevels(for: provider, model: model)
         guard reasoningLevels(for: provider, model: model).contains(where: { $0.id == effort }) else {
             logger.info("[Effort] dropped \(effort, privacy: .public) — \(provider.rawValue, privacy: .public) does not accept it")
             return nil

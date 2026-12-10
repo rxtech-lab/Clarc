@@ -861,6 +861,8 @@ final class AppState: IDEToolHandling {
     /// A property of the agent binary rather than of any thread, so it is
     /// fetched once per provider and read by the composer's effort picker.
     var codexLevelsByModel: [String: [ReasoningLevel]] = [:]
+    var acpThinkingLevelsByClient: [String: [String: [ReasoningLevel]]] = [:]
+    @ObservationIgnored var acpThinkingProbes: [String: Task<[ReasoningLevel]?, Never>] = [:]
     var reasoningLevelsByProvider: [AgentProvider: [ReasoningLevel]] = [:]
     let acpRegistryService = ACPRegistryService()
     let openAISummarization = OpenAISummarizationService()

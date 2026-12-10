@@ -217,7 +217,8 @@ struct EffortPickerSheet: View {
         // The sheet can be opened (⌘-shortcut, `/effort`) before the composer
         // has ever asked, so it fetches rather than assuming the cache is warm.
         .task {
-            await appState.loadReasoningLevels(for: provider)
+            await appState.loadReasoningLevels(for: provider, model: appState.effectiveModelSelection(in: windowState).model,
+                                               cwd: windowState.selectedProject?.path ?? NSHomeDirectory())
             selectedIndex = items.firstIndex(where: { $0 == effectiveEffort }) ?? 0
         }
     }

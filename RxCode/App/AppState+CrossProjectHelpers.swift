@@ -127,6 +127,8 @@ extension AppState {
             return "computerUseWindows"
         case .acpModelsDiscovered:
             return "acpModelsDiscovered"
+        case .acpThinkingLevelsDiscovered:
+            return "acpThinkingLevelsDiscovered"
         case .acpSteeringAvailable:
             return "acpSteeringAvailable"
         case .acpSteeredMessage:

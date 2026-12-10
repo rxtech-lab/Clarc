@@ -162,7 +162,9 @@ struct GitLocalChangesView: View {
                 }
             } else {
                 amend = false
-                store.error = String(localized: "Couldn’t load the commit to amend.")
+                store.failure = GitOperationFailure(
+                    output: String(localized: "Couldn’t load the commit to amend."), operation: "Amend Commit"
+                )
             }
         }
         .onChange(of: lists.unstaged.id) { unstagedSelection.formIntersection(lists.unstaged.tags) }
@@ -354,7 +356,7 @@ struct GitLocalChangesView: View {
             store.operation = "Updating file lists…"
             await repository.refresh(at: directory)
             store.operation = nil
-            store.error = failure
+            store.failure = failure.map { GitOperationFailure(output: $0, operation: toStaged ? "Stage Files" : "Unstage Files") }
 
             guard failure == nil, case .ready(let current) = repository.state,
                   current.root == tree.root, current.headCommit == tree.headCommit, current.head == tree.head else {

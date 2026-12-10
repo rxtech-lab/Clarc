@@ -11,12 +11,12 @@ typealias MobileComposerHistoryAction = @MainActor (Bool) -> (@MainActor () -> V
 /// behind the tracked mention ranges, and `ProjectMentionMatcher` keeps working
 /// with UTF-16 offsets as before.
 struct MobileMentionTextField: View {
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let placeholder: String
     @Binding var text: String
     @Binding var selection: TextSelection?
     var mentions: [ProjectMentionSelection] = []
     @Binding var isFocused: Bool
-    var maxLines = 6
     let accessibilityIdentifier: String
     var historyAction: MobileComposerHistoryAction? = nil
 
@@ -26,7 +26,7 @@ struct MobileMentionTextField: View {
             selection: $selection,
             mentions: mentions,
             isFocused: $isFocused,
-            maxLines: maxLines,
+            maxLines: verticalSizeClass == .compact ? 3 : 6,
             placeholder: placeholder,
             accessibilityIdentifier: accessibilityIdentifier,
             historyAction: historyAction

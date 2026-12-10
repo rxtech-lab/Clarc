@@ -158,6 +158,8 @@ final class GitWorkflowStore {
     static let pageSize = 400
 
     let root: String
+    private let projectID: UUID?
+    private let projectPath: String
     private(set) var snapshot = GitRepositorySnapshot()
     private(set) var gitHubCheckout: GitHubCheckout?
     private(set) var commits: [GitCommit] = []
@@ -188,7 +190,7 @@ final class GitWorkflowStore {
     @ObservationIgnored weak var stagedFileList: NSView?
 
     var operation: LocalizedStringResource?
-    var error: String?
+    var failure: GitOperationFailure?
     var sheet: GitSheet?
     var confirmation: GitConfirmation?
     /// PR status for ``gitHubCheckout``'s branch, set by the window's lookup.
@@ -197,8 +199,10 @@ final class GitWorkflowStore {
     @ObservationIgnored private var historyToken = UUID()
     @ObservationIgnored private var fetchTask: Task<String?, Never>?
 
-    init(root: String) {
+    init(root: String, projectID: UUID? = nil, projectPath: String? = nil) {
         self.root = root
+        self.projectID = projectID
+        self.projectPath = projectPath ?? root
     }
 
     var selectedCommit: GitCommit? {
@@ -492,29 +496,41 @@ final class GitWorkflowStore {
             if let steps {
                 sheet = .interactiveRebase(base: commit, steps: steps)
             } else {
-                error = String(localized: "Interactive rebase needs a commit on the current branch with no merge commits after it.")
+                failure = GitOperationFailure(
+                    output: String(localized: "Interactive rebase needs a commit on the current branch with no merge commits after it."),
+                    operation: "Interactive Rebase"
+                )
             }
         }
     }
 
-    func startConflictResolution(for project: Project, using appState: AppState) async throws -> String {
-        guard await GitRepositoryLoader.hasUnmergedFiles(at: root) else {
+    func repairProject(in appState: AppState) -> Project? {
+        appState.projects.first { $0.id == projectID }
+            ?? appState.projects.first { $0.path == projectPath }
+    }
+
+    func startRepair(
+        failure: GitOperationFailure?, model: AgentModel, project: Project, using appState: AppState, in window: WindowState
+    ) async throws {
+        let hasConflicts = await GitRepositoryLoader.hasUnmergedFiles(at: root)
+        guard failure != nil || hasConflicts else {
             throw AppError.streamFailed(String(localized: "There are no unresolved conflicts in this checkout."))
         }
         let projectDirectory = URL(fileURLWithPath: project.path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
         let checkout = URL(fileURLWithPath: root, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
-        let worktree: (path: String, branch: String?)? = checkout == projectDirectory
-            ? nil : (root, await GitHelper.currentBranch(at: root))
-        let prompt = """
-        Resolve the Git conflicts in this checkout. Inspect the unmerged files and reconcile the changes from both sides. \
-        Preserve unrelated edits and stage only the resolved files. Verify that no unmerged entries remain, then leave \
-        the resolutions staged for me to review and continue in RxCode.
-        """
-        let result = try await appState.sendCrossProject(
-            projectId: project.id, threadId: nil, prompt: prompt, newThreadWorktree: worktree, waitForResponse: false
-        )
-        if let error = result.error { throw AppError.streamFailed(error) }
-        return result.threadId
+        window.selectedProject = project
+        window.sessionAgentProvider = model.provider
+        window.sessionModel = model.id
+        window.sessionPermissionMode = .default
+        if checkout != projectDirectory {
+            window.pendingWorktreePath = root
+            window.pendingWorktreeBranch = await GitHelper.currentBranch(at: root)
+        }
+        let prompt = GitOperationFailure.repairPrompt(failure: failure, hasConflicts: hasConflicts)
+        let title = failure == nil ? String(localized: "Resolve Git Conflicts") : String(localized: "Fix Git Error")
+        guard await appState.sendPrompt(prompt, displayText: title, in: window) != nil else {
+            throw AppError.streamFailed(String(localized: "The Git repair agent couldn't start."))
+        }
     }
 
     /// Runs an operation behind the window's progress overlay, then reloads.
@@ -525,7 +541,7 @@ final class GitWorkflowStore {
             let failure = await action()
             await reload()
             operation = nil
-            error = failure
+            self.failure = failure.map { GitOperationFailure(output: $0, operation: label) }
         }
     }
 }

@@ -9,6 +9,38 @@ extension View {
             .frame(maxWidth: 240, alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
     }
+
+    func toolbarLabelForeground() -> some View {
+        modifier(ToolbarLabelForeground())
+    }
+}
+
+private struct ToolbarLabelForeground: ViewModifier {
+    @Environment(\.appearsActive) private var appearsActive
+
+    func body(content: Content) -> some View {
+        // The transparent title bar sits over the workspace's themed surfaces.
+        let color = appearsActive ? Color.primary : ClaudeTheme.semanticForeground(
+            ClaudeTheme.textSecondary,
+            on: ClaudeTheme.surfaceSecondary
+        )
+        content.foregroundStyle(color)
+    }
+}
+
+struct SidebarToggleToolbarButton: View {
+    @Binding var columnVisibility: NavigationSplitViewVisibility
+
+    var body: some View {
+        Button {
+            columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+        } label: {
+            Image(systemName: "sidebar.left")
+                .toolbarLabelForeground()
+        }
+        .help("Toggle Sidebar")
+        .accessibilityLabel("Toggle Sidebar")
+    }
 }
 
 // MARK: - RxCodeToolbar
@@ -50,6 +82,7 @@ struct RxCodeToolbarContent: ToolbarContent {
                 }
             } label: {
                 Image(systemName: "apple.terminal")
+                    .toolbarLabelForeground()
             }
             .help("Open Terminal (\u{2325}-click for window)")
             .accessibilityIdentifier("open-terminal-button")
@@ -59,6 +92,7 @@ struct RxCodeToolbarContent: ToolbarContent {
                 appState.showRightSidebar = true
             } label: {
                 Image(systemName: InspectorTab.views.icon)
+                    .toolbarLabelForeground()
             }
             .help("Views")
             .accessibilityIdentifier("open-views-button")
@@ -73,6 +107,7 @@ struct RxCodeToolbarContent: ToolbarContent {
             appState.showRightSidebar.toggle()
         } label: {
             Image(systemName: "sidebar.trailing")
+                .toolbarLabelForeground()
                 .overlay(alignment: .topTrailing) {
                     if let loadedFileCount, loadedFileCount.sessionId == key.sessionId, loadedFileCount.count > 0 {
                         Text("\(loadedFileCount.count)")

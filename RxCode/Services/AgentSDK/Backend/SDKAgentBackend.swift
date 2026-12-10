@@ -99,10 +99,8 @@ actor SDKAgentBackend: AgentBackend {
 
     /// Ask the SDK client what levels it accepts.
     ///
-    /// The one piece of discovery already wired through to the SDK: Claude and
-    /// Codex resolve to a fixed client, so the closure runs without a request.
-    /// ACP has no standard reasoning control and reports an empty list, which
-    /// the picker reads as "hide the control".
+    /// Claude and Codex resolve to a fixed client. ACP discovery needs a model
+    /// and client selection, which AppState looks up separately.
     func availableReasoningLevels() async -> [ReasoningLevel] {
         guard let resolved = await resolveClient(nil) else { return [] }
         return await resolved.client.availableReasoningLevels().map(ReasoningLevel.init)

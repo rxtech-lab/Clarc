@@ -2,15 +2,24 @@ import RxCodeCore
 import SwiftUI
 
 struct GitOperationFailureView: View {
+    let store: GitWorkflowStore
     var title: LocalizedStringResource = "Git operation failed"
-    let output: String
-    var fixConflicts: (() -> Void)? = nil
+    let failure: GitOperationFailure
     let close: () -> Void
+    @State private var showingRepair = false
 
     var body: some View {
+        if showingRepair {
+            GitRepairSheet(store: store, failure: failure, back: { showingRepair = false }, close: close)
+        } else {
+            details
+        }
+    }
+
+    private var details: some View {
         NavigationStack {
             ScrollView {
-                Text(verbatim: output)
+                Text(verbatim: failure.output)
                     .font(.body.monospaced())
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -19,10 +28,8 @@ struct GitOperationFailureView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle(Text(title))
             .toolbar {
-                if let fixConflicts {
-                    ToolbarItem {
-                        Button("Fix with Agent", action: fixConflicts)
-                    }
+                ToolbarItem {
+                    Button("Fix with Agent") { showingRepair = true }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("OK", action: close)
@@ -38,7 +45,7 @@ struct GitSheetOperation<Content: View>: View {
     let store: GitWorkflowStore
     let progressTitle: LocalizedStringResource
     let action: () async -> String?
-    var fixPullConflicts: (() -> Void)? = nil
+    var conflictTitle: LocalizedStringResource?
     @ViewBuilder let content: (_ submit: @escaping () -> Void) -> Content
     @Environment(\.dismiss) private var dismiss
     @State private var running = false
@@ -46,10 +53,12 @@ struct GitSheetOperation<Content: View>: View {
 
     var body: some View {
         if let error {
-            if let fixPullConflicts, store.snapshot.hasUnmergedFiles {
-                GitOperationFailureView(title: "Pull stopped with conflicts", output: error, fixConflicts: fixPullConflicts) { dismiss() }
-            } else {
-                GitOperationFailureView(output: error) { self.error = nil }
+            let title = store.snapshot.hasUnmergedFiles ? conflictTitle : nil
+            GitOperationFailureView(
+                store: store, title: title ?? "Git operation failed",
+                failure: GitOperationFailure(output: error, operation: progressTitle)
+            ) {
+                if title != nil { dismiss() } else { self.error = nil }
             }
         } else {
             content(run)
@@ -83,12 +92,12 @@ private struct GitFormSheet<Content: View>: View {
     var confirmRole: ButtonRole? = nil
     let store: GitWorkflowStore
     let action: () async -> String?
-    var fixPullConflicts: (() -> Void)? = nil
+    var conflictTitle: LocalizedStringResource?
     @ViewBuilder let content: () -> Content
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        GitSheetOperation(store: store, progressTitle: progressTitle, action: action, fixPullConflicts: fixPullConflicts) { submit in
+        GitSheetOperation(store: store, progressTitle: progressTitle, action: action, conflictTitle: conflictTitle) { submit in
             NavigationStack {
                 Form { content() }
                     .formStyle(.grouped)
@@ -111,7 +120,6 @@ private struct GitFormSheet<Content: View>: View {
 
 struct GitPullSheet: View {
     let store: GitWorkflowStore
-    let fixConflicts: () -> Void
     @State private var strategy: GitWorkflow.PullStrategy = .fastForwardOnly
 
     var body: some View {
@@ -123,7 +131,7 @@ struct GitPullSheet: View {
             canConfirm: branch?.upstream != nil,
             store: store,
             action: { await GitWorkflow.pull(strategy, at: store.root) },
-            fixPullConflicts: fixConflicts
+            conflictTitle: "Pull stopped with conflicts"
         ) {
             if let branch {
                 LabeledContent("Branch", value: branch.name)
@@ -614,17 +622,15 @@ struct GitAddRemoteSheet: View {
 struct GitInteractiveRebaseSheet: View {
     let store: GitWorkflowStore
     let base: GitCommit
-    let fixConflicts: () -> Void
     @State private var steps: [GitRebaseStep]
     @State private var path: [String] = []
     @State private var running = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(store: GitWorkflowStore, base: GitCommit, steps: [GitRebaseStep], fixConflicts: @escaping () -> Void) {
+    init(store: GitWorkflowStore, base: GitCommit, steps: [GitRebaseStep]) {
         self.store = store
         self.base = base
-        self.fixConflicts = fixConflicts
         // Newest first, matching the history graph; the plan runs oldest first.
         _steps = State(initialValue: steps.reversed())
     }
@@ -634,8 +640,10 @@ struct GitInteractiveRebaseSheet: View {
 
     var body: some View {
         if let error {
-            GitOperationFailureView(title: "Rebase stopped", output: error,
-                                    fixConflicts: store.snapshot.hasUnmergedFiles ? fixConflicts : nil) { dismiss() }
+            GitOperationFailureView(
+                store: store, title: "Rebase stopped",
+                failure: GitOperationFailure(output: error, operation: "Interactive Rebase")
+            ) { dismiss() }
         } else {
             rebaseForm
         }

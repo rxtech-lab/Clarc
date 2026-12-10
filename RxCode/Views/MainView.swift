@@ -148,6 +148,7 @@ struct MainView: View {
         } detail: {
             detailContent
         }
+        .toolbar(removing: .sidebarToggle)
         .background {
             Button("") {
                 columnVisibility = (columnVisibility == .all) ? .detailOnly : .all
@@ -223,7 +224,11 @@ struct MainView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        if columnVisibility != .detailOnly {
+        if columnVisibility == .detailOnly {
+            ToolbarItem(placement: .navigation) {
+                SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
+            }
+        } else {
             ToolbarItemGroup(placement: .navigation) {
                 Menu {
                     Button {
@@ -255,6 +260,7 @@ struct MainView: View {
                     }
                 } label: {
                     Image(systemName: "plus")
+                        .toolbarLabelForeground()
                 }
                 .help("Add Project")
                 .fileImporter(
@@ -269,6 +275,7 @@ struct MainView: View {
                     windowState.showGlobalSearch = true
                 } label: {
                     Image(systemName: "magnifyingglass")
+                        .toolbarLabelForeground()
                 }
                 .help(String(localized: "Search Threads and Docs (⌘K)"))
                 .accessibilityIdentifier("toolbar-global-search")
@@ -296,6 +303,11 @@ struct MainView: View {
                     showingCreateSheet: $showCreateWorkspaceSheet,
                     showingManageSheet: $showManageWorkspaceSheet
                 )
+            }
+            if columnVisibility != .detailOnly {
+                ToolbarItem(placement: .automatic) {
+                    SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
+                }
             }
         }
         .sheet(isPresented: $showCreateWorkspaceSheet) {

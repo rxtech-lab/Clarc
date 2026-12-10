@@ -102,6 +102,7 @@ struct MobileAgentFirstMessageView: View {
             .padding(.trailing, 6)
             .padding(.vertical, 6)
             .frame(minHeight: 48)
+            .fixedSize(horizontal: false, vertical: true)
             .glassEffect(.regular, in: .rect(cornerRadius: 24))
         }
         .frame(maxWidth: 820)

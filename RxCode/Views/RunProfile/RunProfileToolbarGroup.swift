@@ -121,7 +121,7 @@ struct RunProfileToolbarGroup: View {
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: 200)
-            .foregroundStyle(.primary)
+            .toolbarLabelForeground()
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
@@ -149,6 +149,7 @@ struct RunProfileToolbarGroup: View {
         } label: {
             Image(systemName: "play.fill")
                 .font(.system(size: 12, weight: .semibold))
+                .toolbarLabelForeground()
                 .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }
@@ -200,6 +201,7 @@ struct RunProfileToolbarGroup: View {
         ZStack(alignment: .topTrailing) {
             Image(systemName: "stop.fill")
                 .font(.system(size: 12, weight: .semibold))
+                .toolbarLabelForeground()
                 .frame(width: 22, height: 22)
             if activeTasks.count > 1 {
                 Text("\(activeTasks.count)")
@@ -280,7 +282,7 @@ struct RunProfileToolbarGroup: View {
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: 220)
-            .foregroundStyle(.primary)
+            .toolbarLabelForeground()
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)

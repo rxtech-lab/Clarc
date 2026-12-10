@@ -24,9 +24,19 @@ extension ACPService {
         try writeFrame(key: key, frame: .object(frame))
         logger.info("[ACP] → \(method, privacy: .public) id=\(id) key=\(key, privacy: .public)")
 
-        return try await withCheckedThrowingContinuation { cont in
-            mutateSession(key) { $0.pending[id] = cont }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                mutateSession(key) { $0.pending[id] = cont }
+            }
+        } onCancel: {
+            Task { await self.cancelPendingProbeRequest(key: key, id: id) }
         }
+    }
+
+    private func cancelPendingProbeRequest(key: String, id: Int) {
+        guard sessions[key]?.isEphemeral == true else { return }
+        let pending = sessions[key]?.pending.removeValue(forKey: id)
+        pending?.resume(throwing: CancellationError())
     }
 
     func sendResult(key: String, id: JSONValue, result: JSONValue) {
@@ -215,12 +225,19 @@ extension ACPService {
     func handleAgentNotification(key: String, method: String, params: JSONValue) {
         switch method {
         case "session/update":
+            if let sid = params["sessionId"]?.stringValue, sid != sessions[key]?.agentSessionId { return }
+            if let update = params["update"], update["sessionUpdate"]?.stringValue == "config_option_update" {
+                if let model = Self.parseModelConfig(from: update)?.currentValue {
+                    mutateSession(key) { $0.model = model }
+                }
+                recordThinkingConfig(key: key, response: update)
+                publishThinkingLevels(key: key)
+            }
             guard sessions[key]?.acceptingUpdates == true else {
                 let kind = params.objectValue?["update"]?.objectValue?["sessionUpdate"]?.stringValue ?? "<unknown>"
                 logger.info("[ACP] ⟵ pre-prompt session/update dropped kind=\(kind, privacy: .public)")
                 return
             }
-            if let sid = params["sessionId"]?.stringValue, sid != sessions[key]?.agentSessionId { return }
             if sessions[key]?.steering != nil {
                 // Keep post-request output behind the local user message, even
                 // if the agent starts streaming before acknowledging the steer.
@@ -279,9 +296,6 @@ extension ACPService {
             let result = JSONValue.object(update)
             if let mode = Self.parseModeSelector(from: result)?.currentModeId {
                 recordAgentModeUpdate(key: key, update: ["currentModeId": .string(mode)])
-            }
-            if let model = Self.parseModelConfig(from: result)?.currentValue {
-                mutateSession(key) { $0.model = model }
             }
 
         default:
