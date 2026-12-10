@@ -1,3 +1,4 @@
+import QuickLook
 import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
@@ -73,6 +74,7 @@ struct MobileChatTranscript: View, Equatable {
     /// Sends a decision on a permission card; returns whether it was sent.
     var respondToPermission: (PendingConfirmationPayload, MobilePermissionDecision) async -> Bool = { _, _ in false }
     @State private var photoWarmer = MobileChatPhotoWarmer()
+    @State private var previewedFile: URL?
 
     static let pendingAttachmentAccessoryID = "mobile-pending-attachment"
     static let permissionAccessoryPrefix = "mobile-permission-"
@@ -107,6 +109,11 @@ struct MobileChatTranscript: View, Equatable {
             accessoryContent(accessory)
         }
         .environment(\.agentConversationActions, agentActions)
+        .environment(\.openAgentAttachment, { attachment in
+            MobileHaptics.buttonTap()
+            previewedFile = try await Self.downloadSentFile(attachment)
+        })
+        .quickLookPreview($previewedFile)
         .onChange(of: items.map(\.id), initial: true) {
             photoWarmer.update(items.flatMap { item -> [MobileChatImage] in
                 guard case .message(let message) = item.kind else { return [] }
@@ -115,11 +122,28 @@ struct MobileChatTranscript: View, Equatable {
         }
     }
 
+    /// Saves a file the agent sent from its stored copy, once per transfer.
+    static func downloadSentFile(_ attachment: AttachmentInfo) async throws -> URL {
+        guard let transfer = attachment.transfer else { throw MobileSentFileError.onlyOnMac }
+        let name = (transfer.filename as NSString).lastPathComponent
+        let folder = URL.cachesDirectory.appending(path: "AgentFiles/\(transfer.ticket)", directoryHint: .isDirectory)
+        let file = folder.appending(path: name.isEmpty ? attachment.name : name)
+        if FileManager.default.fileExists(atPath: file.path) { return file }
+        guard transfer.expiresAt.map({ $0 > .now }) ?? true else { throw MobileSentFileError.expired }
+        let bytes = try await MobileChatImage.downloadSentCopy(transfer)
+        try await Task.detached(priority: .userInitiated) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try bytes.write(to: file, options: .atomic)
+        }.value
+        return file
+    }
+
     private func photo(_ path: String, in message: ChatMessage) -> MobileChatImage {
         MobileChatImage(state: state, peer: snapshot.peer,
                         session: snapshot.sessionID, messageID: message.id, path: path,
                         attachmentIndex: message.attachmentPaths.firstIndex { $0.path == path },
-                        usesBubbleStyle: message.role == .user && snapshot.agentConversation)
+                        usesBubbleStyle: message.role == .user && snapshot.agentConversation,
+                        transfer: message.attachmentPaths.first { $0.path == path }?.transfer)
     }
 
     @ViewBuilder
@@ -168,6 +192,17 @@ struct MobileChatTranscript: View, Equatable {
                 .id(confirmation.id)
                 .transition(.opacity)
             }
+        }
+    }
+}
+
+enum MobileSentFileError: LocalizedError {
+    case onlyOnMac, expired
+
+    var errorDescription: String? {
+        switch self {
+        case .onlyOnMac: String(localized: "This file is only on your Mac.")
+        case .expired: String(localized: "This file is no longer available on your phone. Files the agent sends stay available for 7 days; open it on your Mac.")
         }
     }
 }

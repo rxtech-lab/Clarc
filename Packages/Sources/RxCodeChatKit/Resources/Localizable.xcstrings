@@ -2017,6 +2017,9 @@
     "Couldn't Make Audio" : {
 
     },
+    "Couldn’t Open File" : {
+
+    },
     "Couldn't reach the current response — still queued, sends when it ends." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -4584,6 +4587,9 @@
           }
         }
       }
+    },
+    "Opens the file" : {
+
     },
     "Optional longer description shown in command details" : {
       "localizations" : {

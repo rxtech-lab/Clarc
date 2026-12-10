@@ -229,13 +229,16 @@ public struct AttachmentInfo: Codable, Sendable, Equatable {
     public let name: String
     public let path: String
     public let type: String
+    /// The encrypted copy a paired phone downloads, for files an agent sent.
+    public var transfer: AgentFileTransfer?
 
     public var isImage: Bool { type == "image" }
 
-    public init(name: String, path: String, type: String) {
+    public init(name: String, path: String, type: String, transfer: AgentFileTransfer? = nil) {
         self.name = name
         self.path = path
         self.type = type
+        self.transfer = transfer
     }
 }
 

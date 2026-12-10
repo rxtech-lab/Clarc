@@ -99,8 +99,9 @@ extension AppState {
         _ messages: [ChatMessage],
         summaries: [String: String]
     ) -> [ChatMessage] {
-        guard !summaries.isEmpty else { return messages }
-        return messages.map { messageWithPlanDecisions($0, summaries: summaries) }
+        // Every message list sent to paired devices passes here, so it also
+        // carries the phone copies of files the agent sent.
+        messages.map { messageWithAgentFileTransfers(messageWithPlanDecisions($0, summaries: summaries)) }
     }
 
     func messageWithPlanDecisions(

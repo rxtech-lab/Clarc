@@ -281,7 +281,7 @@ extension AppState {
         let quote = AgentMessageMarkup.quote(text)
         guard !quote.isEmpty else { return batch.prompt }
         let example = AgentMessageMarkup.tapback(.like, on: quote)
-        return "[RxCode tapback target for the latest user message. Use this exact quote and choose the reaction verb: \(example)]\n\n" + batch.prompt
+        return "[RxCode tapback target for the latest user message: “\(quote)”. To react, call \(AgentMessagingTool.Kind.tapback.rawValue) with this exact text as message. Without that tool, use this markup and choose the reaction verb: \(example)]\n\n" + batch.prompt
     }
 
     private func setAgentBatch(_ id: UUID, dispatched: Bool) {

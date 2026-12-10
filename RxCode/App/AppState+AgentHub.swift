@@ -513,7 +513,8 @@ extension AppState {
         guard !resumesNativeSession else {
             return AgentPromptBuilder.Continuity(previousUserMessageAt: previousUserMessageAt, recap: [])
         }
-        let recap = messages.suffix(120).compactMap { message -> AgentPromptBuilder.Continuity.Line? in
+        // Recap what the user saw: messaging calls, not the agent's private text.
+        let recap = AgentConversationProjection.visibleMessages(Array(messages.suffix(120))).compactMap { message -> AgentPromptBuilder.Continuity.Line? in
             guard !message.isError else { return nil }
             let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
@@ -526,12 +527,17 @@ extension AppState {
     func agentHubTools(forSession sessionKey: String) -> [IDETool] {
         guard let owner = agentContext(forSession: sessionKey) else { return [] }
         let session = agentSessionModel(sessionKey, agent: owner.agent)
+        let resolved = resolveCurrentSessionId(sessionKey)
+        // A teammate's reply thread answers another agent, not the user.
+        let chatsWithUser = allSessionSummaries.first(where: { $0.id == resolved || $0.id == sessionKey })?.threadLabel
+            != AgentJob.collaborationThreadLabel
         return IDEToolRegistry.agentHubTools(
             isConversation: owner.role == .conversation,
             notifiesPhone: owner.agent.notifiesPhone,
             computerUse: owner.agent.computerUse.resolvedDriver(provider: session.provider, model: session.model),
             hasTeammates: agentProfiles.count > 1,
-            role: agentToolRole(forSession: sessionKey)
+            role: agentToolRole(forSession: sessionKey),
+            chatsWithUser: chatsWithUser
         )
     }
 
@@ -541,7 +547,7 @@ extension AppState {
     func finishAgentReplySegment(for sessionID: String) {
         guard let state = sessionStates[sessionID], let startedAt = state.streamingStartDate,
               state.messages.last?.role == .assistant, state.messages.last?.isStreaming == true,
-              state.messages.last?.blocks.contains(where: \.isText) == true,
+              state.messages.last?.blocks.contains(where: { $0.isText || $0.toolCall.map { AgentMessagingTool.kind(of: $0) != nil } == true }) == true,
               agentContext(forSession: sessionID)?.role == .conversation else { return }
         sessionStates[sessionID]?.needsNewMessage = true
         notifyCompletedAgentBubbles(sessionID: sessionID, startedAt: startedAt, finishesSegment: true)

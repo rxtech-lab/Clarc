@@ -353,12 +353,66 @@ struct AgentSwipeToReply: ViewModifier {
     }
 }
 
+/// Opens a file attachment of an agent conversation. Hosts whose files aren't
+/// on the device, like the phone, download it first.
+public typealias AgentAttachmentOpener = @MainActor (AttachmentInfo) async throws -> Void
+
+extension EnvironmentValues {
+    @Entry public var openAgentAttachment: AgentAttachmentOpener? = nil
+}
+
 private struct AgentAttachmentBubble: View {
+    @Environment(\.openAgentAttachment) private var openAttachment
     let attachment: AttachmentInfo
     let isOutgoing: Bool
     let hasTail: Bool
+    @State private var isOpening = false
+    @State private var openError: String?
 
     var body: some View {
+        if canOpen {
+            Button(action: open) { content }
+                .buttonStyle(.plain)
+                .disabled(isOpening)
+                .accessibilityHint(Text("Opens the file", bundle: .module))
+                .alert(Text("Couldn’t Open File", bundle: .module), isPresented: Binding(
+                    get: { openError != nil }, set: { if !$0 { openError = nil } }
+                )) {
+                    Button(String(localized: "OK", bundle: .module), role: .cancel) {}
+                } message: {
+                    Text(openError ?? "")
+                }
+        } else {
+            content
+        }
+    }
+
+    private var canOpen: Bool {
+        guard !attachment.isImage || loadedImage == nil else { return false }
+        #if os(macOS)
+        return openAttachment != nil || FileManager.default.fileExists(atPath: attachment.path)
+        #else
+        return openAttachment != nil
+        #endif
+    }
+
+    private func open() {
+        guard !isOpening else { return }
+        if let openAttachment {
+            isOpening = true
+            Task {
+                defer { isOpening = false }
+                do { try await openAttachment(attachment) } catch { openError = error.localizedDescription }
+            }
+            return
+        }
+        #if os(macOS)
+        NSWorkspace.shared.open(URL(fileURLWithPath: attachment.path))
+        #endif
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if attachment.isImage, let image = loadedImage {
             image
                 .resizable()
@@ -368,7 +422,14 @@ private struct AgentAttachmentBubble: View {
                 .padding(isOutgoing ? .trailing : .leading, AgentBubbleMetrics.tailWidth)
                 .accessibilityLabel(attachment.name)
         } else {
-            Label(attachment.name, systemImage: attachment.isImage ? "photo" : "doc")
+            Label {
+                HStack(spacing: 8) {
+                    Text(attachment.name)
+                    if isOpening { ProgressView().controlSize(.small) }
+                }
+            } icon: {
+                Image(systemName: attachment.isImage ? "photo" : "doc")
+            }
                 .font(.system(size: ClaudeTheme.messageSize(AgentBubbleMetrics.fontSize - 1)))
                 .lineLimit(1)
                 .truncationMode(.middle)

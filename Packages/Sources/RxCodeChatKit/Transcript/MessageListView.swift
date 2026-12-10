@@ -240,6 +240,7 @@ struct MessageListView: View {
         if isAgentConversation && activeMessages.contains(where: {
             let text = $0.content
             return AgentMessageMarkup.startsAssistantTapback(text) || text.hasPrefix(AgentMessageMarkup.ownTapbackPrefix)
+                || $0.toolCalls.contains { AgentMessagingTool.kind(of: $0) == .tapback }
         }) {
             // Live tapbacks can target any earlier user message.
             items += ChatTranscriptListItem.items(for: displayed.messages + activeMessages, agentConversation: true)

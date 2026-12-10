@@ -9024,6 +9024,9 @@
     "Couldn’t start Chrome: %@" : {
 
     },
+    "Couldn't Start Git Repair" : {
+
+    },
     "Couldn’t switch branches" : {
 
     },
@@ -14012,6 +14015,9 @@
           }
         }
       }
+    },
+    "Fix Git Error" : {
+
     },
     "Fix with Agent" : {
 
@@ -25903,6 +25909,9 @@
     "Resetting…" : {
 
     },
+    "Resolve Git Conflicts" : {
+
+    },
     "Resolve the conflicts and stage the files in Local Changes." : {
 
     },
@@ -30346,6 +30355,9 @@
     "Stage All" : {
 
     },
+    "Stage Files" : {
+
+    },
     "Stage Selected" : {
 
     },
@@ -30432,6 +30444,9 @@
       }
     },
     "Start Rebase" : {
+
+    },
+    "Start Repair" : {
 
     },
     "Start this mock UI from scratch?" : {
@@ -31985,6 +32000,9 @@
         }
       }
     },
+    "The Git repair agent couldn't start." : {
+
+    },
     "The helper may already have acted on this message. Sending it again could repeat a command or a pull request. Open the thread to check first." : {
 
     },
@@ -33379,6 +33397,9 @@
           }
         }
       }
+    },
+    "Toggle Sidebar" : {
+
     },
     "Token usage" : {
       "localizations" : {

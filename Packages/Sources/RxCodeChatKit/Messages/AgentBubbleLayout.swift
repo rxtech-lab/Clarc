@@ -102,14 +102,12 @@ extension ChatTranscriptListItem {
     }
 
     /// Whether an agent conversation shows the typing bubble: the agent is
-    /// working, but no reply text is arriving yet (it is thinking or running
-    /// tools, which the conversation doesn't show).
+    /// calling a messaging tool that will show a bubble, and the bubble isn't
+    /// there yet. Thinking and other tools show nothing, because the user
+    /// only sees what the agent sends.
     @MainActor public static func agentShowsTyping(messages: [ChatMessage], isStreaming: Bool) -> Bool {
-        guard isStreaming else { return false }
-        guard let last = messages.last, last.role == .assistant, last.isStreaming else { return true }
-        guard let block = last.blocks.last else { return true }
-        if let tool = block.toolCall, JSONUITool.matches(tool) { return false }
-        return !(block.isText && block.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        guard isStreaming, let last = messages.last(where: { $0.role == .assistant }) else { return false }
+        return AgentConversationProjection.isDeliveringBubble(last)
     }
 
     /// Accessory id of the typing bubble.

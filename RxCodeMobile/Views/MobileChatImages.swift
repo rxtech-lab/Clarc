@@ -63,6 +63,8 @@ struct MobileChatImage: View {
     let path: String
     let attachmentIndex: Int?
     let usesBubbleStyle: Bool
+    /// The encrypted copy of a photo the agent sent, readable without the Mac.
+    var transfer: AgentFileTransfer? = nil
     @State private var preview: UIImage?
     @State private var error: String?
     @State private var showFullImage = false
@@ -124,6 +126,15 @@ struct MobileChatImage: View {
         }.value
         cacheThumbnail(image, at: url)
         return image
+    }
+
+    /// Reads the stored copy of a file the agent sent. It stays in storage
+    /// until it expires, so it is not discarded after reading.
+    static func downloadSentCopy(_ transfer: AgentFileTransfer?) async throws -> Data {
+        guard let transfer, transfer.expiresAt.map({ $0 > .now }) ?? true else { throw AgentAttachmentTransfer.TransferError.invalid }
+        return try await AgentAttachmentTransfer.download(AgentAttachmentReference(
+            ticket: transfer.ticket, key: transfer.key, filename: transfer.filename, size: transfer.size
+        ))
     }
 
     private var uploadedURL: URL? {
@@ -212,12 +223,17 @@ struct MobileChatImage: View {
         let needsDownload = !FileManager.default.fileExists(atPath: url.path)
         do {
             if needsDownload {
-                guard state.pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
-                let result = try await state.performAgentRequest(.init(operation: .fetchChatImage,
-                    chatImage: .init(sessionID: session, messageID: messageID, path: path)), timeout: .seconds(150))
-                guard let ref = result.attachment else { throw AgentAttachmentTransfer.TransferError.invalid }
-                defer { Task { await AgentAttachmentTransfer.discard(ref) } }
-                let bytes = try await AgentAttachmentTransfer.download(ref)
+                let bytes: Data
+                if let sent = try? await Self.downloadSentCopy(transfer) {
+                    bytes = sent
+                } else {
+                    guard state.pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
+                    let result = try await state.performAgentRequest(.init(operation: .fetchChatImage,
+                        chatImage: .init(sessionID: session, messageID: messageID, path: path)), timeout: .seconds(150))
+                    guard let ref = result.attachment else { throw AgentAttachmentTransfer.TransferError.invalid }
+                    defer { Task { await AgentAttachmentTransfer.discard(ref) } }
+                    bytes = try await AgentAttachmentTransfer.download(ref)
+                }
                 try await Task.detached(priority: .utility) {
                     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try bytes.write(to: url, options: .atomic)

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Observation
 import os
+import RxAuthSwift
 import RxCodeCore
 import RxCodeExtensionBuild
 import RxCodeExtensionDistribution
@@ -11,7 +12,11 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
 
 @MainActor @Observable final class ExtensionCatalogController {
     static let shared = ExtensionCatalogController()
-    private(set) var available: [ExtensionCatalogItem] = []
+    private var catalogReleases: [ExtensionCatalogItem] = []
+    private var catalogAccountID: String?
+    var available: [ExtensionCatalogItem] {
+        catalogAccountID == appState?.rxUser?.id ? catalogReleases : []
+    }
     private(set) var installed: [String: InstalledExtensionMetadata] = [:]
     private(set) var disabledIDs = Set<String>()
     private(set) var unknownSigningKeyUpdates = Set<String>()
@@ -52,6 +57,9 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
         let support = AppSupport.bundleScopedURL
         let productionFile = support.appending(path: "extension-revocations.json")
         let primaryPolicy: ExtensionRevocationStore
+        let authenticatedCatalog = FlowcyExtensionCatalog { [weak self] forceRefresh in
+            await self?.catalogAccessToken(forceRefresh: forceRefresh)
+        }
         let remote: FlowcyExtensionCatalog
         var catalogKeys = ExtensionTrust.rxlabPublicKeys
         let bundledPolicy: BundledExtensionPolicy?
@@ -67,13 +75,13 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
         let override = UserDefaults.standard.string(forKey: "RxCodeExtensionCatalogURL").flatMap(URL.init(string:))
         let isFixtureCatalog = ["127.0.0.1", "localhost", "::1", "[::1]"].contains(override?.host?.lowercased() ?? "")
         if isFixtureCatalog { catalogKeys = ExtensionTrust.debugKeys }
-        remote = override.map { FlowcyExtensionCatalog(testBaseURL: $0) } ?? FlowcyExtensionCatalog()
+        remote = override.map { FlowcyExtensionCatalog(testBaseURL: $0) } ?? authenticatedCatalog
         bundledPolicy = BundledExtensionPolicy(keyIDs: Set(ExtensionTrust.debugKeys.keys), store: developmentPolicy,
                                                useForCatalog: isFixtureCatalog)
         #else
         guard let key = ExtensionTrust.revocationPublicKey else { throw ExtensionVerificationError.unknownKey }
         primaryPolicy = try ExtensionRevocationStore(file: productionFile, publicKey: key)
-        remote = FlowcyExtensionCatalog()
+        remote = authenticatedCatalog
         bundledPolicy = nil
         #endif
         let service = ExtensionCatalogService(support: support, keys: ExtensionTrust.verificationKeys,
@@ -101,6 +109,13 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
         return service
     }
 
+    private func catalogAccessToken(forceRefresh: Bool) async -> String? {
+        guard let auth = appState?.rxAuth, auth.isAuthenticated, let accountID = auth.user?.id else { return nil }
+        let token = await auth.accessToken(forceRefresh: forceRefresh)
+        guard appState?.rxAuth === auth, auth.isAuthenticated, auth.user?.id == accountID else { return nil }
+        return token
+    }
+
     private func blockUsageProvider(_ id: String) async {
         AgentExtensionRuntime.shared.closeSessions(bundleIdentifier: id + ".service")
         for state in usageStates.allObjects {
@@ -117,8 +132,17 @@ typealias ExtensionCatalogItem = CatalogExtensionRelease
             }
             revocationsRefreshedAt = await policy?.lastRefreshed
             try await loadInstalled(from: service)
-            let releases = try await service.available()
-            available = releases
+            let accountID = appState?.rxUser?.id
+            let releases: [ExtensionCatalogItem]
+            do {
+                releases = try await service.available()
+            } catch {
+                catalogReleases = []
+                throw error
+            }
+            guard accountID == appState?.rxUser?.id else { throw CancellationError() }
+            catalogAccountID = accountID
+            catalogReleases = releases
             for release in releases where installed[release.id] != nil && ExtensionTrust.verificationKeys[release.keyId] == nil {
                 unknownSigningKeyUpdates.insert(release.id)
             }

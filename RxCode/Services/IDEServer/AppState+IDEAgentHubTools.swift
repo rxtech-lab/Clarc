@@ -20,6 +20,9 @@ extension AppState {
             throw IDEToolError.notSupported("\(name) is only available to agents from the Agents tab.")
         }
         let agent = owner.agent
+        if let kind = AgentMessagingTool.Kind(rawValue: name) {
+            return try await handleAgentMessagingTool(kind, agent: agent, role: owner.role, arguments: arguments, sessionKey: sessionKey)
+        }
         switch name {
         case IDEToolRegistry.agentMemoryTool.name:
             return try handleAgentMemoryTool(agent: agent, arguments: arguments)

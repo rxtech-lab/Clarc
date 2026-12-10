@@ -339,14 +339,14 @@ extension AppState {
                 MobileSyncService.shared.broadcastSessionUpdate(
                     sessionID: sessionKey,
                     kind: .messageUpdated,
-                    message: messageWithPlanDecisions(message, summaries: summaries),
+                    message: messageWithAgentFileTransfers(messageWithPlanDecisions(message, summaries: summaries)),
                     isStreaming: isStreaming
                 )
             } else {
                 MobileSyncService.shared.broadcastSessionUpdate(
                     sessionID: sessionKey,
                     kind: .messageAppended,
-                    message: messageWithPlanDecisions(message, summaries: summaries),
+                    message: messageWithAgentFileTransfers(messageWithPlanDecisions(message, summaries: summaries)),
                     isStreaming: isStreaming
                 )
             }

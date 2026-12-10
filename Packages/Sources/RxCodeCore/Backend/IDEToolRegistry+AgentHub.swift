@@ -135,6 +135,47 @@ extension IDEToolRegistry {
         ], required: ["message"])
     )
 
+    public static let agentSendTextTool = IDETool(
+        name: AgentMessagingTool.Kind.text.rawValue,
+        description: "Send the user one chat message. This is the only way your words reach the user: your plain reply text is never shown to them. Each call shows up as its own chat bubble, like a text in Messages, so keep every message short (usually one sentence, at most two or three) and call this tool several times in a row when you have more to say. Plain text only, except Markdown links and a code block when the code is the point.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: object([
+            "text": string("The message, short like a text message. Blank lines are not split into more bubbles; send another message instead."),
+            "reply_to": string("Optional. The exact text of the user's message this one answers, to show it as a quoted reply. Use it only when it would otherwise be unclear what you are answering."),
+        ], required: ["text"])
+    )
+
+    public static let agentSendImageTool = IDETool(
+        name: AgentMessagingTool.Kind.image.rawValue,
+        description: "Send the user an image file from this Mac (PNG, JPEG, GIF, HEIC, WebP…) as a photo in the chat. Pass the file's absolute path, or a path relative to your working directory. RxCode keeps a copy, so the file can change or be deleted afterwards. The user's phone downloads an encrypted copy that is kept for 7 days. Send any words about it with ide__agent_send_text.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: object([
+            "path": string("Path of the image file, up to 25 MB."),
+        ], required: ["path"])
+    )
+
+    public static let agentSendAttachmentTool = IDETool(
+        name: AgentMessagingTool.Kind.attachment.rawValue,
+        description: "Send the user any file from this Mac (PDF, document, archive, log…) as an attachment in the chat. Pass the file's absolute path, or a path relative to your working directory. RxCode keeps a copy, so the file can change or be deleted afterwards. The user's phone downloads an encrypted copy that is kept for 7 days. Use ide__agent_send_image for pictures.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: object([
+            "path": string("Path of the file, up to 25 MB."),
+        ], required: ["path"])
+    )
+
+    public static let agentTapbackTool = IDETool(
+        name: AgentMessagingTool.Kind.tapback.rawValue,
+        description: "React to one of the user's messages with a tapback, like in Messages. The reaction appears as a badge on their message. Use it to acknowledge the latest message; when acknowledgment is all a message needs, a tapback alone is the whole reply. reaction=remove takes your reaction back.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: object([
+            "reaction": string("The reaction.", enum: AgentMessagingTool.reactions),
+            "message": string("The exact text of the user's message you react to, with whitespace collapsed to single spaces. For a message that starts with a reply quote, use only their new text. For a photo, use its label, such as \"Photo 1 in message <uuid>\"."),
+        ], required: ["reaction", "message"])
+    )
+
+    /// Tools the agent talks to the user with in its own conversation.
+    public static let agentMessagingTools = [agentSendTextTool, agentSendImageTool, agentSendAttachmentTool, agentTapbackTool]
+
     public static let callUserTool = IDETool(
         name: "ide__call_user",
         description: "Call the user's iPhone, like a phone call from a person: it rings with the system incoming-call screen, even when the phone is locked. If they answer, you keep talking by voice in this same conversation. RxCode checks the user's calendar first. When they are in a meeting, or their availability can't be read, the phone doesn't ring and your message is sent instead, so don't send another one. Returns at once with status ringing or messaged; a call stops ringing after about 45 seconds if they don't pick up. Call when something is urgent, when talking is clearly easier than texting, or when the user asked you to call. Don't call for routine updates.",
@@ -226,10 +267,12 @@ extension IDEToolRegistry {
         notifiesPhone: Bool,
         computerUse: AgentComputerUseDriver?,
         hasTeammates: Bool = false,
-        role: AgentToolRole = .direct
+        role: AgentToolRole = .direct,
+        chatsWithUser: Bool = true
     ) -> [IDETool] {
         var tools = [agentMemoryTool]
         if isConversation {
+            if chatsWithUser { tools += agentMessagingTools }
             tools += [agentRenameTool, agentSpawnSubagentTool, agentJobsTool, agentScheduleTool, agentHooksTool]
             if hasTeammates { tools.append(agentContactTool) }
             tools.append(agentSuppliedToolsTool)
@@ -254,9 +297,9 @@ extension IDEToolRegistry {
     }
 
     /// Every agent and computer-use tool name, for dispatch.
-    public static let agentHubToolNames: Set<String> = [
+    public static let agentHubToolNames: Set<String> = Set([
         agentMemoryTool.name, agentRenameTool.name, agentSpawnSubagentTool.name, agentRunBackgroundTaskTool.name, agentJobsTool.name,
         agentScheduleTool.name, agentHooksTool.name, agentContactTool.name, agentNotifyUserTool.name, computerScreenshotTool.name, computerActionTool.name,
         computerDelegateTool.name, agentSuppliedToolsTool.name,
-    ]
+    ]).union(AgentMessagingTool.names)
 }

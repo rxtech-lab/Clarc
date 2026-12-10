@@ -51,7 +51,7 @@ struct AgentConversationBubbleTests {
         let question = "Should I open the PR?"
         let messages = [
             ChatMessage(role: .assistant, content: question + "\n\n" + footer),
-            ChatMessage(role: .assistant, blocks: [.text(question), .text(footer)], isStreaming: true),
+            ChatMessage(role: .assistant, blocks: [.text(question), .text(footer)]),
             ChatMessage(role: .assistant, content: footer),
             ChatMessage(role: .user, content: footer),
             ChatMessage(role: .assistant, content: "The status says " + footer),
@@ -114,22 +114,25 @@ struct AgentConversationBubbleTests {
         #expect(ChatTranscriptListItem.agentReplyTexts(in: messages, since: start) == [first, second, third])
     }
 
-    @Test("A streaming reply becomes eligible one completed bubble at a time")
+    @Test("A streaming reply becomes eligible one sent message at a time")
     func streamingReplyNotifications() {
         let user = ChatMessage(role: .user, content: "Ship it")
-        var reply = ChatMessage(role: .assistant, content: AgentMessageMarkup.tapback(.like, on: user.content), isStreaming: true)
+        var reply = ChatMessage(role: .assistant, content: "Thinking out loud", isStreaming: true)
         func completedTexts() -> [String] {
             ChatTranscriptListItem.completedAgentReplies(in: [user, reply], since: user.timestamp).flatMap(\.texts)
         }
 
-        reply.appendText("\n\n" + AgentMessageMarkup.reply(to: user.content, text: "**Done.**\n"))
+        // Plain text of a streaming turn is private.
         #expect(completedTexts().isEmpty)
-        reply.appendText("\n```swift\nlet a = 1\n\n")
+        reply.appendToolCall(ToolCall(id: "1", name: "ide__agent_send_text"))
+        #expect(completedTexts().isEmpty)
+        reply.blocks[1].toolCall?.input = ["text": .string("**Done.**")]
         #expect(completedTexts() == ["**Done.**"])
-        reply.appendText("let b = 2\n```\n\nFinal bubble")
+        reply.appendToolCall(ToolCall(id: "2", name: "ide__agent_send_text", input: ["text": .string("```swift\nlet a = 1\n\nlet b = 2\n```")]))
         #expect(completedTexts() == ["**Done.**", "```swift\nlet a = 1\n\nlet b = 2\n```"])
         reply.isStreaming = false
-        #expect(completedTexts() == ["**Done.**", "```swift\nlet a = 1\n\nlet b = 2\n```", "Final bubble"])
+        // Once the turn used the tools, its plain text stays private.
+        #expect(completedTexts() == ["**Done.**", "```swift\nlet a = 1\n\nlet b = 2\n```"])
     }
 
     @Test("runs from one sender stack, and a long pause shows the time again")
@@ -191,8 +194,9 @@ struct AgentConversationBubbleTests {
         let settled = ChatTranscriptListItem.items(
             for: [ChatMessage(role: .assistant, content: "One", timestamp: now)], agentConversation: true
         )
+        let send = ToolCall(id: "two", name: "ide__agent_send_text", input: ["text": .string("Two")], result: "Sent.")
         let live = ChatTranscriptListItem.items(
-            for: [ChatMessage(role: .assistant, content: "Two", isStreaming: true, timestamp: now.addingTimeInterval(1))],
+            for: [ChatMessage(role: .assistant, blocks: [.toolCall(send)], isStreaming: true, timestamp: now.addingTimeInterval(1))],
             agentConversation: true
         )
         let accessory = ChatTranscriptListItem.accessory(.init(id: "top", kind: .topPadding))
@@ -203,15 +207,33 @@ struct AgentConversationBubbleTests {
         #expect(combined[2].agentLayout?.timestamp == nil)
     }
 
-    @Test("typing shows while the agent works, not while its reply text streams")
+    @Test("typing shows only while a messaging call is on its way to a bubble")
     func typing() {
         let user = ChatMessage(role: .user, content: "Hi")
         #expect(!ChatTranscriptListItem.agentShowsTyping(messages: [user], isStreaming: false))
-        #expect(ChatTranscriptListItem.agentShowsTyping(messages: [user], isStreaming: true))
+        #expect(!ChatTranscriptListItem.agentShowsTyping(messages: [user], isStreaming: true))
         let tool = ChatMessage(role: .assistant, blocks: [.toolCall(ToolCall(id: "t", name: "Bash", input: [:]))], isStreaming: true)
-        #expect(ChatTranscriptListItem.agentShowsTyping(messages: [user, tool], isStreaming: true))
+        #expect(!ChatTranscriptListItem.agentShowsTyping(messages: [user, tool], isStreaming: true))
         let text = ChatMessage(role: .assistant, content: "Hello", isStreaming: true)
         #expect(!ChatTranscriptListItem.agentShowsTyping(messages: [user, text], isStreaming: true))
+
+        let sendName = "mcp__rxcode-ide__ide__agent_send_text"
+        var sending = ChatMessage(role: .assistant, blocks: [.toolCall(ToolCall(id: "s", name: sendName))], isStreaming: true)
+        #expect(ChatTranscriptListItem.agentShowsTyping(messages: [user, sending], isStreaming: true))
+        #expect(!ChatTranscriptListItem.agentShowsTyping(messages: [user, sending], isStreaming: false))
+        // Once the text has arrived the bubble shows, so the dots go away.
+        sending.blocks[0].toolCall?.input = ["text": .string("On it")]
+        #expect(!ChatTranscriptListItem.agentShowsTyping(messages: [user, sending], isStreaming: true))
+
+        let image = ToolCall(id: "i", name: "mcp__rxcode-ide__ide__agent_send_image", input: ["path": .string("/tmp/a.png")])
+        var uploading = ChatMessage(role: .assistant, blocks: [.toolCall(image)], isStreaming: true)
+        #expect(ChatTranscriptListItem.agentShowsTyping(messages: [user, uploading], isStreaming: true))
+        uploading.setToolResult(id: "i", result: AgentSentFile(kind: "image", name: "a.png", file: "/tmp/a.png").encoded(), isError: false)
+        #expect(!ChatTranscriptListItem.agentShowsTyping(messages: [user, uploading], isStreaming: true))
+
+        let tapback = ToolCall(id: "r", name: "mcp__rxcode-ide__ide__agent_tapback")
+        let reacting = ChatMessage(role: .assistant, blocks: [.toolCall(tapback)], isStreaming: true)
+        #expect(!ChatTranscriptListItem.agentShowsTyping(messages: [user, reacting], isStreaming: true))
     }
 
     @Test("replies and tapbacks round trip through their message text")

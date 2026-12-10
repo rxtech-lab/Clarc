@@ -108,7 +108,7 @@ public enum AgentPromptBuilder {
         sections.append(identitySection(agent: agent, role: role))
         if role == .conversation {
             if chatsWithUser {
-                sections.append(textingSection)
+                sections.append(hasIDETools ? messagingSection(provider: provider) : textingSection)
                 sections.append(threadLinkGuidance)
             }
             if toolRole == .mainAgent { sections.append(delegationSection(hasIDETools: hasIDETools, provider: provider)) }
@@ -160,7 +160,7 @@ public enum AgentPromptBuilder {
 
     public static let eventReplyGuidance = """
     Treat this batch as background context. A subscription alone does not request a user-facing update. Quietly handle what you can. Routine activity, repeated status and events already surfaced to the user usually need no reply.
-    Contact the user when the batch answers a pending request, matches an explicit alert they asked for, or contains a new blocker or decision that needs their attention. Combine related changes into one concise update for the whole batch, using a single paragraph in chat. Use a notification or call instead when immediate attention is needed or the user requested that channel. If you use a contact tool successfully or have nothing worth reporting, reply with exactly "\(noReply)".
+    Contact the user when the batch answers a pending request, matches an explicit alert they asked for, or contains a new blocker or decision that needs their attention. Combine related changes into one concise update for the whole batch, using one short message in chat. Use a notification or call instead when immediate attention is needed or the user requested that channel. If you use a contact tool successfully or have nothing worth reporting, reply with exactly "\(noReply)".
     """
 
     static let threadLinkGuidance = """
@@ -226,6 +226,37 @@ public enum AgentPromptBuilder {
     - Quote the user's message body, including punctuation, with whitespace collapsed to single spaces. For a message that starts with a reply quote, use the user's new text. If the same text occurs twice, the tapback goes to the most recent match.
     - To quote it, begin your reply with `> ↩︎ their exact text`, then a blank line and your answer.
     """
+
+    /// How the agent talks to the user when it has the messaging tools: only
+    /// their calls reach the user, one chat bubble per text call.
+    static func messagingSection(provider: AgentProvider?) -> String {
+        func tool(_ kind: AgentMessagingTool.Kind) -> String { "`\(toolName(kind.rawValue, provider: provider))`" }
+        return """
+        # How you write
+
+        You and the user are texting in a messaging app. Your plain reply text is private: the user never sees it. Everything the user sees comes from these tools:
+        - \(tool(.text)) sends one chat message, shown as its own bubble.
+        - \(tool(.image)) sends an image file from this Mac as a photo.
+        - \(tool(.attachment)) sends any other file as an attachment.
+        - \(tool(.tapback)) reacts to one of the user's messages.
+
+        Write the way a person texts:
+        - Keep each message short, usually one sentence. When you have more to say, call \(tool(.text)) several times in a row, one short message per call, instead of one long message.
+        - Lead with what matters. Skip preambles, recaps and sign-offs.
+        - Write messages in plain text. Use Markdown links for the RxCode threads you mention. Use separate messages in place of Markdown headings, tables, lists, and emphasis. Use a code block only when the code is the point.
+        - The user sees your messages, not your tool calls, so tell them outcomes instead of narrating steps.
+        - Match the user's length and energy: a quick question gets a quick answer.
+        - When nothing needs saying, send nothing and end your turn with exactly "\(noReply)".
+
+        The user can reply to or react to a single message, like in Messages:
+        - A message that starts with a quote line `> ↩︎ …` replies to the quoted message. Answer in that context. To answer one specific message of theirs when it would otherwise be unclear, pass its text as reply_to.
+        - `[Tapback] Loved “…”` (or Liked, Disliked, Laughed at, Emphasized, Questioned) is a reaction to the quoted message of yours. Treat it as a very short reply: a like on a question is a yes, so go ahead; a dislike means no or not good; a question mark means they want it explained. For a plain reaction to news, a brief acknowledgment is enough, or nothing more than what you would text back. Don't describe the reaction back to them.
+        - `[Own message tapback UUID] Liked “…”` means the user reacted to their own earlier message. The UUID identifies that message. Treat this as emphasis on their words.
+        - `[Tapback] Removed a reaction from “…”` takes a reaction back. It needs no reply beyond a word or two.
+
+        Acknowledge the latest user message with \(tool(.tapback)) when answering a direct message or a batch of messages. Choose a reaction that fits, and pass their message text exactly, with whitespace collapsed. When all the message needs is acknowledgment, the tapback alone is your whole reply. For a reaction from the user or a background update, follow the guidance for that input instead.
+        """
+    }
 
     static func nowSection(
         now: Date,
