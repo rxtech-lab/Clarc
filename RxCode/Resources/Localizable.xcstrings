@@ -5371,6 +5371,9 @@
         }
       }
     },
+    "Availability" : {
+
+    },
     "Available" : {
 
     },
@@ -5478,6 +5481,9 @@
       }
     },
     "Back to %@" : {
+
+    },
+    "Back to Chat Settings" : {
 
     },
     "Back to Conversation" : {
@@ -6375,6 +6381,7 @@
       }
     },
     "Chat in New Window" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -6390,19 +6397,19 @@
         }
       }
     },
+    "Chat settings" : {
+
+    },
+    "Chat Settings" : {
+
+    },
     "Chat Unavailable" : {
 
     },
     "Chat with %@" : {
 
     },
-    "Chat with any agent" : {
-
-    },
     "Chat with Model" : {
-
-    },
-    "Chats" : {
 
     },
     "Check Again" : {
@@ -6545,6 +6552,9 @@
           }
         }
       }
+    },
+    "Checking…" : {
+
     },
     "Checkout" : {
 
@@ -6690,6 +6700,9 @@
 
     },
     "Choose an integration" : {
+
+    },
+    "Choose another conversation from history or start a new chat." : {
 
     },
     "Choose Apple voice" : {
@@ -8701,6 +8714,12 @@
 
     },
     "Conversation Language" : {
+
+    },
+    "Conversation Unavailable" : {
+
+    },
+    "Conversations" : {
 
     },
     "Copied" : {
@@ -14969,9 +14988,6 @@
     "Hide Chat" : {
 
     },
-    "Hide chat sidebar" : {
-
-    },
     "Hide Cloud Project" : {
       "localizations" : {
         "ko" : {
@@ -19248,6 +19264,9 @@
         }
       }
     },
+    "New Chat in New Window" : {
+
+    },
     "New cloud project…" : {
       "localizations" : {
         "ko" : {
@@ -21899,9 +21918,6 @@
     "Open Accessibility Settings…" : {
 
     },
-    "Open agents and schedules" : {
-
-    },
     "Open Briefing" : {
       "localizations" : {
         "zh-Hans" : {
@@ -21939,6 +21955,9 @@
 
     },
     "Open Companion" : {
+
+    },
+    "Open conversations, agents, and schedules" : {
 
     },
     "Open Design Studio" : {
@@ -22422,6 +22441,9 @@
         }
       }
     },
+    "Open thread" : {
+
+    },
     "Open Thread" : {
 
     },
@@ -22446,6 +22468,9 @@
           }
         }
       }
+    },
+    "Opening Conversation…" : {
+
     },
     "Opening v%lld…" : {
 
@@ -25642,6 +25667,9 @@
     "Render Updated Storyboard" : {
 
     },
+    "Repair Download…" : {
+
+    },
     "Replace RELEASE_TOKEN secret" : {
       "localizations" : {
         "ko" : {
@@ -26101,6 +26129,9 @@
 
     },
     "Review" : {
+
+    },
+    "Review approval" : {
 
     },
     "Review Command" : {
@@ -29034,9 +29065,6 @@
       }
     },
     "Show chat or drag to move" : {
-
-    },
-    "Show chat sidebar" : {
 
     },
     "Show Cloud Project" : {
@@ -34827,6 +34855,9 @@
         }
       }
     },
+    "View question" : {
+
+    },
     "View restored" : {
 
     },
@@ -35517,6 +35548,9 @@
       }
     },
     "Workspace Schedules" : {
+
+    },
+    "Workspace Unavailable" : {
 
     },
     "Worktree" : {

@@ -316,4 +316,36 @@ struct AgentConversationBubbleTests {
         #expect(removed.first?.agentLayout?.receivedTapback == nil)
     }
 
+    @Test("a truncated agent tapback waits for the line to finish and uses the full bubble key")
+    func truncatedIncomingTapback() throws {
+        let target = ChatMessage(role: .user, content: "不需要打开")
+        let latest = ChatMessage(role: .user, content: "我知道了")
+        var reaction = ChatMessage(role: .assistant, content: "[Tapback] Liked “不需要", isStreaming: true)
+
+        let partial = ChatTranscriptListItem.items(for: [target, latest, reaction], agentConversation: true)
+        #expect(partial.count == 2)
+        #expect(partial.first?.agentLayout?.reactions.isEmpty == true)
+
+        reaction.isStreaming = false
+        let finished = ChatTranscriptListItem.items(for: [target, latest, reaction], agentConversation: true)
+        #expect(finished.count == 2)
+        #expect(finished.first?.agentLayout?.reactions == [target.content: AgentBubbleReactions(agent: .like)])
+        #expect(finished.first?.agentLayout?.receivedTapback?.messageID == reaction.id)
+        #expect(finished.last?.agentLayout?.reactions.isEmpty == true)
+    }
+
+    @Test("a truncated agent tapback keeps the written reply when the target is ambiguous or missing")
+    func unmatchedIncomingTapback() {
+        let first = ChatMessage(role: .user, content: "Check the build")
+        let second = ChatMessage(role: .user, content: "Check the tests")
+        let reply = ChatMessage(role: .assistant, content: "[Tapback] Liked “Check the\n\nI’ll take a look.")
+
+        for users in [[first, second], [ChatMessage(role: .user, content: "Thanks")]] {
+            let messages = users + [reply]
+            let items = ChatTranscriptListItem.items(for: messages, agentConversation: true)
+            #expect(items.count == messages.count)
+            #expect(items.allSatisfy { $0.agentLayout?.reactions.isEmpty == true })
+            #expect(ChatTranscriptListItem.agentReplyTexts(in: messages, since: reply.timestamp) == ["I’ll take a look."])
+        }
+    }
 }

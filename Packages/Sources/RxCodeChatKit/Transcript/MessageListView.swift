@@ -238,7 +238,8 @@ struct MessageListView: View {
         }
         let activeMessages = windowState.focusMode ? [] : activeResponseMessages(from: messages)
         if isAgentConversation && activeMessages.contains(where: {
-            $0.content.hasPrefix(AgentMessageMarkup.tapbackPrefix) || $0.content.hasPrefix(AgentMessageMarkup.ownTapbackPrefix)
+            let text = $0.content
+            return AgentMessageMarkup.startsAssistantTapback(text) || text.hasPrefix(AgentMessageMarkup.ownTapbackPrefix)
         }) {
             // Live tapbacks can target any earlier user message.
             items += ChatTranscriptListItem.items(for: displayed.messages + activeMessages, agentConversation: true)

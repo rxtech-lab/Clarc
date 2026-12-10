@@ -1071,6 +1071,9 @@
         }
       }
     },
+    "Attach a required start image" : {
+
+    },
     "Attach file…" : {
       "localizations" : {
         "en" : {
@@ -3176,6 +3179,9 @@
 
     },
     "Generate Settings from README…" : {
+
+    },
+    "Generate Video" : {
 
     },
     "Generated" : {
@@ -5812,6 +5818,9 @@
           }
         }
       }
+    },
+    "Send Message" : {
+
     },
     "Send now — cancels current response" : {
       "extractionState" : "stale",

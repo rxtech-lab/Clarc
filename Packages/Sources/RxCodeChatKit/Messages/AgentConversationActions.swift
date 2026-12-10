@@ -51,7 +51,8 @@ public nonisolated enum AgentTapback: String, CaseIterable, Identifiable, Sendab
 /// transcript draws them as a quoted reply and a reaction badge.
 public nonisolated enum AgentMessageMarkup {
     static let replyPrefix = "> ↩︎ "
-    static let tapbackPrefix = "[Tapback] "
+    private static let tapbackMarker = "[Tapback]"
+    static let tapbackPrefix = tapbackMarker + " "
     static let ownTapbackPrefix = "[Own message tapback "
     static let removedVerb = "Removed a reaction from"
     /// Longest quote carried in a reply or tapback.
@@ -82,6 +83,10 @@ public nonisolated enum AgentMessageMarkup {
     public static func tapback(_ tapback: AgentTapback?, on quoted: String, ownMessageID: UUID? = nil) -> String {
         let prefix = ownMessageID.map { "\(ownTapbackPrefix)\($0.uuidString)] " } ?? tapbackPrefix
         return "\(prefix)\(tapback?.verb ?? removedVerb) “\(quote(quoted))”"
+    }
+
+    static func startsAssistantTapback(_ text: String) -> Bool {
+        text.drop(while: \.isWhitespace).hasPrefix(tapbackMarker)
     }
 
     /// The reaction a message carries: `tapback` is `nil` for a removal.
