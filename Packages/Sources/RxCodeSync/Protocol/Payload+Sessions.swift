@@ -199,24 +199,35 @@ public struct SubscribeSessionPayload: Codable, Sendable {
     public init(sessionID: String?) { self.sessionID = sessionID }
 }
 
+public struct AssistantRepliesReadPayload: Codable, Sendable {
+    public let receipts: [AssistantReplyReceipt]
+
+    public init(receipts: [AssistantReplyReceipt]) {
+        self.receipts = receipts
+    }
+}
+
 public struct UserMessagePayload: Codable, Sendable {
     public let clientMessageID: UUID
     public let sessionID: String
     public let text: String
     public let resumeInterruptedTurn: Bool?
     public let referencedProjectIDs: [UUID]?
+    public let referencedCloudProjectIDs: [String]?
     public init(
         clientMessageID: UUID = UUID(),
         sessionID: String,
         text: String,
         resumeInterruptedTurn: Bool? = nil,
-        referencedProjectIDs: [UUID]? = nil
+        referencedProjectIDs: [UUID]? = nil,
+        referencedCloudProjectIDs: [String]? = nil
     ) {
         self.clientMessageID = clientMessageID
         self.sessionID = sessionID
         self.text = text
         self.resumeInterruptedTurn = resumeInterruptedTurn
         self.referencedProjectIDs = referencedProjectIDs?.isEmpty == false ? referencedProjectIDs : nil
+        self.referencedCloudProjectIDs = referencedCloudProjectIDs?.isEmpty == false ? referencedCloudProjectIDs : nil
     }
 }
 

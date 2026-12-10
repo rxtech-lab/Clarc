@@ -298,6 +298,10 @@ extension AppState {
         for (index, event) in events.enumerated() {
             lines.append("")
             lines.append("\(index + 1). \(event.hook.title) (\(event.hook.name)) at \(formatter.string(from: event.occurredAt))")
+            if let sessionID = event.job?.sessionKey ?? event.threadID,
+               let link = threadDeepLink(for: sessionID) {
+                lines.append("thread_url: \(link.url.absoluteString)")
+            }
             if let job = event.job {
                 lines.append(job.completionDetails)
                 continue

@@ -363,6 +363,10 @@ func workspaceOpenURLAction(
     openWebPage: @escaping (URL) -> Void
 ) -> OpenURLAction {
     OpenURLAction { url in
+        if let link = ThreadDeepLink(url) {
+            appState.openConversation(.thread(id: link.sessionID, projectID: link.projectID), in: windowState)
+            return .handled
+        }
         if let request = LocalModelSheetRequest.parse(url) {
             appState.localModelSheetRequest = request
             return .handled

@@ -20,6 +20,7 @@
         "TaskDetailSheetUITests/testTaskAndStoryCardsOpenDismissibleDetailSheets()",
         "FlowcyProductionUITests/testDashboardWithoutPairingAndRootNavigation()",
         "FlowcyProductionUITests/testAgentNavigationWithoutTools()",
+        "FlowcyProductionUITests/testAgentApprovalLinkOpensTheThreadInThePairedWorkspace()",
         "RxCodeMobileUITests\/testLaunchesPastPairingIntoMainUI()",
         "CloudWorkspaceUITests\/testIPadSyncFailureOffersRetry()",
         "CloudWorkspaceUITests\/testIPadUnpairedTasksOpenFullScreenEmptyBoard()",

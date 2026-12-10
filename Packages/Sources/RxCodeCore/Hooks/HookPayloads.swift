@@ -112,6 +112,7 @@ public struct SessionEndPayload: Codable, Sendable {
     public let hasQueuedFollowups: Bool
     /// Stable per-turn event identity for consumers that must deduplicate delivery.
     public let deliveryID: String?
+    public let assistantReplyReceipt: AssistantReplyReceipt?
 
     public init(
         project: Project,
@@ -121,7 +122,8 @@ public struct SessionEndPayload: Codable, Sendable {
         turnDidError: Bool,
         lastAssistantText: String,
         hasQueuedFollowups: Bool = false,
-        deliveryID: String? = nil
+        deliveryID: String? = nil,
+        assistantReplyReceipt: AssistantReplyReceipt? = nil
     ) {
         self.project = project
         self.sessionKey = sessionKey
@@ -131,6 +133,7 @@ public struct SessionEndPayload: Codable, Sendable {
         self.lastAssistantText = lastAssistantText
         self.hasQueuedFollowups = hasQueuedFollowups
         self.deliveryID = deliveryID
+        self.assistantReplyReceipt = assistantReplyReceipt
     }
 }
 

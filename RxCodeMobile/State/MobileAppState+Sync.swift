@@ -535,6 +535,16 @@ extension MobileAppState {
         pendingDeepLink = MobileDeepLink(sessionID: sessionID, projectID: projectID)
     }
 
+    func openLinkedThread(_ url: URL) -> Bool {
+        guard let link = ThreadDeepLink(url) else { return false }
+        MobileHaptics.buttonTap()
+        // Let SwiftUI finish dispatching the link before changing presentation.
+        Task { @MainActor in
+            pendingDeepLink = MobileDeepLink(sessionID: link.sessionID, projectID: link.projectID, opensRemoteWorkspace: true)
+        }
+        return true
+    }
+
     func switchPairedDesktop(_ desktop: PairedDesktop) async {
         guard pairedDesktops.contains(where: { $0.id == desktop.id }) else { return }
         // Allow switching even to the same pubkey if it's a different relay pairing

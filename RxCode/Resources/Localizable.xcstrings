@@ -2364,7 +2364,7 @@
     "A tool call is waiting for your approval." : {
 
     },
-    "A turn finishes. Desktop banners only appear while RxCode is in the background." : {
+    "A turn finishes with an unread reply. Desktop banners only appear while RxCode is in the background." : {
 
     },
     "A workflow failed" : {
@@ -4305,6 +4305,9 @@
           }
         }
       }
+    },
+    "An unread reply bubble in an agent’s conversation finishes. Desktop banners only appear while RxCode is in the background." : {
+
     },
     "Analyze README" : {
 
@@ -12129,9 +12132,6 @@
           }
         }
       }
-    },
-    "Each reply bubble in an agent’s conversation sends a notification when it finishes. Desktop banners only appear while RxCode is in the background." : {
-
     },
     "Each run of this task and the agent's log will show here." : {
 

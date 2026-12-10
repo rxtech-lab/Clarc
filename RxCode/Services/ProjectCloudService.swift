@@ -143,6 +143,19 @@ final class ProjectCloudService {
 
     // MARK: - Projects
 
+    func searchProjects(_ query: String) async throws -> [CloudProject] {
+        let endpoint = projectsURL.appendingPathComponent("quick-search")
+        guard var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
+            throw AutopilotService.ServiceError.invalidResponse
+        }
+        components.queryItems = [URLQueryItem(name: "q", value: query)]
+        // The server's query parser treats a literal "+" as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = components.url else { throw AutopilotService.ServiceError.invalidResponse }
+        let response: CloudProjectListResponse = try await request("GET", url: url)
+        return response.items
+    }
+
     /// Every Autopilot project the signed-in user can access, across pages.
     func listProjects() async throws -> [CloudProject] {
         var all: [CloudProject] = []
@@ -390,6 +403,7 @@ final class ProjectCloudService {
     private func performData(method: String, url: URL, body: Data?) async throws -> Data {
         let account = accountID()
         func send(_ token: String) async throws -> (Data, URLResponse) {
+            try Task.checkCancellation()
             var request = URLRequest(url: url)
             request.httpMethod = method
             request.setValue("application/json", forHTTPHeaderField: "Accept")

@@ -122,7 +122,12 @@ extension AppState {
             notifyCompletedAgentBubbles(sessionID: sessionKey, startedAt: streamStartedAt, completedStreamID: streamId)
         }
         let turnStart = messages.lastIndex(where: { $0.role == .user }).map { $0 + 1 } ?? 0
-        let finalAssistantText = lastAssistantResponseText(in: Array(messages[turnStart...]))
+        let reply = AssistantReplyReceipt.latestTextMessage(in: messages[turnStart...])
+        let finalAssistantText = reply?.content.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let receipt = reply.map { AssistantReplyReceipt(messageID: $0.id, text: $0.content) }
+        if let receipt, isViewingChat(sessionKey) {
+            NotificationService.shared.markAssistantRepliesRead([receipt])
+        }
         await awaitPendingShellDetections(for: sessionKey)
 
         // Release cross-thread MCP callers as soon as the model turn
@@ -211,9 +216,10 @@ extension AppState {
                 sessionId: resultEvent.sessionId,
                 reason: .completed,
                 turnDidError: resultEvent.isError,
-                lastAssistantText: lastAssistantResponseText(in: stateForSession(sessionKey).messages),
+                lastAssistantText: reply == nil ? lastAssistantResponseText(in: messages) : finalAssistantText,
                 hasQueuedFollowups: hasQueuedFollowups,
-                deliveryID: streamId.uuidString
+                deliveryID: streamId.uuidString,
+                assistantReplyReceipt: receipt
             ))
         }
 

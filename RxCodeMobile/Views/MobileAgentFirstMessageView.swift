@@ -5,6 +5,7 @@ import SwiftUI
 
 struct MobileAgentFirstMessageView: View {
     @EnvironmentObject private var state: MobileAppState
+    @Environment(MobileCloudState.self) private var cloud
     let agent: AgentHubAgent
     let onStarted: (String) -> Void
     @State private var attachment = MobileAgentAttachmentDraft()
@@ -15,7 +16,8 @@ struct MobileAgentFirstMessageView: View {
     @State private var focused = false
 
     private var projectCandidates: [ProjectMentionCandidate] {
-        ProjectMentionCandidate.from(projects: state.projects, scopeID: state.pairedDesktopPubkey)
+        guard cloud.projectSearchAccountID == nil else { return [] }
+        return ProjectMentionCandidate.from(projects: state.projects, scopeID: state.pairedDesktopPubkey)
     }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -110,7 +112,8 @@ struct MobileAgentFirstMessageView: View {
             selection: $textSelection,
             selectedMentions: $selectedProjectMentions,
             candidates: projectCandidates,
-            isEnabled: !sending && !projectCandidates.isEmpty
+            cloudAccountID: cloud.projectSearchAccountID,
+            isEnabled: !sending
         )
         .mobileKeyboardAvoidanceFallback(isActive: focused)
     }
@@ -120,20 +123,23 @@ struct MobileAgentFirstMessageView: View {
         guard !sending, !attachment.isPreparing, !message.isEmpty || !attachment.files.isEmpty else { return }
         MobileHaptics.buttonTap()
         let reconciled = ProjectMentionMatcher.reconcileSelections(selectedProjectMentions, in: message)
-        let projectIDs = reconciled.compactMap(\.uuid)
+        let projectIDs = reconciled.filter { $0.scope == .macWorkspace }.compactMap(\.uuid)
+        let cloudProjectIDs = reconciled.filter {
+            $0.scope == .flowcyAccount && $0.scopeID == cloud.projectSearchAccountID
+        }.map(\.id)
         focused = false
         text = ""
         selectedProjectMentions = []
         guard !attachment.files.isEmpty else {
             withAnimation(.spring(duration: 0.3, bounce: 0.1)) {
-                state.agentOutbox.send(message, to: agent.id, referencedProjectIDs: projectIDs)
+                state.agentOutbox.send(message, to: agent.id, referencedProjectIDs: projectIDs, referencedCloudProjectIDs: cloudProjectIDs)
             }
             return
         }
         sending = true
         Task {
             // A failure stays on the pending bubble, which offers a retry.
-            if let session = try? await attachment.send(caption: message, to: agent, referencedProjectIDs: projectIDs, in: state) {
+            if let session = try? await attachment.send(caption: message, to: agent, referencedProjectIDs: projectIDs, referencedCloudProjectIDs: cloudProjectIDs, in: state) {
                 onStarted(session)
             }
             sending = false

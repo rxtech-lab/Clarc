@@ -4,6 +4,26 @@ import Testing
 
 @Suite("Project @ mentions")
 struct ProjectMentionsTests {
+    @Test("Cloud search can start before candidates arrive and stops after a selected chip")
+    func remoteSearchWithSpaces() throws {
+        let draft = "Open @Cloud Work"
+        let active = try #require(ProjectMentionMatcher.activeMention(
+            in: draft, cursorUTF16Offset: draft.utf16.count, searchesRemotely: true
+        ))
+        #expect(active.query == "Cloud Work")
+        let candidate = ProjectMentionCandidate(id: "cloud", name: "Cloud Workspace", scope: .flowcyAccount)
+        let selection = ProjectMentionMatcher.applySelection(candidate, in: draft, activeMention: active, existingSelections: [])
+        let continued = selection.text + "please"
+        #expect(ProjectMentionMatcher.activeMention(
+            in: continued, cursorUTF16Offset: continued.utf16.count,
+            selectedMentions: selection.selections, searchesRemotely: true
+        ) == nil)
+        let email = "me@example.com"
+        #expect(ProjectMentionMatcher.activeMention(
+            in: email, cursorUTF16Offset: email.utf16.count, searchesRemotely: true
+        ) == nil)
+    }
+
     private func makeCandidates() -> [ProjectMentionCandidate] {
         [
             ProjectMentionCandidate(

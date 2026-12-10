@@ -39,10 +39,6 @@ struct FlowcyAgentView: View {
             && (last.toolCalls ?? []).isEmpty
     }
 
-    private var projectCandidates: [ProjectMentionCandidate] {
-        ProjectMentionCandidate.from(cloudProjects: cloud.projects, scopeID: agent.activeAccountID)
-    }
-
     var body: some View {
         @Bindable var agent = agent
         Group {
@@ -217,8 +213,8 @@ struct FlowcyAgentView: View {
                 text: $prompt,
                 selection: $promptSelection,
                 selectedMentions: $selectedProjectMentions,
-                candidates: projectCandidates,
-                isEnabled: voiceSession.mode == .idle && !projectCandidates.isEmpty
+                cloudAccountID: cloud.projectSearchAccountID,
+                isEnabled: voiceSession.mode == .idle
             )
             .mobileKeyboardAvoidanceFallback(isActive: composerFocused)
         }

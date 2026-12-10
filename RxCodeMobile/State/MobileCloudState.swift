@@ -32,6 +32,8 @@ final class MobileCloudState {
         return auth.user?.id
     }
 
+    var projectSearchAccountID: String? { isSignedIn && !isSigningOut ? accountID : nil }
+
     var isSignedIn: Bool {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-uitest-cloud") { return true }
@@ -126,6 +128,16 @@ final class MobileCloudState {
         projects = result
         boards = boards.filter { id, _ in result.contains { $0.id == id } }
         error = nil
+    }
+
+    func searchProjectMentions(_ query: String, accountID expectedAccount: String) async throws -> [ProjectMentionCandidate] {
+        guard isSignedIn, !isSigningOut, accountID == expectedAccount else { throw CancellationError() }
+        let current = generation
+        let results = try await service.searchProjects(query)
+        try Task.checkCancellation()
+        try checkSession(current)
+        guard !isSigningOut, accountID == expectedAccount else { throw CancellationError() }
+        return ProjectMentionCandidate.from(cloudProjects: results, scopeID: expectedAccount)
     }
 
     static func isCancellation(_ error: Error) -> Bool {

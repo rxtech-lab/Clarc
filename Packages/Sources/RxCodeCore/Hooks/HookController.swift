@@ -152,7 +152,8 @@ public protocol HookController: AnyObject {
 
     // MARK: Notifications
 
-    func postResponseComplete(title: String, body: String, projectId: UUID, sessionId: String, postLocalBanner: Bool) async
+    func shouldNotifyAssistantReply(sessionId: String, receipt: AssistantReplyReceipt?) -> Bool
+    func postResponseComplete(title: String, body: String, projectId: UUID, sessionId: String, receipt: AssistantReplyReceipt?) async
     func postQuestionNeeded(projectName: String?, projectId: UUID?, sessionId: String?) async
     func postPermissionNeeded(toolName: String, projectName: String?, projectId: UUID?, sessionId: String?) async
     func postMCPDisconnected(name: String, error: String?) async

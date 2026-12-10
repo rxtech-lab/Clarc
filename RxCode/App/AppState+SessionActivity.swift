@@ -1,4 +1,5 @@
 import Foundation
+import RxCodeChatKit
 import RxCodeCore
 
 /// Per-session status that chrome outside the transcript needs: sidebar rows,
@@ -39,8 +40,25 @@ struct SessionActivity: Equatable {
 
 extension AppState {
     func setViewedChat(_ sessionID: String?, for viewID: UUID) {
+        if let previous = viewedChatSessions[viewID], previous != sessionID {
+            recordDesktopReadReceipts(for: previous)
+        }
         viewedChatSessions[viewID] = sessionID
-        if let sessionID { markCompletionRead(for: sessionID) }
+        guard let sessionID else { return }
+        markCompletionRead(for: sessionID)
+        recordDesktopReadReceipts(for: sessionID)
+    }
+
+    private func recordDesktopReadReceipts(for sessionID: String) {
+        let id = resolveCurrentSessionId(sessionID)
+        guard let messages = sessionStates[id]?.messages else { return }
+        let turn = Array(messages.reversed().prefix { $0.role != .user }.reversed())
+        if let reply = AssistantReplyReceipt.latestTextMessage(in: turn) {
+            NotificationService.shared.markAssistantRepliesRead([.init(messageID: reply.id, text: reply.content)])
+        }
+        if agentContext(forSession: id)?.role == .conversation {
+            NotificationService.shared.markAssistantRepliesRead(ChatTranscriptListItem.agentReplyReceipts(in: turn))
+        }
     }
 
     func isViewingChat(_ sessionID: String) -> Bool {

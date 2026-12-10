@@ -35,7 +35,8 @@ final class InspectorSplitTests: XCTestCase {
         app.launchEnvironment = ["RXCODE_APP_SUPPORT_DIR": support.path, "RXCODE_UI_TESTING": "1", "RXCODE_UNIT_TESTING": "1"]
         app.launchArguments = [
             "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-            "-ApplePersistenceIgnoreState", "YES", "-workspace.\(workspace).rightInspectorLayout", "",
+            "-ApplePersistenceIgnoreState", "YES", "-com.apple.TipKit.HideAllTips", "1",
+            "-workspace.\(workspace).rightInspectorLayout", "",
             "-workspace.\(workspace).onboardingCompleted", "YES", "-showMenuBarExtra", "NO", "-SUEnableAutomaticChecks", "NO",
             "-workspace.\(workspace).showRightSidebar", "YES", "-workspace.\(workspace).rightInspectorWidth", String(width),
             "-inspectorMode", "Inspector", "-inspectorTab", "Run",
@@ -51,6 +52,81 @@ final class InspectorSplitTests: XCTestCase {
             XCTAssertTrue(whatsNew.waitForNonExistence(timeout: 5))
         }
         return app
+    }
+
+    func testChatSettingsCollapseWhenInspectorNarrowsTheComposer() throws {
+        let project = FileManager.default.temporaryDirectory.appending(path: "Composer-\(UUID())")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
+
+        let branch = "feature/responsive-settings-for-the-chat-composer"
+        for arguments in [["init", "-b", branch], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                                                   "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Fixture"]] {
+            let git = Process()
+            git.executableURL = gitExecutableURL
+            git.currentDirectoryURL = project
+            git.arguments = arguments
+            try git.run()
+            git.waitUntilExit()
+            XCTAssertEqual(git.terminationStatus, 0)
+        }
+
+        let app = try launchInspector(project: project)
+        let input = app.textViews["chat-input-text-view"]
+        if !input.waitForExistence(timeout: 3) {
+            let sidebar = app.scrollViews.containing(.button, identifier: "Show all chats").firstMatch
+            let projectRow = sidebar.staticTexts["Branch Test"]
+            XCTAssertTrue(projectRow.waitForExistence(timeout: 10))
+            projectRow.hover()
+            let newChat = sidebar.buttons["square.and.pencil"]
+            XCTAssertTrue(newChat.waitForExistence(timeout: 5))
+            newChat.click()
+        }
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.click()
+        app.typeText("Draft message")
+
+        let settings = app.buttons["composer-settings-button"]
+        let send = app.buttons["chat-send-button"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.isHittable)
+        XCTAssertLessThanOrEqual(send.frame.maxX, input.frame.maxX)
+
+        func control(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+
+        let permissions = control("permission-mode-menu")
+        let model = control("provider-model-menu")
+        let branchMenu = control("composer-branch-menu")
+        XCTAssertFalse(permissions.exists)
+        settings.click()
+        XCTAssertTrue(permissions.waitForExistence(timeout: 5))
+        XCTAssertTrue(model.isHittable)
+        XCTAssertTrue(branchMenu.waitForExistence(timeout: 5))
+
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "Compact Chat Settings"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        branchMenu.click()
+        let createBranch = app.buttons["composer-create-branch"]
+        XCTAssertTrue(createBranch.waitForExistence(timeout: 5))
+        createBranch.click()
+        let branchName = app.textFields["rxcode/feature-name"]
+        XCTAssertTrue(branchName.waitForExistence(timeout: 5))
+        app.buttons["Close"].click()
+
+        app.buttons["Hide inspector"].click()
+        let hideSidebar = app.buttons["Hide Sidebar"]
+        if hideSidebar.exists { hideSidebar.click() }
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(permissions.waitForExistence(timeout: 5))
+        XCTAssertTrue(model.isHittable)
+        XCTAssertTrue(branchMenu.isHittable)
+        XCTAssertTrue(send.isHittable)
+        XCTAssertEqual(input.value as? String, "Draft message")
     }
 
     func testDeniedProjectRecoversToItsDetachedCheckoutWithoutOfferingInitialization() throws {

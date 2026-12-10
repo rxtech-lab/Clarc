@@ -291,7 +291,7 @@ final class AppState: IDEToolHandling {
     @ObservationIgnored var agentSessionOwners: [String: UUID] = [:]
     @ObservationIgnored var agentHubBroadcastTask: Task<Void, Never>?
     @ObservationIgnored var agentHubPersistenceTask: Task<Void, Never>?
-    @ObservationIgnored var agentHubLoaded = false
+    var agentHubLoaded = false
     @ObservationIgnored var agentHubSaveRevision = 0
     @ObservationIgnored var agentHubSavedRevision = 0
     /// Agents whose deletion is in progress; nothing is delivered to them.

@@ -5,6 +5,23 @@ import RxCodeCore
 
 @Suite("Mobile sync payloads")
 struct PayloadTests {
+    @Test("Read receipts preserve message, revision, and bubble identity over sync")
+    func assistantRepliesRead() throws {
+        let messageID = UUID()
+        let first = AssistantReplyReceipt(messageID: messageID, text: "Reply", bubbleIndex: 0)
+        let repeated = AssistantReplyReceipt(messageID: messageID, text: "Reply", bubbleIndex: 1)
+        let revision = AssistantReplyReceipt(messageID: messageID, text: "Reply with more text", bubbleIndex: 0)
+        #expect(first != repeated)
+        #expect(first != revision)
+        #expect(first != AssistantReplyReceipt(messageID: UUID(), text: "Reply", bubbleIndex: 0))
+        let encoded = try JSONEncoder().encode(Payload.assistantRepliesRead(.init(receipts: [first, repeated, revision])))
+        guard case .assistantRepliesRead(let payload) = try JSONDecoder().decode(Payload.self, from: encoded) else {
+            Issue.record("Expected assistant reply read receipts")
+            return
+        }
+        #expect(payload.receipts == [first, repeated, revision])
+    }
+
     @Test("Snapshot carries plan and implementation state separately and tolerates older senders")
     func codingPlanBriefingSync() throws {
         let activity = CodingPlanActivity(

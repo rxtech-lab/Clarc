@@ -1,4 +1,5 @@
 import Foundation
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
 
@@ -55,6 +56,8 @@ extension AppState {
         extraMutations: ((inout SessionStreamState) -> Void)? = nil
     ) {
         flushPendingUpdates(for: sessionKey, forceText: true)
+        let reportContext = sessionStates[sessionKey]?.activeStreamId.flatMap(agentReport(id:))
+        let reportLink = reportContext.flatMap { agentJob(id: $0.jobID)?.sessionKey }.flatMap(threadDeepLink(for:))
         settleTurn(sessionID: sessionKey, interrupted: interrupted)
         updateState(sessionKey) { state in
             state.flushTask?.cancel()
@@ -103,6 +106,20 @@ extension AppState {
                 }
                 Self.stripNoOpText(at: idx, in: &state.messages)
                 Self.ensureJSONUIPlainTextSummary(at: idx, in: &state.messages)
+            }
+            if !interrupted, let report = reportContext?.report, let reportLink,
+               let index = state.messages.lastIndex(where: { $0.id == report.replyMessageID && !$0.isError }) {
+                let text = state.messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines)
+                let destination = reportLink.url.absoluteString
+                if !text.isEmpty, AgentMessageMarkup.parseTapback(text) == nil,
+                   !text.contains("](\(destination))") {
+                    let label = switch report.kind {
+                    case .approval: String(localized: "Review approval")
+                    case .question where report.approvalID != nil: String(localized: "View question")
+                    default: String(localized: "Open thread")
+                    }
+                    state.messages[index].blocks.append(.text("[\(label)](\(destination))"))
+                }
             }
             state.streamingStartDate = nil
         }

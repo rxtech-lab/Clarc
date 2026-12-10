@@ -20,6 +20,7 @@ public enum Payload: Sendable {
     case settingsUpdate(MobileSettingsUpdatePayload)
     case sessionUpdate(SessionUpdatePayload)
     case subscribeSession(SubscribeSessionPayload)
+    case assistantRepliesRead(AssistantRepliesReadPayload)
     case userMessage(UserMessagePayload)
     case cancelStream(CancelStreamPayload)
     case removeQueuedMessage(RemoveQueuedMessagePayload)
@@ -113,6 +114,7 @@ public extension Payload {
         case .settingsUpdate: return "settings_update"
         case .sessionUpdate: return "session_update"
         case .subscribeSession: return "subscribe_session"
+        case .assistantRepliesRead: return "assistant_replies_read"
         case .userMessage: return "user_message"
         case .cancelStream: return "cancel_stream"
         case .removeQueuedMessage: return "remove_queued_message"

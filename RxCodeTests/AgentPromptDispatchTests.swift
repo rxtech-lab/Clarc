@@ -5,6 +5,26 @@ import XCTest
 
 @MainActor
 final class AgentPromptDispatchTests: XCTestCase {
+    func testReadRepliesStaySuppressedAfterLeavingChatWithoutSuppressingNewText() {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let controller = AppStateHookController(app: state)
+        let sessionID = UUID().uuidString
+        let message = ChatMessage(role: .assistant, content: "First reply")
+        let receipt = AssistantReplyReceipt(messageID: message.id, text: message.content)
+        state.updateState(sessionID) { $0.messages = [message] }
+
+        XCTAssertTrue(controller.shouldNotifyAssistantReply(sessionId: sessionID, receipt: receipt))
+        let viewID = UUID()
+        state.setViewedChat(sessionID, for: viewID)
+        state.setViewedChat(nil, for: viewID)
+        XCTAssertFalse(controller.shouldNotifyAssistantReply(sessionId: sessionID, receipt: receipt))
+
+        let followUp = AssistantReplyReceipt(messageID: message.id, text: "First reply with more text")
+        XCTAssertTrue(controller.shouldNotifyAssistantReply(sessionId: sessionID, receipt: followUp))
+        NotificationService.shared.markAssistantRepliesRead([followUp])
+        XCTAssertFalse(controller.shouldNotifyAssistantReply(sessionId: sessionID, receipt: followUp))
+    }
+
     func testAgentBubblesAreQueuedBeforeTheTurnEndsAndOnlyOnce() throws {
         let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let agent = AgentProfile(name: "Scout")

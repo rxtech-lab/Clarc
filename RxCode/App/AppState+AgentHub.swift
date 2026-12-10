@@ -560,21 +560,27 @@ extension AppState {
 
         var messages = state.messages
         if finishesSegment, let last = messages.indices.last { messages[last].isStreaming = false }
-        var replies: [String] = []
+        var replies: [(text: String, receipt: AssistantReplyReceipt, messageReceipt: AssistantReplyReceipt?)] = []
         let isBeingRead = isViewingChat(sessionID)
         for (messageID, texts) in ChatTranscriptListItem.completedAgentReplies(in: messages, since: startedAt) {
             let handled = state.handledAgentBubbles[messageID, default: 0]
             guard handled < texts.count else { continue }
             sessionStates[sessionID]?.handledAgentBubbles[messageID] = texts.count
-            if !isBeingRead { replies.append(contentsOf: texts.dropFirst(handled)) }
+            if !isBeingRead {
+                let messageReceipt = messages.last { $0.id == messageID }.map {
+                    AssistantReplyReceipt(messageID: messageID, text: $0.content)
+                }
+                replies.append(contentsOf: texts.enumerated().dropFirst(handled).map { index, text in
+                    (text, AssistantReplyReceipt(messageID: messageID, text: text, bubbleIndex: index), messageReceipt)
+                })
+            }
         }
         guard !replies.isEmpty else { return }
         let id = resolveCurrentSessionId(sessionID)
         NotificationService.shared.postAgentReplies(
             title: owner.agent.displayName, replies: replies,
             projectId: owner.agent.id, sessionId: id, workspaceID: activeWorkspace.id,
-            postLocalBanner: postLocalBanner,
-            shouldPostToMobile: { [weak self] in self?.isViewingChat(id) == false }
+            shouldDeliver: { [weak self] in self?.isViewingChat(id) == false }
         )
     }
 

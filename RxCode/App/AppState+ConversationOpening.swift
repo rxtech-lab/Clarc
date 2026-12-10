@@ -44,6 +44,7 @@ extension AppState {
     }
 
     func showWorkspaceConversation(in window: WindowState) {
+        window.agentHubEntryRequested = false
         window.showsWorkspaceConversation = true
         window.generalRoute = .agents
         window.requestInputFocus = true

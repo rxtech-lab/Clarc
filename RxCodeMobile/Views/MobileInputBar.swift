@@ -21,6 +21,7 @@ struct MobileInputBar: View {
     var clearsTextOnSend = true
     var attachmentDraft: MobileAgentAttachmentDraft?
     var projectCandidates: [ProjectMentionCandidate] = []
+    var projectSearchAccountID: String? = nil
     var selectedProjectMentions: Binding<[ProjectMentionSelection]>? = nil
     var messageHistory: (() -> [String])? = nil
 
@@ -84,7 +85,8 @@ struct MobileInputBar: View {
             selection: $textSelection,
             selectedMentions: selectedProjectMentions ?? $fallbackSelectedMentions,
             candidates: projectCandidates,
-            isEnabled: voiceSession.mode == .idle && !projectCandidates.isEmpty
+            cloudAccountID: projectSearchAccountID,
+            isEnabled: voiceSession.mode == .idle
         )
         .mobileKeyboardAvoidanceFallback(isActive: isInputFocused)
         .animation(.easeInOut(duration: 0.15), value: isStreaming)

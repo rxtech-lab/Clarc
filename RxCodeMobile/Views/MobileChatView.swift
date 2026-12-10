@@ -15,6 +15,7 @@ struct MobileChatView: View {
 
     @EnvironmentObject var state: MobileAppState
     @Environment(\.isAgentConversation) var isAgentConversation
+    @Environment(\.scenePhase) private var scenePhase
     let sessionID: String
     /// Invoked after the thread is archived or deleted so the parent can pop
     /// this view — the thread is no longer reachable from the active list.
@@ -156,6 +157,13 @@ struct MobileChatView: View {
 
     private var regularChat: some View {
         activeThreadLayout
+            .task(id: visibleAssistantReply) {
+                guard let reply = visibleAssistantReply else { return }
+                // Coalesce text deltas before reporting the version on screen.
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                await state.reportAssistantRepliesRead(reply.receipts, to: reply.peer)
+            }
             .animation(.easeInOut(duration: 0.25), value: shouldShowThreadLoading)
             .onDisappear {
                 packageScrollRequestTask?.cancel()
@@ -364,6 +372,27 @@ struct MobileChatView: View {
             } message: {
                 Text("This permanently deletes the thread and all of its messages. This cannot be undone.")
             }
+    }
+
+    private var visibleAssistantReply: VisibleAssistantReply? {
+        let peer = state.pairedDesktopPubkey
+        let path = state.activePathByDesktop[peer] ?? .relay
+        guard scenePhase == .active, isNearBottom, !shouldShowThreadLoading,
+              isAgentConversation || !isInitialMessageListHidden,
+              state.isPaired, state.connectionState == .connected || path != .relay,
+              !MobileDraftSessionID.isDraft(resolvedSessionID) else { return nil }
+        let turn = messages.reversed().prefix { $0.role != .user }.reversed()
+        guard let message = AssistantReplyReceipt.latestTextMessage(in: turn) else { return nil }
+        var receipts = [AssistantReplyReceipt(messageID: message.id, text: message.content)]
+        if isAgentConversation || attachmentAgent != nil {
+            receipts += ChatTranscriptListItem.agentReplyReceipts(in: [message])
+        }
+        return VisibleAssistantReply(peer: peer, receipts: receipts)
+    }
+
+    private struct VisibleAssistantReply: Equatable {
+        let peer: String
+        let receipts: [AssistantReplyReceipt]
     }
 
     // MARK: - Active Thread Layout
@@ -620,6 +649,7 @@ struct MobileChatView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-screen")
         .environment(\.openURL, OpenURLAction { url in
+            if state.openLinkedThread(url) { return .handled }
             if let link = LocalFileLink.parse(url) {
                 presentedFileLink = link
                 return .handled

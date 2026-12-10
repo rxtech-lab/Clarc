@@ -107,7 +107,10 @@ public enum AgentPromptBuilder {
         var sections: [String] = []
         sections.append(identitySection(agent: agent, role: role))
         if role == .conversation {
-            if chatsWithUser { sections.append(textingSection) }
+            if chatsWithUser {
+                sections.append(textingSection)
+                sections.append(threadLinkGuidance)
+            }
             if toolRole == .mainAgent { sections.append(delegationSection(hasIDETools: hasIDETools, provider: provider)) }
             sections.append(nowSection(
                 now: now, previousUserMessageAt: continuity?.previousUserMessageAt, knowsHistory: continuity != nil
@@ -160,6 +163,10 @@ public enum AgentPromptBuilder {
     Contact the user when the batch answers a pending request, matches an explicit alert they asked for, or contains a new blocker or decision that needs their attention. Combine related changes into one concise update for the whole batch, using a single paragraph in chat. Use a notification or call instead when immediate attention is needed or the user requested that channel. If you use a contact tool successfully or have nothing worth reporting, reply with exactly "\(noReply)".
     """
 
+    static let threadLinkGuidance = """
+    When you tell the user about a specific RxCode thread, make the thread name or action a Markdown link to its exact thread_url, for example [Review approval](thread_url). This includes approvals, questions, progress and results. Copy the URL from the report, event or IDE tool result. If you need to identify a thread, use the thread lookup tool when available. Use plain text for a thread you cannot identify.
+    """
+
     /// How the main agent divides the work between itself and its helpers.
     static func delegationSection(hasIDETools: Bool, provider: AgentProvider?) -> String {
         func tool(_ name: String) -> String { "`\(toolName(name, provider: provider))`" }
@@ -203,7 +210,7 @@ public enum AgentPromptBuilder {
     - Keep each message short, usually one or two sentences.
     - When you have more to say, send several short messages instead of one long one. Put a blank line between them; each paragraph shows up as its own chat bubble.
     - Lead with what matters. Skip preambles, recaps and sign-offs.
-    - Avoid headings, tables and long lists unless the user asks for detail or the content really needs it. Use a code block only when the code is the point.
+    - Write replies in plain text. Use Markdown links for the RxCode threads you mention. Use short paragraphs in place of Markdown headings, tables, lists, and emphasis. Use a code block only when the code is the point.
     - The user sees your messages, not your tool calls, so tell them outcomes instead of narrating steps.
     - To share a local image with the phone, have a helper save it in your working directory and include a Markdown image with its file path in your reply.
     - Match the user's length and energy: a quick question gets a quick answer.
@@ -301,7 +308,11 @@ public enum AgentPromptBuilder {
         let active = jobs.filter(\.status.isActive)
         guard !active.isEmpty else { return nil }
         let lines = active.prefix(20).map { job in
-            "- \(job.kind.rawValue) \"\(job.displayTitle)\" — \(job.status.rawValue) (job_id: \(job.id.uuidString))"
+            var line = "- \(job.kind.rawValue) \"\(job.displayTitle)\" — \(job.status.rawValue) (job_id: \(job.id.uuidString))"
+            if let sessionID = job.sessionKey, let projectID = job.workerProjectId {
+                line += " thread_url: \(ThreadDeepLink(sessionID: sessionID, projectID: projectID).url.absoluteString)"
+            }
+            return line
         }
         return "# Work you assigned\n\nYou are told in this conversation when each one ends. Use its job_id to correct or continue it.\n" + lines.joined(separator: "\n")
     }

@@ -280,7 +280,12 @@ extension AppState {
             if let project = presentation.projectName { object["project"] = .string(project) }
         }
         if let finishedAt = job.finishedAt { object["finished_at"] = .string(formatter.string(from: finishedAt)) }
-        if let sessionKey = job.sessionKey { object["thread_id"] = .string(resolveCurrentSessionId(sessionKey)) }
+        if let sessionKey = job.sessionKey {
+            object["thread_id"] = .string(resolveCurrentSessionId(sessionKey))
+            if let link = threadDeepLink(for: sessionKey) {
+                object["thread_url"] = .string(link.url.absoluteString)
+            }
+        }
         if let exitCode = job.exitCode { object["exit_code"] = .number(Double(exitCode)) }
         if let error = job.errorMessage { object["error"] = .string(error) }
         if let summary = job.resultSummary {

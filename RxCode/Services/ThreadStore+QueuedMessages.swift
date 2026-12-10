@@ -49,7 +49,8 @@ extension ThreadStore {
             attachmentsData: QueuedMessageRecord.encodeAttachments(message.attachments),
             voiceProvider: message.voiceProvider,
             reportedJobIDs: message.reportedJobIDs,
-            assignmentJobID: message.assignmentJobID
+            assignmentJobID: message.assignmentJobID,
+            referencedProjectIDs: message.referencedProjectIDs
         )
         context.insert(record)
         save()

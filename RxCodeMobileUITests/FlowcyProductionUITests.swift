@@ -4,6 +4,51 @@ import XCTest
 
 final class FlowcyProductionUITests: XCTestCase {
     @MainActor
+    func testAgentApprovalLinkOpensTheThreadInThePairedWorkspace() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Approval Agent")
+        let project = Project(id: UUID(), name: "Approval Project", path: "/tmp/approval-project")
+        let agentThread = "approval-agent"
+        let workerThread = "approval-worker"
+        let link = ThreadDeepLink(sessionID: workerThread, projectID: project.id)
+        let sessions = [
+            SessionSummary(id: agentThread, projectId: agent.id, title: agent.name, updatedAt: .now,
+                           isPinned: false, isArchived: false),
+            SessionSummary(id: workerThread, projectId: project.id, title: "Worker Thread", updatedAt: .now,
+                           isPinned: false, isArchived: false),
+        ]
+        let workerMessage = "This is the worker conversation."
+        let fixtures = MockFixtures(projects: [project], sessions: sessions, branchBriefings: [], briefingPlans: [],
+                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [
+                                        agentThread: [ChatMessage(role: .assistant, content: "[Review approval](\(link.url.absoluteString))")],
+                                        workerThread: [ChatMessage(role: .assistant, content: workerMessage)],
+                                    ], agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: agentThread)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+
+        let bubble = app.descendants(matching: .any)["agent-bubble-incoming"].firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 10))
+        let approvalLink = app.links["Review approval"].firstMatch
+        if approvalLink.exists {
+            approvalLink.tap()
+        } else {
+            // The combined bubble can expose the link text as part of its label.
+            bubble.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                .withOffset(CGVector(dx: 34, dy: 0)).tap()
+        }
+
+        XCTAssertTrue(app.staticTexts[workerMessage].firstMatch.waitForExistence(timeout: 15))
+    }
+
+    @MainActor
     func testSelectingPairedAgentsLoadsAndRetriesTheirConversations() throws {
         continueAfterFailure = false
         let saved = AgentProfile(name: "History Agent")
@@ -134,6 +179,27 @@ final class FlowcyProductionUITests: XCTestCase {
         app.buttons["Connect New Remote"].tap()
         XCTAssertTrue(app.navigationBars["Connect New Remote"].waitForExistence(timeout: 5))
         capture("Flowcy Pairing Sheet")
+    }
+
+    @MainActor
+    func testProjectMentionSearchWithoutPairedDesktop() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launch()
+        let agent = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agent.waitForExistence(timeout: 15))
+        agent.tap()
+        let composer = app.textViews["flowcy-agent-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("@cloud Work")
+
+        let suggestion = app.buttons["project-mention-row-quick-search-project"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+        suggestion.tap()
+        XCTAssertEqual(composer.value as? String, "@Cloud Workspace ")
+        XCTAssertTrue(suggestion.waitForNonExistence(timeout: 2))
     }
 
     @MainActor

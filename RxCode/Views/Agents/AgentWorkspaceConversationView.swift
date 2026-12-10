@@ -29,10 +29,7 @@ struct AgentWorkspaceConversationView: View {
             }
             ClaudeThemeDivider()
             ChatView(inputAccessory: {
-                HStack(spacing: 8) {
-                    ChatToolbarControls(placement: .composer)
-                    if project?.isGlobalChat == false { BranchPickerChip() }
-                }
+                ChatToolbarControls(placement: .composer, showsBranch: project?.isGlobalChat == false)
             }, aboveInputAccessory: {
                 VStack(spacing: 8) {
                     AgentConfirmationBanner()

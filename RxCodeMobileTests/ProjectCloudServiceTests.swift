@@ -74,6 +74,19 @@ final class ProjectCloudServiceTests: XCTestCase {
         XCTAssertEqual(projects.map(\.id), ["one", "two"])
     }
 
+    func testProjectQuickSearchEscapesLiteralQueryAndDecodesCloudProject() async throws {
+        CloudURLProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.path, "/api/v1/docs/repositories/quick-search")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token")
+            XCTAssertEqual(request.url?.query, "q=C%2B%2B%20%26%20%E5%B0%88%E6%A1%88")
+            return (200, #"{"items":[{"id":"cloud","displayName":"C++ & 專案"}]}"#)
+        }
+        let projects = try await service().searchProjects("C++ & 專案")
+        XCTAssertEqual(projects.first?.id, "cloud")
+        XCTAssertEqual(projects.first?.title, "C++ & 專案")
+    }
+
     func testDroppedConnectionRetriesTheReadAndDoesNotReplayAWrite() async throws {
         var methods: [String] = []
         CloudURLProtocol.handler = { request in

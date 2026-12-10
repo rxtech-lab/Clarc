@@ -6,6 +6,25 @@ import Testing
 @Suite("Agent conversation bubbles")
 @MainActor
 struct AgentConversationBubbleTests {
+    @Test("Agent replies keep content and links in a plain text layout")
+    func conversationText() throws {
+        let markdown = """
+        ## Status
+
+        - **Build passed**
+        - [View logs](https://example.com)
+
+        | Check | Result |
+        | --- | --- |
+        | Tests | Passed |
+        """
+        let reply = try #require(MarkdownContentView.conversationText(from: markdown))
+        #expect(String(reply.characters) == "Status\nBuild passed\nView logs\nCheck · Result\nTests · Passed")
+        #expect(reply.runs.compactMap(\.link) == [URL(string: "https://example.com")])
+        #expect(reply.runs.allSatisfy { $0.inlinePresentationIntent == nil && $0.presentationIntent == nil })
+        #expect(MarkdownContentView.conversationText(from: "![Preview](file:///tmp/preview.png)") == nil)
+    }
+
     @Test("Composer arrows recall sent text and restore the draft")
     func composerMessageHistory() {
         let newest = "First line\nSecond line"

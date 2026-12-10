@@ -7,6 +7,9 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.rxlab.rxcode.BuildConfig
+import app.rxlab.rxcode.proto.AssistantReplyReceipt
+import app.rxlab.rxcode.proto.AssistantRepliesReadPayload
+import app.rxlab.rxcode.proto.ChatMessage
 import app.rxlab.rxcode.proto.AutopilotExecuteCommandResult
 import app.rxlab.rxcode.proto.AutopilotProjectSecretsDownloadResult
 import app.rxlab.rxcode.proto.AutopilotProjectSecretsWriteBody
@@ -54,6 +57,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -654,6 +658,13 @@ class MobileAppState @Inject constructor(
             client.send(Payload.SubscribeSession(SubscribeSessionPayload(sessionID = sessionId)), hex)
             if (sessionId != null) requestSnapshot("session_selected")
         }
+    }
+
+    suspend fun reportAssistantReplyRead(message: ChatMessage, desktop: String) {
+        if (desktop.isEmpty() || !isActiveDesktop(desktop)) return
+        val digest = MessageDigest.getInstance("SHA-256").digest(message.textContent.trim().toByteArray())
+        val receipt = AssistantReplyReceipt(message.id, Base64.encodeToString(digest, Base64.NO_WRAP))
+        client.send(Payload.AssistantRepliesRead(AssistantRepliesReadPayload(listOf(receipt))), desktop)
     }
 
     fun sendUserMessage(text: String) {

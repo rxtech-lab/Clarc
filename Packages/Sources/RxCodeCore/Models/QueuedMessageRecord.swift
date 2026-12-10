@@ -18,6 +18,7 @@ public final class QueuedMessageRecord {
     public var reportedJobIDsRaw: String?
     /// `QueuedMessage.assignmentJobID`.
     public var assignmentJobID: UUID?
+    public var referencedProjectIDsRaw: String?
     public var createdAt: Date
 
     public init(
@@ -29,9 +30,11 @@ public final class QueuedMessageRecord {
         createdAt: Date = .now,
         voiceProvider: AgentProvider? = nil,
         reportedJobIDs: [UUID]? = nil,
-        assignmentJobID: UUID? = nil
+        assignmentJobID: UUID? = nil,
+        referencedProjectIDs: [UUID] = []
     ) {
         self.assignmentJobID = assignmentJobID
+        self.referencedProjectIDsRaw = referencedProjectIDs.isEmpty ? nil : referencedProjectIDs.map(\.uuidString).joined(separator: ",")
         self.id = id
         self.sessionKey = sessionKey
         self.order = order
@@ -64,7 +67,8 @@ extension QueuedMessageRecord {
             attachments: Self.decodeAttachments(attachmentsData),
             voiceProvider: voiceProviderRaw.flatMap(AgentProvider.init(rawValue:)),
             reportedJobIDs: reportedJobIDsRaw.map { $0.split(separator: ",").compactMap { UUID(uuidString: String($0)) } },
-            assignmentJobID: assignmentJobID
+            assignmentJobID: assignmentJobID,
+            referencedProjectIDs: referencedProjectIDsRaw?.split(separator: ",").compactMap { UUID(uuidString: String($0)) } ?? []
         )
     }
 }

@@ -25,15 +25,39 @@ enum ChatToolbarControlsPlacement {
 }
 
 struct ChatToolbarControls: View {
+    private enum Setting {
+        case permissions, model, thinking, branch
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .permissions: "Permissions"
+            case .model: "Model"
+            case .thinking: "Thinking"
+            case .branch: "Branch"
+            }
+        }
+    }
+
     @Environment(AppState.self) var appState
     @Environment(WindowState.self) var windowState
-
     @Environment(\.isAgentConversation) private var isAgentConversation
+    @Environment(RepositoryStatus.self) private var repository: RepositoryStatus?
+    @State private var showSettings = false
+    @State private var selectedSetting: Setting?
+    @State private var branchCreation: BranchCreation?
+
+    private struct BranchCreation: Identifiable {
+        let id = UUID()
+        let head: String
+        let path: String
+    }
 
     let placement: ChatToolbarControlsPlacement
+    let showsBranch: Bool
 
-    init(placement: ChatToolbarControlsPlacement = .toolbar) {
+    init(placement: ChatToolbarControlsPlacement = .toolbar, showsBranch: Bool = false) {
         self.placement = placement
+        self.showsBranch = showsBranch
     }
 
     var effectiveMode: PermissionMode { windowState.sessionPermissionMode ?? appState.permissionMode }
@@ -56,7 +80,10 @@ struct ChatToolbarControls: View {
     private var effortSelection: Binding<String?> {
         Binding(
             get: { appState.effectiveSessionEffort(in: windowState) },
-            set: { appState.setSessionEffort($0, in: windowState) }
+            set: {
+                appState.setSessionEffort($0, in: windowState)
+                selectedSetting = nil
+            }
         )
     }
 
@@ -81,40 +108,27 @@ struct ChatToolbarControls: View {
     var effectiveProvider: AgentProvider { appState.effectiveModelSelection(in: windowState).provider }
 
     var body: some View {
-        HStack(spacing: placement == .composer ? 8 : 4) {
+        Group {
             if placement == .composer {
-                if !isAgentConversation, let threadID = windowState.currentSessionId {
-                    ThreadUsageChip(threadID: threadID, preferredProvider: effectiveProvider)
-                        .id(threadID)
-                }
-                Spacer(minLength: 12)
-            }
-
-            if !isAgentConversation { sessionMenus }
-
-            // Hidden for an agent with no reasoning control — ACP has no
-            // standard one, and an empty menu reads as a broken control.
-            if !reasoningLevels.isEmpty {
-                Menu {
-                    Section("Effort Picker") {
-                        AgentPickerRows(
-                            items: effortItems,
-                            selection: effortSelection,
-                            defaultTitle: effortDefaultRowTitle
-                        )
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        usageChip
+                        Spacer(minLength: 12)
+                        inlineSettings
                     }
-                } label: {
-                    controlLabel(
-                        title: effortLabel,
-                        icon: "brain",
-                        isAccent: false,
-                        isActive: appState.effectiveSessionEffort(in: windowState) != nil
-                    )
+                    HStack(spacing: 8) {
+                        ViewThatFits(in: .horizontal) {
+                            usageChip
+                            Color.clear.frame(width: 0, height: 0)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        compactSettingsButton
+                    }
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Effort level: \(effortLabel)")
-                .accessibilityIdentifier("effort-menu")
+            } else {
+                HStack(spacing: 4) {
+                    inlineSettings
+                }
             }
         }
         .task(id: "\(effectiveProvider.rawValue):\(effectiveModel)") {
@@ -124,21 +138,174 @@ struct ChatToolbarControls: View {
             appState.reconcileSessionEffort(in: windowState, provider: provider)
         }
         .frame(maxWidth: placement == .composer ? .infinity : nil, alignment: .leading)
+        .sheet(item: $branchCreation) { creation in
+            CreateBranchSheet(currentBranch: creation.head) {
+                Task { await repository?.refresh(at: creation.path) }
+            }
+        }
     }
 
     @ViewBuilder
-    private var sessionMenus: some View {
-        Menu {
-            Section("Permission Mode") {
-                ForEach(PermissionMode.allCases.filter { $0 != .plan }, id: \.self) { mode in
-                    Button {
-                        appState.setSessionPermissionMode(mode, in: windowState)
-                    } label: {
-                        Text(mode.displayName)
-                        if effectiveMode == mode { Image(systemName: "checkmark") }
+    private var usageChip: some View {
+        if !isAgentConversation, let threadID = windowState.currentSessionId {
+            ThreadUsageChip(threadID: threadID, preferredProvider: effectiveProvider)
+                .id(threadID)
+        }
+    }
+
+    private var compactSettingsButton: some View {
+        Button {
+            selectedSetting = nil
+            showSettings.toggle()
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: ClaudeTheme.size(14), weight: .medium))
+                .foregroundStyle(ClaudeTheme.accent)
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerCursorOnHover()
+        .help("Chat settings")
+        .accessibilityLabel("Chat settings")
+        .accessibilityIdentifier("composer-settings-button")
+        .popover(isPresented: $showSettings, arrowEdge: .top) {
+            settingsPopover
+        }
+        .onDisappear { showSettings = false }
+    }
+
+    @ViewBuilder
+    private var inlineSettings: some View {
+        if !isAgentConversation {
+            permissionMenu
+            modelMenu
+        }
+        if !reasoningLevels.isEmpty { effortMenu }
+        if showsBranch { BranchPickerChip() }
+    }
+
+    private var settingsPopover: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if let selectedSetting {
+                    Button { self.selectedSetting = nil } label: {
+                        Image(systemName: "chevron.left")
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back to Chat Settings")
+                    Text(selectedSetting.title)
+                } else {
+                    Text("Chat Settings")
                 }
             }
+            .font(.headline)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+
+            if let selectedSetting {
+                settingsChoices(for: selectedSetting)
+                    .buttonStyle(ComposerSettingsRowStyle())
+            } else {
+                settingsSummary
+            }
+        }
+        .font(.callout)
+        .frame(width: 304)
+        .padding(12)
+        .background(ClaudeTheme.background)
+    }
+
+    private var settingsSummary: some View {
+        VStack(spacing: 2) {
+            settingRow(.permissions, value: effectiveMode.displayNameText, id: "permission-mode-menu")
+            settingRow(.model, value: "\(effectiveProvider.displayNameText) · \(modelTitle)", id: "provider-model-menu")
+            if !reasoningLevels.isEmpty {
+                let thinking = effortSelection.wrappedValue == nil ? effortDefaultRowTitle : effortLabel
+                settingRow(.thinking, value: thinking, id: "effort-menu")
+            }
+            if showsBranch, let path = appState.sourceControlPath(in: windowState) {
+                let state = repository?.path == path ? repository?.state : nil
+                let branch = switch state {
+                case .ready(let tree): BranchPickerChip.branchLabel(tree)
+                case .notRepository: String(localized: "Initialize Git")
+                case .unavailable: String(localized: "Unavailable")
+                case .loading, nil: String(localized: "Checking…")
+                }
+                settingRow(.branch, value: branch, id: "composer-branch-menu")
+            }
+        }
+    }
+
+    private func settingRow(_ setting: Setting, value: String, id: String) -> some View {
+        Button { selectedSetting = setting } label: {
+            HStack(spacing: 8) {
+                Text(setting.title)
+                    .fontWeight(.medium)
+                    .fixedSize()
+                Spacer(minLength: 8)
+                Text(verbatim: value)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(ComposerSettingsRowStyle())
+        .help(value)
+        .accessibilityIdentifier(id)
+    }
+
+    @ViewBuilder
+    private func settingsChoices(for setting: Setting) -> some View {
+        switch setting {
+        case .permissions:
+            VStack(spacing: 2) { permissionChoices }
+        case .model:
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) { modelChoices(showsSectionLabels: true) }
+            }
+            .frame(height: 240)
+        case .thinking:
+            VStack(spacing: 2) { effortChoices }
+        case .branch:
+            BranchPickerChip(onCreateBranch: { head, path in
+                showSettings = false
+                branchCreation = BranchCreation(head: head, path: path)
+            })
+        }
+    }
+
+    private var effortChoices: some View {
+        AgentPickerRows(items: effortItems, selection: effortSelection, defaultTitle: effortDefaultRowTitle)
+    }
+
+    private var effortMenu: some View {
+        let isPinned = appState.effectiveSessionEffort(in: windowState) != nil
+        return Menu {
+            Section("Effort Picker") { effortChoices }
+        } label: {
+            controlLabel(
+                title: effortLabel,
+                icon: "brain",
+                isAccent: false,
+                isActive: isPinned
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Effort level: \(effortLabel)")
+        .accessibilityIdentifier("effort-menu")
+    }
+
+    private var permissionMenu: some View {
+        Menu {
+            Section("Permission Mode") { permissionChoices }
         } label: {
             controlLabel(
                 title: effectiveMode.displayNameText,
@@ -151,40 +318,71 @@ struct ChatToolbarControls: View {
         .fixedSize()
         .help("Permission mode: \(effectiveMode.displayNameText)")
         .accessibilityIdentifier("permission-mode-menu")
+    }
 
-        Menu {
-            Section("Model Picker") {
-                ForEach(appState.availableAgentModelSections(in: windowState), id: \.id) { section in
-                    Section {
-                        ForEach(section.models, id: \.key) { model in
-                            Button {
-                                appState.setSessionModel(model.id, provider: model.provider, in: windowState)
-                            } label: {
-                                let isSelected = effectiveProvider == model.provider && effectiveModel == model.id
-                                if let iconURL = section.iconURL {
-                                    Label {
-                                        Text(isSelected ? "\(model.displayName) ✓" : model.displayName)
-                                    } icon: {
-                                        ACPIconView(url: iconURL, size: 14)
-                                    }
-                                } else {
-                                    Text(isSelected ? "\(model.displayName) ✓" : model.displayName)
-                                }
-                            }
-                        }
-                        if section.provider == .flowcy, appState.isSignedIn {
-                            Button("Reload Flowcy Models") { Task { await appState.refreshFlowcyModels() } }
-                                .disabled(appState.flowcyModelRequestID != nil)
-                                .help(appState.flowcyModelError ?? "Refresh the model list from Flowcy.")
-                        }
-                    } header: {
-                        Text(section.title)
-                    }
+    private var permissionChoices: some View {
+        ForEach(PermissionMode.allCases.filter { $0 != .plan }, id: \.self) { mode in
+            Button {
+                appState.setSessionPermissionMode(mode, in: windowState)
+                selectedSetting = nil
+            } label: {
+                HStack {
+                    Text(mode.displayName)
+                    Spacer(minLength: 0)
+                    if effectiveMode == mode { Image(systemName: "checkmark") }
                 }
             }
+        }
+    }
+
+    private var modelTitle: String { appState.modelDisplayLabel(effectiveModel, provider: effectiveProvider) }
+
+    private func modelChoices(showsSectionLabels: Bool) -> some View {
+        ForEach(appState.availableAgentModelSections(in: windowState), id: \.id) { section in
+            Section {
+                if showsSectionLabels {
+                    Text(section.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
+                }
+                ForEach(section.models, id: \.key) { model in
+                    Button {
+                        appState.setSessionModel(model.id, provider: model.provider, in: windowState)
+                        selectedSetting = nil
+                    } label: {
+                        let isSelected = effectiveProvider == model.provider && effectiveModel == model.id
+                        let title = isSelected ? "\(model.displayName) ✓" : model.displayName
+                        if let iconURL = section.iconURL {
+                            Label {
+                                Text(title)
+                            } icon: {
+                                ACPIconView(url: iconURL, size: 14)
+                            }
+                        } else {
+                            Text(title)
+                        }
+                    }
+                }
+                if section.provider == .flowcy, appState.isSignedIn {
+                    Button("Reload Flowcy Models") { Task { await appState.refreshFlowcyModels() } }
+                        .disabled(appState.flowcyModelRequestID != nil)
+                        .help(appState.flowcyModelError ?? "Refresh the model list from Flowcy.")
+                }
+            } header: {
+                if !showsSectionLabels { Text(section.title) }
+            }
+        }
+    }
+
+    private var modelMenu: some View {
+        let title = effectiveProvider == .codex ? "Codex · \(modelTitle)" : modelTitle
+        return Menu {
+            Section("Model Picker") { modelChoices(showsSectionLabels: false) }
         } label: {
             controlLabel(
-                title: "\(effectiveProvider == .codex ? "Codex · " : "")\(appState.modelDisplayLabel(effectiveModel, provider: effectiveProvider))",
+                title: title,
                 icon: nil,
                 isAccent: false,
                 isActive: false
@@ -192,19 +390,38 @@ struct ChatToolbarControls: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Model: \(effectiveProvider.displayNameText) · \(appState.modelDisplayLabel(effectiveModel, provider: effectiveProvider))")
+        .help("Model: \(effectiveProvider.displayNameText) · \(modelTitle)")
         .accessibilityIdentifier("provider-model-menu")
         .popoverTip(RxCodeTips.AgentSelectionTip(), arrowEdge: .top)
     }
 
     @ViewBuilder
-    func controlLabel(title: String, icon: String?, isAccent: Bool, isActive: Bool) -> some View {
+    private func controlLabel(
+        title: String,
+        icon: String?,
+        isAccent: Bool,
+        isActive: Bool
+    ) -> some View {
         switch placement {
         case .toolbar:
             ToolbarChipLabel(title: title, icon: icon, isActive: isActive)
         case .composer:
             ComposerControlLabel(title: title, icon: icon, isAccent: isAccent, isActive: isActive)
         }
+    }
+}
+
+struct ComposerSettingsRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .background(
+                configuration.isPressed ? ClaudeTheme.surfaceTertiary : Color.clear,
+                in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall)
+            )
+            .contentShape(Rectangle())
+            .pointerCursorOnHover()
     }
 }
 
@@ -338,7 +555,7 @@ struct ChatDetailModifiers: ViewModifier {
 
     func body(content: Content) -> some View {
         CodingPlanChatSurface(chat: content)
-            .onChange(of: controlActiveState == .key ? windowState.currentSessionId : nil, initial: true) { _, id in
+            .onChange(of: controlActiveState == .key ? (windowState.currentSessionId ?? windowState.newSessionKey) : nil, initial: true) { _, id in
                 appState.setViewedChat(id, for: chatViewID)
             }
             .onAppear { design?.setChatPresented(true, id: chatViewID) }

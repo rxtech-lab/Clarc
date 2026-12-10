@@ -18,9 +18,10 @@ final class ResponseNotificationHook: Hook {
         let responseText = payload.lastAssistantText
         let title = controller.sessionTitle(sessionId: payload.sessionId) ?? "New Session"
         let fallbackBody = controller.responseNotificationFallback(from: responseText)
-        let postLocalBanner = !controller.isAppActive
         let projectId = payload.project.id
-        let sessionId = payload.sessionId
+        let sessionId = payload.sessionKey
+        let receipt = payload.assistantReplyReceipt
+        guard controller.shouldNotifyAssistantReply(sessionId: sessionId, receipt: receipt) else { return .ignored }
 
         Task {
             let aiSummary = await controller.responseNotificationSummary(responseText: responseText, sessionId: sessionId)
@@ -30,7 +31,7 @@ final class ResponseNotificationHook: Hook {
                 body: body,
                 projectId: projectId,
                 sessionId: sessionId,
-                postLocalBanner: postLocalBanner
+                receipt: receipt
             )
         }
         return .proceed

@@ -538,7 +538,7 @@ final class ACPServiceSuggestionTests: XCTestCase {
 
         let persistence = MockAppStatePersistence()
         let state = AppState(persistence: persistence, startBackgroundServices: false)
-        let client = try modelSelectionClient(in: directory, branchName: "feat/add-feature")
+        let client = try modelSelectionClient(in: directory, branchName: "feat/add-feature-with-very-long-description")
         state.acpClients = [client]
         let model = try XCTUnwrap(state.codingModelSections.flatMap(\.models).first { $0.id == "\(client.id)::chosen-model" })
         let project = Project(name: "Git fixture", path: directory.path, lastAgentProvider: .claudeCode, lastModel: "opus")
@@ -566,7 +566,8 @@ final class ACPServiceSuggestionTests: XCTestCase {
 
         let name = try await state.suggestGitBranchName(at: directory.path, project: project, model: model)
         let prompt = try String(contentsOf: directory.appending(path: "received-prompt"), encoding: .utf8)
-        XCTAssertEqual(name, "feat/add-feature")
+        XCTAssertEqual(name, "feat/add-feature-with-very-long")
+        XCTAssertTrue(prompt.contains("32 characters total, including the prefix"))
         XCTAssertTrue(prompt.contains("+staged feature"))
         XCTAssertTrue(prompt.contains("+unstaged detail"))
         XCTAssertTrue(prompt.contains("? helper.txt"))

@@ -40,6 +40,12 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
             object = ["items": []]
         } else if path == "/api/v1/devices" {
             object = [["id": "cf8c1089-8a5d-47f9-bcd2-bcfe4c0a1691", "name": "Offline Work Mac"]]
+        } else if path == "/api/v1/docs/repositories/quick-search" {
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "q" })?.value ?? ""
+            let name = "Cloud Workspace"
+            let matches = query.isEmpty || name.localizedCaseInsensitiveContains(query)
+            object = ["items": matches ? [["id": "quick-search-project", "displayName": name]] : []]
         } else if path == "/api/v1/docs/repositories" {
             if ProcessInfo.processInfo.arguments.contains("-uitest-project-cards") {
                 object = ["items": [
