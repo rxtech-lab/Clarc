@@ -72,7 +72,7 @@ final class MobileVoiceInputUITests: XCTestCase {
         let stop = session.app.buttons["voice-input-stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 5))
         XCTAssertFalse(session.app.textViews["chat-input"].exists)
-        XCTAssertTrue(session.app.otherElements["voice-input-recording-bar"].exists)
+        XCTAssertTrue(session.app.staticTexts["Recording duration"].waitForExistence(timeout: 5))
         XCTAssertTrue(session.app.buttons["voice-input-settings"].exists)
         stop.tap()
         let voiceSend = session.app.buttons["voice-input-send"]
