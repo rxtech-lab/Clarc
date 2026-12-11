@@ -70,4 +70,20 @@ struct StatusLineUsageTests {
         #expect(try footer.inspect().find(text: RateLimitUsage.formattedPercent(7)).string()
                 == RateLimitUsage.formattedPercent(7))
     }
+
+    @Test func footerShowsGoogleInsteadOfACPForAntigravity() throws {
+        let bridge = ChatBridge()
+        bridge.agentProvider = .acp
+        bridge.isGoogleAntigravity = true
+        let footer = StatusLineView().environment(bridge)
+
+        let googleMenuLabel = try footer.inspect().find(ViewType.Menu.self).labelView()
+            .findAll(ViewType.Text.self).compactMap { try? $0.string() }
+        #expect(googleMenuLabel == ["Google"])
+
+        bridge.isGoogleAntigravity = false
+        let acpMenuLabel = try footer.inspect().find(ViewType.Menu.self).labelView()
+            .findAll(ViewType.Text.self).compactMap { try? $0.string() }
+        #expect(acpMenuLabel == ["ACP"])
+    }
 }

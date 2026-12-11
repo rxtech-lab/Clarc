@@ -312,6 +312,10 @@ extension AppState {
         let previous = effectiveModelSelection(in: window)
         let resolvedProvider = provider ?? previous.provider
         guard canSelectModel(model, provider: resolvedProvider, in: window) else { return }
+        let acpParts = resolvedProvider == .acp ? acpSelectionParts(for: model) : nil
+        if let acpParts {
+            selectedACPClientId = acpParts.clientId
+        }
         let modelChanged = previous.provider != resolvedProvider || previous.model != model
         window.sessionAgentProvider = resolvedProvider
         window.sessionModel = model
@@ -319,10 +323,6 @@ extension AppState {
             window.sessionEffort = window.currentSessionId == nil ? nil : rememberedProjectEffort(in: window)
         }
         let key = window.currentSessionId ?? window.newSessionKey
-        let acpParts = resolvedProvider == .acp ? acpSelectionParts(for: model) : nil
-        if let acpParts {
-            selectedACPClientId = acpParts.clientId
-        }
         rememberProjectModelSelection(model, provider: resolvedProvider, in: window)
         updateState(key) { state in
             state.agentProvider = resolvedProvider
@@ -338,7 +338,33 @@ extension AppState {
     /// Sets only the active client for the current session. The model is resolved to the
     /// current default for that client when possible, otherwise the first available model.
     func setSessionProvider(_ provider: AgentProvider, in window: WindowState) {
-        guard provider != effectiveModelSelection(in: window).provider else { return }
+        let current = effectiveModelSelection(in: window)
+        if provider == .acp {
+            let state = streamState(in: window)
+            let currentIsAntigravity = current.provider == .acp && isAntigravitySelection(
+                model: current.model,
+                clientID: state.acpClientId,
+                sessionIsAntigravity: state.acpIsAntigravity
+            )
+            if let nonAntigravityModel = availableAgentModelSections(includeFlowcy: false)
+                .first(where: { section in
+                    section.provider == .acp
+                        && section.id != "antigravity:setup"
+                        && !isAntigravitySelection(model: section.models.first?.id)
+                })?
+                .models
+                .first?
+                .id
+            {
+                if currentIsAntigravity || current.provider != .acp {
+                    setSessionModel(nonAntigravityModel, provider: .acp, in: window)
+                    return
+                }
+            } else if current.provider == .acp {
+                return
+            }
+        }
+        guard provider != current.provider else { return }
 
         let model = fallbackModel(for: provider, project: window.selectedProject)
         setSessionModel(model, provider: provider, in: window)
@@ -541,7 +567,14 @@ extension AppState {
     /// backend via `reasoningLevels(for:)` — Claude and Codex do not accept the
     /// same values, so the union is wrong for both individually.
     var availableEfforts: [String] {
-        let ordered = reasoningLevels(for: .codex) + reasoningLevels(for: .claudeCode)
+        let acpLevels = acpClients
+            .filter(\.enabled)
+            .flatMap { client in
+                (acpThinkingLevelsByClient[client.id] ?? client.thinkingLevelsByModel ?? [:])
+                    .sorted { $0.key < $1.key }
+                    .flatMap(\.value)
+            }
+        let ordered = reasoningLevels(for: .codex) + reasoningLevels(for: .claudeCode) + acpLevels
         var seen: Set<String> = []
         return ordered.map(\.id).filter { seen.insert($0).inserted }
     }

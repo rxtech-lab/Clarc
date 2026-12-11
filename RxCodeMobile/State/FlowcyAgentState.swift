@@ -70,6 +70,8 @@ final class FlowcyAgentState {
     var activeCloudConversationID: String?
     var cloudConnection: FlowcyCloudConnection = .idle
     var cloudStoppedConversations: Set<String> = []
+    var cloudTypingConversations: Set<String> = []
+    @ObservationIgnored var cloudCache: CloudAgentCache = .shared
     private var restoredConversationIDs: Set<UUID> = []
 
     init(

@@ -23,17 +23,32 @@ private extension CloudAgentClient {
     }
 
     struct SocketFrame: Decodable, Sendable {
+        struct Activity: Decodable, Sendable {
+            let id: String?
+            let kind: String?
+            let status: String?
+        }
+
         let type: String
         let conversationId: String?
         let seq: Int?
         let message: CloudMessage?
+        let messageId: String?
+        let clearedUpToSeq: Int?
+        let activity: Activity?
         let code: Int?
         let error: String?
     }
 
+    struct CatchUpResult: Sendable {
+        let messages: [CloudMessage]
+        let deletedMessageIds: [String]
+        let isTyping: Bool?
+    }
+
     enum SocketInput: Sendable {
         case frame(SocketFrame)
-        case history([CloudMessage])
+        case history(CatchUpResult)
         case heartbeat
     }
 
@@ -65,8 +80,14 @@ private extension CloudAgentClient {
             do {
                 let history = try await catchUp(conversationId: conversationId, afterSeq: reconciler.lastReceivedSeq)
                 try Task.checkCancellation()
-                let messages = reconciler.finishHistory(history)
+                let messages = reconciler.finishHistory(history.messages)
                 emit(messages, reconciler: reconciler, continuation: continuation)
+                if !history.deletedMessageIds.isEmpty {
+                    continuation.yield(.messagesDeleted(history.deletedMessageIds))
+                }
+                if let isTyping = history.isTyping {
+                    continuation.yield(.typing(isTyping))
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 if (error as? CloudAgentClientError)?.membershipLost == true {
@@ -155,8 +176,23 @@ private extension CloudAgentClient {
                                 let cursor = reconciler.lastReceivedSeq
                                 group.addTask { .history(try await catchUp(conversationId: conversationId, afterSeq: cursor)) }
                             }
+                        case "message_deleted":
+                            if let messageId = frame.messageId {
+                                continuation.yield(.messagesDeleted([messageId]))
+                            }
+                        case "conversation_cleared":
+                            if let upTo = frame.clearedUpToSeq {
+                                continuation.yield(.cleared(upToSeq: upTo))
+                            }
+                        case "activity":
+                            if frame.activity?.kind == "agent_turn", let status = frame.activity?.status {
+                                continuation.yield(.typing(status == "pending"))
+                            }
                         case "conversation_stopped":
-                            if frame.conversationId == conversationId { continuation.yield(.stopped) }
+                            if frame.conversationId == conversationId {
+                                continuation.yield(.typing(false))
+                                continuation.yield(.stopped)
+                            }
                         case "revoked":
                             throw CloudAgentClientError.requestFailed(status: 403, message: "Conversation access was revoked.")
                         case "error":
@@ -171,8 +207,14 @@ private extension CloudAgentClient {
                         }
                         group.addTask { try await Self.receiveFrame(socket) }
                     case .history(let history):
-                        let messages = reconciler.finishHistory(history)
+                        let messages = reconciler.finishHistory(history.messages)
                         emit(messages, reconciler: reconciler, continuation: continuation)
+                        if !history.deletedMessageIds.isEmpty {
+                            continuation.yield(.messagesDeleted(history.deletedMessageIds))
+                        }
+                        if let isTyping = history.isTyping {
+                            continuation.yield(.typing(isTyping))
+                        }
                         if !announcedConnected {
                             announcedConnected = true
                             retryDelay = 1
@@ -211,20 +253,35 @@ private extension CloudAgentClient {
         return .heartbeat
     }
 
-    func catchUp(conversationId: String, afterSeq: Int) async throws -> [CloudMessage] {
+    func catchUp(conversationId: String, afterSeq: Int) async throws -> CatchUpResult {
         let limit = 100
         var messages: [CloudMessage] = []
+        var deletedMessageIds: [String] = []
+        var isTyping: Bool?
         var pageCursor = afterSeq
         var target: Int?
+        var firstPage = true
         while true {
-            let page = try await messagePage(conversationId: conversationId, afterSeq: pageCursor, limit: limit)
+            let page = try await messagePage(
+                conversationId: conversationId,
+                afterSeq: pageCursor,
+                limit: limit,
+                includeReplyState: firstPage
+            )
+            if firstPage {
+                firstPage = false
+                if let deleted = page.deletedMessageIds { deletedMessageIds = deleted }
+                if let replyState = page.replyState { isTyping = replyState.isActive }
+            }
             if target == nil { target = page.lastSeq }
             let current = page.messages.filter { $0.conversationId == conversationId }
             messages.append(contentsOf: current)
             guard page.messages.count == limit,
                   let end = current.map(\.seq).max(),
                   end > pageCursor,
-                  target.map({ end < $0 }) ?? true else { return messages }
+                  target.map({ end < $0 }) ?? true else {
+                return CatchUpResult(messages: messages, deletedMessageIds: deletedMessageIds, isTyping: isTyping)
+            }
             // This is only a page cursor. The subscription checkpoint advances in the reconciler.
             pageCursor = end
         }

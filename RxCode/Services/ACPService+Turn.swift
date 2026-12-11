@@ -342,6 +342,7 @@ extension ACPService {
         }
         let modelConfig = Self.parseModelConfig(from: newResult)
         let modeSelector = Self.parseModeSelector(from: newResult)
+        let hasConfigOptions = newResult["configOptions"]?.arrayValue != nil
         let thinkingSelector = Self.parseThinkingSelector(from: newResult)
 
         // Re-key the pool entry to the agent's sessionId so subsequent turns
@@ -355,6 +356,7 @@ extension ACPService {
                 moved.agentSessionId = agentSessionId
                 moved.modelConfigId = modelConfig?.configId
                 moved.modeSelector = modeSelector
+                moved.hasConfigOptions = hasConfigOptions
                 moved.thinkingSelector = thinkingSelector
                 moved.needsModeReapply = didRestoreExistingSession
                 sessions[canonicalKey] = moved
@@ -366,6 +368,7 @@ extension ACPService {
                 $0.agentSessionId = agentSessionId
                 $0.modelConfigId = modelConfig?.configId
                 $0.modeSelector = modeSelector
+                $0.hasConfigOptions = hasConfigOptions
                 $0.thinkingSelector = thinkingSelector
                 $0.needsModeReapply = didRestoreExistingSession
             }
@@ -633,11 +636,15 @@ extension ACPService {
 
     func recordThinkingConfig(key: String, response: JSONValue) {
         guard response["configOptions"]?.arrayValue != nil else { return }
-        mutateSession(key) { $0.thinkingSelector = Self.parseThinkingSelector(from: response) }
+        mutateSession(key) {
+            $0.hasConfigOptions = true
+            $0.thinkingSelector = Self.parseThinkingSelector(from: response)
+        }
     }
 
     func publishThinkingLevels(key: String, requestedModel: String? = nil) {
-        guard let entry = sessions[key], !entry.isEphemeral else { return }
+        guard let entry = sessions[key], !entry.isEphemeral,
+              entry.hasConfigOptions || entry.thinkingSelector != nil else { return }
         let model = requestedModel ?? entry.model ?? ""
         entry.continuation?.yield(.acpThinkingLevelsDiscovered(
             clientId: entry.spec.id, model: model, levels: entry.thinkingSelector?.levels ?? []

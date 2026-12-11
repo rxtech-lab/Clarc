@@ -26,22 +26,7 @@ public enum CloudAgentClientError: LocalizedError, Equatable, Sendable {
 }
 
 public struct CloudAgentClient: Sendable {
-    public static let defaultBaseURL: URL = {
-        #if DEBUG
-        URL(string: "http://localhost:3000")!
-        #else
-        URL(string: "https://www.flowcy.dev")!
-        #endif
-    }()
-
-    // The development WebSocket worker listens separately from the Next.js API.
-    private static let defaultWebSocketBaseURL: URL = {
-        #if DEBUG
-        URL(string: "http://localhost:8090")!
-        #else
-        defaultBaseURL
-        #endif
-    }()
+    public static let defaultBaseURL = URL(string: "https://www.flowcy.dev")!
 
     let session: URLSession
     let webSocketBaseURL: URL
@@ -55,9 +40,7 @@ public struct CloudAgentClient: Sendable {
         token: @escaping @Sendable (Bool) async -> String?
     ) {
         self.baseURL = baseURL
-        self.webSocketBaseURL = webSocketBaseURL ?? (
-            baseURL == Self.defaultBaseURL ? Self.defaultWebSocketBaseURL : baseURL
-        )
+        self.webSocketBaseURL = webSocketBaseURL ?? baseURL
         self.session = session
         self.token = token
     }
@@ -175,13 +158,17 @@ public struct CloudAgentClient: Sendable {
         try await messagePage(conversationId: conversationId, afterSeq: afterSeq, limit: limit).messages
     }
 
-    func messagePage(conversationId: String, afterSeq: Int, limit: Int) async throws -> MessagesResponse {
-        try await request(
+    func messagePage(conversationId: String, afterSeq: Int, limit: Int, includeReplyState: Bool = false) async throws -> MessagesResponse {
+        var query = [
+            URLQueryItem(name: "afterSeq", value: String(afterSeq)),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]
+        if includeReplyState {
+            query.append(URLQueryItem(name: "includeReplyState", value: "true"))
+        }
+        return try await request(
             ["conversations", conversationId, "messages"],
-            query: [
-                URLQueryItem(name: "afterSeq", value: String(afterSeq)),
-                URLQueryItem(name: "limit", value: String(limit)),
-            ],
+            query: query,
             as: MessagesResponse.self
         )
     }
@@ -191,7 +178,9 @@ public struct CloudAgentClient: Sendable {
         text: String = "",
         attachmentIds: [String] = [],
         mentionedAgentIds: [String] = [],
-        clientMessageId: String
+        clientMessageId: String,
+        replyToMessageId: String? = nil,
+        metadata: [String: JSONValue]? = nil
     ) async throws -> CloudMessage {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachmentIds.isEmpty else { throw CloudAgentClientError.invalidMessage }
@@ -200,7 +189,54 @@ public struct CloudAgentClient: Sendable {
             "attachmentIds": .array(attachmentIds.map(JSONValue.string)),
             "mentionedAgentIds": .array(mentionedAgentIds.map(JSONValue.string)),
             "clientMessageId": .string(clientMessageId),
+            "replyToMessageId": replyToMessageId.map(JSONValue.string),
+            "metadata": metadata.map(JSONValue.object),
         ], as: MessageResponse.self).message
+    }
+
+    public func sendTapback(
+        conversationId: String,
+        reaction: String,
+        message: String,
+        targetMessageId: String? = nil,
+        ownMessageId: String? = nil,
+        formattedText: String? = nil,
+        clientMessageId: String
+    ) async throws -> CloudMessage {
+        try await request(["conversations", conversationId, "messages"], method: "POST", body: [
+            "tool": .string("send_tapback"),
+            "reaction": .string(reaction),
+            "message": .string(message),
+            "text": formattedText.map(JSONValue.string),
+            "targetMessageId": targetMessageId.map(JSONValue.string),
+            "ownMessageId": ownMessageId.map(JSONValue.string),
+            "replyToMessageId": targetMessageId.map(JSONValue.string),
+            "clientMessageId": .string(clientMessageId),
+        ], as: MessageResponse.self).message
+    }
+
+    public func deleteMessage(conversationId: String, messageId: String) async throws {
+        _ = try await authenticatedData(
+            ["conversations", conversationId, "messages", messageId],
+            method: "DELETE"
+        )
+    }
+
+    @discardableResult
+    public func clearMessages(conversationId: String) async throws -> Int {
+        try await request(
+            ["conversations", conversationId, "messages"],
+            method: "DELETE",
+            as: ClearMessagesResponse.self
+        ).clearedUpToSeq
+    }
+
+    public func conversationActivity(conversationId: String, limit: Int = 50) async throws -> [CloudAgentActivityRecord] {
+        try await request(
+            ["conversations", conversationId, "activity"],
+            query: [URLQueryItem(name: "limit", value: String(limit))],
+            as: ActivitiesResponse.self
+        ).activities
     }
 
     public func markRead(conversationId: String, lastReadSeq: Int) async throws {
@@ -355,6 +391,8 @@ private extension CloudAgentClient {
     struct AvatarResponse: Decodable { let profile: CloudAgentContact }
     struct ConversationResponse: Decodable { let conversation: CloudConversation }
     struct MessageResponse: Decodable { let message: CloudMessage }
+    struct ClearMessagesResponse: Decodable { let clearedUpToSeq: Int }
+    struct ActivitiesResponse: Decodable { let activities: [CloudAgentActivityRecord] }
     struct ErrorResponse: Decodable { let error: String }
     struct DownloadResponse: Decodable { let url: URL }
     struct ModelsResponse: Decodable {
@@ -385,5 +423,7 @@ extension CloudAgentClient {
     struct MessagesResponse: Decodable {
         let messages: [CloudMessage]
         let lastSeq: Int?
+        let deletedMessageIds: [String]?
+        let replyState: CloudAgentReplyState?
     }
 }

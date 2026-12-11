@@ -17,12 +17,54 @@ nonisolated protocol FlowcyCloudTransport: Sendable {
     func downloadAttachment(id: String) async throws -> Data
     func postMessage(conversationId: String, text: String, attachmentIds: [String],
                      mentionedAgentIds: [String], clientMessageId: String) async throws -> CloudMessage
+    func postMessage(conversationId: String, text: String, attachmentIds: [String],
+                     mentionedAgentIds: [String], clientMessageId: String,
+                     replyToMessageId: String?, metadata: [String: JSONValue]?) async throws -> CloudMessage
+    func sendTapback(conversationId: String, reaction: String, message: String,
+                     targetMessageId: String?, ownMessageId: String?, formattedText: String?,
+                     clientMessageId: String) async throws -> CloudMessage
+    func deleteMessage(conversationId: String, messageId: String) async throws
+    @discardableResult
+    func clearMessages(conversationId: String) async throws -> Int
     func markRead(conversationId: String, lastReadSeq: Int) async throws
     func stop(conversationId: String) async throws
     func events(conversationId: String, afterSeq: Int) -> AsyncStream<CloudConversationEvent>
 }
 
-extension CloudAgentClient: FlowcyCloudTransport {}
+extension FlowcyCloudTransport {
+    func postMessage(conversationId: String, text: String, attachmentIds: [String],
+                     mentionedAgentIds: [String], clientMessageId: String,
+                     replyToMessageId: String?, metadata: [String: JSONValue]?) async throws -> CloudMessage {
+        try await postMessage(
+            conversationId: conversationId, text: text, attachmentIds: attachmentIds,
+            mentionedAgentIds: mentionedAgentIds, clientMessageId: clientMessageId
+        )
+    }
+
+    func sendTapback(conversationId: String, reaction: String, message: String,
+                     targetMessageId: String?, ownMessageId: String?, formattedText: String?,
+                     clientMessageId: String) async throws -> CloudMessage {
+        try await postMessage(
+            conversationId: conversationId, text: formattedText ?? "[Tapback] \(reaction) “\(message)”",
+            attachmentIds: [], mentionedAgentIds: [], clientMessageId: clientMessageId
+        )
+    }
+
+    func deleteMessage(conversationId: String, messageId: String) async throws {}
+    @discardableResult
+    func clearMessages(conversationId: String) async throws -> Int { 0 }
+}
+
+extension CloudAgentClient: FlowcyCloudTransport {
+    func postMessage(conversationId: String, text: String, attachmentIds: [String],
+                     mentionedAgentIds: [String], clientMessageId: String) async throws -> CloudMessage {
+        try await postMessage(
+            conversationId: conversationId, text: text, attachmentIds: attachmentIds,
+            mentionedAgentIds: mentionedAgentIds, clientMessageId: clientMessageId,
+            replyToMessageId: nil, metadata: nil
+        )
+    }
+}
 
 enum FlowcyCloudConnection: Equatable {
     case idle, connecting, connected, reconnecting, revoked
@@ -44,6 +86,8 @@ struct FlowcyCloudPendingSend: Identifiable {
     let text: String
     let files: [MobileAgentAttachmentDraft.File]
     let mentionedAgentIDs: [String]
+    let replyToMessageID: String?
+    let replyQuote: String?
     var uploadedAttachmentIDs: [String] = []
     var phase: Phase
 
@@ -81,20 +125,41 @@ extension FlowcyAgentState {
         cloudMessages.removeAll()
         lastReceivedSeq.removeAll()
         cloudStoppedConversations.removeAll()
+        cloudTypingConversations.removeAll()
         cloudContacts.removeAll()
         cloudGroups.removeAll()
         cloudDirectConversations.removeAll()
         cloudDirectoryLoading = false
         cloudDirectoryError = nil
         cloudTransport = accountID.map(makeCloudTransport)
+        if let accountID {
+            let session = cloudSession
+            Task { [weak self] in
+                guard let self else { return }
+                await hydrateCloudDirectoryCache(accountID: accountID, session: session)
+            }
+        }
+    }
+
+    private func hydrateCloudDirectoryCache(accountID: String, session: UUID) async {
+        guard let cached = await cloudCache.loadDirectory(accountID: accountID),
+              cloudSession == session,
+              cloudContacts.isEmpty && cloudGroups.isEmpty && cloudDirectConversations.isEmpty else { return }
+        cloudContacts = cached.contacts
+        cloudGroups = cached.groups
+        cloudDirectConversations = cached.directConversations
     }
 
     func loadCloudDirectory() async {
         guard let cloudTransport else { return }
         let requestID = UUID()
         let session = cloudSession
+        let account = activeAccountID
+        if let account, cloudContacts.isEmpty && cloudGroups.isEmpty && cloudDirectConversations.isEmpty {
+            await hydrateCloudDirectoryCache(accountID: account, session: session)
+        }
         cloudDirectoryRequest = requestID
-        cloudDirectoryLoading = true
+        cloudDirectoryLoading = cloudContacts.isEmpty && cloudGroups.isEmpty && cloudDirectConversations.isEmpty
         cloudDirectoryError = nil
         defer { if cloudDirectoryRequest == requestID { cloudDirectoryLoading = false } }
         do {
@@ -104,9 +169,15 @@ extension FlowcyAgentState {
             cloudContacts = directory.contacts
             cloudGroups = directory.groups
             cloudDirectConversations = directory.directConversations
+            if let account {
+                let cache = cloudCache
+                Task { await cache.saveDirectory(directory, accountID: account) }
+            }
         } catch {
             guard cloudSession == session, cloudDirectoryRequest == requestID, !Task.isCancelled else { return }
-            cloudDirectoryError = error.localizedDescription
+            if cloudContacts.isEmpty && cloudGroups.isEmpty && cloudDirectConversations.isEmpty {
+                cloudDirectoryError = error.localizedDescription
+            }
         }
     }
 
@@ -151,11 +222,41 @@ extension FlowcyAgentState {
     }
 
     func cloudAvatar(for contact: CloudAgentContact) async throws -> Data {
-        try await performCloudAction { try await $0.avatar(for: contact) }
+        let revision = "\(contact.avatarStatus)-\(contact.avatarUpdatedAt ?? "")"
+        if let account = activeAccountID,
+           let cached = await cloudCache.avatarData(accountID: account, agentId: contact.id, revision: revision) {
+            return cached
+        }
+        let data = try await performCloudAction { try await $0.avatar(for: contact) }
+        if let account = activeAccountID {
+            await cloudCache.saveAvatarData(data, accountID: account, agentId: contact.id, revision: revision)
+        }
+        return data
+    }
+
+    func existingCloudAttachmentPath(for attachment: CloudMessageAttachment) -> String? {
+        guard let account = activeAccountID else { return nil }
+        return cloudCache.existingAttachmentFileURL(
+            accountID: account,
+            attachmentId: attachment.id,
+            filename: attachment.filename
+        )?.path
     }
 
     func downloadCloudAttachment(_ attachment: CloudMessageAttachment) async throws -> URL {
+        if let account = activeAccountID,
+           let cached = await cloudCache.cachedAttachmentURL(
+               accountID: account, attachmentId: attachment.id, filename: attachment.filename
+           ) {
+            return cached
+        }
         let data = try await performCloudAction { try await $0.downloadAttachment(id: attachment.id) }
+        if let account = activeAccountID,
+           let saved = await cloudCache.saveAttachmentData(
+               data, accountID: account, attachmentId: attachment.id, filename: attachment.filename
+           ) {
+            return saved
+        }
         let session = cloudSession
         let url = try await Task.detached {
             let directory = FileManager.default.temporaryDirectory
@@ -204,22 +305,43 @@ extension FlowcyAgentState {
         cloudConnection = .connecting
         let subscriptionID = cloudSubscriptionID
         let session = cloudSession
-        let cursor = lastReceivedSeq[id, default: 0]
+        let account = activeAccountID
         cloudSubscription = Task { [weak self] in
+            guard let self else { return }
+            if let account, cloudMessages[id]?.isEmpty ?? true,
+               let cached = await cloudCache.loadConversation(accountID: account, conversationId: id),
+               !Task.isCancelled, cloudSession == session, cloudSubscriptionID == subscriptionID {
+                cloudMessages[id] = cached.messages
+                lastReceivedSeq[id] = max(lastReceivedSeq[id, default: 0], cached.lastReceivedSeq)
+            }
+            let cursor = lastReceivedSeq[id, default: 0]
             for await event in cloudTransport.events(conversationId: id, afterSeq: cursor) {
-                guard !Task.isCancelled, let self, self.cloudSession == session,
+                guard !Task.isCancelled, self.cloudSession == session,
                       self.cloudSubscriptionID == subscriptionID else { return }
                 switch event {
                 case .messages(let messages, let lastSeq):
-                    mergeCloudMessages(messages, in: id)
+                    mergeCloudMessages(messages, in: id, lastSeq: lastSeq)
+                    if messages.contains(where: { $0.senderType == "agent" && !$0.isDeleted }) {
+                        cloudTypingConversations.remove(id)
+                    }
                     if let pending = pendingCloudSends[id],
                        messages.contains(where: { $0.conversationId == id && $0.clientMessageId == pending.clientMessageID }) {
                         pendingCloudSends.removeValue(forKey: id)
                         cloudSendTasks.removeValue(forKey: id)?.task.cancel()
                         MobileHaptics.connected()
                     }
-                    lastReceivedSeq[id] = lastSeq
                     scheduleCloudRead(in: id)
+                case .messagesDeleted(let deletedIDs):
+                    removeCloudMessages(deletedIDs, in: id)
+                case .cleared(let upToSeq):
+                    clearCachedCloudMessages(upToSeq: upToSeq, in: id)
+                case .typing(let active):
+                    if active {
+                        cloudTypingConversations.insert(id)
+                        cloudStoppedConversations.remove(id)
+                    } else {
+                        cloudTypingConversations.remove(id)
+                    }
                 case .connected:
                     cloudConnection = .connected
                     scheduleCloudRead(in: id)
@@ -227,6 +349,7 @@ extension FlowcyAgentState {
                     cloudConnection = .reconnecting
                 case .stopped:
                     cloudStoppedConversations.insert(id)
+                    cloudTypingConversations.remove(id)
                 case .revoked:
                     cloudConnection = .revoked
                     cloudReadTask?.cancel()
@@ -234,6 +357,11 @@ extension FlowcyAgentState {
                     pendingCloudSends.removeValue(forKey: id)
                     cloudMessages.removeValue(forKey: id)
                     lastReceivedSeq.removeValue(forKey: id)
+                    cloudTypingConversations.remove(id)
+                    if let account {
+                        let cache = cloudCache
+                        Task { await cache.removeConversation(accountID: account, conversationId: id) }
+                    }
                     return
                 }
             }
@@ -270,7 +398,8 @@ extension FlowcyAgentState {
     }
 
     func sendCloudMessage(_ text: String, files: [MobileAgentAttachmentDraft.File] = [],
-                          mentionedAgentIDs: [String] = [], in conversationID: String) -> Bool {
+                          mentionedAgentIDs: [String] = [], replyToMessageID: String? = nil,
+                          replyQuote: String? = nil, in conversationID: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cloudTransport != nil, !text.isEmpty || !files.isEmpty,
               files.count <= 10, text.utf16.count <= 32_000,
@@ -279,10 +408,43 @@ extension FlowcyAgentState {
         cloudStoppedConversations.remove(conversationID)
         pendingCloudSends[conversationID] = FlowcyCloudPendingSend(
             text: text, files: files, mentionedAgentIDs: mentionedAgentIDs,
+            replyToMessageID: replyToMessageID, replyQuote: replyQuote,
             phase: files.isEmpty ? .sending : .uploading
         )
         deliverCloudMessage(in: conversationID)
         return true
+    }
+
+    func sendCloudTapback(
+        reaction: String,
+        message: String,
+        targetMessageID: String?,
+        ownMessageID: String?,
+        formattedText: String,
+        in conversationID: String
+    ) async throws {
+        let receipt = try await performCloudAction {
+            try await $0.sendTapback(
+                conversationId: conversationID,
+                reaction: reaction,
+                message: message,
+                targetMessageId: targetMessageID,
+                ownMessageId: ownMessageID,
+                formattedText: formattedText,
+                clientMessageId: UUID().uuidString
+            )
+        }
+        mergeCloudMessages([receipt], in: conversationID, lastSeq: max(lastReceivedSeq[conversationID, default: 0], receipt.seq))
+    }
+
+    func deleteCloudMessage(_ messageID: String, in conversationID: String) async throws {
+        try await performCloudAction { try await $0.deleteMessage(conversationId: conversationID, messageId: messageID) }
+        removeCloudMessages([messageID], in: conversationID)
+    }
+
+    func clearCloudMessages(in conversationID: String) async throws {
+        let clearedSeq = try await performCloudAction { try await $0.clearMessages(conversationId: conversationID) }
+        clearCachedCloudMessages(upToSeq: clearedSeq, in: conversationID)
     }
 
     func retryCloudMessage(in conversationID: String) {
@@ -319,12 +481,17 @@ extension FlowcyAgentState {
                 }
                 guard isCurrentCloudSend(sendID, in: id, session: session) else { return }
                 pendingCloudSends[id]?.phase = .sending
+                var metadata: [String: JSONValue]? = nil
+                if let quote = pending.replyQuote {
+                    metadata = ["explicitReply": .bool(true), "replyQuote": .string(quote)]
+                }
                 let message = try await cloudTransport.postMessage(
                     conversationId: id, text: pending.text, attachmentIds: uploaded,
-                    mentionedAgentIds: pending.mentionedAgentIDs, clientMessageId: pending.clientMessageID
+                    mentionedAgentIds: pending.mentionedAgentIDs, clientMessageId: pending.clientMessageID,
+                    replyToMessageId: pending.replyToMessageID, metadata: metadata
                 )
                 guard isCurrentCloudSend(sendID, in: id, session: session) else { return }
-                mergeCloudMessages([message], in: id)
+                mergeCloudMessages([message], in: id, lastSeq: max(lastReceivedSeq[id, default: 0], message.seq))
                 pendingCloudSends.removeValue(forKey: id)
                 MobileHaptics.connected()
             } catch {
@@ -340,11 +507,47 @@ extension FlowcyAgentState {
         !Task.isCancelled && cloudSession == session && pendingCloudSends[id]?.id == sendID
     }
 
-    private func mergeCloudMessages(_ messages: [CloudMessage], in id: String) {
+    private func mergeCloudMessages(_ messages: [CloudMessage], in id: String, lastSeq: Int? = nil) {
         let incoming = messages.filter { $0.conversationId == id }
         var bySeq = Dictionary(uniqueKeysWithValues: cloudMessages[id, default: []].map { ($0.seq, $0) })
-        for message in incoming { bySeq[message.seq] = message }
-        cloudMessages[id] = bySeq.values.sorted { $0.seq < $1.seq }
+        for message in incoming {
+            if message.isDeleted {
+                bySeq.removeValue(forKey: message.seq)
+            } else {
+                bySeq[message.seq] = message
+            }
+        }
+        let sorted = bySeq.values.sorted { $0.seq < $1.seq }
+        cloudMessages[id] = sorted
+        let resolvedSeq = max(lastReceivedSeq[id, default: 0], lastSeq ?? sorted.last?.seq ?? 0)
+        lastReceivedSeq[id] = resolvedSeq
+        persistCloudConversation(id: id, messages: sorted, lastSeq: resolvedSeq)
+    }
+
+    private func removeCloudMessages(_ messageIDs: [String], in id: String) {
+        let deleted = Set(messageIDs)
+        guard !deleted.isEmpty else { return }
+        var current = cloudMessages[id, default: []]
+        current.removeAll { deleted.contains($0.id) }
+        cloudMessages[id] = current
+        persistCloudConversation(id: id, messages: current, lastSeq: lastReceivedSeq[id, default: 0])
+    }
+
+    private func clearCachedCloudMessages(upToSeq: Int, in id: String) {
+        var current = cloudMessages[id, default: []]
+        current.removeAll { $0.seq <= upToSeq }
+        cloudMessages[id] = current
+        let resolvedSeq = max(lastReceivedSeq[id, default: 0], upToSeq)
+        lastReceivedSeq[id] = resolvedSeq
+        cloudTypingConversations.remove(id)
+        persistCloudConversation(id: id, messages: current, lastSeq: resolvedSeq)
+    }
+
+    private func persistCloudConversation(id: String, messages: [CloudMessage], lastSeq: Int) {
+        guard let account = activeAccountID else { return }
+        let cached = CloudCachedConversation(messages: messages, lastReceivedSeq: lastSeq, lastReadSeq: lastSeq)
+        let cache = cloudCache
+        Task { await cache.saveConversation(cached, accountID: account, conversationId: id) }
     }
 }
 

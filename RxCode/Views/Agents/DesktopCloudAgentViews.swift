@@ -2,6 +2,14 @@ import AppKit
 import RxCodeCore
 import SwiftUI
 
+private enum DesktopCloudAvatarMemoryCache {
+    static let images: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 128
+        return cache
+    }()
+}
+
 struct DesktopCloudAgentAvatar: View {
     let contact: CloudAgentContact
     let api: CloudAgentClient
@@ -12,14 +20,19 @@ struct DesktopCloudAgentAvatar: View {
         "\(contact.id)-\(contact.avatarStatus)-\(contact.avatarUpdatedAt ?? "")"
     }
 
+    private var cacheKey: NSString {
+        "\(contact.userId ?? "default"):\(portraitRevision)" as NSString
+    }
+
     var body: some View {
+        let current = image ?? DesktopCloudAvatarMemoryCache.images.object(forKey: cacheKey)
         ZStack {
             Circle().fill(ClaudeTheme.accent.opacity(0.13))
             Text(contact.initials.isEmpty ? String(contact.name.prefix(2)).uppercased() : contact.initials)
                 .font(.system(size: size * 0.32, weight: .semibold))
                 .foregroundStyle(ClaudeTheme.accentText)
-            if contact.avatarStatus == "ready", let image {
-                Image(nsImage: image).resizable().scaledToFill()
+            if contact.avatarStatus == "ready", let current {
+                Image(nsImage: current).resizable().scaledToFill()
             }
             if ["queued", "generating"].contains(contact.avatarStatus) {
                 ProgressView()
@@ -34,10 +47,28 @@ struct DesktopCloudAgentAvatar: View {
         .clipShape(.circle)
         .accessibilityHidden(true)
         .task(id: portraitRevision) {
+            if let cached = DesktopCloudAvatarMemoryCache.images.object(forKey: cacheKey) {
+                image = cached
+                return
+            }
             image = nil
-            guard contact.avatarStatus == "ready",
-                  let data = try? await api.avatar(for: contact), !Task.isCancelled else { return }
-            image = NSImage(data: data)
+            guard contact.avatarStatus == "ready" else { return }
+            let account = contact.userId ?? "default"
+            if let diskData = await CloudAgentCache.shared.avatarData(
+                accountID: account, agentId: contact.id, revision: portraitRevision
+            ), let loaded = NSImage(data: diskData), !Task.isCancelled {
+                DesktopCloudAvatarMemoryCache.images.setObject(loaded, forKey: cacheKey)
+                image = loaded
+                return
+            }
+            guard let data = try? await api.avatar(for: contact),
+                  let loaded = NSImage(data: data),
+                  !Task.isCancelled else { return }
+            DesktopCloudAvatarMemoryCache.images.setObject(loaded, forKey: cacheKey)
+            image = loaded
+            await CloudAgentCache.shared.saveAvatarData(
+                data, accountID: account, agentId: contact.id, revision: portraitRevision
+            )
         }
     }
 }
@@ -50,6 +81,19 @@ struct DesktopCloudTag: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(ClaudeTheme.accent.opacity(0.12), in: .capsule)
+            .fixedSize()
+    }
+}
+
+struct DesktopLocalTag: View {
+    var body: some View {
+        Label("Local", systemImage: "desktopcomputer")
+            .font(.system(size: ClaudeTheme.size(10), weight: .medium))
+            .foregroundStyle(ClaudeTheme.textSecondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(ClaudeTheme.textSecondary.opacity(0.12), in: .capsule)
+            .fixedSize()
     }
 }
 

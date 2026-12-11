@@ -7,6 +7,11 @@ import RxCodeCore
 final class ACPServiceSteeringTests: XCTestCase {
     func testACPThinkingLevelsFollowTheModelAndResetOnTheSameSession() async throws {
         let (service, spec, directory) = try fixture(mode: "thinking")
+        let catalog = try await service.probeModelCatalog(spec: spec, cwd: directory.path)
+        XCTAssertEqual(catalog.model?.options.map(\.value), ["fast", "expert"])
+        XCTAssertEqual(catalog.thinkingLevelsByModel["fast"]?.map(\.id), ["quick"])
+        XCTAssertEqual(catalog.thinkingLevelsByModel["expert"]?.map(\.id), ["quick", "deep"])
+
         let levels = try await service.probeThinkingLevels(spec: spec, cwd: directory.path, model: "expert")
         XCTAssertEqual(levels.map(\.id), ["quick", "deep"])
         let defaultLevels = try await service.probeThinkingLevels(spec: spec, cwd: directory.path, model: "")

@@ -117,6 +117,10 @@ extension AppState {
             guard let self, let window else { return }
             self.setSessionProvider(provider, in: window)
         }
+        bridge.selectGoogleAntigravityHandler = { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.selectGoogleAntigravity(in: window)
+        }
         bridge.togglePlanModeHandler = { [weak self, weak window] in
             guard let self, let window else { return }
             self.toggleSessionPlanMode(in: window)
@@ -194,6 +198,18 @@ extension AppState {
                 bridge.agentProvider = provider
                 if bridge.selectedModelID != currentModel {
                     bridge.selectedModelID = currentModel
+                }
+                let isAntigravity = provider == .acp && isAntigravitySelection(
+                    model: currentModel,
+                    clientID: state.acpClientId,
+                    sessionIsAntigravity: state.acpIsAntigravity
+                )
+                if bridge.isGoogleAntigravity != isAntigravity {
+                    bridge.isGoogleAntigravity = isAntigravity
+                }
+                let hasAntigravity = primaryAntigravityClient?.enabled == true
+                if bridge.hasGoogleAntigravity != hasAntigravity {
+                    bridge.hasGoogleAntigravity = hasAntigravity
                 }
                 let supportsACP = provider == .acp ? supportsACPUsage(for: currentModel, clientID: state.acpClientId) : false
                 if bridge.supportsACPUsage != supportsACP {

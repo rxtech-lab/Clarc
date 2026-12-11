@@ -78,6 +78,12 @@ struct CloudAgentClientTests {
         #expect(body["prompt"] == .string("Illustrated portrait"))
     }
 
+    @Test func defaultsToFlowcyProductionEndpoint() {
+        let client = CloudAgentClient { _ in nil }
+        #expect(CloudAgentClient.defaultBaseURL.absoluteString == "https://www.flowcy.dev")
+        #expect(client.webSocketBaseURL.absoluteString == "https://www.flowcy.dev")
+    }
+
     @Test func decodesTheMailboxFailureFromItsWireField() throws {
         let email = try JSONDecoder().decode(CloudAgentEmailRecord.self, from: Data("""
             {

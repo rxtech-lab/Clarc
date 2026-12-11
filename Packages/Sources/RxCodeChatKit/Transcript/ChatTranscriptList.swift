@@ -119,7 +119,7 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
     }
 
     /// Rows of an agent conversation whose messages are already projected.
-    @MainActor private static func agentItems(for messages: [ChatMessage], groupPhotos: Bool = false) -> [ChatTranscriptListItem] {
+    @MainActor static func agentItems(for messages: [ChatMessage], groupPhotos: Bool = false) -> [ChatTranscriptListItem] {
         let folded = foldingTapbacks(messages)
         let rows: [ChatTranscriptListItem] = folded.messages.compactMap { message in
             guard !message.hidesAgentBubble(), !message.isLegacyAgentNotice, !message.isCompactBoundary else { return nil }

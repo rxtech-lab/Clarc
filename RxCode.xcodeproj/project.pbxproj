@@ -74,8 +74,8 @@
 		A7C1D2E3F4051627384950A1 /* TaskRunClaimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C1D2E3F4051627384950A2 /* TaskRunClaimTests.swift */; };
 		A7C31E012FC5000000000002 /* PermissionSessionAllowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C31E012FC5000000000001 /* PermissionSessionAllowTests.swift */; };
 		A7C31E012FC5000000000102 /* NativeAutoModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C31E012FC5000000000101 /* NativeAutoModeTests.swift */; };
-		A7C31E012FC5000000000202 /* AntigravitySupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C31E012FC5000000000201 /* AntigravitySupportTests.swift */; };
 		A7C31E012FC5000000000104 /* PermissionAutoReviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C31E012FC5000000000103 /* PermissionAutoReviewTests.swift */; };
+		A7C31E012FC5000000000202 /* AntigravitySupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C31E012FC5000000000201 /* AntigravitySupportTests.swift */; };
 		A7C31E5D2F0B4C1D9E6F0A11 /* CodingPlanQueuedCommentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C31E5D2F0B4C1D9E6F0A12 /* CodingPlanQueuedCommentTests.swift */; };
 		A83AA5AAD4B24B0994950361 /* CodingPlanTests+WebDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D99B5A86FD84F02A6AC7536 /* CodingPlanTests+WebDesign.swift */; };
 		A9E1F0C2B7D4436E8F2A1C02 /* PetAgentSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E1F0C2B7D4436E8F2A1C01 /* PetAgentSelectionTests.swift */; };
@@ -366,8 +366,8 @@
 		A7C1D2E3F4051627384950A2 /* TaskRunClaimTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TaskRunClaimTests.swift; sourceTree = "<group>"; };
 		A7C31E012FC5000000000001 /* PermissionSessionAllowTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PermissionSessionAllowTests.swift; sourceTree = "<group>"; };
 		A7C31E012FC5000000000101 /* NativeAutoModeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeAutoModeTests.swift; sourceTree = "<group>"; };
-		A7C31E012FC5000000000201 /* AntigravitySupportTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AntigravitySupportTests.swift; sourceTree = "<group>"; };
 		A7C31E012FC5000000000103 /* PermissionAutoReviewTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PermissionAutoReviewTests.swift; sourceTree = "<group>"; };
+		A7C31E012FC5000000000201 /* AntigravitySupportTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AntigravitySupportTests.swift; sourceTree = "<group>"; };
 		A7C31E5D2F0B4C1D9E6F0A12 /* CodingPlanQueuedCommentTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CodingPlanQueuedCommentTests.swift; sourceTree = "<group>"; };
 		A82F82DE3F524986AAFC156B /* MobileComputerUseConfirmationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileComputerUseConfirmationTests.swift; sourceTree = "<group>"; };
 		A9993BB72A5307039A88B729 /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };

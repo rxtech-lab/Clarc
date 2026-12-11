@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 import RxAgentClients
@@ -74,10 +75,107 @@ extension AppState {
         return !antigravitySignedIn
     }
 
+    func isAntigravitySelection(
+        model: String?,
+        clientID: String? = nil,
+        sessionIsAntigravity: Bool = false
+    ) -> Bool {
+        let resolvedID: String? = {
+            if let model, let parts = Self.splitACPModelKey(model), !parts.clientId.isEmpty {
+                return parts.clientId
+            }
+            if let clientID, !clientID.isEmpty {
+                return clientID
+            }
+            if let parts = acpSelectionParts(for: model), !parts.clientId.isEmpty {
+                return parts.clientId
+            }
+            if !selectedACPClientId.isEmpty {
+                return selectedACPClientId
+            }
+            return nil
+        }()
+        if let resolvedID {
+            if let spec = acpClients.first(where: { $0.id == resolvedID }) {
+                return Self.isAntigravityClient(spec)
+            }
+            let lower = resolvedID.lowercased()
+            return lower == Self.antigravityCanonicalClientID || lower == "antigravity-acp"
+        }
+        return sessionIsAntigravity
+    }
+
+    var isSelectedProviderGoogleAntigravity: Bool {
+        selectedAgentProvider == .acp && isAntigravitySelection(model: selectedModel, clientID: selectedACPClientId)
+    }
+
+    func googleAntigravityDefaultModel() -> String? {
+        guard let client = primaryAntigravityClient, client.enabled else { return nil }
+        if let sectionModel = availableAgentModelSections(includeFlowcy: false)
+            .first(where: { $0.id == "acp:\(client.id)" || $0.id.hasPrefix("acp:\(client.id):group:") })?
+            .models
+            .first?
+            .id
+        {
+            return sectionModel
+        }
+        if let first = client.models.first, !first.isEmpty {
+            return "\(client.id)::\(first)"
+        }
+        return "\(client.id)::"
+    }
+
+    func googleAntigravityUsageSnapshot() -> UsagePluginSnapshot? {
+        if let primary = primaryAntigravityClient,
+           let snapshot = acpUsageSnapshot(for: nil, clientID: primary.id)
+        {
+            return snapshot
+        }
+        if let integration = usageDashboard.integrations.first(where: { $0.pluginID == ACPUsageProvider.antigravity.pluginID }),
+           let snapshot = usageDashboard.snapshots.first(where: { $0.id == integration.id && $0.pluginID == integration.pluginID })
+        {
+            return snapshot
+        }
+        return nil
+    }
+
+    func googleAntigravityQuotaWindows() -> ACPQuotaWindowPair? {
+        googleAntigravityUsageSnapshot()?.acpQuotaWindows()
+    }
+
+    func setDefaultGoogleAntigravity() {
+        selectedAgentProvider = .acp
+        selectedACPClientId = primaryAntigravityClient?.id ?? Self.antigravityCanonicalClientID
+        if let model = googleAntigravityDefaultModel() {
+            selectedModel = model
+        }
+    }
+
+    func selectGoogleAntigravity(in window: WindowState) {
+        if let projectSelection = projectDefaultModelSelection(for: window.selectedProject),
+           projectSelection.provider == .acp,
+           isAntigravitySelection(model: projectSelection.model)
+        {
+            setSessionModel(projectSelection.model, provider: .acp, in: window)
+            return
+        }
+        if let model = googleAntigravityDefaultModel() {
+            setSessionModel(model, provider: .acp, in: window)
+            return
+        }
+        setSessionModel(Self.antigravitySetupSentinelID, provider: .acp, in: window)
+    }
+
     // MARK: - Discovery & Account Status
 
-    func refreshAntigravityInstallation() async {
-        let official = await AntigravityRuntime.shared.discoverOfficialCLI()
+    func refreshAntigravityInstallation(removeMissingOfficialClients: Bool = false) async {
+        // Re-scan PATH after removal because the SDK may have cached the old binary path.
+        let environment = removeMissingOfficialClients ? await acp.resolvedEnvironment() : nil
+        let official = await AntigravityRuntime.shared.discoverOfficialCLI(environment: environment)
+        // Discovery probes the version asynchronously. The executable can be removed during that probe.
+        if let official, !FileManager.default.isExecutableFile(atPath: official.executablePath) {
+            return
+        }
         antigravityOfficialInstallation = official
 
         var catalogInstall: AntigravityInstallation?
@@ -108,6 +206,11 @@ extension AppState {
 
         if let official {
             reconcileOfficialAntigravitySpec(with: official)
+        } else if removeMissingOfficialClients {
+            for client in acpClients.filter(Self.isOfficialAntigravityClient) {
+                removeACPClient(id: client.id, uninstallManagedBinary: false)
+            }
+            reconcileACPUsageIntegrations()
         }
 
         await refreshAntigravityAccountStatus()
@@ -136,7 +239,9 @@ extension AppState {
             antigravityAccountStatus = AntigravityAccountStatus(state: .signedOut)
             return
         }
-        antigravityAccountStatus = await AntigravityRuntime.shared.accountStatus(for: installation)
+        let status = await AntigravityRuntime.shared.accountStatus(for: installation)
+        guard antigravityInstallation == installation else { return }
+        antigravityAccountStatus = status
     }
 
     private func reconcileOfficialAntigravitySpec(with installation: AntigravityInstallation) {
@@ -194,6 +299,7 @@ extension AppState {
     func installAntigravityOfficialCLI(
         progress: (@Sendable (AntigravityProgress) -> Void)? = nil
     ) async throws -> AntigravityInstallation {
+        try ensureAntigravityRuntimeIdle()
         antigravityUpdateInProgress = true
         defer { antigravityUpdateInProgress = false }
         let installed = try await AntigravityRuntime.shared.installOfficialCLI(progress: progress)
@@ -203,7 +309,10 @@ extension AppState {
     }
 
     func hasActiveAntigravityTurns() -> Bool {
-        let antigravityClientIDs = Set(acpClients.filter { Self.isAntigravityClient($0) }.map(\.id))
+        hasActiveAntigravityTurns(clientIDs: Set(acpClients.filter(Self.isAntigravityClient).map(\.id)))
+    }
+
+    private func hasActiveAntigravityTurns(clientIDs antigravityClientIDs: Set<String>) -> Bool {
         guard !antigravityClientIDs.isEmpty else { return false }
         return sessionStates.values.contains { state in
             state.isStreaming && state.agentProvider == .acp && {
@@ -229,12 +338,29 @@ extension AppState {
 
     func updateAntigravityOfficialCLI(
         progress: (@Sendable (AntigravityProgress) -> Void)? = nil
-    ) async throws -> AntigravityInstallation {
+    ) async throws -> AntigravityInstallation? {
+        try ensureAntigravityRuntimeIdle()
         guard let official = antigravityOfficialInstallation else {
             return try await installAntigravityOfficialCLI(progress: progress)
         }
         antigravityUpdateInProgress = true
         defer { antigravityUpdateInProgress = false }
+
+        let attributes = try FileManager.default.attributesOfItem(atPath: official.executablePath)
+        // The manifest installer owns regular binaries at these locations. Follow the native
+        // update path for external installations, including package-manager symlinks.
+        let installDirectory = attributes[.type] as? FileAttributeType == .typeRegular
+            ? antigravityCLIInstallDirectory(for: official.executablePath) : nil
+        if installDirectory != nil {
+            guard FileManager.default.isExecutableFile(atPath: official.executablePath) else {
+                throw AntigravityRuntime.RuntimeError.executableMissing(official.executablePath)
+            }
+            progress?(AntigravityProgress(phase: .resolving, message: "Checking latest Antigravity CLI release…"))
+            let latest = try await checkAntigravityLatestVersion(forceRefresh: true)
+            if Self.isAntigravityCLIUpToDate(installed: official.version, latest: latest) {
+                return nil
+            }
+        }
 
         if hasActiveAntigravityTurns() {
             progress?(AntigravityProgress(
@@ -254,16 +380,97 @@ extension AppState {
             await acp.retireSessions(clientId: client.id)
         }
 
-        let updated = try await AntigravityRuntime.shared.updateOfficialCLI(
-            executablePath: official.executablePath,
-            progress: progress
-        )
-        await refreshAntigravityInstallation()
-        if antigravitySignedIn, let primary = primaryAntigravityClient {
-            await refreshACPClientModels(id: primary.id)
+        let updated: AntigravityInstallation
+        if let installDirectory {
+            updated = try await AntigravityRuntime.shared.installOfficialCLI(targetDirectory: installDirectory, progress: progress)
+        } else {
+            updated = try await AntigravityRuntime.shared.updateOfficialCLI(executablePath: official.executablePath, progress: progress)
         }
+
+        antigravityOfficialInstallation = updated
+        antigravityInstallation = updated
+        reconcileOfficialAntigravitySpec(with: updated)
         scheduleMobileSnapshotBroadcast()
+
+        Task { [weak self] in
+            guard let self else { return }
+            await refreshAntigravityAccountStatus()
+            if antigravityInstallation == updated, antigravitySignedIn, let primary = primaryAntigravityClient {
+                await refreshACPClientModels(id: primary.id)
+            }
+        }
         return updated
+    }
+
+    nonisolated static func isAntigravityCLIUpToDate(installed: String?, latest: String) -> Bool {
+        AgentRuntimeVersion.parse(installed) != nil
+            && AgentRuntimeVersion.parse(latest) == latest
+            && !latest.components(separatedBy: "+")[0].contains("-")
+            && !AgentRuntimeVersion.isUpdate(latest, for: installed)
+    }
+
+    // MARK: - Uninstall
+
+    var uninstallableAntigravityCLIPath: String? {
+        guard let path = antigravityOfficialInstallation?.executablePath,
+              antigravityCLIInstallDirectory(for: path) != nil else { return nil }
+        return path
+    }
+
+    private func antigravityCLIInstallDirectory(for path: String) -> URL? {
+        let executable = URL(fileURLWithPath: path).standardizedFileURL
+        let supportedDirectories = [AntigravityRuntime.defaultInstallDirectory, AntigravityRuntime.managedInstallDirectory]
+        return supportedDirectories.first { $0.appendingPathComponent("agy").standardizedFileURL == executable }
+    }
+
+    func uninstallAntigravityOfficialCLI(at path: String) async throws {
+        try ensureAntigravityRuntimeIdle()
+        guard uninstallableAntigravityCLIPath == path else {
+            throw AntigravityRuntime.RuntimeError.unsupportedAction("Refresh Agent settings and select the Antigravity CLI installation again.")
+        }
+
+        let clients = acpClients.filter(Self.isOfficialAntigravityClient)
+        guard !hasActiveAntigravityTurns(clientIDs: Set(clients.map(\.id))) else {
+            throw AntigravityRuntime.RuntimeError.commandFailed("Let active Antigravity CLI turns finish, then retry the uninstall.")
+        }
+
+        antigravityUninstallInProgress = true
+        defer { antigravityUninstallInProgress = false }
+
+        for client in clients {
+            await acp.retireSessions(clientId: client.id)
+        }
+        try await Task.detached { try Self.removeAntigravityExecutable(at: path) }.value
+
+        await refreshAntigravityInstallation(removeMissingOfficialClients: true)
+        scheduleMobileSnapshotBroadcast()
+        Task { await refreshUsagePlugins() }
+    }
+
+    nonisolated static func removeAntigravityExecutable(at path: String) throws {
+        let files = FileManager.default
+        do {
+            let attributes = try files.attributesOfItem(atPath: path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else {
+                throw AntigravityRuntime.RuntimeError.unsupportedAction("Use the original installation method to remove Antigravity CLI at \(path).")
+            }
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) {
+            // A concurrent external uninstall already removed this executable.
+            return
+        }
+        if unlink(path) != 0, errno != ENOENT {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: path])
+        }
+    }
+
+    private func ensureAntigravityRuntimeIdle() throws {
+        guard !antigravityUninstallInProgress else {
+            throw AntigravityRuntime.RuntimeError.commandFailed("Wait for the Antigravity CLI uninstall to finish.")
+        }
+        guard !antigravityUpdateInProgress else {
+            throw AntigravityRuntime.RuntimeError.commandFailed("Wait for the Antigravity installation or update to finish, then retry.")
+        }
     }
 
     // MARK: - Sign In & Sign Out
@@ -340,6 +547,8 @@ extension AppState {
 
         for idx in acpClients.indices where Self.isAntigravityClient(acpClients[idx]) {
             acpClients[idx].authMethodId = nil
+            acpClients[idx].thinkingLevelsByModel = nil
+            acpThinkingLevelsByClient[acpClients[idx].id] = nil
         }
         saveACPClients()
         await refreshAntigravityAccountStatus()

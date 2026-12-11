@@ -58,6 +58,10 @@ public final class ChatBridge {
     /// Usage-limit advice for the selected provider and model, e.g. "only ~2
     /// more tasks fit in the 5-hour limit"; nil when limits need no attention.
     public var rateLimitAdvice: RateLimitAdvice?
+    /// True when the active ACP session/selection is Google Antigravity.
+    public var isGoogleAntigravity: Bool = false
+    /// True when Google Antigravity is available to select from the provider menu.
+    public var hasGoogleAntigravity: Bool = false
     /// True when the selected ACP client supports provider account usage limits (e.g. Antigravity, OpenCode).
     public var supportsACPUsage: Bool = false
     /// Usage from the integration linked to this window's selected ACP client.
@@ -100,6 +104,7 @@ public final class ChatBridge {
     public var fetchRateLimitHandler: ((AgentProvider) async -> RateLimitUsage?)?
     public var refreshACPUsageHandler: ((Bool) async -> Void)?
     public var setSessionProviderHandler: ((AgentProvider) -> Void)?
+    public var selectGoogleAntigravityHandler: (() -> Void)?
     public var togglePlanModeHandler: (() async -> Void)?
     public var enqueueMessageHandler: ((String, [Attachment]) -> Void)?
     public var removeQueuedMessageHandler: ((UUID) -> Void)?
@@ -155,6 +160,10 @@ public final class ChatBridge {
 
     public func setSessionProvider(_ provider: AgentProvider) {
         setSessionProviderHandler?(provider)
+    }
+
+    public func selectGoogleAntigravity() {
+        selectGoogleAntigravityHandler?()
     }
 
     public func togglePlanMode() async {

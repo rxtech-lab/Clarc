@@ -3,6 +3,16 @@ import RxCodeCore
 import os
 
 extension ACPService {
+    struct ModelProbeResult: Sendable {
+        let model: ACPModelConfig?
+        let thinkingLevelsByModel: [String: [ReasoningLevel]]
+    }
+
+    /// Max models probed sequentially during a single catalog probe so small
+    /// catalogs (such as Google Antigravity) get per-model thinking levels in
+    /// one process without stalling large multi-provider catalogs.
+    private static let maxCatalogThinkingProbeModels = 12
+
     /// One-shot probe that spawns the agent, runs `initialize` + `session/new`,
     /// reads the model selector (if any), then tears the process down. Used
     /// at install time to populate the model picker without requiring a real
@@ -16,11 +26,53 @@ extension ACPService {
         timeout: Duration = .seconds(20),
         allowSessionFailure: Bool = false
     ) async throws -> ACPModelConfig? {
+        try await probeModelCatalog(
+            spec: spec,
+            cwd: cwd,
+            timeout: timeout,
+            allowSessionFailure: allowSessionFailure
+        ).model
+    }
+
+    /// Probes both the model catalog and thinking levels in a single ephemeral
+    /// ACP session so discovered thinking levels can be stored alongside the
+    /// client's models.
+    func probeModelCatalog(
+        spec: ACPClientSpec,
+        cwd: String,
+        timeout: Duration = .seconds(20),
+        allowSessionFailure: Bool = false
+    ) async throws -> ModelProbeResult {
         try await withEphemeralAgent(spec: spec, cwd: cwd, label: "probe", timeout: timeout) { key in
-            try await self.runProbeSequence(
+            guard let result = try await self.runProbeSequence(
                 key: key, spec: spec, cwd: cwd,
                 allowSessionFailure: allowSessionFailure
-            )?.model
+            ) else {
+                return ModelProbeResult(model: nil, thinkingLevelsByModel: [:])
+            }
+
+            var thinkingByModel: [String: [ReasoningLevel]] = [:]
+            let activeModel = result.model?.currentValue ?? ""
+            if result.hasConfigOptions || result.thinking != nil {
+                thinkingByModel[activeModel] = result.thinking?.levels ?? []
+            }
+
+            if let config = result.model,
+               config.options.count <= Self.maxCatalogThinkingProbeModels {
+                for option in config.options where option.value != activeModel {
+                    guard !Task.isCancelled else { break }
+                    if let updated = try? await self.setConfigOption(
+                        key: key,
+                        sessionId: result.sessionId,
+                        id: config.configId,
+                        value: option.value
+                    ), updated["configOptions"]?.arrayValue != nil {
+                        thinkingByModel[option.value] = Self.parseThinkingSelector(from: updated)?.levels ?? []
+                    }
+                }
+            }
+
+            return ModelProbeResult(model: result.model, thinkingLevelsByModel: thinkingByModel)
         }
     }
 
@@ -107,7 +159,7 @@ extension ACPService {
         spec: ACPClientSpec,
         cwd: String,
         allowSessionFailure: Bool = false
-    ) async throws -> (sessionId: String, model: ACPModelConfig?, thinking: ThinkingSelector?)? {
+    ) async throws -> (sessionId: String, model: ACPModelConfig?, thinking: ThinkingSelector?, hasConfigOptions: Bool)? {
         logger.info("[ACP] probe → initialize \(spec.displayName, privacy: .public)")
         let initialized = try await sendRequest(
             key: key,
@@ -127,6 +179,7 @@ extension ACPService {
             logger.info("[ACP] package launched but session/new failed for \(spec.displayName, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return nil
         }
+        let hasConfigOptions = newResult.objectValue?["configOptions"]?.arrayValue != nil
         let optionCount = newResult.objectValue?["configOptions"]?.arrayValue?.count ?? 0
         logger.info("[ACP] probe ← session/new ok \(spec.displayName, privacy: .public) configOptions=\(optionCount)")
 
@@ -139,6 +192,6 @@ extension ACPService {
         guard let sessionId = newResult["sessionId"]?.stringValue else {
             throw ACPError.protocolMismatch("session/new returned no sessionId")
         }
-        return (sessionId, config, Self.parseThinkingSelector(from: newResult))
+        return (sessionId, config, Self.parseThinkingSelector(from: newResult), hasConfigOptions)
     }
 }

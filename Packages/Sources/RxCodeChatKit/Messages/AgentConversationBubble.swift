@@ -89,6 +89,13 @@ public struct AgentConversationBubble: View {
                         .padding(.top, 10)
                         .padding(.bottom, 6)
                 }
+                if !isOutgoing, layout.startsRun, let senderName = layout.senderName, !senderName.isEmpty {
+                    Text(senderName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, AgentBubbleMetrics.horizontalPadding + AgentBubbleMetrics.tailWidth)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 let tailIndex = layout.endsRun ? pieces.lastIndex(where: \.isBubble) : nil
                 ForEach(Array(pieces.enumerated()), id: \.element.id) { index, piece in
                     row(piece, hasTail: index == tailIndex)

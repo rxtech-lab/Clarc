@@ -164,6 +164,11 @@ public struct ACPClientSpec: Codable, Identifiable, Hashable, Sendable {
     /// lightweight compatibility list of option values, while this stores the
     /// human-readable names shown in the picker.
     public var modelOptions: [ACPModelOption]?
+    /// Discovered thinking levels keyed by ACP model value (`""` for clients
+    /// without a model selector). Persisted alongside `models`/`modelOptions`
+    /// so thinking levels are immediately available across relaunches and
+    /// mobile snapshots.
+    public var thinkingLevelsByModel: [String: [ReasoningLevel]]?
     /// `SessionConfigId` of the model selector exposed by the agent's
     /// `session/new` response. Present iff the agent advertises a
     /// `category: "model"` config option; used to issue
@@ -190,6 +195,7 @@ public struct ACPClientSpec: Codable, Identifiable, Hashable, Sendable {
         launch: LaunchKind,
         models: [String] = [],
         modelOptions: [ACPModelOption]? = nil,
+        thinkingLevelsByModel: [String: [ReasoningLevel]]? = nil,
         modelConfigId: String? = nil,
         modelEnvVar: String? = nil,
         extraEnv: [String: String] = [:],
@@ -205,6 +211,7 @@ public struct ACPClientSpec: Codable, Identifiable, Hashable, Sendable {
         self.launch = launch
         self.models = models
         self.modelOptions = modelOptions
+        self.thinkingLevelsByModel = thinkingLevelsByModel
         self.modelConfigId = modelConfigId
         self.modelEnvVar = modelEnvVar
         self.extraEnv = extraEnv

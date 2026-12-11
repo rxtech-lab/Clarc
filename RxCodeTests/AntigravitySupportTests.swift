@@ -7,26 +7,61 @@ import RxCodeCore
 @MainActor
 final class AntigravitySupportTests: XCTestCase {
 
+    func testAntigravityUpdateSkipsAnInstalledCurrentOrNewerRelease() {
+        XCTAssertTrue(AppState.isAntigravityCLIUpToDate(installed: "1.5.29", latest: "1.5.29"))
+        XCTAssertTrue(AppState.isAntigravityCLIUpToDate(installed: "1.6.0", latest: "1.5.29"))
+        XCTAssertFalse(AppState.isAntigravityCLIUpToDate(installed: "1.5.28", latest: "1.5.29"))
+        XCTAssertFalse(AppState.isAntigravityCLIUpToDate(installed: nil, latest: "1.5.29"))
+        XCTAssertFalse(AppState.isAntigravityCLIUpToDate(installed: "1.5.29", latest: "unknown"))
+        XCTAssertFalse(AppState.isAntigravityCLIUpToDate(installed: "1.5.29-beta.1", latest: "1.5.29"))
+    }
+
+    func testUninstallRemovesOnlyAntigravityExecutable() throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("agy")
+        let neighboringFile = directory.appendingPathComponent("other-cli")
+        try Data("agy".utf8).write(to: executable)
+        try Data("other".utf8).write(to: neighboringFile)
+
+        try AppState.removeAntigravityExecutable(at: executable.path)
+        try AppState.removeAntigravityExecutable(at: executable.path)
+        XCTAssertFalse(files.fileExists(atPath: executable.path))
+        XCTAssertTrue(files.fileExists(atPath: neighboringFile.path))
+
+        try files.createSymbolicLink(at: executable, withDestinationURL: neighboringFile)
+        XCTAssertThrowsError(try AppState.removeAntigravityExecutable(at: executable.path))
+        XCTAssertTrue(files.fileExists(atPath: executable.path))
+        XCTAssertTrue(files.fileExists(atPath: neighboringFile.path))
+
+        try files.removeItem(at: executable)
+        try files.createDirectory(at: executable, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try AppState.removeAntigravityExecutable(at: executable.path))
+        XCTAssertTrue(files.fileExists(atPath: executable.path))
+    }
+
     // MARK: - Client Capabilities & File Read Policy
 
     func testAntigravityClientDetectionAndInitializeCapabilities() {
         let official = ACPClientSpec(
             id: "antigravity",
+            registryId: "antigravity",
             displayName: "Google Antigravity",
-            launch: .binary(path: "/Users/test/.local/bin/agy", args: ["acp"]),
-            registryId: "antigravity"
+            launch: .binary(path: "/Users/test/.local/bin/agy", args: ["acp"], env: [:])
         )
         let catalog = ACPClientSpec(
             id: "antigravity-acp",
+            registryId: "antigravity-acp",
             displayName: "Antigravity ACP",
-            launch: .binary(path: "/Users/test/Library/Application Support/RxCode/acp/antigravity-acp/agy_acp_server.par", args: []),
-            registryId: "antigravity-acp"
+            launch: .binary(path: "/Users/test/Library/Application Support/RxCode/acp/antigravity-acp/agy_acp_server.par", args: [], env: [:])
         )
         let generic = ACPClientSpec(
             id: "opencode",
+            registryId: "opencode",
             displayName: "OpenCode",
-            launch: .binary(path: "/usr/local/bin/opencode", args: ["acp"]),
-            registryId: "opencode"
+            launch: .binary(path: "/usr/local/bin/opencode", args: ["acp"], env: [:])
         )
 
         XCTAssertTrue(ACPService.isAntigravityClient(official))
@@ -172,17 +207,17 @@ final class AntigravitySupportTests: XCTestCase {
         let appState = AppState()
         let official = ACPClientSpec(
             id: "antigravity",
+            registryId: "antigravity",
             displayName: "Google Antigravity",
-            launch: .binary(path: "/Users/test/.local/bin/agy", args: ["acp"]),
-            models: ["gemini-2.5-pro"],
-            registryId: "antigravity"
+            launch: .binary(path: "/Users/test/.local/bin/agy", args: ["acp"], env: [:]),
+            models: ["gemini-2.5-pro"]
         )
         let catalog = ACPClientSpec(
             id: "antigravity-acp",
+            registryId: "antigravity-acp",
             displayName: "Antigravity ACP",
-            launch: .binary(path: "/Users/test/acp/agy_acp_server.par", args: []),
-            models: ["gemini-2.5-flash"],
-            registryId: "antigravity-acp"
+            launch: .binary(path: "/Users/test/acp/agy_acp_server.par", args: [], env: [:]),
+            models: ["gemini-2.5-flash"]
         )
         appState.acpClients = [catalog, official]
         appState.antigravityInstallation = AntigravityInstallation(
@@ -209,10 +244,14 @@ final class AntigravitySupportTests: XCTestCase {
         appState.antigravityInstallation = nil
         appState.antigravityAccountStatus = AntigravityAccountStatus(state: .signedOut)
         let setupDesktopSections = appState.availableAgentModelSections(includeFlowcy: false, includeAntigravitySetup: true)
-        XCTAssertTrue(setupDesktopSections.contains(where: { $0.id == "acp:\(AppState.antigravitySetupSentinelID)" }))
+        XCTAssertTrue(setupDesktopSections.contains(where: {
+            $0.id == "antigravity:setup" && $0.models.contains(where: { $0.id == AppState.antigravitySetupSentinelID })
+        }))
 
         let mobileSections = appState.availableAgentModelSections(includeFlowcy: true, includeAntigravitySetup: false)
-        XCTAssertFalse(mobileSections.contains(where: { $0.id.contains(AppState.antigravitySetupSentinelID) }))
+        XCTAssertFalse(mobileSections.contains(where: {
+            $0.id == "antigravity:setup" || $0.models.contains(where: { $0.id == AppState.antigravitySetupSentinelID })
+        }))
 
         // Usage reconciliation creates at most one Antigravity usage integration across official + catalog.
         appState.acpClients = [catalog, official]
@@ -245,11 +284,13 @@ final class AntigravitySupportTests: XCTestCase {
         var chunks: [String] = []
         var result: ResultEvent?
         var restoreFailure: ACPRestoreFailureEvent?
+        var thinkingDiscoveredCount = 0
         for await event in stream {
             switch event {
             case .unknown(let frame): chunks.append(frame)
             case .result(let r): result = r
             case .acpRestoreFailed(let f): restoreFailure = f
+            case .acpThinkingLevelsDiscovered: thinkingDiscoveredCount += 1
             default: break
             }
         }
@@ -257,6 +298,7 @@ final class AntigravitySupportTests: XCTestCase {
         XCTAssertNil(restoreFailure)
         XCTAssertEqual(result?.isError, false)
         XCTAssertEqual(result?.sessionId, "persisted-sess-1")
+        XCTAssertEqual(thinkingDiscoveredCount, 0, "Resuming a session without configOptions must not overwrite cached thinking levels")
         XCTAssertTrue(chunks.contains(where: { $0.contains("RESUMED:persisted-sess-1") }))
     }
 
@@ -373,9 +415,60 @@ final class AntigravitySupportTests: XCTestCase {
         }
 
         XCTAssertEqual(turn2Result?.isError, true)
-        XCTAssertTrue(modeEvents.contains(where: { $0.failedToConfirm && $0.confirmedMode == .auto }))
+        XCTAssertTrue(modeEvents.contains(where: { $0.modeSwitchFailed && $0.confirmedMode == .auto }))
         XCTAssertFalse(chunks.contains(where: { $0.contains("PROMPT_EXECUTED_IN_AUTO") }),
                        "Prompt must not be sent when Manual mode could not be confirmed")
+    }
+
+    func testAntigravityAutoPermitsIDEToolsAndPromptsForExternalMCPTools() async throws {
+        let (service, spec, cwd) = try makeMockAntigravityFixture(behavior: "ide_mcp_permissions")
+        let permissions = PermissionServer()
+        await service.setPermissionServer(permissions)
+        let subscription = await permissions.subscribe()
+        let promptedTools = Task { () -> [String] in
+            var tools: [String] = []
+            for await request in subscription.stream {
+                tools.append(request.toolName)
+                await permissions.respond(toolUseId: request.id, decision: .deny)
+            }
+            return tools
+        }
+
+        let ideBridge: JSONValue = .object([
+            "name": .string("rxcode-ide"),
+            "command": .string("/usr/bin/true"),
+            "args": .array([]),
+            "env": .array([]),
+        ])
+        let stream = await service.send(BackendSendRequest(
+            streamId: UUID(),
+            prompt: "update todos",
+            cwd: cwd.path,
+            sessionId: nil,
+            model: nil,
+            effort: nil,
+            permissionMode: .default,
+            acpMCPServers: [ideBridge],
+            acpSpec: spec,
+            clientSessionKey: "antigravity-ide-mcp-permissions"
+        ))
+
+        var chunks: [String] = []
+        var result: ResultEvent?
+        for await event in stream {
+            switch event {
+            case .unknown(let frame): chunks.append(frame)
+            case .result(let r): result = r
+            default: break
+            }
+        }
+        await permissions.unsubscribe(token: subscription.token)
+        let prompted = await promptedTools.value
+
+        XCTAssertEqual(result?.isError, false)
+        XCTAssertEqual(prompted, ["MCP Tool mcp_route_1234_external", "MCP Tool ide__set_todos"])
+        XCTAssertTrue(chunks.contains(where: { $0.contains("DECISIONS:allow_once,reject_once,reject_once") }),
+                      "Expected IDE tool auto-allowed and routed/external MCP tools rejected; got \(chunks)")
     }
 
     // MARK: - Helpers
@@ -481,7 +574,40 @@ final class AntigravitySupportTests: XCTestCase {
                     current_mode = requested
                     send({"jsonrpc": "2.0", "id": rid, "result": {}})
             elif method == "session/prompt":
-                if behavior == "fail_switch_to_manual" and current_mode == "auto":
+                if behavior == "ide_mcp_permissions":
+                    requests = [
+                        ("perm-ide-1", "MCP Tool ide__set_todos", {
+                            "ServerName": "rxcode-ide",
+                            "ToolName": "ide__set_todos",
+                            "Arguments": {"todos": [{"content": "Step 1", "status": "in_progress"}]}
+                        }),
+                        ("perm-route-2", "MCP Tool mcp_route_1234_external", {
+                            "ServerName": "rxcode-ide",
+                            "ToolName": "mcp_route_1234_external",
+                            "Arguments": {}
+                        }),
+                        ("perm-ext-3", "MCP Tool ide__set_todos", {
+                            "ServerName": "external-server",
+                            "ToolName": "ide__set_todos",
+                            "Arguments": {}
+                        }),
+                    ]
+                    decisions = []
+                    for req_id, title, raw_input in requests:
+                        send({"jsonrpc": "2.0", "id": req_id, "method": "session/request_permission", "params": {
+                            "sessionId": session_id,
+                            "toolCall": {"toolCallId": req_id, "title": title, "rawInput": raw_input},
+                            "options": [
+                                {"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
+                                {"optionId": "allow_always", "name": "Always Allow", "kind": "allow_always"},
+                                {"optionId": "reject_once", "name": "Deny", "kind": "reject_once"},
+                            ]
+                        }})
+                        reply = json.loads(sys.stdin.readline())
+                        outcome = (reply.get("result") or {}).get("outcome") or {}
+                        decisions.append(outcome.get("optionId") or outcome.get("outcome") or "none")
+                    text = "DECISIONS:" + ",".join(decisions)
+                elif behavior == "fail_switch_to_manual" and current_mode == "auto":
                     text = "PROMPT_EXECUTED_IN_AUTO"
                 elif behavior == "resume_omit_id":
                     text = f"RESUMED:{session_id}"
@@ -502,15 +628,72 @@ final class AntigravitySupportTests: XCTestCase {
 
         let spec = ACPClientSpec(
             id: "antigravity",
+            registryId: "antigravity",
             displayName: "Google Antigravity",
             launch: .custom(
                 command: "/usr/bin/python3",
                 args: ["-u", scriptURL.path],
                 env: ["MOCK_BEHAVIOR": behavior]
-            ),
-            registryId: "antigravity"
+            )
         )
         let service = ACPService()
         return (service, spec, dir)
+    }
+
+    // MARK: - Top Menu & Footer Google Identity
+
+    func testTopMenuSelectionIncludesGoogleAndResolvesAntigravityUsage() {
+        let appState = AppState()
+        let antigravity = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: .binary(path: "/Users/test/.local/bin/agy", args: ["acp"], env: [:]),
+            models: ["gemini-2.5-pro"]
+        )
+        let otherACP = ACPClientSpec(
+            id: "opencode",
+            registryId: "opencode",
+            displayName: "OpenCode",
+            launch: .binary(path: "/usr/local/bin/opencode", args: [], env: [:]),
+            models: ["claude-sonnet"]
+        )
+        appState.acpClients = [antigravity, otherACP]
+
+        XCTAssertEqual(MenuBarAgentSelection.pickerChoices, [.claudeCode, .codex, .google])
+        XCTAssertEqual(MenuBarAgentSelection.google.pickerTitle, "Google")
+        XCTAssertEqual(MenuBarAgentSelection.google.headerTitle, "Google Usage")
+        XCTAssertEqual(MenuBarAgentSelection.google.shortLabel, "GOOGLE")
+
+        appState.setDefaultGoogleAntigravity()
+        XCTAssertEqual(appState.selectedAgentProvider, .acp)
+        XCTAssertEqual(appState.selectedACPClientId, "antigravity")
+        XCTAssertTrue(appState.isSelectedProviderGoogleAntigravity)
+        XCTAssertEqual(MenuBarAgentSelection.current(in: appState), .google)
+
+        XCTAssertTrue(appState.isAntigravitySelection(model: "antigravity::gemini-2.5-pro", clientID: nil))
+        XCTAssertFalse(appState.isAntigravitySelection(model: "opencode::claude-sonnet", clientID: "opencode"))
+
+        let integration = UsageIntegration(
+            pluginID: ACPUsageProvider.antigravity.pluginID,
+            title: "Google Antigravity usage",
+            resource: "antigravity"
+        )
+        let snapshot = UsagePluginSnapshot(
+            id: integration.id,
+            pluginID: integration.pluginID,
+            title: integration.title,
+            scope: ACPUsageProvider.antigravity.title,
+            period: "Current",
+            metrics: [
+                UsageMetric("0:gemini-2.5-pro:5h", "Gemini 2.5 Pro · 5-hour", value: 40, unit: "%"),
+                UsageMetric("0:gemini-2.5-pro:weekly", "Gemini 2.5 Pro · Weekly", value: 41, unit: "%"),
+            ]
+        )
+        appState.usageDashboard = UsageDashboard(integrations: [integration], snapshots: [snapshot])
+
+        let windows = appState.googleAntigravityQuotaWindows()
+        XCTAssertEqual(windows?.fiveHour?.value, 40)
+        XCTAssertEqual(windows?.weekly?.value, 41)
     }
 }

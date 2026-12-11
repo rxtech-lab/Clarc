@@ -548,6 +548,7 @@ extension AppState {
             _ = selectedEffort
             _ = reasoningLevelsByProvider
             _ = codexLevelsByModel
+            _ = acpThinkingLevelsByClient
             _ = claudeModels
             _ = codexModels
             _ = acpClients

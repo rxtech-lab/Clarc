@@ -35,15 +35,24 @@ public nonisolated struct AgentBubbleLayout: Equatable, Sendable {
     public var timestamp: Date?
     /// Received tapbacks, keyed by `AgentMessageMarkup.key` of the bubble text.
     public var reactions: [String: AgentBubbleReactions]
+    /// Optional sender name shown above the first bubble of an incoming run (e.g. group chats).
+    public var senderName: String?
 
     var showsReceipt = true
     var receivedTapback: AgentTapbackDelivery?
 
-    public init(startsRun: Bool = true, endsRun: Bool = true, timestamp: Date? = nil, reactions: [String: AgentBubbleReactions] = [:]) {
+    public init(
+        startsRun: Bool = true,
+        endsRun: Bool = true,
+        timestamp: Date? = nil,
+        reactions: [String: AgentBubbleReactions] = [:],
+        senderName: String? = nil
+    ) {
         self.startsRun = startsRun
         self.endsRun = endsRun
         self.timestamp = timestamp
         self.reactions = reactions
+        self.senderName = senderName
     }
 
     /// A pause this long between two messages shows the time again.
@@ -69,12 +78,14 @@ extension ChatTranscriptListItem {
         var latestReadIndex: Int?
         var latestDeliveredIndex: Int?
         var previous: ChatMessage?
+        var previousSenderName: String?
         var layouts: [AgentBubbleLayout] = []
         for index in messageIndices {
             guard case .message(let message) = items[index].kind else { continue }
-            let showsTime = previous.map { message.timestamp.timeIntervalSince($0.timestamp) >= AgentBubbleLayout.timestampGap } ?? true
-            let startsRun = showsTime || previous.map { $0.role != message.role } ?? true
             var layout = items[index].agentLayout ?? AgentBubbleLayout()
+            let showsTime = previous.map { message.timestamp.timeIntervalSince($0.timestamp) >= AgentBubbleLayout.timestampGap } ?? true
+            let senderChanged = previous.map { $0.role != message.role || previousSenderName != layout.senderName } ?? true
+            let startsRun = showsTime || senderChanged
             layout.startsRun = startsRun
             layout.endsRun = true
             layout.timestamp = showsTime ? message.timestamp : nil
@@ -88,6 +99,7 @@ extension ChatTranscriptListItem {
             }
             layouts.append(layout)
             previous = message
+            previousSenderName = layout.senderName
         }
         for offset in layouts.indices.dropLast() where !layouts[offset + 1].startsRun {
             layouts[offset].endsRun = false

@@ -38,6 +38,7 @@ actor ACPService {
         var agentSessionId: String?
         var modelConfigId: String?
         var model: String?
+        var hasConfigOptions = false
         var thinkingSelector: ThinkingSelector?
         var thinkingDefaults: [String: String] = [:]
         /// The agent's session-mode control, used to enter its native auto mode.

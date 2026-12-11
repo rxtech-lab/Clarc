@@ -22,10 +22,10 @@ struct AgentSettingsTab: View {
     }
 
     @Environment(\.dismiss) private var dismiss
-    @State private var mcpClient: ACPClientSpec?
-    @State private var showFlowcyMCP = false
     @State private var showInstall = false
     @State private var pendingRemoval: ACPClientSpec?
+    @State private var pendingAntigravityUninstall: String?
+    @State private var antigravityUninstallError: String?
     @State private var editingClient: ACPClientSpec?
     @State private var registrySearch: String = ""
     @State private var installingAgentId: String?
@@ -34,7 +34,7 @@ struct AgentSettingsTab: View {
     @State private var signedInClientIDs: Set<String> = []
     @State private var logoutClientIDs: Set<String> = []
     @State private var signingOutClientID: String?
-    @State private var signOutMessage: String?
+    @State private var statusMessage: String?
     @State private var signOutError: String?
     @State private var cursorLogout: InteractiveTerminalState?
     @State private var cursorLogoutClientID: String?
@@ -57,12 +57,17 @@ struct AgentSettingsTab: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if signingOutClientID != nil || signOutMessage != nil {
+            if signingOutClientID != nil || appState.antigravityUninstallInProgress || statusMessage != nil {
                 HStack(spacing: 8) {
-                    if signingOutClientID != nil { ProgressView().controlSize(.small) }
-                    Text(signOutMessage ?? "Signing out…")
-                    if signOutMessage != nil {
-                        Button("Dismiss") { signOutMessage = nil }
+                    if appState.antigravityUninstallInProgress {
+                        ProgressView().controlSize(.small)
+                        Text("Uninstalling Antigravity CLI…")
+                    } else if signingOutClientID != nil {
+                        ProgressView().controlSize(.small)
+                        Text("Signing out…")
+                    } else if let statusMessage {
+                        Text(statusMessage)
+                        Button("Dismiss") { self.statusMessage = nil }
                     }
                 }
                 .padding(12)
@@ -106,16 +111,9 @@ struct AgentSettingsTab: View {
                     defer { signingOutClientID = nil }
                     await appState.completeACPTerminalLogout(id: clientID)
                     await refreshSignInStatuses()
-                    signOutMessage = "Signed out of Cursor."
+                    statusMessage = "Signed out of Cursor."
                 }
             }
-        }
-
-        .sheet(item: $mcpClient) { client in
-            AgentMCPServersSheet(title: client.displayName, agentID: AppState.mcpAgentID(provider: .acp, acpClientID: client.id))
-        }
-        .sheet(isPresented: $showFlowcyMCP) {
-            AgentMCPServersSheet(title: "Flowcy", agentID: AppState.mcpAgentID(provider: .flowcy))
         }
         .sheet(item: $editingClient) { client in
             ACPClientEditorSheet(
@@ -127,7 +125,7 @@ struct AgentSettingsTab: View {
                 onSave: { updated in
                     appState.updateACPClient(updated)
                     editingClient = nil
-                    signOutMessage = "Client updated."
+                    statusMessage = "Client updated."
                 },
                 onCancel: { editingClient = nil },
             )
@@ -145,10 +143,27 @@ struct AgentSettingsTab: View {
             Button("Remove", role: .destructive) {
                 appState.removeACPClient(id: client.id)
                 pendingRemoval = nil
-                signOutMessage = "Client removed."
+                statusMessage = "Client removed."
             }
         } message: { client in
             Text(verbatim: "“\(client.displayName)” will be removed from RxCode.")
+        }
+        .alert("Uninstall Antigravity CLI?", isPresented: Binding(
+            get: { pendingAntigravityUninstall != nil },
+            set: { if !$0 { pendingAntigravityUninstall = nil } }
+        ), presenting: pendingAntigravityUninstall) { path in
+            Button("Cancel", role: .cancel) {}
+            Button("Uninstall", role: .destructive) { uninstallAntigravityCLI(at: path) }
+        } message: { path in
+            Text("This removes the `agy` executable at \(path). Your Google sign-in and chat history are kept.")
+        }
+        .alert("Antigravity CLI Uninstall Failed", isPresented: Binding(
+            get: { antigravityUninstallError != nil },
+            set: { if !$0 { antigravityUninstallError = nil } }
+        )) {
+            Button("OK", role: .cancel) { antigravityUninstallError = nil }
+        } message: {
+            Text(antigravityUninstallError ?? "")
         }
     }
 
@@ -183,12 +198,6 @@ struct AgentSettingsTab: View {
     private var installedSection: some View {
         VStack(spacing: 8) {
             LocalAgentSettingsRow()
-            LabeledContent("Flowcy") {
-                Button("MCP Servers…") { showFlowcyMCP = true }
-                    .controlSize(.small)
-            }
-            .padding(10)
-            .background(ClaudeTheme.surfacePrimary, in: RoundedRectangle(cornerRadius: 8))
             if appState.claudeInstalled {
                 AgentRuntimeSettingsView(runtime: .claude, catalog: false)
             }
@@ -196,7 +205,7 @@ struct AgentSettingsTab: View {
                 AgentRuntimeSettingsView(runtime: .codex, catalog: false)
             }
             if appState.antigravityInstalled {
-                AntigravitySettingsRow(catalog: false)
+                AntigravitySettingsRow(catalog: false) { pendingAntigravityUninstall = $0 }
             }
             ForEach(appState.acpClients.filter { !AppState.isAntigravityClient($0) }) { client in
                 installedRow(client)
@@ -268,7 +277,7 @@ struct AgentSettingsTab: View {
                     var updated = client
                     updated.enabled = newValue
                     appState.updateACPClient(updated)
-                    signOutMessage = newValue ? "Client enabled." : "Client disabled."
+                    statusMessage = newValue ? "Client enabled." : "Client disabled."
                 },
             ))
 
@@ -294,7 +303,6 @@ struct AgentSettingsTab: View {
                 Button("Sign Out") { signOut(client) }
                     .disabled(signingOutClientID != nil)
             }
-            Button("MCP Servers…") { mcpClient = client }
             Button("Edit…") { editingClient = client }
             Divider()
             Button("Remove", role: .destructive) { pendingRemoval = client }
@@ -531,9 +539,23 @@ struct AgentSettingsTab: View {
         logoutClientIDs = canLogOut
     }
 
+    private func uninstallAntigravityCLI(at path: String) {
+        pendingAntigravityUninstall = nil
+        antigravityUninstallError = nil
+        statusMessage = nil
+        Task {
+            do {
+                try await appState.uninstallAntigravityOfficialCLI(at: path)
+                statusMessage = "Antigravity CLI uninstalled."
+            } catch {
+                antigravityUninstallError = error.localizedDescription
+            }
+        }
+    }
+
     private func signOut(_ client: ACPClientSpec) {
         signingOutClientID = client.id
-        signOutMessage = nil
+        statusMessage = nil
         Task {
             defer { signingOutClientID = nil }
             do {
@@ -544,13 +566,13 @@ struct AgentSettingsTab: View {
                 }
                 let terminalOpened = try await appState.signOutACPClient(id: client.id)
                 if terminalOpened {
-                    signOutMessage = "Choose the provider to sign out in Terminal."
+                    statusMessage = "Choose the provider to sign out in Terminal."
                     return
                 }
                 signedInClientIDs.remove(client.id)
                 logoutClientIDs.remove(client.id)
                 await refreshSignInStatuses()
-                signOutMessage = signedInClientIDs.contains(client.id)
+                statusMessage = signedInClientIDs.contains(client.id)
                     ? "Stored sign-in cleared, but \(client.displayName) still has credentials from its environment."
                     : "Signed out of \(client.displayName)."
             } catch {

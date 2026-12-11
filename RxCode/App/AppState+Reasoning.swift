@@ -8,10 +8,25 @@ extension AppState {
     /// Empty while discovery is pending or when the provider has no selector.
     func reasoningLevels(for provider: AgentProvider, model: String? = nil) -> [ReasoningLevel] {
         if provider == .acp, let selection = acpSelectionParts(for: model) {
-            return acpThinkingLevelsByClient[selection.clientId]?[selection.model] ?? []
+            if let levels = acpThinkingLevelsByClient[selection.clientId]?[selection.model] {
+                return levels
+            }
+            return acpClients.first(where: { $0.id == selection.clientId })?.thinkingLevelsByModel?[selection.model] ?? []
         }
         if provider == .codex, let model, let levels = codexLevelsByModel[model] { return levels }
         return reasoningLevelsByProvider[provider] ?? []
+    }
+
+    /// True once the backend has answered for `provider` (and `model` for ACP / Codex),
+    /// even if the answer was an empty list.
+    func hasLoadedReasoningLevels(for provider: AgentProvider, model: String? = nil) -> Bool {
+        if provider == .acp {
+            guard let selection = acpSelectionParts(for: model) else { return false }
+            if acpThinkingLevelsByClient[selection.clientId]?[selection.model] != nil { return true }
+            return acpClients.first(where: { $0.id == selection.clientId })?.thinkingLevelsByModel?[selection.model] != nil
+        }
+        if provider == .codex, let model, codexLevelsByModel[model] != nil { return true }
+        return reasoningLevelsByProvider[provider] != nil
     }
 
     /// Cache backend discovery for the picker. ACP options depend on the
@@ -35,11 +50,15 @@ extension AppState {
     func loadACPThinkingLevels(clientId: String, model: String, cwd: String) async {
         guard acpThinkingLevelsByClient[clientId]?[model] == nil,
               let spec = acpClients.first(where: { $0.id == clientId && $0.enabled }) else { return }
+        if let persisted = spec.thinkingLevelsByModel?[model] {
+            acpThinkingLevelsByClient[clientId, default: [:]][model] = persisted
+            return
+        }
         let key = "\(clientId)::\(model)"
         if let pending = acpThinkingProbes[key] {
             if let levels = await pending.value,
                acpThinkingLevelsByClient[clientId]?[model] == nil,
-               acpClients.contains(spec) {
+               acpClients.contains(where: { $0.id == clientId && $0.enabled && $0.launch == spec.launch }) {
                 recordACPThinkingLevels(levels, clientId: clientId, model: model)
             }
             return
@@ -50,15 +69,27 @@ extension AppState {
         acpThinkingProbes[key] = probe
         let levels = await probe.value
         acpThinkingProbes[key] = nil
-        if let levels, acpThinkingLevelsByClient[clientId]?[model] == nil, acpClients.contains(spec) {
+        if let levels,
+           acpThinkingLevelsByClient[clientId]?[model] == nil,
+           acpClients.contains(where: { $0.id == clientId && $0.enabled && $0.launch == spec.launch }) {
             recordACPThinkingLevels(levels, clientId: clientId, model: model)
         }
     }
 
     func recordACPThinkingLevels(_ levels: [ReasoningLevel], clientId: String, model: String) {
-        guard acpClients.contains(where: { $0.id == clientId }),
-              acpThinkingLevelsByClient[clientId]?[model] != levels else { return }
-        acpThinkingLevelsByClient[clientId, default: [:]][model] = levels
+        guard let index = acpClients.firstIndex(where: { $0.id == clientId }) else { return }
+        let memoryChanged = acpThinkingLevelsByClient[clientId]?[model] != levels
+        let persistedChanged = acpClients[index].thinkingLevelsByModel?[model] != levels
+        guard memoryChanged || persistedChanged else { return }
+        if memoryChanged {
+            acpThinkingLevelsByClient[clientId, default: [:]][model] = levels
+        }
+        if persistedChanged {
+            var stored = acpClients[index].thinkingLevelsByModel ?? [:]
+            stored[model] = levels
+            acpClients[index].thinkingLevelsByModel = stored
+            saveACPClients()
+        }
         scheduleMobileSnapshotBroadcast()
     }
 
@@ -95,14 +126,22 @@ extension AppState {
         return window.currentSessionId == nil ? rememberedProjectEffort(in: window) : nil
     }
 
+    func effortPreferenceKey(for model: String, provider: AgentProvider) -> String {
+        if provider == .acp, let parts = acpSelectionParts(for: model) {
+            return AgentModel.key(for: "\(parts.clientId)::\(parts.model)", provider: .acp)
+        }
+        return AgentModel.key(for: model, provider: provider)
+    }
+
     func rememberedProjectEffort(in window: WindowState) -> String? {
         guard let project = window.selectedProject else { return nil }
         let selection = effectiveModelSelection(in: window)
-        let key = AgentModel.key(for: selection.model, provider: selection.provider)
+        let key = effortPreferenceKey(for: selection.model, provider: selection.provider)
+        let rawKey = AgentModel.key(for: selection.model, provider: selection.provider)
         let efforts = project.isGlobalChat
             ? globalChatEffortsByModel
             : projects.first(where: { $0.id == project.id })?.effortsByModel
-        guard let effort = efforts?[key] else { return nil }
+        guard let effort = efforts?[key] ?? (rawKey != key ? efforts?[rawKey] : nil) else { return nil }
         let levels = reasoningLevels(for: selection.provider, model: selection.model)
         return levels.isEmpty || levels.contains(where: { $0.id == effort }) ? effort : nil
     }
@@ -110,17 +149,22 @@ extension AppState {
     func rememberProjectEffort(_ effort: String?, in window: WindowState) -> Bool {
         guard let project = window.selectedProject else { return false }
         let selection = effectiveModelSelection(in: window)
-        let key = AgentModel.key(for: selection.model, provider: selection.provider)
+        let key = effortPreferenceKey(for: selection.model, provider: selection.provider)
+        let rawKey = AgentModel.key(for: selection.model, provider: selection.provider)
         if project.isGlobalChat {
+            if rawKey != key { globalChatEffortsByModel[rawKey] = nil }
             if globalChatEffortsByModel[key] != effort { globalChatEffortsByModel[key] = effort }
             return true
         }
 
         guard let index = projects.firstIndex(where: { $0.id == project.id }) else { return false }
         var efforts = projects[index].effortsByModel ?? [:]
-        guard efforts[key] != effort else { return true }
+        let needsCleanup = rawKey != key && efforts[rawKey] != nil
+        guard efforts[key] != effort || needsCleanup else { return true }
+        if rawKey != key { efforts[rawKey] = nil }
         efforts[key] = effort
         projects[index].effortsByModel = efforts.isEmpty ? nil : efforts
+        window.selectedProject = projects[index]
         saveProjectChatPreferences()
         return true
     }

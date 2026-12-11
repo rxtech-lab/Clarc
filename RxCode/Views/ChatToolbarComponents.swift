@@ -45,6 +45,10 @@ struct ChatModelControls: View {
 
     var body: some View {
         let (provider, model) = modelSelection
+        let acpClientReady = provider != .acp
+            || appState.acpSelectionParts(for: model).map { parts in
+                appState.acpClients.contains { $0.id == parts.clientId && $0.enabled }
+            } ?? false
         HStack(spacing: 6) {
             modelMenu(provider: provider, model: model)
             if !reasoningLevels.isEmpty {
@@ -52,7 +56,7 @@ struct ChatModelControls: View {
                     .layoutPriority(1)
             }
         }
-        .task(id: AgentModel.key(for: model, provider: provider)) {
+        .task(id: "\(AgentModel.key(for: model, provider: provider))|\(acpClientReady)") {
             await appState.loadReasoningLevels(for: provider, model: model,
                                                cwd: windowState.selectedProject?.path ?? NSHomeDirectory())
             guard !Task.isCancelled else { return }

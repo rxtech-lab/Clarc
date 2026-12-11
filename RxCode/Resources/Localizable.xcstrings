@@ -880,6 +880,7 @@
       }
     },
     "%@ Usage" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -2138,6 +2139,12 @@
           }
         }
       }
+    },
+    "1. Antigravity CLI" : {
+
+    },
+    "2. Google Account" : {
+
     },
     "5 minutes" : {
 
@@ -3877,6 +3884,9 @@
     "Agents send a message when calendar availability is unknown." : {
 
     },
+    "Agents Settings…" : {
+
+    },
     "Agents that use the default follow this database. Switching never deletes records from the previous database." : {
 
     },
@@ -4447,6 +4457,12 @@
 
     },
     "Answering a request from %@" : {
+
+    },
+    "Antigravity Auto" : {
+
+    },
+    "Antigravity CLI Uninstall Failed" : {
 
     },
     "Any" : {
@@ -5058,7 +5074,7 @@
     "At the due time, the pet delivers this reminder text as a caption and spoken notification according to Pet & Voice preferences. No project is checked and no agent is dispatched. Muting the microphone does not silence notifications." : {
 
     },
-    "Attach Files" : {
+    "Attach files or images (up to 10)" : {
 
     },
     "Attachments" : {
@@ -6448,6 +6464,9 @@
     "Cards in done columns and finished stories with no updates for this long are hidden from the board. Open work is never hidden. Reveal older items 10 at a time." : {
 
     },
+    "Catalog" : {
+
+    },
     "Category" : {
 
     },
@@ -6860,7 +6879,7 @@
     "Choose Chrome Folder…" : {
 
     },
-    "Choose Claude Code, Codex, or an ACP registry client." : {
+    "Choose Claude Code, Codex, Google Antigravity, or an ACP registry client." : {
 
     },
     "Choose Export Location…" : {
@@ -7503,6 +7522,7 @@
 
     },
     "Client" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -8460,6 +8480,9 @@
         }
       }
     },
+    "Configure…" : {
+
+    },
     "Confirm" : {
 
     },
@@ -9006,6 +9029,9 @@
         }
       }
     },
+    "Copy command" : {
+
+    },
     "Copy Commit Message" : {
 
     },
@@ -9124,6 +9150,9 @@
           }
         }
       }
+    },
+    "Could not restore this conversation" : {
+
     },
     "Could not save card" : {
 
@@ -11969,9 +11998,6 @@
         }
       }
     },
-    "Download %@" : {
-
-    },
     "Download a large model?" : {
 
     },
@@ -12117,9 +12143,6 @@
           }
         }
       }
-    },
-    "Downloading %@…" : {
-
     },
     "Downloading and installing Bun…" : {
 
@@ -12576,7 +12599,7 @@
     "Edit integration…" : {
 
     },
-    "Edit Members" : {
+    "Edit Members…" : {
 
     },
     "Edit memory" : {
@@ -12896,6 +12919,9 @@
           }
         }
       }
+    },
+    "Email…" : {
+
     },
     "Empty Bash Configuration" : {
       "localizations" : {
@@ -13250,6 +13276,9 @@
     "Entity" : {
 
     },
+    "Env Credentials" : {
+
+    },
     "Env File" : {
       "localizations" : {
         "ko" : {
@@ -13281,6 +13310,9 @@
           }
         }
       }
+    },
+    "Environment credentials (%@) were detected in your shell, but Google Antigravity is not signed in with Google OAuth. Sign in with Google to use your Antigravity account and reported models." : {
+
     },
     "Environments" : {
       "localizations" : {
@@ -15264,6 +15296,18 @@
     "Good" : {
 
     },
+    "Google Antigravity" : {
+
+    },
+    "Google Antigravity Setup" : {
+
+    },
+    "Google usage is unavailable. Try refreshing." : {
+
+    },
+    "Google's official `agy` CLI was not found on this Mac. Install it directly here or run the official installer command in Terminal." : {
+
+    },
     "Got it" : {
       "localizations" : {
         "ko" : {
@@ -15299,6 +15343,9 @@
 
     },
     "Groups" : {
+
+    },
+    "Guided CLI Commands" : {
 
     },
     "Hang Up" : {
@@ -15358,6 +15405,9 @@
 
     },
     "Hide Chat" : {
+
+    },
+    "Hide CLI commands" : {
 
     },
     "Hide Cloud Project" : {
@@ -15948,6 +15998,9 @@
     "If active, the pet returns to RxBuddy. Your conversation continues." : {
 
     },
+    "If your browser or organization requires manual sign-in, run these in Terminal and click Check Again:" : {
+
+    },
     "Ignore Patterns" : {
 
     },
@@ -16452,6 +16505,9 @@
         }
       }
     },
+    "Install CLI" : {
+
+    },
     "Install Client" : {
 
     },
@@ -16512,7 +16568,19 @@
         }
       }
     },
+    "Install Google Antigravity in Settings to see usage." : {
+
+    },
+    "Install Google's official Antigravity CLI and sign in with your Google account to choose reported models and thinking levels in New Thread." : {
+
+    },
     "Install Managed Copy" : {
+
+    },
+    "Install Official CLI" : {
+
+    },
+    "Install Official CLI (`agy`) for Future Threads…" : {
 
     },
     "Install one CLI, then check again." : {
@@ -16547,6 +16615,9 @@
           }
         }
       }
+    },
+    "Install the Antigravity CLI first, then sign in with Google." : {
+
     },
     "Install the app" : {
       "localizations" : {
@@ -17426,6 +17497,9 @@
         }
       }
     },
+    "Legacy catalog installation (%@) preserved for existing threads." : {
+
+    },
     "Let the agent decide" : {
       "localizations" : {
         "zh-Hans" : {
@@ -18048,6 +18122,9 @@
           }
         }
       }
+    },
+    "Local Agent" : {
+
     },
     "Local branch" : {
 
@@ -18700,6 +18777,9 @@
     "Manual" : {
 
     },
+    "Manual approval mode not confirmed" : {
+
+    },
     "Manual key/value pairs" : {
       "localizations" : {
         "ko" : {
@@ -18833,6 +18913,9 @@
     "MCP Authentication" : {
 
     },
+    "MCP Connections…" : {
+
+    },
     "MCP error" : {
       "localizations" : {
         "ko" : {
@@ -18897,9 +18980,6 @@
           }
         }
       }
-    },
-    "MCP Servers…" : {
-
     },
     "median %@ tokens" : {
       "localizations" : {
@@ -18975,6 +19055,9 @@
       }
     },
     "Memory Type" : {
+
+    },
+    "Memory…" : {
 
     },
     "Mention" : {
@@ -22086,6 +22169,9 @@
         }
       }
     },
+    "Notebook…" : {
+
+    },
     "Nothing Here Yet" : {
 
     },
@@ -22272,6 +22358,9 @@
           }
         }
       }
+    },
+    "Official CLI" : {
+
     },
     "Offline" : {
       "localizations" : {
@@ -23612,7 +23701,11 @@
         }
       }
     },
+    "Permission mode reverted" : {
+
+    },
     "Permission mode: %@" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -24985,6 +25078,9 @@
           }
         }
       }
+    },
+    "Re-sign In with Google…" : {
+
     },
     "Re-sign In…" : {
       "localizations" : {
@@ -27423,6 +27519,9 @@
     "RxCode asks for read access to your profile, your repositories and the gated repositories you can open. It never gets write access." : {
 
     },
+    "RxCode Auto Review" : {
+
+    },
     "RxCode couldn’t save the agent’s work. Check the workspace storage and try again." : {
 
     },
@@ -27975,6 +28074,9 @@
       }
     },
     "Schedules" : {
+
+    },
+    "Schedules…" : {
 
     },
     "Scheme" : {
@@ -29370,6 +29472,9 @@
     "Set up Git…" : {
 
     },
+    "Set up Google Antigravity" : {
+
+    },
     "Set Up Release Workflow" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -29764,6 +29869,9 @@
       }
     },
     "Show chat or drag to move" : {
+
+    },
+    "Show CLI commands" : {
 
     },
     "Show Cloud Project" : {
@@ -30375,6 +30483,9 @@
         }
       }
     },
+    "Sign in to Google Antigravity to see usage." : {
+
+    },
     "Sign In to Hugging Face" : {
 
     },
@@ -30481,6 +30592,12 @@
         }
       }
     },
+    "Sign in with Google" : {
+
+    },
+    "Sign In with Google…" : {
+
+    },
     "Sign In with Hugging Face" : {
 
     },
@@ -30554,6 +30671,9 @@
     "Sign In with Token" : {
 
     },
+    "Sign in without auto-opening browser…" : {
+
+    },
     "Sign In…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -30579,6 +30699,9 @@
           }
         }
       }
+    },
+    "Sign out of Google Antigravity?" : {
+
     },
     "Sign out of Hugging Face?" : {
 
@@ -30649,6 +30772,9 @@
     "Signed in with Vercel" : {
 
     },
+    "Signed Out" : {
+
+    },
     "Signed with a test key · Verified by RxCode." : {
 
     },
@@ -30664,6 +30790,9 @@
           }
         }
       }
+    },
+    "Signing out…" : {
+
     },
     "Simulator" : {
       "localizations" : {
@@ -31114,6 +31243,9 @@
     "Start Debate" : {
 
     },
+    "Start fresh" : {
+
+    },
     "Start from Scratch" : {
 
     },
@@ -31348,6 +31480,9 @@
       }
     },
     "Stop Debate" : {
+
+    },
+    "Stop Exchange" : {
 
     },
     "Stop Listening" : {
@@ -31792,6 +31927,9 @@
 
     },
     "Switching engines reloads open tabs in the workspace browser while preserving their current URLs." : {
+
+    },
+    "Switching…" : {
 
     },
     "Symbol" : {
@@ -33472,6 +33610,9 @@
     "This checkout protects its branch from deletion." : {
 
     },
+    "This clears your Google Antigravity credentials on this Mac and retires idle Antigravity sessions." : {
+
+    },
     "This client doesn't advertise any sign-in methods. It may use its own saved credentials or environment variables set in Edit." : {
       "localizations" : {
         "zh-Hans" : {
@@ -33703,6 +33844,9 @@
 
     },
     "This relationship will be removed from the graph." : {
+
+    },
+    "This removes the `agy` executable at %@. Your Google sign-in and chat history are kept." : {
 
     },
     "This removes the history stored on this Mac. RxCode also uses it to avoid sending a briefing twice." : {
@@ -34490,6 +34634,12 @@
     "Uninstall %@?" : {
 
     },
+    "Uninstall Antigravity CLI?" : {
+
+    },
+    "Uninstall CLI…" : {
+
+    },
     "Uninstall Downloaded Chrome?" : {
 
     },
@@ -34497,6 +34647,9 @@
 
     },
     "Uninstall…" : {
+
+    },
+    "Uninstalling Antigravity CLI…" : {
 
     },
     "Unknown count" : {
@@ -34690,6 +34843,12 @@
         }
       }
     },
+    "Update available: v%@" : {
+
+    },
+    "Update CLI…" : {
+
+    },
     "Update couldn't be verified. This version of RxCode doesn't recognize its signing key." : {
 
     },
@@ -34705,6 +34864,9 @@
           }
         }
       }
+    },
+    "Update to v%@…" : {
+
     },
     "Updated" : {
 
@@ -34948,6 +35110,9 @@
           }
         }
       }
+    },
+    "Use Google Antigravity" : {
+
     },
     "Use Hidden Views to restore a view." : {
 
@@ -36552,7 +36717,7 @@
     "You can attach up to 10 files per message." : {
 
     },
-    "You can continue without installing either CLI." : {
+    "You can continue without installing a CLI." : {
 
     },
     "You're already in this setup chat" : {

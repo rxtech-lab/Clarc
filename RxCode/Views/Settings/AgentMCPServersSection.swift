@@ -1,30 +1,6 @@
 import RxCodeCore
 import SwiftUI
 
-struct AgentMCPServersSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let title: String
-    let agentID: String
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                AgentMCPServersSection(agentID: agentID)
-            }
-            .formStyle(.grouped)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle(title)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .keyboardShortcut(.defaultAction)
-                }
-            }
-        }
-        .frame(minWidth: 480, idealWidth: 540, minHeight: 340, idealHeight: 420)
-    }
-}
-
 struct AgentMCPServersSection: View {
     @Environment(AppState.self) private var appState
     let agentID: String

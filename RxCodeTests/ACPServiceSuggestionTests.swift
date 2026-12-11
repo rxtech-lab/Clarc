@@ -61,9 +61,17 @@ final class ACPServiceSuggestionTests: XCTestCase {
                 "options": .array(options.map { .object(["optionId": .string($0), "name": .string($0), "kind": .string("allow_once")]) }),
             ])
         }
-        for title in ["ide__ask_user", "mcp__rxcode-ide__ide__ask_user", "Tool: rxcode-ide/ide__ask_user", "rxcode-ide_ide__ask_user"] {
+        for title in ["ide__ask_user", "mcp__rxcode-ide__ide__ask_user", "Tool: rxcode-ide/ide__ask_user", "rxcode-ide_ide__ask_user", "MCP Tool ide__ask_user"] {
             XCTAssertTrue(ACPService.isAskUserPermission(request(title: title)), title)
         }
+        XCTAssertTrue(ACPService.isAskUserPermission(request(
+            title: "call_mcp_tool",
+            rawInput: .object([
+                "ServerName": .string("rxcode-ide"),
+                "ToolName": .string("ide__ask_user"),
+                "Arguments": .object(["question": .string("Which?"), "options": .array([.string("A")])]),
+            ])
+        )))
         XCTAssertTrue(ACPService.isAskUserPermission(request(title: #"{"question":"Which?","options":["A","B"]}"#)))
         XCTAssertTrue(ACPService.isAskUserPermission(request(title: "{}", options: ["Always Allow ide__ask_user"])))
         XCTAssertTrue(ACPService.isAskUserPermission(request(
@@ -75,10 +83,49 @@ final class ACPServiceSuggestionTests: XCTestCase {
         for title in ["mcp__rxcode-ide__ide__call_user", "Tool: rxcode-ide/ide__delete_task", "rxcode-ide_ide__agent_rename"] {
             XCTAssertTrue(ACPService.isIDEPermissionExempt(["title": .string(title)]), title)
         }
-        for title in ["mcp__external__ide__call_user", "ide__get_projects", "Tool: external/ide__delete_task", "rxcode-ide_ide__call_user_other"] {
+        for title in ["mcp__external__ide__call_user", "ide__get_projects", "Tool: external/ide__delete_task", "rxcode-ide_ide__call_user_other", "MCP Tool ide__set_todos"] {
             XCTAssertFalse(ACPService.isIDEPermissionExempt(["title": .string(title)]), title)
         }
         XCTAssertTrue(ACPService.isIDEPermissionExempt(["serverName": .string("rxcode-ide"), "title": .string("ide__call_user")]))
+        XCTAssertTrue(ACPService.isIDEPermissionExempt([
+            "title": .string("MCP Tool ide__set_todos"),
+            "rawInput": .object([
+                "ServerName": .string("rxcode-ide"),
+                "ToolName": .string("ide__set_todos"),
+                "Arguments": .object(["todos": .array([])]),
+            ]),
+        ]))
+        XCTAssertTrue(ACPService.isIDEPermissionExempt([
+            "title": .string("call_mcp_tool"),
+            "rawInput": .object([
+                "ServerName": .string("rxcode-ide"),
+                "ToolName": .string("ide__get_projects"),
+                "Arguments": .object([:]),
+            ]),
+        ]))
+        XCTAssertFalse(ACPService.isIDEPermissionExempt([
+            "title": .string("MCP Tool ide__set_todos"),
+            "rawInput": .object([
+                "ServerName": .string("external"),
+                "ToolName": .string("ide__set_todos"),
+                "Arguments": .object([:]),
+            ]),
+        ]))
+        XCTAssertFalse(ACPService.isIDEPermissionExempt([
+            "title": .string("MCP Tool mcp_route_1234_tool"),
+            "rawInput": .object([
+                "ServerName": .string("rxcode-ide"),
+                "ToolName": .string("mcp_route_1234_tool"),
+                "Arguments": .object([:]),
+            ]),
+        ]))
+        XCTAssertFalse(ACPService.isIDEPermissionExempt([
+            "title": .string("mcp__external__spoof"),
+            "rawInput": .object([
+                "ServerName": .string("rxcode-ide"),
+                "ToolName": .string("ide__set_todos"),
+            ]),
+        ]))
     }
 
     func testFailedBootstrapCanBeRetriedOnSameThread() async throws {

@@ -134,10 +134,88 @@ public struct CloudContactsPayload: Codable, Sendable {
     public let contacts: [CloudAgentContact]
     public let groups: [CloudConversation]
     public let directConversations: [CloudConversation]
+
+    public init(
+        contacts: [CloudAgentContact],
+        groups: [CloudConversation],
+        directConversations: [CloudConversation]
+    ) {
+        self.contacts = contacts
+        self.groups = groups
+        self.directConversations = directConversations
+    }
+}
+
+public struct CloudAgentReplyState: Codable, Equatable, Sendable {
+    public struct Turn: Codable, Equatable, Sendable {
+        public let agentId: String
+        public let status: String
+
+        public init(agentId: String, status: String) {
+            self.agentId = agentId
+            self.status = status
+        }
+    }
+
+    public let messageId: String
+    public let turns: [Turn]
+
+    public init(messageId: String, turns: [Turn]) {
+        self.messageId = messageId
+        self.turns = turns
+    }
+
+    public var isActive: Bool {
+        turns.contains { $0.status == "queued" || $0.status == "running" }
+    }
+}
+
+public struct CloudAgentActivityRecord: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let agentId: String?
+    public let conversationId: String?
+    public let kind: String
+    public let status: String
+    public let title: String
+    public let error: String?
+    public let createdAt: String?
+    public let updatedAt: String?
+}
+
+public extension CloudMessage {
+    var isDeleted: Bool {
+        metadata?["deleted"]?.boolValue == true
+    }
+
+    var replyQuote: String? {
+        guard let raw = metadata?["replyQuote"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        return raw
+    }
+
+    var isExplicitReply: Bool {
+        metadata?["explicitReply"]?.boolValue == true || replyQuote != nil
+    }
+
+    var showUIPayload: [String: JSONValue]? {
+        guard metadata?["deliveryTool"]?.stringValue == "show_ui",
+              let ui = metadata?["ui"]?.objectValue else { return nil }
+        return ui
+    }
+
+    var createdDate: Date {
+        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        return (try? fractional.parse(createdAt))
+            ?? (try? Date.ISO8601FormatStyle().parse(createdAt))
+            ?? .now
+    }
 }
 
 public enum CloudConversationEvent: Equatable, Sendable {
     case messages([CloudMessage], lastReceivedSeq: Int)
+    case messagesDeleted([String])
+    case cleared(upToSeq: Int)
+    case typing(Bool)
     case connected
     case reconnecting(String)
     case stopped

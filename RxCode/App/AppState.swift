@@ -28,6 +28,7 @@ final class AppState: IDEToolHandling {
     }
     @ObservationIgnored var projectPromptSaveTask: Task<Void, Never>?
     @ObservationIgnored var projectChatPreferencesSaveTask: Task<Void, Never>?
+    @ObservationIgnored var acpClientsSaveTask: Task<Void, Never>?
 
     // MARK: - Per-Session State (shared — managed independently by session ID regardless of window)
 
@@ -728,6 +729,7 @@ final class AppState: IDEToolHandling {
     var antigravityAccountStatus = AntigravityAccountStatus(state: .signedOut)
     var antigravityLatestVersion: String?
     var antigravityUpdateInProgress = false
+    var antigravityUninstallInProgress = false
     var onboardingCompleted = false
 
     // MARK: - What's New

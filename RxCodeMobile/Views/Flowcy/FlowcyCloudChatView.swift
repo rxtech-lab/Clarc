@@ -17,8 +17,12 @@ struct FlowcyCloudChatView: View {
     @State private var showingMentions = false
     @State private var confirmingStop = false
     @State private var confirmingDiscard = false
+    @State private var confirmingClear = false
+    @State private var replyQuote: String?
+    @State private var replyToMessageID: String?
     @State private var action = FlowcyCloudAction()
     @State private var previewedFile: URL?
+    @State private var tapbackError: String?
 
     private var connection: FlowcyCloudConnection {
         agent.activeCloudConversationID == conversation.id ? agent.cloudConnection : .idle
@@ -26,6 +30,10 @@ struct FlowcyCloudChatView: View {
 
     private var messages: [CloudMessage] { agent.cloudMessages[conversation.id] ?? [] }
     private var pending: FlowcyCloudPendingSend? { agent.pendingCloudSends[conversation.id] }
+    private var isTyping: Bool {
+        agent.cloudTypingConversations.contains(conversation.id)
+            && !agent.cloudStoppedConversations.contains(conversation.id)
+    }
     private var canSend: Bool {
         !draft.isPreparing && pending == nil && connection != .revoked
             && draft.files.count <= 10 && prompt.utf16.count <= 32_000
@@ -35,11 +43,17 @@ struct FlowcyCloudChatView: View {
     }
 
     var body: some View {
+        let projection = CloudMessageTranscriptAdapter.project(
+            messages: messages,
+            isGroup: conversation.kind == "group",
+            cachedAttachmentPath: { agent.existingCloudAttachmentPath(for: $0) },
+            showTyping: isTyping
+        )
         Group {
             if connection == .revoked {
                 ContentUnavailableView("Chat Access Removed", systemImage: "lock",
                                        description: Text("You no longer have access to this conversation."))
-            } else if messages.isEmpty && pending == nil {
+            } else if projection.items.isEmpty && pending == nil {
                 if connection == .connecting {
                     ProgressView("Loading chat…")
                 } else {
@@ -47,7 +61,7 @@ struct FlowcyCloudChatView: View {
                                            description: Text("Send a message to start the conversation."))
                 }
             } else {
-                transcript
+                transcript(projection: projection)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -55,11 +69,20 @@ struct FlowcyCloudChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Stop Exchange", systemImage: "stop.circle") {
-                    MobileHaptics.buttonTap()
-                    confirmingStop = true
+                Menu {
+                    Button("Stop Exchange", systemImage: "stop.circle") {
+                        MobileHaptics.buttonTap()
+                        confirmingStop = true
+                    }
+                    .disabled(connection == .revoked || agent.cloudStoppedConversations.contains(conversation.id))
+                    Button("Clear All Messages…", systemImage: "trash", role: .destructive) {
+                        MobileHaptics.buttonTap()
+                        confirmingClear = true
+                    }
+                    .disabled(connection == .revoked || messages.isEmpty)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
                 }
-                .disabled(connection == .revoked || agent.cloudStoppedConversations.contains(conversation.id))
                 .accessibilityIdentifier("flowcy-stop-exchange")
             }
         }
@@ -89,9 +112,12 @@ struct FlowcyCloudChatView: View {
         .onChange(of: agent.activeAccountID) {
             prompt = ""
             draft = MobileAgentAttachmentDraft()
+            replyQuote = nil
+            replyToMessageID = nil
             previewedFile = nil
             confirmingStop = false
             confirmingDiscard = false
+            confirmingClear = false
         }
         .confirmationDialog("Stop this exchange?", isPresented: $confirmingStop, titleVisibility: .visible) {
             Button("Stop Exchange", role: .destructive) {
@@ -104,6 +130,9 @@ struct FlowcyCloudChatView: View {
                 agent.discardCloudMessage(in: conversation.id)
             }
         }
+        .confirmClearingAgentMessages(isPresented: $confirmingClear, agentName: conversation.mobileTitle) {
+            try await agent.clearCloudMessages(in: conversation.id)
+        }
         .confirmationDialog("Mention Agent", isPresented: $showingMentions, titleVisibility: .visible) {
             ForEach(conversation.agentMembers) { member in
                 Button(member.name) {
@@ -114,52 +143,111 @@ struct FlowcyCloudChatView: View {
                 }
             }
         }
-        .quickLookPreview($previewedFile)
-        .onChange(of: previewedFile) { previous, _ in
-            if let previous { try? FileManager.default.removeItem(at: previous.deletingLastPathComponent()) }
+        .alert("Couldn’t React", isPresented: Binding(get: { tapbackError != nil }, set: { if !$0 { tapbackError = nil } })) {
+            Button("OK", role: .cancel) { tapbackError = nil }
+        } message: {
+            Text(tapbackError ?? "")
         }
+        .quickLookPreview($previewedFile)
         .mobileAttachmentFeedback(draft)
         .flowcyCloudFeedback(action)
     }
 
-    private var transcript: some View {
-        let visible = messages.filter(\.hasVisibleCloudContent)
-        let messageRows = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
-        var items = visible.map { message in
-            ChatTranscriptListItem.accessory(ChatTranscriptAccessory(
-                id: message.id, kind: .custom, pendingUserMessageID: message.outgoingTranscriptID
-            ))
-        }
+    private func transcript(projection: CloudTranscriptProjection) -> some View {
+        var items = projection.items
         if let pending {
             items.append(.accessory(.init(id: pending.clientMessageID, kind: .custom, pendingUserMessageID: pending.id)))
         }
-        return FlowcyCloudTranscript(items: items) { item in
-            if let message = messageRows[item.id] {
-                messageRow(message)
-            } else if let pending, pending.clientMessageID == item.id {
+        return FlowcyCloudTranscript(
+            items: items,
+            messageImages: { _, path in
+                AnyView(cloudImageView(for: path, projection: projection))
+            }
+        ) { accessory in
+            if accessory.kind == .streamingIndicator && accessory.id == ChatTranscriptListItem.agentTypingAccessoryID {
+                AgentTypingBubble()
+            } else if let pending, pending.clientMessageID == accessory.id {
                 pendingRow(pending)
             }
         }
+        .environment(\.isAgentConversation, true)
+        .environment(\.agentConversationActions, conversationActions(projection: projection))
+        .environment(\.openAgentAttachment, { info in
+            guard let attachment = projection.attachmentByPath[info.path] else { return }
+            MobileHaptics.buttonTap()
+            previewedFile = try await agent.downloadCloudAttachment(attachment)
+            MobileHaptics.connected()
+        })
+        .agentMessageDeletion(enabled: connection != .revoked) { deletion in
+            guard let cloud = projection.messageByChatID[deletion.messageID] else { return }
+            try await agent.deleteCloudMessage(cloud.id, in: conversation.id)
+        }
     }
 
-    private func messageRow(_ message: CloudMessage) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if message.senderType != "user" {
-                Text(message.senderName.isEmpty ? String(localized: "Agent") : message.senderName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 14)
-                    .accessibilityIdentifier("flowcy-cloud-sender-name")
-            }
-            AgentConversationBubble(message: message.mobileTranscriptMessage,
-                                    layout: AgentBubbleLayout(startsRun: false))
-                .environment(\.openAgentAttachment, { attachment in
-                    guard let file = message.attachments.first(where: { "cloud-attachment:" + $0.id == attachment.path }) else { return }
+    @ViewBuilder
+    private func cloudImageView(for path: String, projection: CloudTranscriptProjection) -> some View {
+        if let attachment = projection.attachmentByPath[path] {
+            let initialPath = FileManager.default.fileExists(atPath: path)
+                ? path
+                : agent.existingCloudAttachmentPath(for: attachment)
+            CloudAttachmentImagePreview(
+                attachment: attachment,
+                initialLocalPath: initialPath,
+                download: {
+                    try await agent.downloadCloudAttachment(attachment)
+                },
+                onOpenSingle: { url in
                     MobileHaptics.buttonTap()
-                    previewedFile = try await agent.downloadCloudAttachment(file)
-                    MobileHaptics.connected()
-                })
+                    previewedFile = url
+                }
+            )
+        } else {
+            EmptyView()
         }
+    }
+
+    private func conversationActions(projection: CloudTranscriptProjection) -> AgentConversationActions {
+        AgentConversationActions(
+            reply: { bubbleText in
+                MobileHaptics.buttonTap()
+                withAnimation(.snappy(duration: 0.2)) {
+                    replyQuote = AgentMessageMarkup.quote(bubbleText)
+                    replyToMessageID = CloudMessageTranscriptAdapter.findCloudMessageID(
+                        forText: bubbleText,
+                        ownMessageID: nil,
+                        messages: messages,
+                        messageByChatID: projection.messageByChatID
+                    )
+                }
+            },
+            react: { tapback, bubbleText, ownMessageID in
+                MobileHaptics.buttonTap()
+                let formatted = AgentMessageMarkup.tapback(tapback, on: bubbleText, ownMessageID: ownMessageID)
+                let reaction = tapback?.rawValue ?? "remove"
+                let quote = AgentMessageMarkup.quote(bubbleText)
+                let targetID = CloudMessageTranscriptAdapter.findCloudMessageID(
+                    forText: bubbleText,
+                    ownMessageID: ownMessageID,
+                    messages: messages,
+                    messageByChatID: projection.messageByChatID
+                )
+                Task {
+                    do {
+                        try await agent.sendCloudTapback(
+                            reaction: reaction,
+                            message: quote,
+                            targetMessageID: targetID,
+                            ownMessageID: ownMessageID?.uuidString,
+                            formattedText: formatted,
+                            in: conversation.id
+                        )
+                    } catch {
+                        MobileHaptics.connectionError()
+                        tapbackError = error.localizedDescription
+                    }
+                }
+            }
+        )
     }
 
     private func pendingRow(_ pending: FlowcyCloudPendingSend) -> some View {
@@ -196,18 +284,30 @@ struct FlowcyCloudChatView: View {
     }
 
     private var composerBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            if voiceSession.isPresented {
-                MobileVoiceCancelButton { prompt = voiceSession.discard() }
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            } else {
-                MobileAgentAttachmentMenu(draft: draft)
-            }
-            composer
-            if !conversation.agentMembers.isEmpty && !voiceSession.isPresented {
-                MobileComposerSideButton(title: "Mention Agent", systemImage: "at") {
+        VStack(spacing: 6) {
+            if let replyQuote {
+                AgentReplyComposerPreview(quote: replyQuote) {
                     MobileHaptics.buttonTap()
-                    showingMentions = true
+                    withAnimation(.snappy(duration: 0.2)) {
+                        self.replyQuote = nil
+                        self.replyToMessageID = nil
+                    }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                if voiceSession.isPresented {
+                    MobileVoiceCancelButton { prompt = voiceSession.discard() }
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                } else {
+                    MobileAgentAttachmentMenu(draft: draft)
+                }
+                composer
+                if !conversation.agentMembers.isEmpty && !voiceSession.isPresented {
+                    MobileComposerSideButton(title: "Mention Agent", systemImage: "at") {
+                        MobileHaptics.buttonTap()
+                        showingMentions = true
+                    }
                 }
             }
         }
@@ -277,15 +377,25 @@ struct FlowcyCloudChatView: View {
     private func sendPrompt() {
         guard canSend else { return }
         let mentions = conversation.agentMembers.filter { $0.isMentioned(in: prompt) }.map(\.memberId)
-        guard agent.sendCloudMessage(prompt, files: draft.files, mentionedAgentIDs: mentions, in: conversation.id) else { return }
+        guard agent.sendCloudMessage(
+            prompt,
+            files: draft.files,
+            mentionedAgentIDs: mentions,
+            replyToMessageID: replyToMessageID,
+            replyQuote: replyQuote,
+            in: conversation.id
+        ) else { return }
         MobileHaptics.buttonTap()
         prompt = ""
         draft.files.removeAll()
+        replyQuote = nil
+        replyToMessageID = nil
     }
 }
 
 struct FlowcyCloudTranscript<AccessoryContent: View>: View {
     let items: [ChatTranscriptListItem]
+    var messageImages: ((ChatMessage, String) -> AnyView)? = nil
     @ViewBuilder var accessoryContent: (ChatTranscriptAccessory) -> AccessoryContent
     @State private var scrollToLatest = true
     @State private var isFollowingLatestTurn = true
@@ -296,7 +406,8 @@ struct FlowcyCloudTranscript<AccessoryContent: View>: View {
             shouldScrollToBottom: scrollToLatest,
             isAtBottom: $isFollowingLatestTurn,
             rowPadding: EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16),
-            accessibilityIdentifier: "flowcy-agent-transcript"
+            accessibilityIdentifier: "flowcy-agent-transcript",
+            messageImages: messageImages
         ) { accessory in
             if accessory.kind == .topPadding {
                 Color.clear.frame(height: 16)
@@ -318,7 +429,7 @@ struct FlowcyCloudTranscript<AccessoryContent: View>: View {
 
 extension CloudMessage {
     var hasVisibleCloudContent: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        !isDeleted && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || showUIPayload != nil)
     }
 
     var outgoingTranscriptID: UUID? {
@@ -328,12 +439,13 @@ extension CloudMessage {
 
     var mobileTranscriptMessage: ChatMessage {
         var message = ChatMessage(
-            id: outgoingTranscriptID ?? UUID(uuidString: id) ?? FlowcyConversation.migratedID(forAccount: "message-" + id),
+            id: CloudMessageTranscriptAdapter.chatMessageID(for: self),
             role: senderType == "user" ? .user : .assistant,
-            blocks: text.isEmpty ? [] : [.text(text, id: id + "-text")]
+            blocks: text.isEmpty ? [] : [.text(text, id: id + "-text")],
+            timestamp: createdDate
         )
         message.attachmentPaths = attachments.map {
-            AttachmentInfo(name: $0.filename, path: "cloud-attachment:" + $0.id,
+            AttachmentInfo(name: $0.filename, path: CloudMessageTranscriptAdapter.attachmentPath(for: $0.id),
                            type: $0.contentType.hasPrefix("image/") ? "image" : "file")
         }
         return message
@@ -342,8 +454,9 @@ extension CloudMessage {
 
 extension FlowcyCloudPendingSend {
     var mobileTranscriptMessage: ChatMessage {
+        let displayText = replyQuote.map { AgentMessageMarkup.reply(to: $0, text: text) } ?? text
         var message = ChatMessage(id: id, role: .user,
-                                  blocks: text.isEmpty ? [] : [.text(text, id: clientMessageID + "-text")])
+                                  blocks: displayText.isEmpty ? [] : [.text(displayText, id: clientMessageID + "-text")])
         message.attachmentPaths = files.map {
             AttachmentInfo(name: $0.name, path: $0.url.path, type: $0.thumbnail == nil ? "file" : "image")
         }

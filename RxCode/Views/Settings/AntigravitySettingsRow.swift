@@ -10,14 +10,15 @@ struct AntigravitySettingsRow: View {
     @Environment(AppState.self) private var appState
 
     let catalog: Bool
+    var onUninstallCLI: ((String) -> Void)? = nil
 
     @State private var showSetupSheet = false
-    @State private var showMCPServers = false
     @State private var confirmSignOut = false
     @State private var isUpdating = false
     @State private var updateProgress: AntigravityProgress?
     @State private var isSigningOut = false
     @State private var isCheckingUpdates = false
+    @State private var showsManualUpdateCheck = false
     @State private var updateCheckFailed = false
     @State private var statusMessage: String?
     @State private var errorMessage: String?
@@ -34,7 +35,10 @@ struct AntigravitySettingsRow: View {
         return latest
     }
 
-    private var isBusy: Bool { isUpdating || isSigningOut }
+    private var isBusy: Bool { isUpdating || isSigningOut || showsManualUpdateCheck }
+    private var managementDisabled: Bool {
+        isBusy || appState.antigravityUninstallInProgress || appState.antigravityUpdateInProgress
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -114,7 +118,7 @@ struct AntigravitySettingsRow: View {
                     showSetupSheet = true
                 }
                 .controlSize(.small)
-                .disabled(isBusy)
+                .disabled(managementDisabled)
             } else {
                 managementMenu
             }
@@ -145,13 +149,6 @@ struct AntigravitySettingsRow: View {
         .sheet(isPresented: $showSetupSheet) {
             AntigravitySetupSheet()
                 .environment(appState)
-        }
-        .sheet(isPresented: $showMCPServers) {
-            let clientID = appState.primaryAntigravityClient?.id ?? AppState.antigravityCanonicalClientID
-            AgentMCPServersSheet(
-                title: "Google Antigravity",
-                agentID: AppState.mcpAgentID(provider: .acp, acpClientID: clientID)
-            )
         }
         .alert("Sign out of Google Antigravity?", isPresented: $confirmSignOut) {
             Button("Cancel", role: .cancel) {}
@@ -211,6 +208,7 @@ struct AntigravitySettingsRow: View {
     private var overlayText: String {
         if isUpdating { return updateProgress?.message ?? "Updating Google Antigravity…" }
         if isSigningOut { return "Signing out of Google Antigravity…" }
+        if showsManualUpdateCheck { return "Checking for Antigravity CLI updates…" }
         return statusMessage ?? ""
     }
 
@@ -254,23 +252,39 @@ struct AntigravitySettingsRow: View {
                     }
                 }
             }
-            Button("MCP Servers…") { showMCPServers = true }
+
+            if let path = appState.uninstallableAntigravityCLIPath, let onUninstallCLI {
+                Divider()
+                Button("Uninstall CLI…", role: .destructive) { onUninstallCLI(path) }
+            }
         }
         .fixedSize()
         .controlSize(.small)
-        .disabled(isBusy)
+        .disabled(managementDisabled)
     }
 
     private func checkForUpdates(forceRefresh: Bool) async {
+        guard !isCheckingUpdates else { return }
         isCheckingUpdates = true
+        showsManualUpdateCheck = forceRefresh
         updateCheckFailed = false
-        defer { isCheckingUpdates = false }
+        if forceRefresh { statusMessage = nil }
+        defer {
+            isCheckingUpdates = false
+            showsManualUpdateCheck = false
+        }
         do {
-            _ = try await appState.checkAntigravityLatestVersion(forceRefresh: forceRefresh)
+            let latest = try await appState.checkAntigravityLatestVersion(forceRefresh: forceRefresh)
+            if forceRefresh {
+                statusMessage = AppState.isAntigravityCLIUpToDate(installed: currentVersion, latest: latest)
+                    ? "Antigravity CLI is up to date."
+                    : "Latest Antigravity CLI release is v\(latest)."
+            }
         } catch is CancellationError {
             return
         } catch {
             updateCheckFailed = true
+            if forceRefresh { errorMessage = error.localizedDescription }
         }
     }
 
@@ -290,7 +304,11 @@ struct AntigravitySettingsRow: View {
                         updateProgress = progress
                     }
                 }
-                statusMessage = "Google Antigravity updated to v\(updated.version ?? "latest")."
+                if let updated {
+                    statusMessage = updated.version.map { "Antigravity CLI updated to v\($0)." } ?? "Antigravity CLI updated."
+                } else {
+                    statusMessage = "Antigravity CLI is up to date."
+                }
             } catch {
                 errorMessage = error.localizedDescription
             }
