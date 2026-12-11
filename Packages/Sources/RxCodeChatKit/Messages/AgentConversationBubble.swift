@@ -19,11 +19,14 @@ public struct AgentConversationBubble: View {
     let layout: AgentBubbleLayout
 
     let imagePreview: ((String) -> AnyView)?
+    let agentPhotoPreview: ((AgentPhotoReference) -> AnyView)?
 
-    public init(message: ChatMessage, layout: AgentBubbleLayout, imagePreview: ((String) -> AnyView)? = nil) {
+    public init(message: ChatMessage, layout: AgentBubbleLayout, imagePreview: ((String) -> AnyView)? = nil,
+                agentPhotoPreview: ((AgentPhotoReference) -> AnyView)? = nil) {
         self.message = message
         self.layout = layout
         self.imagePreview = imagePreview
+        self.agentPhotoPreview = agentPhotoPreview
     }
 
     private var isOutgoing: Bool { message.role == .user }
@@ -34,18 +37,20 @@ public struct AgentConversationBubble: View {
         case completion(id: String, AgentDirective)
         case card(ToolCall)
         case attachment(id: String, AttachmentInfo)
+        case agentPhoto(AgentPhotoReference)
 
         var id: String {
             switch self {
             case .text(let id, _), .completion(let id, _), .attachment(let id, _): id
             case .card(let tool): tool.id
+            case .agentPhoto: "agent-photo"
             case .replyQuote(let id, _): id
             }
         }
 
         var isBubble: Bool {
             switch self {
-            case .text, .attachment: true
+            case .text, .attachment, .agentPhoto: true
             case .completion, .card, .replyQuote: false
             }
         }
@@ -108,6 +113,11 @@ public struct AgentConversationBubble: View {
                     } else {
                         attachmentView(attachment, hasTail: hasTail)
                     }
+                case .agentPhoto(let photo):
+                    if let agentPhotoPreview {
+                        agentPhotoPreview(photo)
+                            .padding(isOutgoing ? .trailing : .leading, AgentBubbleMetrics.tailWidth)
+                    }
                 case .completion(_, let directive):
                     ActivityCompletionRow(directive: directive)
                 case .card(let tool):
@@ -133,6 +143,7 @@ public struct AgentConversationBubble: View {
         var result: [Piece] = message.attachmentPaths.enumerated().map { index, attachment in
             .attachment(id: "attachment-\(index)-\(attachment.path)", attachment)
         }
+        if let photo = message.agentPhoto, agentPhotoPreview != nil { result.append(.agentPhoto(photo)) }
         if isOutgoing {
             let displayed = ChatSession.extractDisplayedContent(from: message.content)
             if message.attachmentPaths.isEmpty {

@@ -108,6 +108,10 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
     /// Whether sending a message again with the same ID is safe. `nil` from a
     /// Mac that would pass it to the agent twice.
     public var recognizesRepeatedMessages: Bool?
+    /// Whether this desktop can publish its personal Agent transcripts to the relay.
+    public var supportsAgentRelay: Bool?
+    /// A tag for comparing signed-in accounts inside the encrypted hub.
+    public var agentRelayAccountTag: String?
 
     public init(
         workspaceID: String? = nil,
@@ -119,7 +123,9 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         canCaptureScreen: Bool = false,
         canControlInput: Bool = false,
         hooks: [AgentHookInfo]? = nil,
-        recognizesRepeatedMessages: Bool? = nil
+        recognizesRepeatedMessages: Bool? = nil,
+        supportsAgentRelay: Bool? = nil,
+        agentRelayAccountTag: String? = nil
     ) {
         self.workspaceID = workspaceID
         self.agents = agents
@@ -131,11 +137,13 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         self.canControlInput = canControlInput
         self.hooks = hooks
         self.recognizesRepeatedMessages = recognizesRepeatedMessages
+        self.supportsAgentRelay = supportsAgentRelay
+        self.agentRelayAccountTag = agentRelayAccountTag
     }
 
     private enum CodingKeys: String, CodingKey {
         case workspaceID, agents, memory, jobs, schedules, remoteAccess, canCaptureScreen, canControlInput, hooks
-        case recognizesRepeatedMessages
+        case recognizesRepeatedMessages, supportsAgentRelay, agentRelayAccountTag
     }
 
     public init(from decoder: Decoder) throws {
@@ -150,6 +158,8 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         canControlInput = (try? c.decodeIfPresent(Bool.self, forKey: .canControlInput)) ?? false
         hooks = try? c.decodeIfPresent([AgentHookInfo].self, forKey: .hooks)
         recognizesRepeatedMessages = try? c.decodeIfPresent(Bool.self, forKey: .recognizesRepeatedMessages)
+        supportsAgentRelay = try? c.decodeIfPresent(Bool.self, forKey: .supportsAgentRelay)
+        agentRelayAccountTag = try? c.decodeIfPresent(String.self, forKey: .agentRelayAccountTag)
     }
 
     public func agent(id: UUID) -> AgentHubAgent? { agents.first { $0.id == id } }

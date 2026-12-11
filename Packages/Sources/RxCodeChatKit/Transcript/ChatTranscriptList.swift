@@ -120,7 +120,7 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
                         visible.blocks[index].text = body
                     }
                 }
-                guard !visible.blocks.isEmpty || !visible.attachmentPaths.isEmpty else { return nil }
+                guard !visible.blocks.isEmpty || !visible.attachmentPaths.isEmpty || visible.agentPhoto != nil else { return nil }
                 visible.duration = nil
                 return .message(visible)
             })
@@ -214,6 +214,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
     private let rowPadding: EdgeInsets
     private let accessibilityIdentifier: String?
     private let messageImages: ((ChatMessage, String) -> AnyView)?
+    private let agentPhoto: ((ChatMessage, AgentPhotoReference) -> AnyView)?
     private let accessoryContent: (ChatTranscriptAccessory) -> AccessoryContent
 
     public init(
@@ -229,6 +230,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         rowPadding: EdgeInsets? = nil,
         accessibilityIdentifier: String? = nil,
         messageImages: ((ChatMessage, String) -> AnyView)? = nil,
+        agentPhoto: ((ChatMessage, AgentPhotoReference) -> AnyView)? = nil,
         @ViewBuilder accessoryContent: @escaping (ChatTranscriptAccessory) -> AccessoryContent
     ) {
         self.items = items
@@ -243,6 +245,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         self.rowPadding = rowPadding ?? Self.defaultRowPadding
         self.accessibilityIdentifier = accessibilityIdentifier
         self.messageImages = messageImages
+        self.agentPhoto = agentPhoto
         self.accessoryContent = accessoryContent
     }
 
@@ -390,11 +393,11 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
     private func rowContent(for item: ChatTranscriptListItem) -> some View {
         switch item.kind {
         case .message(let message):
-            ChatTranscriptMessageRow(item: item, mobileImages: messageImages)
+            ChatTranscriptMessageRow(item: item, mobileImages: messageImages, agentPhoto: agentPhoto)
                 .equatable()
                 // UIKit can assign the same hosting cell to another message on scroll.
                 .id(message.id)
-                .transition(messageImages != nil && !message.localChatImagePaths.isEmpty
+                .transition(message.agentPhoto != nil || (messageImages != nil && !message.localChatImagePaths.isEmpty)
                             ? .identity : messageFadeTransition(role: message.role))
         case .transientGroup:
             ChatTranscriptMessageRow(item: item)
@@ -458,16 +461,20 @@ private struct TranscriptRowMeasurement: ViewModifier {
 struct ChatTranscriptMessageRow: View, Equatable {
     let item: ChatTranscriptListItem
     var mobileImages: ((ChatMessage, String) -> AnyView)? = nil
+    var agentPhoto: ((ChatMessage, AgentPhotoReference) -> AnyView)? = nil
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.item == rhs.item }
     var body: some View {
         switch item.kind {
         case .message(let message):
-            if let layout = item.agentLayout, let mobileImages {
-                AgentConversationBubble(message: message, layout: layout, imagePreview: { mobileImages(message, $0) })
+            if let layout = item.agentLayout {
+                AgentConversationBubble(message: message, layout: layout,
+                                        imagePreview: mobileImages.map { render in { render(message, $0) } },
+                                        agentPhotoPreview: agentPhoto.map { render in { render(message, $0) } })
             } else {
                 VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {
                     row(message)
+                    if let photo = message.agentPhoto, let agentPhoto { agentPhoto(message, photo) }
                     if let mobileImages {
                         ForEach(message.localChatImagePaths, id: \.self) { path in
                             mobileImages(message, path)

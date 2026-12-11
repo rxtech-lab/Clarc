@@ -14,21 +14,28 @@ import (
 )
 
 func verifyVoiceAccount(ctx context.Context, authorization string) bool {
+	return rxAuthAccountSubject(ctx, authorization) != ""
+}
+
+func rxAuthAccountSubject(ctx context.Context, authorization string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://auth.rxlab.app/api/oauth/userinfo", nil)
 	if err != nil {
-		return false
+		return ""
 	}
 	req.Header.Set("Authorization", authorization)
 	client := http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
-		return false
+		return ""
 	}
 	defer res.Body.Close()
 	var account struct {
 		Subject string `json:"sub"`
 	}
-	return res.StatusCode == http.StatusOK && json.NewDecoder(res.Body).Decode(&account) == nil && account.Subject != ""
+	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&account) != nil {
+		return ""
+	}
+	return account.Subject
 }
 
 func voiceTurnHandler(secret, urls string, verify func(context.Context, string) bool) http.HandlerFunc {

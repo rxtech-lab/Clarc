@@ -352,6 +352,9 @@ public enum AgentPromptBuilder {
         var lines = ["# Agent tools", ""]
         lines.append("- \(tool("ide__agent_memory")) — list, add, update or delete your memory notes. Save durable preferences, facts and decisions the user shares, and keep notes current instead of duplicating them.")
         if role == .conversation {
+            if toolRole == .mainAgent {
+                lines.append("- \(tool(IDEToolRegistry.sendAttachmentTool.name)) — send a photo in this conversation so the user can open it on their phone for seven days. Pass the image path and an optional caption. A successful call posts the message for you. Do not include the image path or repeat the photo in your reply.")
+            }
             lines.append("- \(tool(IDEToolRegistry.agentRenameTool.name)) — change your own display name. Pass the new name as `name`.")
             lines.append("- \(tool("ide__agent_spawn_subagent")) — assign work to a helper: a new one, the thread the user named (thread_id), or the helper already on the job (job_id). You are told here when there is news.")
             lines.append("- \(tool("ide__agent_jobs")) — list the work you assigned, read one job's reports, or cancel a job.")

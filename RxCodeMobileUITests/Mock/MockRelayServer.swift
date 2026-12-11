@@ -205,6 +205,35 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
         }
     }
 
+    /// Serves synthetic, sealed photo bytes on loopback. The app still runs its
+    /// production ciphertext size, decryption, and WebP validation.
+    func serveEncryptedPhoto(_ ciphertext: Data) throws -> URL {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        let download = try NWListener(using: parameters)
+        let ready = DispatchSemaphore(value: 0)
+        download.stateUpdateHandler = { state in
+            switch state {
+            case .ready, .failed: ready.signal()
+            default: break
+            }
+        }
+        download.newConnectionHandler = { [queue] connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, error in
+                guard error == nil else { connection.cancel(); return }
+                let response = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: \(ciphertext.count)\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(response.utf8) + ciphertext,
+                                completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        queue.sync { uploadListeners.append(download) }
+        download.start(queue: queue)
+        guard ready.wait(timeout: .now() + 5) == .success else { throw MockError.startTimedOut }
+        guard let port = download.port else { throw MockError.noPort }
+        return URL(string: "http://127.0.0.1:\(port)/agent-photo")!
+    }
+
     // MARK: - Connection handling
 
     /// Each registration issues a one-use loopback PUT URL for encrypted file bytes.

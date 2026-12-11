@@ -102,7 +102,13 @@ struct MobileChatTranscript: View, Equatable {
                 AnyView(photo(path, in: message)
                     .onAppear { photoWarmer.warm(around: message.id) }
                     .id("\(snapshot.peer)/\(snapshot.sessionID)/\(message.id)/\(path)"))
-            }
+            },
+            agentPhoto: snapshot.agentConversation ? { message, reference in
+                AnyView(MobileChatImage(state: state, peer: snapshot.peer, session: snapshot.sessionID,
+                                        messageID: message.id, path: reference.filename, attachmentIndex: nil,
+                                        usesBubbleStyle: true, remotePhoto: reference)
+                    .id(message.id))
+            } : nil
         ) { accessory in
             accessoryContent(accessory)
         }

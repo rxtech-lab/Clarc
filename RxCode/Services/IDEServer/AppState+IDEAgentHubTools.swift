@@ -46,6 +46,9 @@ extension AppState {
         case IDEToolRegistry.agentSuppliedToolsTool.name:
             try requireConversation(owner.role, tool: name)
             return try await handleSuppliedTool(agent: agent, arguments: arguments, sessionKey: sessionKey)
+        case IDEToolRegistry.sendAttachmentTool.name:
+            try requireConversation(owner.role, tool: name)
+            return try await sendPersonalAgentPhoto(agent: agent, arguments: arguments, sessionKey: sessionKey)
         case IDEToolRegistry.agentNotifyUserTool.name:
             return try handleNotifyUserTool(agent: agent, arguments: arguments, sessionKey: sessionKey, role: owner.role)
         case IDEToolRegistry.computerScreenshotTool.name, IDEToolRegistry.computerActionTool.name, IDEToolRegistry.computerDelegateTool.name:

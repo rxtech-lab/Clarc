@@ -8,6 +8,7 @@ extension EnvironmentValues {
     /// Host-provided actions shown at the trailing end of the transcript's last
     /// row once the response settles — the same spot as a message's copy button.
     @Entry public var chatTranscriptEndActions: AnyView? = nil
+    @Entry public var chatAgentPhotoRenderer: ((ChatMessage, AgentPhotoReference) -> AnyView)? = nil
 }
 
 nonisolated enum MessageListViewScrollPolicy {
@@ -28,6 +29,7 @@ struct MessageListView: View {
     @Environment(ChatBridge.self) private var chatBridge
     @Environment(WindowState.self) private var windowState
     @Environment(\.chatTranscriptEndActions) private var transcriptEndActions
+    @Environment(\.chatAgentPhotoRenderer) private var agentPhotoRenderer
     private struct SettledTranscript {
         let source: [ChatMessage]?
         let messages: [ChatMessage]
@@ -68,7 +70,8 @@ struct MessageListView: View {
             isStreaming: chatBridge.isStreaming,
             shouldScrollToBottom: shouldScrollToBottom,
             scrollToBottomAnimated: scrollToBottomAnimated,
-            isAtBottom: $isAtBottom
+            isAtBottom: $isAtBottom,
+            agentPhoto: agentPhotoRenderer
         ) { accessory in
             transcriptAccessory(accessory)
         }

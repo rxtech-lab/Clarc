@@ -33,7 +33,7 @@ func main() {
 		if errors.Is(err, fs.ErrNotExist) {
 			log.Printf("no env file at %s (ok, using process env only)", envFile)
 		} else {
-			log.Fatalf("load env file %s: %v", envFile, err)
+			log.Fatalf("could not load env file at %s", envFile)
 		}
 	} else {
 		log.Printf("loaded env from %s", envFile)
@@ -48,6 +48,10 @@ func main() {
 	fcmProjectID := flag.String("fcm-project-id", os.Getenv("FCM_PROJECT_ID"), "Firebase project ID (env: FCM_PROJECT_ID)")
 	fcmServiceAccountPath := flag.String("fcm-service-account", os.Getenv("GOOGLE_APPLICATION_CREDENTIALS"), "path to Firebase service-account JSON (env: GOOGLE_APPLICATION_CREDENTIALS)")
 	redisURL := flag.String("redis-url", os.Getenv("REDIS_URL"), "Redis URL for the multi-node pub/sub backplane; empty runs single-node (env: REDIS_URL)")
+	queueDriver := flag.String("agent-queue-driver", os.Getenv("AGENT_QUEUE_DRIVER"), "Agent replay backend: go (default), redis, or rabbitmq (env: AGENT_QUEUE_DRIVER)")
+	queueRedisURL := flag.String("agent-queue-redis-url", os.Getenv("AGENT_QUEUE_REDIS_URL"), "optional separate Redis URL for Agent replay (env: AGENT_QUEUE_REDIS_URL)")
+	queueRabbitURL := flag.String("agent-queue-rabbitmq-url", os.Getenv("AGENT_QUEUE_RABBITMQ_URL"), "AMQP URL for RabbitMQ Agent replay (env: AGENT_QUEUE_RABBITMQ_URL)")
+	queueRabbitStream := flag.String("agent-queue-rabbitmq-stream", os.Getenv("AGENT_QUEUE_RABBITMQ_STREAM"), "durable RabbitMQ Agent stream name (env: AGENT_QUEUE_RABBITMQ_STREAM)")
 	flag.Parse()
 
 	// APNs .p8 key can come from a base64-encoded env var (preferred for
@@ -65,13 +69,25 @@ func main() {
 	if *redisURL != "" {
 		bp, err := NewBackplane(context.Background(), *redisURL, hub)
 		if err != nil {
-			log.Fatalf("init redis backplane: %v", err)
+			log.Fatal("cannot initialize Redis WebSocket backplane; check REDIS_URL, connectivity and authentication")
 		}
 		hub.backplane = bp
 		go bp.Run()
 		log.Printf("redis backplane enabled — multi-node mode")
 	} else {
 		log.Printf("no REDIS_URL set — single-node mode (in-memory routing only)")
+	}
+
+	queueConfig := agentQueueConfig{driver: *queueDriver, redisURL: *queueRedisURL,
+		rabbitURL: *queueRabbitURL, rabbitStream: *queueRabbitStream}
+	agentQueue, stopAgentQueue, err := queueConfig.open(hub.backplane)
+	if err != nil {
+		log.Fatalf("init Agent queue: %v", err)
+	}
+	defer stopAgentQueue()
+	log.Printf("Agent queue driver: %s", queueConfig.driverName())
+	if queueConfig.driverName() == "go" && hub.backplane != nil {
+		log.Print("Agent queue uses process-local Go storage; configure redis for multi-replica Agent replay")
 	}
 
 	go hub.Run()
@@ -114,6 +130,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", hub.ServeWS)
+	mux.HandleFunc("/agent-messages", agentQueueHandler(agentQueue, rxAuthAccountSubject))
 	mux.HandleFunc("/voice/turn", voiceTurnHandler(os.Getenv("VOICE_TURN_SHARED_SECRET"), os.Getenv("VOICE_TURN_URLS"), verifyVoiceAccount))
 	mux.HandleFunc("/push", pushHandler(pushSender, fcmSender))
 	mux.HandleFunc("/healthz", healthHandler(hub, pushSender, fcmSender))

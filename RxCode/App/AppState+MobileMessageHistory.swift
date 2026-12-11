@@ -57,10 +57,11 @@ extension AppState {
     /// state when available, otherwise from disk (cached). `nil` only when the
     /// session genuinely can't be located.
     func fullMobileMessages(for resolvedID: String) async -> [ChatMessage]? {
+        let hidesAgentPhotoArguments = agentContext(forSession: resolvedID)?.role == .conversation
         if let state = sessionStates[resolvedID], !state.messages.isEmpty || state.isStreaming {
             return messagesWithPlanDecisions(
                 rehydrateDetectedToolChanges(in: cleanLoadedMessages(state.messages), sessionId: resolvedID),
-                summaries: state.planDecisionSummaries
+                summaries: state.planDecisionSummaries, hidesAgentPhotoArguments: hidesAgentPhotoArguments
             )
         }
         // Runtime metadata can exist before the transcript is loaded.
@@ -68,7 +69,7 @@ extension AppState {
         if let cache = mobileFullMessageCache, cache.sessionID == resolvedID {
             return messagesWithPlanDecisions(
                 rehydrateDetectedToolChanges(in: cache.messages, sessionId: resolvedID),
-                summaries: summaries
+                summaries: summaries, hidesAgentPhotoArguments: hidesAgentPhotoArguments
             )
         }
         guard let summary = allSessionSummaries.first(where: { $0.id == resolvedID }),
@@ -85,7 +86,7 @@ extension AppState {
             sessionId: resolvedID
         )
         mobileFullMessageCache = (resolvedID, cleaned)
-        return messagesWithPlanDecisions(cleaned, summaries: summaries)
+        return messagesWithPlanDecisions(cleaned, summaries: summaries, hidesAgentPhotoArguments: hidesAgentPhotoArguments)
     }
 
     /// Bake persisted plan decisions into `ExitPlanMode` tool results before
@@ -97,18 +98,33 @@ extension AppState {
     /// mobile plan banner reappears after a decision.
     func messagesWithPlanDecisions(
         _ messages: [ChatMessage],
-        summaries: [String: String]
+        summaries: [String: String],
+        hidesAgentPhotoArguments: Bool = false
     ) -> [ChatMessage] {
-        guard !summaries.isEmpty else { return messages }
-        return messages.map { messageWithPlanDecisions($0, summaries: summaries) }
+        guard !summaries.isEmpty || hidesAgentPhotoArguments else { return messages }
+        return messages.map {
+            messageWithPlanDecisions($0, summaries: summaries, hidesAgentPhotoArguments: hidesAgentPhotoArguments)
+        }
     }
 
     func messageWithPlanDecisions(
         _ message: ChatMessage,
-        summaries: [String: String]
+        summaries: [String: String],
+        hidesAgentPhotoArguments: Bool = false
     ) -> ChatMessage {
-        guard !summaries.isEmpty else { return message }
         var result = message
+        if hidesAgentPhotoArguments {
+            let name = IDEToolRegistry.sendAttachmentTool.name
+            for index in result.blocks.indices {
+                guard let call = result.blocks[index].toolCall else { continue }
+                let identifier = call.actionNameIdentifier
+                guard identifier == name || identifier == IDEToolRegistry.mcpToolPrefix + name ||
+                        identifier == "mcp__" + name else { continue }
+                // Keep tool activity intact while withholding host-only parameters and error details.
+                result.blocks[index].toolCall?.input = [:]
+                result.blocks[index].toolCall?.result = call.result == nil ? nil : (call.isError ? "Photo send failed." : "Photo sent.")
+            }
+        }
         for block in message.blocks {
             guard let toolCall = block.toolCall,
                   PlanLogic.isExitPlanMode(toolCall),
