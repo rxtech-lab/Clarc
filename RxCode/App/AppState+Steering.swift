@@ -54,7 +54,7 @@ extension AppState {
 
         // The stream consumer may receive the replay before steer() returns.
         let pending = SessionStreamState.PendingSteer(id: message.id, prompt: prompt)
-        if provider == .claudeCode || provider == .antigravity {
+        if provider == .claudeCode {
             updateState(sessionID) { $0.pendingSteers.append(pending) }
         }
         guard await backend.steer(streamId: streamId, prompt: prompt) else {

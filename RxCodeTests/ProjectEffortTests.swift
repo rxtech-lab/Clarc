@@ -1,5 +1,4 @@
 import XCTest
-import RxAgentClients
 import RxCodeCore
 @testable import RxCode
 
@@ -261,6 +260,13 @@ final class ProjectEffortTests: XCTestCase {
     }
 
     func testAntigravityAndACPThinkingLevelStoresWithModelAcrossSwitchesAndRelaunch() async throws {
+        let antigravity = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: .binary(path: "/usr/local/bin/agy", args: ["acp"], env: [:]),
+            models: ["gemini-2.5-pro", "gemini-2.5-flash"]
+        )
         let opencode = ACPClientSpec(
             id: "opencode",
             registryId: "opencode",
@@ -268,38 +274,20 @@ final class ProjectEffortTests: XCTestCase {
             launch: .binary(path: "/usr/local/bin/opencode", args: ["acp"], env: [:]),
             models: ["sonnet"]
         )
-        let installation = AntigravityInstallation(
-            kind: .officialCLI,
-            executablePath: "/usr/local/bin/agy",
-            arguments: [],
-            version: "1.5.29",
-            source: .localBin
-        )
-        let account = AntigravityAccountStatus(state: .googleOAuth, accountEmail: "user@example.com")
-        let agyModels = [
-            AgentModel(provider: .antigravity, id: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro", description: "Google Antigravity"),
-            AgentModel(provider: .antigravity, id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", description: "Google Antigravity"),
-        ]
-        let agyLevels: [String: [ReasoningLevel]] = [
-            "gemini-2.5-pro": .levels(["low", "medium", "high"]),
-            "gemini-2.5-flash": .levels(["low", "medium"]),
-        ]
-        appState.antigravityInstallation = installation
-        appState.antigravityAccountStatus = account
-        appState.antigravityModels = agyModels
-        appState.antigravityLevelsByModel = agyLevels
-        appState.acpClients = [opencode]
+        appState.acpClients = [antigravity, opencode]
+        appState.recordACPThinkingLevels(.levels(["low", "medium", "high"]), clientId: "antigravity", model: "gemini-2.5-pro")
+        appState.recordACPThinkingLevels(.levels(["low", "medium"]), clientId: "antigravity", model: "gemini-2.5-flash")
         appState.recordACPThinkingLevels(.levels(["quick", "deep"]), clientId: "opencode", model: "sonnet")
 
         let project = makeProject("AntigravityProject")
         appState.projects = [project]
         appState.selectProject(project, in: window)
 
-        appState.setSessionModel("gemini-2.5-pro", provider: .antigravity, in: window)
+        appState.setSessionModel("antigravity::gemini-2.5-pro", provider: .acp, in: window)
         appState.setSessionEffort("high", in: window)
         XCTAssertEqual(effort, "high")
 
-        appState.setSessionModel("gemini-2.5-flash", provider: .antigravity, in: window)
+        appState.setSessionModel("antigravity::gemini-2.5-flash", provider: .acp, in: window)
         XCTAssertNil(effort)
         appState.setSessionEffort("low", in: window)
 
@@ -307,7 +295,7 @@ final class ProjectEffortTests: XCTestCase {
         XCTAssertNil(effort)
         appState.setSessionEffort("deep", in: window)
 
-        appState.setSessionModel("gemini-2.5-pro", provider: .antigravity, in: window)
+        appState.setSessionModel("antigravity::gemini-2.5-pro", provider: .acp, in: window)
         XCTAssertEqual(effort, "high")
 
         await appState.projectChatPreferencesSaveTask?.value
@@ -316,21 +304,17 @@ final class ProjectEffortTests: XCTestCase {
         let savedProjects = await persistence.loadProjects()
         let savedProjectsData = try JSONEncoder().encode(savedProjects)
         let reopened = makeAppState()
-        reopened.antigravityInstallation = installation
-        reopened.antigravityAccountStatus = account
-        reopened.antigravityModels = agyModels
-        reopened.antigravityLevelsByModel = agyLevels
         reopened.projects = try JSONDecoder().decode([Project].self, from: savedProjectsData)
         await reopened.loadACPClientsFromDisk()
 
         let reopenedWindow = WindowState()
         reopened.selectProject(try XCTUnwrap(reopened.projects.first), in: reopenedWindow)
-        XCTAssertEqual(reopened.effectiveModelSelection(in: reopenedWindow).provider, .antigravity)
-        XCTAssertEqual(reopened.effectiveModelSelection(in: reopenedWindow).model, "gemini-2.5-pro")
-        XCTAssertEqual(reopened.reasoningLevels(for: .antigravity, model: "gemini-2.5-pro").map(\.id), ["low", "medium", "high"])
+        XCTAssertEqual(reopened.effectiveModelSelection(in: reopenedWindow).provider, .acp)
+        XCTAssertEqual(reopened.effectiveModelSelection(in: reopenedWindow).model, "antigravity::gemini-2.5-pro")
+        XCTAssertEqual(reopened.reasoningLevels(for: .acp, model: "antigravity::gemini-2.5-pro").map(\.id), ["low", "medium", "high"])
         XCTAssertEqual(reopened.effectiveSessionEffort(in: reopenedWindow), "high")
 
-        reopened.setSessionModel("gemini-2.5-flash", provider: .antigravity, in: reopenedWindow)
+        reopened.setSessionModel("antigravity::gemini-2.5-flash", provider: .acp, in: reopenedWindow)
         XCTAssertEqual(reopened.effectiveSessionEffort(in: reopenedWindow), "low")
 
         reopened.setSessionModel("opencode::sonnet", provider: .acp, in: reopenedWindow)
@@ -353,6 +337,7 @@ final class ProjectEffortTests: XCTestCase {
         appState.projects = [project]
         appState.selectProject(project, in: window)
 
+        XCTAssertEqual(appState.googleAntigravityDefaultModel(), "antigravity::")
         appState.setSessionModel("antigravity::", provider: .acp, in: window)
         appState.setSessionEffort("high", in: window)
         XCTAssertEqual(effort, "high")

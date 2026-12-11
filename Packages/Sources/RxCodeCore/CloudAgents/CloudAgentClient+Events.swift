@@ -56,15 +56,13 @@ private extension CloudAgentClient {
         var reconciler = CloudConversationReconciler(lastReceivedSeq: afterSeq)
         var retryDelay = 1
         while !Task.isCancelled {
+            // History is available as soon as REST responds, even when the
+            // realtime service is offline or its ticket endpoint is missing.
+            reconciler.beginHistory()
             do {
-                let socket = try await openSocket()
-                try await observeSocket(
-                    socket,
-                    conversationId: conversationId,
-                    reconciler: &reconciler,
-                    continuation: continuation,
-                    retryDelay: &retryDelay
-                )
+                let history = try await catchUp(conversationId: conversationId, afterSeq: reconciler.lastReceivedSeq)
+                try Task.checkCancellation()
+                applyHistory(history, reconciler: &reconciler, continuation: continuation)
             } catch {
                 guard !Task.isCancelled else { return }
                 if (error as? CloudAgentClientError)?.membershipLost == true {
@@ -75,25 +73,27 @@ private extension CloudAgentClient {
                 if (error as? CloudAgentClientError) == .signInRequired { return }
             }
 
-            // Keep the transcript available over REST while the WebSocket worker is unreachable.
-            reconciler.beginHistory()
+            var openedSocket = false
             do {
-                let history = try await catchUp(conversationId: conversationId, afterSeq: reconciler.lastReceivedSeq)
-                try Task.checkCancellation()
-                let messages = reconciler.finishHistory(history.messages)
-                emit(messages, reconciler: reconciler, continuation: continuation)
-                if !history.deletedMessageIds.isEmpty {
-                    continuation.yield(.messagesDeleted(history.deletedMessageIds))
-                }
-                if let isTyping = history.isTyping {
-                    continuation.yield(.typing(isTyping))
-                }
+                let socket = try await openSocket()
+                openedSocket = true
+                try await observeSocket(
+                    socket,
+                    conversationId: conversationId,
+                    reconciler: &reconciler,
+                    continuation: continuation,
+                    retryDelay: &retryDelay
+                )
             } catch {
                 guard !Task.isCancelled else { return }
-                if (error as? CloudAgentClientError)?.membershipLost == true {
+                // A ticket error is service-wide. Only a conversation HTTP
+                // response or an error after subscribing can revoke membership.
+                if openedSocket, (error as? CloudAgentClientError)?.membershipLost == true {
                     continuation.yield(.revoked)
                     return
                 }
+                continuation.yield(.reconnecting(error.localizedDescription))
+                if (error as? CloudAgentClientError) == .signInRequired { return }
             }
 
             do {
@@ -102,6 +102,21 @@ private extension CloudAgentClient {
             } catch {
                 return
             }
+        }
+    }
+
+    func applyHistory(
+        _ history: CatchUpResult,
+        reconciler: inout CloudConversationReconciler,
+        continuation: Events
+    ) {
+        let messages = reconciler.finishHistory(history.messages)
+        emit(messages, reconciler: reconciler, continuation: continuation)
+        if !history.deletedMessageIds.isEmpty {
+            continuation.yield(.messagesDeleted(history.deletedMessageIds))
+        }
+        if let isTyping = history.isTyping {
+            continuation.yield(.typing(isTyping))
         }
     }
 
@@ -207,14 +222,7 @@ private extension CloudAgentClient {
                         }
                         group.addTask { try await Self.receiveFrame(socket) }
                     case .history(let history):
-                        let messages = reconciler.finishHistory(history.messages)
-                        emit(messages, reconciler: reconciler, continuation: continuation)
-                        if !history.deletedMessageIds.isEmpty {
-                            continuation.yield(.messagesDeleted(history.deletedMessageIds))
-                        }
-                        if let isTyping = history.isTyping {
-                            continuation.yield(.typing(isTyping))
-                        }
+                        applyHistory(history, reconciler: &reconciler, continuation: continuation)
                         if !announcedConnected {
                             announcedConnected = true
                             retryDelay = 1

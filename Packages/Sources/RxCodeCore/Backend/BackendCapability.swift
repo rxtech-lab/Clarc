@@ -39,10 +39,6 @@ public extension AgentProvider {
                 .askUserQuestion, .todos, .planMode, .fileEdit,
                 .mcpServers, .skills, .attachments, .getUsage,
             ]
-        case .antigravity:
-            return [
-                .planMode, .fileEdit, .skills, .attachments, .getUsage,
-            ]
         case .acp:
             return [
                 .planMode, .fileEdit, .mcpServers, .skills, .attachments, .getUsage,

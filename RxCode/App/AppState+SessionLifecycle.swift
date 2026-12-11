@@ -420,8 +420,8 @@ extension AppState {
             return await claude.generateSessionTitle(firstUserMessage: firstUserMessage, model: model ?? "haiku")
         case .codex:
             return await codex.generateSessionTitle(firstUserMessage: firstUserMessage, model: model)
-        case .antigravity, .acp, .localAgent, .flowcy:
-            // Fall back to the truncation logic upstream.
+        case .acp, .localAgent, .flowcy:
+            // No standardized title-generation in ACP; fall back to the truncation logic upstream.
             return nil
         }
     }
@@ -448,7 +448,7 @@ extension AppState {
                 finalResponse: finalResponse,
                 model: model
             )
-        case .antigravity, .acp, .localAgent, .flowcy:
+        case .acp, .localAgent, .flowcy:
             return nil
         }
     }
@@ -469,7 +469,7 @@ extension AppState {
                 prompt: prompt,
                 model: model
             )
-        case .antigravity, .acp, .localAgent, .flowcy:
+        case .acp, .localAgent, .flowcy:
             return nil
         }
     }
@@ -493,7 +493,7 @@ extension AppState {
                 userMessages: userMessages,
                 model: model
             )
-        case .antigravity, .acp, .localAgent, .flowcy:
+        case .acp, .localAgent, .flowcy:
             return nil
         }
     }
@@ -504,8 +504,8 @@ extension AppState {
             return await claude.generateResponseNotificationSummary(responseText: responseText, model: model ?? "haiku")
         case .codex:
             return await codex.generateResponseNotificationSummary(responseText: responseText, model: model)
-        case .antigravity, .acp, .localAgent, .flowcy:
-            // Keep the local preview fallback.
+        case .acp, .localAgent, .flowcy:
+            // No standardized one-shot generation in ACP; keep the local preview fallback.
             return nil
         }
     }
@@ -572,8 +572,6 @@ extension AppState {
                 return await claude.generatePlainSummary(prompt: prompt, model: sel.model, limit: 200)
             case .codex:
                 return await codex.generateCodexPlainSummary(prompt: prompt, model: sel.model)
-            case .antigravity:
-                return try? await antigravity.runOneShot(prompt: prompt, cwd: NSHomeDirectory(), model: sel.model)
             case .acp, .localAgent, .flowcy:
                 break // ACP has no one-shot; fall through to the summarization model.
             }
@@ -589,8 +587,6 @@ extension AppState {
                 return await claude.generatePlainSummary(prompt: prompt, model: model ?? "haiku", limit: 200)
             case .codex:
                 return await codex.generateCodexPlainSummary(prompt: prompt, model: model)
-            case .antigravity:
-                return try? await antigravity.runOneShot(prompt: prompt, cwd: NSHomeDirectory(), model: model)
             case .acp, .localAgent, .flowcy:
                 // ACP can't run a one-shot; fall back to a cheap Claude classifier.
                 return await claude.generatePlainSummary(prompt: prompt, model: "haiku", limit: 200)

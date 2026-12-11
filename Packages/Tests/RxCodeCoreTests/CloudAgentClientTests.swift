@@ -78,6 +78,36 @@ struct CloudAgentClientTests {
         #expect(body["prompt"] == .string("Illustrated portrait"))
     }
 
+    @Test func loadsHistoryWhenTheRealtimeTicketEndpointIsMissing() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CloudAgentTestURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = CloudAgentClient(baseURL: URL(string: "https://unavailable-ws.example")!, session: session) { _ in
+            "signed-in-token"
+        }
+
+        var events = client.events(conversationId: "history").makeAsyncIterator()
+        let history = await events.next()
+        if case .messages(let messages, let position) = history {
+            #expect(messages.map(\.text) == ["Existing message"])
+            #expect(position == 1)
+        } else {
+            Issue.record("Expected conversation history before opening the realtime ticket")
+        }
+        if case .reconnecting = await events.next() {
+            let paths = CloudAgentTestURLProtocol.requests.withLock {
+                $0.filter { $0.host == "unavailable-ws.example" }.map(\.path)
+            }
+            #expect(paths.prefix(2).elementsEqual([
+                "/api/v1/agent/cloud/conversations/history/messages",
+                "/api/v1/agent/cloud/ws-ticket",
+            ]))
+        } else {
+            Issue.record("A missing ticket endpoint must not revoke conversation membership")
+        }
+    }
+
     @Test func defaultsToFlowcyProductionEndpoint() {
         let client = CloudAgentClient { _ in nil }
         #expect(CloudAgentClient.defaultBaseURL.absoluteString == "https://www.flowcy.dev")
@@ -147,6 +177,14 @@ private final class CloudAgentTestURLProtocol: URLProtocol, @unchecked Sendable 
                   "upload": {"url": "https://storage.example/blob", "method": "PUT", "headers": {"X-Amz-Acl": "private"}}
                 }
                 """)
+        case "/api/v1/agent/cloud/conversations/history/messages":
+            return (200, """
+                {"messages":[{"id":"prior","conversationId":"history","seq":1,
+                  "senderType":"agent","senderId":"nova","senderName":"Nova","text":"Existing message",
+                  "mentionedAgentIds":[],"attachments":[],"createdAt":"2026-12-11T00:00:00Z"}],"lastSeq":1}
+                """)
+        case "/api/v1/agent/cloud/ws-ticket":
+            return (404, "{}")
         case "/blob":
             return (200, "")
         case "/api/v1/agent/cloud/conversations/conversation/messages":

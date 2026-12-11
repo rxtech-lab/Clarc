@@ -44,17 +44,6 @@ extension AppState {
         provider: AgentProvider, model: String?, clientID: String? = nil,
         phase: CodingUsageLimitSnapshot.Phase, now: Date = .now
     ) -> CodingUsageLimitSnapshot {
-        if provider == .antigravity {
-            let snapshot = googleAntigravityUsageSnapshot()
-            let hasValues = snapshot?.metrics.contains { $0.value != nil } == true
-            return .init(phase: phase, provider: provider.rawValue, acpClientID: Self.antigravityCanonicalClientID,
-                         model: AntigravityStreamParser.normalizedModelID(model) ?? model,
-                         status: !hasValues ? .unavailable : (snapshot?.isStale(at: now) == true ? .stale : .available),
-                         scope: "provider_reported_buckets", source: ACPUsageProvider.antigravity.pluginID,
-                         measuredAt: snapshot?.fetchedAt, metrics: snapshot?.metrics ?? [],
-                         reason: !hasValues ? "No cached Antigravity usage limits." : (snapshot?.error != nil ? "Provider usage refresh failed." : nil),
-                         capturedAt: now)
-        }
         if provider != .acp {
             let limits = cachedRateLimitUsage(for: provider)
             let measuredAt = provider == .claudeCode ? desktopClaudeUsageDate : desktopCodexUsageDate

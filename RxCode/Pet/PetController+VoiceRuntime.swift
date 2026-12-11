@@ -258,8 +258,6 @@ extension PetController {
             client = ClaudeCodeClient()
         case .codex:
             client = CodexClient()
-        case .antigravity:
-            throw VoiceError.unavailable("Choose Claude Code, Codex, or Local Agent in Pet Settings.")
         case .acp:
             let split = appState.acpSelectionParts(for: requestedModel)
             let clientID = split?.clientId ?? appState.selectedACPClientId
@@ -368,8 +366,6 @@ extension PetController {
             return await CodexClient().isAvailable()
                 ? .ready
                 : .needsSetup("Codex CLI is not installed. Install it or choose another custom agent in Pet Settings.")
-        case .antigravity:
-            return .needsSetup("Choose Claude Code, Codex, or Local Agent in Pet Settings.")
         case .acp:
             let hasEnabled = appState.acpClients.contains(where: \.enabled)
             return hasEnabled

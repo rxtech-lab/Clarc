@@ -32,7 +32,6 @@ enum MenuBarAgentSelection: Hashable {
         case .google: return "GOOGLE"
         case .other(.claudeCode): return "CC"
         case .other(.codex): return "CODEX"
-        case .other(.antigravity): return "GOOGLE"
         case .other(.acp): return "ACP"
         case .other(.localAgent): return "LOCAL"
         case .other(.flowcy): return "FLOWCY"
@@ -44,7 +43,6 @@ enum MenuBarAgentSelection: Hashable {
         switch appState.selectedAgentProvider {
         case .claudeCode: return .claudeCode
         case .codex: return .codex
-        case .antigravity: return .google
         case .acp where appState.isSelectedProviderGoogleAntigravity: return .google
         case let other: return .other(other)
         }
@@ -524,7 +522,7 @@ struct MenuBarContentView: View {
         case .other(.acp): return "Usage tracking not supported by ACP"
         case .other(.localAgent): return "Local models have no usage limits"
         case .other(.flowcy): return "Flowcy usage is unavailable here"
-        case .other(.claudeCode), .other(.codex), .other(.antigravity): return ""
+        case .other(.claudeCode), .other(.codex): return ""
         }
     }
 

@@ -518,42 +518,99 @@ final class ACPServiceSuggestionTests: XCTestCase {
         )
     }
 
-    func testAntigravityCredentialParserSupportsACPAndKeyringCLIFormats() throws {
-        let acpRaw = Data(#"""
-        {
-          "refresh_token": "fixture-refresh-token",
-          "token_uri": "https://oauth2.googleapis.com/token",
-          "client_id": "123456-test.apps.googleusercontent.com",
-          "client_secret": "fixture-client-secret",
-          "project_id": "test-ccpa-project"
-        }
-        """#.utf8)
-        let acpParsed = try XCTUnwrap(ACPUsageService.parseAntigravityCredential(acpRaw))
-        XCTAssertNil(acpParsed.accessToken)
-        XCTAssertEqual(acpParsed.refreshToken, "fixture-refresh-token")
-        XCTAssertEqual(acpParsed.clientID, "123456-test.apps.googleusercontent.com")
-        XCTAssertEqual(acpParsed.clientSecret, "fixture-client-secret")
-        XCTAssertEqual(acpParsed.projectID, "test-ccpa-project")
+    func testAntigravityUsageFetchesExclusivelyFromCLIBinary() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agy-usage-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
 
-        let jwtPayload = Data(#"{"aud":"999999-cli.apps.googleusercontent.com"}"#.utf8)
-            .base64EncodedString()
-            .replacingOccurrences(of: "=", with: "")
-        let cliJSON = """
-        {
-          "token": {
-            "access_token": "fixture-access-token",
-            "refresh_token": "fixture-cli-refresh",
-            "expiry": "2030-10-21T02:23:15.159173+09:00"
-          },
-          "id_token": "eyJhbGciOiJSUzI1NiJ9.\(jwtPayload).sig"
+        let binary = dir.appendingPathComponent("agy")
+        let script = #"""
+        #!/usr/bin/python3
+        import json, os, sys
+
+        if sys.argv[1:] != ["usage", "--json"]:
+            sys.stderr.write(f"unexpected args: {sys.argv[1:]}\n")
+            sys.exit(2)
+
+        if os.environ.get("MOCK_SIGNED_OUT") == "1":
+            sys.stderr.write("Error: Not signed in. Run agy login.\n")
+            sys.exit(1)
+
+        payload = {
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.5,
+                                    "reset_time": "2026-12-13T11:20:38Z",
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.68,
+                                    "reset_time": "2026-12-11T19:58:12Z",
+                                },
+                            ],
+                        }
+                    ]
+                },
+            },
         }
-        """
-        let keyringPayload = Data(("go-keyring-base64:" + Data(cliJSON.utf8).base64EncodedString()).utf8)
-        let cliParsed = try XCTUnwrap(ACPUsageService.parseAntigravityCredential(keyringPayload))
-        XCTAssertEqual(cliParsed.accessToken, "fixture-access-token")
-        XCTAssertEqual(cliParsed.refreshToken, "fixture-cli-refresh")
-        XCTAssertEqual(cliParsed.clientID, "999999-cli.apps.googleusercontent.com")
-        XCTAssertNotNil(cliParsed.expiry)
+        print(json.dumps(payload))
+        """#
+        try script.write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+
+        let spec = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: .binary(path: binary.path, args: ["acp"], env: [:])
+        )
+        let integration = UsageIntegration(
+            pluginID: ACPUsageProvider.antigravity.pluginID,
+            title: "Google Antigravity usage",
+            resource: spec.id
+        )
+
+        let snapshot = try await ACPUsageService.shared.fetch(client: spec, integration: integration)
+        XCTAssertEqual(snapshot.metrics.map(\.id), ["0:5h", "0:weekly"])
+        XCTAssertEqual(snapshot.metrics[0].title, "Gemini Models · 5-hour")
+        XCTAssertEqual(snapshot.metrics[0].value ?? -1, 32.0, accuracy: 0.01)
+        XCTAssertEqual(snapshot.metrics[1].title, "Gemini Models · Weekly")
+        XCTAssertEqual(snapshot.metrics[1].value ?? -1, 50.0, accuracy: 0.01)
+
+        // Extension broker response uses the same CLI output without reading OAuth tokens.
+        let extResponse = try await ACPUsageService.shared.fetchAntigravityExtensionResponse(client: spec)
+        XCTAssertEqual(extResponse.status, 200)
+        let extMetrics = try ACPUsageProvider.antigravity.metrics(from: extResponse.body)
+        XCTAssertEqual(extMetrics.map(\.id), ["0:5h", "0:weekly"])
+        XCTAssertEqual(extMetrics[0].value ?? -1, 32.0, accuracy: 0.01)
+        XCTAssertEqual(extMetrics[1].value ?? -1, 50.0, accuracy: 0.01)
+
+        // Signed-out CLI failure surfaces as sign-in required without falling back to Keychain/OAuth.
+        let signedOutSpec = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: .binary(path: binary.path, args: ["acp"], env: ["MOCK_SIGNED_OUT": "1"])
+        )
+        do {
+            _ = try await ACPUsageService.shared.fetch(client: signedOutSpec, integration: integration)
+            XCTFail("Expected sign-in error")
+        } catch ACPUsageFetchError.signIn {
+            // Expected
+        }
+        let signedOutExt = try await ACPUsageService.shared.fetchAntigravityExtensionResponse(client: signedOutSpec)
+        XCTAssertEqual(signedOutExt.status, 401)
     }
 
     @MainActor

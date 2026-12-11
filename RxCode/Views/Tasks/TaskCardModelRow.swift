@@ -159,11 +159,6 @@ struct TaskCardModelRow: View {
                 .resizable()
                 .renderingMode(.original)
                 .scaledToFit()
-        case .antigravity:
-            Image(systemName: "sparkles")
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(.secondary)
         case .acp:
             let clientId = appState.acpSelectionParts(for: agent.model)?.clientId
             let iconURL = appState.acpClients.first(where: { $0.id == clientId })?.iconURL

@@ -21,11 +21,11 @@ extension AppState {
         let fetch: @MainActor () async -> RateLimitUsage?
         switch provider {
         case .claudeCode:
-            fetch = { await RateLimitService.shared.fetchUsage(forceRefresh: forceRefresh) }
+            fetch = { [claude] in await RateLimitService.shared.fetchUsage(using: claude, forceRefresh: forceRefresh) }
         case .codex:
             // The menu can open before startup finishes discovering the installed agents.
             fetch = { [codex] in await codex.fetchRateLimits() }
-        case .antigravity, .acp, .localAgent, .flowcy:
+        case .acp, .localAgent, .flowcy:
             return nil
         }
 
@@ -63,8 +63,6 @@ extension AppState {
             await refreshRateLimitUsage(forceRefresh: forceRefresh)
         case .codex:
             await refreshCodexRateLimitUsage(forceRefresh: forceRefresh)
-        case .antigravity:
-            await refreshACPUsage(for: selectedModel, clientID: Self.antigravityCanonicalClientID, forceRefresh: forceRefresh)
         case .acp:
             await refreshACPUsage(for: selectedModel, clientID: selectedACPClientId, forceRefresh: forceRefresh)
         case .localAgent, .flowcy:

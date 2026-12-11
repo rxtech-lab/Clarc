@@ -573,4 +573,59 @@ final class CodexTokenUsageTests: XCTestCase {
         ])
         XCTAssertNil(CodexAppServer.usageDelta(from: usage, to: usage))
     }
+
+    func testFetchRateLimitsReadsFromAppServerWithoutOAuth() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let executable = directory.appending(path: "codex")
+        let script = #"""
+        #!/usr/bin/python3
+        import json, sys
+
+        if sys.argv[1:4] != ["app-server", "--listen", "stdio://"]:
+            sys.exit(2)
+
+        for line in sys.stdin:
+            msg = json.loads(line)
+            if "id" not in msg:
+                continue
+            method = msg.get("method")
+            if method == "initialize":
+                print(json.dumps({"id": msg["id"], "result": {}}), flush=True)
+            elif method == "account/rateLimits/read":
+                print(json.dumps({
+                    "id": msg["id"],
+                    "result": {
+                        "rateLimitsByLimitId": {
+                            "codex": {
+                                "limitId": "codex",
+                                "primary": {
+                                    "usedPercent": 14,
+                                    "windowDurationMins": 300,
+                                    "resetsAt": 1797254042
+                                },
+                                "secondary": {
+                                    "usedPercent": 70,
+                                    "windowDurationMins": 10080,
+                                    "resetsAt": 1797858842
+                                }
+                            }
+                        }
+                    }
+                }), flush=True)
+                break
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+
+        let server = CodexAppServer(executableURL: executable)
+        let fetched = await server.fetchRateLimits()
+        let usage = try XCTUnwrap(fetched)
+        XCTAssertEqual(usage.fiveHourPercent, 14)
+        XCTAssertEqual(usage.sevenDayPercent, 70)
+        XCTAssertEqual(usage.fiveHourResetsAt, Date(timeIntervalSince1970: 1_797_254_042))
+        XCTAssertEqual(usage.sevenDayResetsAt, Date(timeIntervalSince1970: 1_797_858_842))
+    }
 }

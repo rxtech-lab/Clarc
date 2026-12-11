@@ -66,11 +66,7 @@ struct ChatModelControls: View {
 
     private func modelMenu(provider: AgentProvider, model: String) -> some View {
         let modelTitle = appState.modelDisplayLabel(model, provider: provider)
-        let fullTitle = switch provider {
-        case .codex: "Codex · \(modelTitle)"
-        case .antigravity: "Google · \(modelTitle)"
-        default: modelTitle
-        }
+        let fullTitle = provider == .codex ? "Codex · \(modelTitle)" : modelTitle
         return Menu {
             let sections = appState.availableAgentModelSections(in: windowState).map {
                 AgentModelSection(id: $0.id, title: $0.title, provider: $0.provider, iconURL: $0.iconURL, models: $0.models)
@@ -151,7 +147,8 @@ struct ChatPermissionMenu: View {
     }
 
     private var isAntigravity: Bool {
-        activeProvider == .antigravity || sessionState?.acpIsAntigravity == true
+        if sessionState?.acpIsAntigravity == true { return true }
+        return activeACPSpec.map { AppState.isAntigravityClient($0) } ?? false
     }
 
     private var hasNativeAuto: Bool {

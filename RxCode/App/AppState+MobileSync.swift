@@ -548,11 +548,9 @@ extension AppState {
             _ = selectedEffort
             _ = reasoningLevelsByProvider
             _ = codexLevelsByModel
-            _ = antigravityLevelsByModel
             _ = acpThinkingLevelsByClient
             _ = claudeModels
             _ = codexModels
-            _ = antigravityModels
             _ = acpClients
             _ = permissionMode
             _ = notificationsEnabled

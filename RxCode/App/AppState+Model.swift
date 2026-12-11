@@ -78,26 +78,24 @@ extension AppState {
         ]
 
         // Surface Google Antigravity (official `agy` CLI) right alongside Claude Code and Codex.
-        if antigravityInstalled {
+        if let antigravity = primaryAntigravityClient, antigravity.enabled {
             if includeAntigravitySetup && !antigravitySignedIn {
-                sections.append(("antigravity:setup", AgentProvider.antigravity.displayNameText, .antigravity, nil, [
+                sections.append(("antigravity:setup", "Google Antigravity", .acp, antigravity.iconURL, [
                     AgentModel(
-                        provider: .antigravity,
+                        provider: .acp,
                         id: Self.antigravitySetupSentinelID,
                         displayName: "Sign in to Google Antigravity…",
                         description: "Sign in with Google to use Antigravity models."
                     ),
                 ]))
             } else {
-                let models = antigravityModels.isEmpty
-                    ? [AgentModel(provider: .antigravity, id: "gemini-4-neon", displayName: "Gemini 4 Neon", description: "Google Antigravity")]
-                    : antigravityModels
-                sections.append(("antigravity", AgentProvider.antigravity.displayNameText, .antigravity, nil, models))
+                appendACPClientSections(antigravity, displayTitleOverride: "Google Antigravity", into: &sections)
             }
         } else if includeAntigravitySetup {
-            sections.append(("antigravity:setup", AgentProvider.antigravity.displayNameText, .antigravity, nil, [
+            let registryIcon = acpRegistry?.agents.first(where: { $0.id == "antigravity-acp" })?.icon
+            sections.append(("antigravity:setup", "Google Antigravity", .acp, registryIcon, [
                 AgentModel(
-                    provider: .antigravity,
+                    provider: .acp,
                     id: Self.antigravitySetupSentinelID,
                     displayName: "Set up Google Antigravity…",
                     description: "Install Google Antigravity and sign in with Google."
@@ -246,10 +244,6 @@ extension AppState {
         else {
             return nil
         }
-        if provider == .antigravity {
-            let normalized = AntigravityStreamParser.normalizedModelID(model) ?? model
-            return isModelAvailable(normalized, provider: .antigravity) ? (.antigravity, normalized) : nil
-        }
         if provider == .flowcy { return (.flowcy, Self.resolvedFlowcyModel(model, catalog: currentFlowcyModels)) }
         return isModelAvailable(model, provider: provider) ? (provider, model) : nil
     }
@@ -343,11 +337,32 @@ extension AppState {
     /// Sets only the active client for the current session. The model is resolved to the
     /// current default for that client when possible, otherwise the first available model.
     func setSessionProvider(_ provider: AgentProvider, in window: WindowState) {
-        if provider == .antigravity {
-            selectGoogleAntigravity(in: window)
-            return
-        }
         let current = effectiveModelSelection(in: window)
+        if provider == .acp {
+            let state = streamState(in: window)
+            let currentIsAntigravity = current.provider == .acp && isAntigravitySelection(
+                model: current.model,
+                clientID: state.acpClientId,
+                sessionIsAntigravity: state.acpIsAntigravity
+            )
+            if let nonAntigravityModel = availableAgentModelSections(includeFlowcy: false)
+                .first(where: { section in
+                    section.provider == .acp
+                        && section.id != "antigravity:setup"
+                        && !isAntigravitySelection(model: section.models.first?.id)
+                })?
+                .models
+                .first?
+                .id
+            {
+                if currentIsAntigravity || current.provider != .acp {
+                    setSessionModel(nonAntigravityModel, provider: .acp, in: window)
+                    return
+                }
+            } else if current.provider == .acp {
+                return
+            }
+        }
         guard provider != current.provider else { return }
 
         let model = fallbackModel(for: provider, project: window.selectedProject)
@@ -475,13 +490,6 @@ extension AppState {
     /// Human-readable label for a model id, resolving ACP keys (`<clientId>::<model>`)
     /// to the client's display name plus the underlying model id ("Default" when empty).
     func modelDisplayLabel(_ model: String, provider: AgentProvider) -> String {
-        if provider == .antigravity {
-            let normalized = AntigravityStreamParser.normalizedModelID(model) ?? model
-            if let info = antigravityModels.first(where: { $0.id == normalized }) { return info.displayName }
-            let split = AntigravityStreamParser.splitModelEffortVariant(id: normalized)
-            if let info = antigravityModels.first(where: { $0.id == split.baseID }) { return info.displayName }
-            return Self.modelDisplayName(normalized, provider: .antigravity)
-        }
         if provider == .flowcy {
             if model == AgentModel.flowcyDefaultID { return "Flowcy · Server Default" }
             if let info = currentFlowcyModels?.first(where: { $0.id == model }) { return info.displayName }
@@ -507,14 +515,6 @@ extension AppState {
     }
 
     static func modelDisplayName(_ model: String, provider: AgentProvider) -> String {
-        if provider == .antigravity {
-            let normalized = AntigravityStreamParser.normalizedModelID(model) ?? model
-            return normalized
-                .replacingOccurrences(of: "-", with: " ")
-                .split(separator: " ")
-                .map { $0.capitalized }
-                .joined(separator: " ")
-        }
         if provider == .codex {
             return model
                 .replacingOccurrences(of: "-", with: " ")
@@ -543,14 +543,6 @@ extension AppState {
     }
 
     static func modelDescription(_ model: String, provider: AgentProvider) -> String {
-        if provider == .antigravity {
-            let normalized = AntigravityStreamParser.normalizedModelID(model) ?? model
-            return normalized
-                .replacingOccurrences(of: "-", with: " ")
-                .split(separator: " ")
-                .map { $0.capitalized }
-                .joined(separator: " ")
-        }
         if provider == .codex {
             switch model {
             case "gpt-5.4": return "Balanced Codex model for everyday coding."
@@ -589,7 +581,7 @@ extension AppState {
                     .sorted { $0.key < $1.key }
                     .flatMap(\.value)
             }
-        let ordered = reasoningLevels(for: .codex) + reasoningLevels(for: .claudeCode) + reasoningLevels(for: .antigravity) + acpLevels
+        let ordered = reasoningLevels(for: .codex) + reasoningLevels(for: .claudeCode) + acpLevels
         var seen: Set<String> = []
         return ordered.map(\.id).filter { seen.insert($0).inserted }
     }

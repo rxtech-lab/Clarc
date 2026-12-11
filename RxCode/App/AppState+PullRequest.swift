@@ -150,13 +150,6 @@ extension AppState {
             case .codex:
                 let prompt = OpenAISummarizationService.pullRequestPrompt(briefing: briefing, branch: branch)
                 return await codex.generateCodexPlainSummary(prompt: prompt, model: model.id)
-            case .antigravity:
-                let prompt = OpenAISummarizationService.pullRequestPrompt(briefing: briefing, branch: branch)
-                return try? await antigravity.runOneShot(
-                    prompt: prompt,
-                    cwd: cwd ?? FileManager.default.homeDirectoryForCurrentUser.path,
-                    model: model.id
-                )
             case .acp:
                 if let parts = acpSelectionParts(for: model.id),
                    let spec = acpClients.first(where: { $0.id == parts.clientId && $0.enabled }) {

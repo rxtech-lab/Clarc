@@ -26,7 +26,7 @@ extension AppState {
         // it as its own turn after this `result`. Tearing down here
         // would kill that turn, leaving the steer unanswered and the
         // session-end hooks judging a turn that never saw it.
-        let pendingSteers = (agentProvider == .claudeCode || agentProvider == .antigravity)
+        let pendingSteers = agentProvider == .claudeCode
             ? stateForSession(sessionKey).pendingSteers.count
             : 0
         if !stateForSession(sessionKey).liveBackgroundTaskIds.isEmpty || pendingSteers > 0 {

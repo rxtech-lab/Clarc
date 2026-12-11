@@ -14,7 +14,6 @@ extension AppState {
                 switch provider {
                 case .claudeCode: source = "built_in"
                 case .codex: source = codexModels.isEmpty ? "fallback" : "discovered"
-                case .antigravity: source = antigravityModels.isEmpty ? "fallback" : "discovered"
                 case .acp:
                     source = client?.models.isEmpty == true && (client?.modelOptions?.isEmpty ?? true)
                         ? "client_default" : "configured"

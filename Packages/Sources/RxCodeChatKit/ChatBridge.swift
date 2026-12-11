@@ -71,7 +71,6 @@ public final class ChatBridge {
     public var appVersion: String = ""
     public var claudeVersion: String?
     public var codexVersion: String?
-    public var antigravityVersion: String?
     /// Changes when the local composer begins a new send. Message containers
     /// use this to clear any active-turn scroll state before AppState appends
     /// the next user row, matching the mobile send flow.

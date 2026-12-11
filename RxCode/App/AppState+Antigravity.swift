@@ -7,7 +7,7 @@ import SwiftUI
 
 extension AppState {
 
-    // MARK: - Google Antigravity Identity & Migration
+    // MARK: - Google Antigravity Identity & Consolidation
 
     static let antigravityCanonicalClientID = "antigravity"
     static let antigravitySetupSentinelID = "__antigravity_setup__"
@@ -47,22 +47,22 @@ extension AppState {
     var antigravityVersion: String? { antigravityInstallation?.version }
     var antigravityBinaryPath: String? { antigravityInstallation?.executablePath }
 
-    /// Lightweight synthetic spec used only by `ACPUsageService` / CLI quota fetching.
-    var antigravityUsageClientSpec: ACPClientSpec? {
-        guard let installation = antigravityInstallation else { return nil }
-        return ACPClientSpec(
-            id: Self.antigravityCanonicalClientID,
-            registryId: Self.antigravityCanonicalClientID,
-            installedVersion: installation.version,
-            displayName: "Google Antigravity",
-            launch: .binary(path: installation.executablePath, args: installation.arguments, env: [:])
-        )
+    var officialAntigravityClient: ACPClientSpec? {
+        acpClients.first { Self.isAntigravityClient($0) }
+    }
+
+    /// The Google Antigravity CLI client (`agy`).
+    var primaryAntigravityClient: ACPClientSpec? {
+        officialAntigravityClient
     }
 
     /// True when Google Antigravity needs either installation or Google sign-in
     /// before a new thread can start cleanly.
     var antigravityNeedsSetup: Bool {
-        !antigravityInstalled || !antigravitySignedIn
+        guard antigravityInstalled, let primary = primaryAntigravityClient, primary.enabled else {
+            return true
+        }
+        return !antigravitySignedIn
     }
 
     func isAntigravitySelection(
@@ -70,34 +70,57 @@ extension AppState {
         clientID: String? = nil,
         sessionIsAntigravity: Bool = false
     ) -> Bool {
-        if let model, let parts = Self.splitACPModelKey(model) {
-            let lower = parts.clientId.lowercased()
-            if lower == Self.antigravityCanonicalClientID || lower == "antigravity-acp" {
-                return true
+        let resolvedID: String? = {
+            if let model, let parts = Self.splitACPModelKey(model), !parts.clientId.isEmpty {
+                return parts.clientId
             }
-        }
-        if let clientID, !clientID.isEmpty {
-            let lower = clientID.lowercased()
-            if lower == Self.antigravityCanonicalClientID || lower == "antigravity-acp" {
-                return true
+            if let clientID, !clientID.isEmpty {
+                return clientID
             }
+            if let parts = acpSelectionParts(for: model), !parts.clientId.isEmpty {
+                return parts.clientId
+            }
+            if !selectedACPClientId.isEmpty {
+                return selectedACPClientId
+            }
+            return nil
+        }()
+        if let resolvedID {
+            if let spec = acpClients.first(where: { $0.id == resolvedID }) {
+                return Self.isAntigravityClient(spec)
+            }
+            let lower = resolvedID.lowercased()
+            return lower == Self.antigravityCanonicalClientID || lower == "antigravity-acp"
         }
         return sessionIsAntigravity
     }
 
     var isSelectedProviderGoogleAntigravity: Bool {
-        selectedAgentProvider == .antigravity
+        selectedAgentProvider == .acp && isAntigravitySelection(model: selectedModel, clientID: selectedACPClientId)
     }
 
     func googleAntigravityDefaultModel() -> String? {
-        guard antigravityInstalled else { return nil }
-        if let first = antigravityModels.first?.id, !first.isEmpty {
-            return first
+        guard let client = primaryAntigravityClient, client.enabled else { return nil }
+        if let sectionModel = availableAgentModelSections(includeFlowcy: false)
+            .first(where: { $0.id == "acp:\(client.id)" || $0.id.hasPrefix("acp:\(client.id):group:") })?
+            .models
+            .first?
+            .id
+        {
+            return sectionModel
         }
-        return antigravitySignedIn ? "gemini-4-neon" : nil
+        if let first = client.models.first, !first.isEmpty {
+            return "\(client.id)::\(first)"
+        }
+        return "\(client.id)::"
     }
 
     func googleAntigravityUsageSnapshot() -> UsagePluginSnapshot? {
+        if let primary = primaryAntigravityClient,
+           let snapshot = acpUsageSnapshot(for: nil, clientID: primary.id)
+        {
+            return snapshot
+        }
         if let integration = usageDashboard.integrations.first(where: { $0.pluginID == ACPUsageProvider.antigravity.pluginID }),
            let snapshot = usageDashboard.snapshots.first(where: { $0.id == integration.id && $0.pluginID == integration.pluginID })
         {
@@ -111,64 +134,56 @@ extension AppState {
     }
 
     func setDefaultGoogleAntigravity() {
-        selectedAgentProvider = .antigravity
+        selectedAgentProvider = .acp
+        selectedACPClientId = primaryAntigravityClient?.id ?? Self.antigravityCanonicalClientID
         if let model = googleAntigravityDefaultModel() {
             selectedModel = model
         }
     }
 
     func selectGoogleAntigravity(in window: WindowState) {
-        guard !antigravityNeedsSetup else {
-            window.showAntigravitySetup = true
-            return
-        }
         if let projectSelection = projectDefaultModelSelection(for: window.selectedProject),
-           projectSelection.provider == .antigravity
+           projectSelection.provider == .acp,
+           isAntigravitySelection(model: projectSelection.model)
         {
-            setSessionModel(projectSelection.model, provider: .antigravity, in: window)
+            setSessionModel(projectSelection.model, provider: .acp, in: window)
             return
         }
         if let model = googleAntigravityDefaultModel() {
-            setSessionModel(model, provider: .antigravity, in: window)
+            setSessionModel(model, provider: .acp, in: window)
             return
         }
-        setSessionModel(Self.antigravitySetupSentinelID, provider: .antigravity, in: window)
+        setSessionModel(Self.antigravitySetupSentinelID, provider: .acp, in: window)
     }
 
-    // MARK: - Discovery, Migration & Account Status
+    // MARK: - Discovery & Account Status
 
-    /// Migrates any persisted ACP-based Antigravity clients (`antigravity` or legacy
-    /// `antigravity-acp`) out of `acpClients` so Google Antigravity runs directly via
-    /// the native `agy` CLI (`AgentProvider.antigravity`).
+    /// Removes any persisted legacy catalog `antigravity-acp` entries so Google
+    /// Antigravity runs exclusively through the official `agy` CLI.
     func pruneLegacyAntigravityCatalogClients() {
-        let staleClients = acpClients.filter {
-            Self.isLegacyCatalogAntigravityClient($0) || Self.isAntigravityClient($0)
-        }
-        let staleIDs = Set(staleClients.map(\.id)).union([Self.antigravityCanonicalClientID, "antigravity-acp"])
+        let legacyClients = acpClients.filter(Self.isLegacyCatalogAntigravityClient)
+        guard !legacyClients.isEmpty else { return }
 
-        for client in staleClients {
+        let legacyIDs = Set(legacyClients.map(\.id))
+        let hadLegacySelection = legacyIDs.contains(selectedACPClientId)
+        for client in legacyClients {
             Task { await acp.retireSessions(clientId: client.id) }
-            removeACPClient(id: client.id, uninstallManagedBinary: Self.isLegacyCatalogAntigravityClient(client))
+            removeACPClient(id: client.id, uninstallManagedBinary: true)
         }
 
-        if selectedAgentProvider == .acp {
-            let parts = Self.splitACPModelKey(selectedModel)
-            if staleIDs.contains(selectedACPClientId)
-                || (parts != nil && staleIDs.contains(parts!.clientId))
-                || selectedModel == Self.antigravitySetupSentinelID
-            {
-                selectedAgentProvider = .antigravity
-                selectedModel = AntigravityStreamParser.normalizedModelID(parts?.model ?? selectedModel)
-                    ?? googleAntigravityDefaultModel()
-                    ?? "gemini-4-neon"
-            }
+        if hadLegacySelection {
+            selectedACPClientId = Self.antigravityCanonicalClientID
+        }
+        if let parts = Self.splitACPModelKey(selectedModel), legacyIDs.contains(parts.clientId) {
+            selectedModel = "\(Self.antigravityCanonicalClientID)::\(parts.model)"
         }
     }
 
     func refreshAntigravityInstallation(removeMissingOfficialClients: Bool = false) async {
         pruneLegacyAntigravityCatalogClients()
 
-        let environment = removeMissingOfficialClients ? await antigravity.resolvedEnvironment() : nil
+        // Re-scan PATH after removal because the SDK may have cached the old binary path.
+        let environment = removeMissingOfficialClients ? await acp.resolvedEnvironment() : nil
         let official = await AntigravityRuntime.shared.discoverOfficialCLI(environment: environment)
         // Discovery probes the version asynchronously. The executable can be removed during that probe.
         if let official, !FileManager.default.isExecutableFile(atPath: official.executablePath) {
@@ -177,33 +192,31 @@ extension AppState {
         antigravityOfficialInstallation = official
         antigravityInstallation = official
 
-        reconcileACPUsageIntegrations()
+        if let official {
+            reconcileOfficialAntigravitySpec(with: official)
+        } else if removeMissingOfficialClients {
+            for client in acpClients.filter(Self.isAntigravityClient) {
+                removeACPClient(id: client.id, uninstallManagedBinary: false)
+            }
+            reconcileACPUsageIntegrations()
+        }
+
         await refreshAntigravityAccountStatus()
 
-        if antigravityInstalled && antigravitySignedIn {
-            await refreshAntigravityModels()
-        } else {
-            antigravityModels = []
-            antigravityLevelsByModel = [:]
-        }
-    }
-
-    func refreshAntigravityModels() async {
-        guard antigravityInstalled else {
-            antigravityModels = []
-            antigravityLevelsByModel = [:]
-            return
-        }
-        do {
-            let catalog = try await antigravity.fetchModelCatalog()
-            if !catalog.models.isEmpty {
-                antigravityModels = catalog.models
-                antigravityLevelsByModel = catalog.reasoningLevelsByModel
-                reasoningLevelsByProvider[.antigravity] = AntigravityService.defaultReasoningLevels
-                scheduleMobileSnapshotBroadcast()
+        // If signed in and the primary client has no discovered models yet, probe them
+        // in the background so New Thread immediately shows reported models & thinking levels.
+        if antigravitySignedIn, let primary = primaryAntigravityClient,
+           primary.models.isEmpty, (primary.modelOptions ?? []).isEmpty {
+            Task { [weak self] in
+                await self?.refreshACPClientModels(id: primary.id)
+                if let model = self?.primaryAntigravityClient?.models.first {
+                    await self?.loadReasoningLevels(
+                        for: .acp,
+                        model: "\(primary.id)::\(model)",
+                        cwd: NSHomeDirectory()
+                    )
+                }
             }
-        } catch {
-            logger.warning("[Antigravity] model discovery failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -217,6 +230,49 @@ extension AppState {
         let status = await AntigravityRuntime.shared.accountStatus(for: installation)
         guard antigravityInstallation == installation else { return }
         antigravityAccountStatus = status
+    }
+
+    private func reconcileOfficialAntigravitySpec(with installation: AntigravityInstallation) {
+        let launch = ACPClientSpec.LaunchKind.binary(
+            path: installation.executablePath,
+            args: installation.arguments,
+            env: [:]
+        )
+        let registryIcon = acpRegistry?.agents.first(where: { $0.id == "antigravity-acp" })?.icon
+
+        if let index = acpClients.firstIndex(where: { Self.isAntigravityClient($0) }) {
+            var updated = acpClients[index]
+            var changed = false
+            if updated.launch != launch {
+                updated.launch = launch
+                changed = true
+            }
+            if let version = installation.version, updated.installedVersion != version {
+                updated.installedVersion = version
+                changed = true
+            }
+            if updated.iconURL == nil, let registryIcon {
+                updated.iconURL = registryIcon
+                changed = true
+            }
+            if changed {
+                acpClients[index] = updated
+                saveACPClients()
+                reconcileACPUsageIntegrations()
+            }
+        } else {
+            let spec = ACPClientSpec(
+                id: Self.antigravityCanonicalClientID,
+                registryId: Self.antigravityCanonicalClientID,
+                installedVersion: installation.version,
+                displayName: "Google Antigravity",
+                launch: launch,
+                iconURL: registryIcon
+            )
+            acpClients.append(spec)
+            saveACPClients()
+            reconcileACPUsageIntegrations()
+        }
     }
 
     // MARK: - Install & Update (with Active-Turn Drain)
@@ -240,8 +296,19 @@ extension AppState {
     }
 
     func hasActiveAntigravityTurns() -> Bool {
-        sessionStates.values.contains { state in
-            state.isStreaming && state.agentProvider == .antigravity
+        hasActiveAntigravityTurns(clientIDs: Set(acpClients.filter(Self.isAntigravityClient).map(\.id)))
+    }
+
+    private func hasActiveAntigravityTurns(clientIDs antigravityClientIDs: Set<String>) -> Bool {
+        guard !antigravityClientIDs.isEmpty else { return false }
+        return sessionStates.values.contains { state in
+            state.isStreaming && state.agentProvider == .acp && {
+                if let cid = state.acpClientId, antigravityClientIDs.contains(cid) { return true }
+                if let parts = acpSelectionParts(for: state.model), antigravityClientIDs.contains(parts.clientId) {
+                    return true
+                }
+                return false
+            }()
         }
     }
 
@@ -295,6 +362,11 @@ extension AppState {
             }
         }
 
+        // Retire idle pooled Antigravity processes so the updated binary starts fresh.
+        for client in acpClients where Self.isOfficialAntigravityClient(client) {
+            await acp.retireSessions(clientId: client.id)
+        }
+
         let updated: AntigravityInstallation
         if let installDirectory {
             updated = try await AntigravityRuntime.shared.installOfficialCLI(targetDirectory: installDirectory, progress: progress)
@@ -304,14 +376,14 @@ extension AppState {
 
         antigravityOfficialInstallation = updated
         antigravityInstallation = updated
-        reconcileACPUsageIntegrations()
+        reconcileOfficialAntigravitySpec(with: updated)
         scheduleMobileSnapshotBroadcast()
 
         Task { [weak self] in
             guard let self else { return }
             await refreshAntigravityAccountStatus()
-            if antigravityInstallation == updated, antigravitySignedIn {
-                await refreshAntigravityModels()
+            if antigravityInstallation == updated, antigravitySignedIn, let primary = primaryAntigravityClient {
+                await refreshACPClientModels(id: primary.id)
             }
         }
         return updated
@@ -344,13 +416,17 @@ extension AppState {
             throw AntigravityRuntime.RuntimeError.unsupportedAction("Refresh Agent settings and select the Antigravity CLI installation again.")
         }
 
-        guard !hasActiveAntigravityTurns() else {
+        let clients = acpClients.filter(Self.isOfficialAntigravityClient)
+        guard !hasActiveAntigravityTurns(clientIDs: Set(clients.map(\.id))) else {
             throw AntigravityRuntime.RuntimeError.commandFailed("Let active Antigravity CLI turns finish, then retry the uninstall.")
         }
 
         antigravityUninstallInProgress = true
         defer { antigravityUninstallInProgress = false }
 
+        for client in clients {
+            await acp.retireSessions(clientId: client.id)
+        }
         try await Task.detached { try Self.removeAntigravityExecutable(at: path) }.value
 
         await refreshAntigravityInstallation(removeMissingOfficialClients: true)
@@ -367,6 +443,7 @@ extension AppState {
             }
         } catch let error as NSError where error.domain == NSCocoaErrorDomain
             && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) {
+            // A concurrent external uninstall already removed this executable.
             return
         }
         if unlink(path) != 0, errno != ENOENT {
@@ -394,7 +471,7 @@ extension AppState {
                 "Official Antigravity CLI is not installed."
             )
         }
-        var env = await antigravity.resolvedEnvironment()
+        var env = await acp.resolvedEnvironment()
         env = ACPService.interactiveAuthEnvironment(env)
         return InteractiveTerminalState(
             title: "Sign In to Google Antigravity",
@@ -410,11 +487,30 @@ extension AppState {
     /// and optionally selects Google Antigravity in the active New Thread window.
     @discardableResult
     func completeAntigravitySignIn(in window: WindowState? = nil) async -> Bool {
+        for client in acpClients where Self.isAntigravityClient(client) {
+            await acp.retireSessions(clientId: client.id)
+        }
         await refreshAntigravityInstallation()
         guard antigravitySignedIn else { return false }
 
-        if let window, let model = googleAntigravityDefaultModel() {
-            setSessionModel(model, provider: .antigravity, in: window)
+        if let primary = primaryAntigravityClient {
+            if let index = acpClients.firstIndex(where: { $0.id == primary.id }) {
+                acpClients[index].authMethodId = "oauth-personal"
+                saveACPClients()
+            }
+            await refreshACPClientModels(id: primary.id)
+            if let refreshed = acpClients.first(where: { $0.id == primary.id }) {
+                let firstModel = refreshed.modelOptions?.first?.value ?? refreshed.models.first ?? ""
+                let composite = "\(refreshed.id)::\(firstModel)"
+                await loadReasoningLevels(
+                    for: .acp,
+                    model: composite,
+                    cwd: window?.selectedProject?.path ?? NSHomeDirectory()
+                )
+                if let window {
+                    setSessionModel(composite, provider: .acp, in: window)
+                }
+            }
         }
         await refreshUsagePlugins()
         scheduleMobileSnapshotBroadcast()
@@ -422,7 +518,10 @@ extension AppState {
     }
 
     func signOutAntigravity() async throws {
-        await ACPUsageService.shared.invalidateAntigravitySession(clientID: Self.antigravityCanonicalClientID)
+        let antigravityClients = acpClients.filter { Self.isAntigravityClient($0) }
+        for client in antigravityClients {
+            await acp.retireSessions(clientId: client.id)
+        }
 
         if let official = antigravityOfficialInstallation {
             try await AntigravityRuntime.shared.signOut(for: official)
@@ -430,8 +529,12 @@ extension AppState {
             throw AntigravityRuntime.RuntimeError.unsupportedAction("Google Antigravity CLI is not installed.")
         }
 
-        antigravityModels = []
-        antigravityLevelsByModel = [:]
+        for idx in acpClients.indices where Self.isAntigravityClient(acpClients[idx]) {
+            acpClients[idx].authMethodId = nil
+            acpClients[idx].thinkingLevelsByModel = nil
+            acpThinkingLevelsByClient[acpClients[idx].id] = nil
+        }
+        saveACPClients()
         await refreshAntigravityAccountStatus()
         await refreshUsagePlugins()
         scheduleMobileSnapshotBroadcast()
