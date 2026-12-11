@@ -725,7 +725,6 @@ final class AppState: IDEToolHandling {
     var codexSignedIn = false
     var antigravityInstallation: AntigravityInstallation?
     var antigravityOfficialInstallation: AntigravityInstallation?
-    var antigravityCatalogInstallation: AntigravityInstallation?
     var antigravityAccountStatus = AntigravityAccountStatus(state: .signedOut)
     var antigravityLatestVersion: String?
     var antigravityUpdateInProgress = false

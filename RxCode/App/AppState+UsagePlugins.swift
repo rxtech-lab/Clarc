@@ -94,8 +94,7 @@ extension AppState {
         for client in acpClients where client.enabled {
             guard let provider = ACPUsageProvider.provider(for: client) else { continue }
             if provider == .antigravity {
-                // Keep a single Antigravity account usage card even when both official
-                // and legacy catalog Antigravity clients are installed.
+                // Keep a single Antigravity account usage card for the official `agy` CLI.
                 if let primaryAntigravityID, client.id != primaryAntigravityID {
                     continue
                 }

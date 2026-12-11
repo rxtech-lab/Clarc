@@ -223,7 +223,7 @@ struct UsageIntegrationEditor: View {
                 }
                 Text(integration.pluginID == "acp-opencode"
                      ? "Reads OpenCode Go usage limits using this client's existing login or OPENCODE_API_KEY. Other providers and prepaid balances are not reported."
-                     : "Reads Antigravity quota windows using your existing Antigravity ACP or agy login in macOS Keychain or ~/.gemini/antigravity-acp.")
+                     : "Reads Antigravity quota windows using your existing agy CLI login.")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Label("Uses existing agent connections", systemImage: "person.crop.circle")

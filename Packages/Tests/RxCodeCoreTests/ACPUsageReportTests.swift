@@ -4,14 +4,14 @@ import Testing
 
 struct ACPUsageReportTests {
     @Test func detectionUsesRegistryOrExecutableRatherThanDisplayName() {
-        let client = ACPClientSpec(registryId: "antigravity-acp", displayName: "Work", launch: .custom(command: "custom", args: [], env: [:]))
-        #expect(ACPUsageProvider.provider(for: client) == .antigravity)
-
-        let parClient = ACPClientSpec(displayName: "Custom Par", launch: .binary(path: "/opt/acp/agy_acp_server.par", args: [], env: [:]))
-        #expect(ACPUsageProvider.provider(for: parClient) == .antigravity)
+        let officialRegistry = ACPClientSpec(registryId: "antigravity", displayName: "Work", launch: .custom(command: "custom", args: [], env: [:]))
+        #expect(ACPUsageProvider.provider(for: officialRegistry) == .antigravity)
 
         let cliClient = ACPClientSpec(displayName: "Standalone CLI", launch: .custom(command: "/Users/dev/.local/bin/agy", args: ["acp"], env: [:]))
         #expect(ACPUsageProvider.provider(for: cliClient) == .antigravity)
+
+        let legacyCatalog = ACPClientSpec(registryId: "antigravity-acp", displayName: "Legacy", launch: .binary(path: "/opt/acp/agy_acp_server.par", args: [], env: [:]))
+        #expect(ACPUsageProvider.provider(for: legacyCatalog) == nil)
 
         let unrelated = ACPClientSpec(displayName: "OpenCode", launch: .custom(command: "other", args: [], env: [:]))
         #expect(ACPUsageProvider.provider(for: unrelated) == nil)

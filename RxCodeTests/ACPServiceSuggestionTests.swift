@@ -33,8 +33,8 @@ final class ACPServiceSuggestionTests: XCTestCase {
     }
 
     func testAntigravityUsesNativeReadsAndPreservesOtherCapabilities() {
-        let antigravity = ACPClientSpec(registryId: "antigravity-acp", displayName: "Google Antigravity",
-                                       launch: .binary(path: "/mock/agy_acp_server.par", args: [], env: [:]))
+        let antigravity = ACPClientSpec(id: "antigravity", registryId: "antigravity", displayName: "Google Antigravity",
+                                       launch: .binary(path: "/mock/agy", args: ["acp"], env: [:]))
         let params = ACPService.initializeParams(for: antigravity)
         guard case .object(let capabilities) = params["clientCapabilities"],
               case .object(let fileSystem) = capabilities["fs"],
@@ -560,9 +560,10 @@ final class ACPServiceSuggestionTests: XCTestCase {
     func testAntigravityUsageReconciliationAndSnapshotLookup() {
         let appState = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let spec = ACPClientSpec(
-            registryId: "antigravity-acp",
+            id: "antigravity",
+            registryId: "antigravity",
             displayName: "Google Antigravity",
-            launch: .binary(path: "/nonexistent/agy_acp_server.par", args: [], env: [:])
+            launch: .binary(path: "/nonexistent/agy", args: ["acp"], env: [:])
         )
         appState.acpClients = [spec]
         appState.reconcileACPUsageIntegrations()

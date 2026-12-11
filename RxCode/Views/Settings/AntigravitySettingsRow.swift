@@ -3,8 +3,7 @@ import RxCodeCore
 import SwiftUI
 
 /// First-class Google Antigravity row in Agents Settings (and the Install Client catalog sheet).
-/// Consolidates the official `agy` CLI and legacy catalog `antigravity-acp` installations under
-/// one row, displaying installed version, path, Google account status (distinguishing Google OAuth
+/// Displays the official `agy` CLI version, path, Google account status (distinguishing Google OAuth
 /// vs environment credentials), update with active-turn drain, sign-in, and sign-out.
 struct AntigravitySettingsRow: View {
     @Environment(AppState.self) private var appState
@@ -28,7 +27,7 @@ struct AntigravitySettingsRow: View {
     private var currentVersion: String? { installation?.version }
 
     private var availableUpdate: String? {
-        guard installation?.kind == .officialCLI,
+        guard installation != nil,
               let latest = appState.antigravityLatestVersion,
               AgentRuntimeVersion.isUpdate(latest, for: currentVersion)
         else { return nil }
@@ -57,15 +56,6 @@ struct AntigravitySettingsRow: View {
                         .font(.system(size: ClaudeTheme.size(11), weight: .medium))
                         .foregroundStyle(appState.antigravityInstalled ? ClaudeTheme.statusSuccess : ClaudeTheme.statusError)
 
-                    if let installation {
-                        Text(installation.kind == .officialCLI ? "Official CLI" : "Catalog")
-                            .font(.system(size: ClaudeTheme.size(10), weight: .medium))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(ClaudeTheme.surfaceSecondary, in: Capsule())
-                            .foregroundStyle(.secondary)
-                    }
-
                     if let version = currentVersion, !version.isEmpty {
                         Text("v\(version)")
                             .font(.system(size: ClaudeTheme.size(11)))
@@ -89,18 +79,11 @@ struct AntigravitySettingsRow: View {
                         .lineLimit(2)
                 }
 
-                if appState.antigravityOfficialInstallation != nil,
-                   let catalogInstall = appState.antigravityCatalogInstallation {
-                    Text("Legacy catalog installation (\(catalogInstall.version ?? "installed")) preserved for existing threads.")
-                        .font(.system(size: ClaudeTheme.size(10)))
-                        .foregroundStyle(.secondary)
-                }
-
                 if appState.antigravityInstalled, let availableUpdate {
                     Text("Update available: v\(availableUpdate)")
                         .font(.system(size: ClaudeTheme.size(11), weight: .medium))
                         .foregroundStyle(ClaudeTheme.statusSuccess)
-                } else if appState.antigravityInstalled, installation?.kind == .officialCLI, updateCheckFailed {
+                } else if appState.antigravityInstalled, updateCheckFailed {
                     Text("Could not check for updates. Retry from Manage.")
                         .font(.system(size: ClaudeTheme.size(11)))
                         .foregroundStyle(.secondary)
@@ -165,7 +148,7 @@ struct AntigravitySettingsRow: View {
             Text(errorMessage ?? "")
         }
         .task(id: currentVersion) {
-            guard !catalog, installation?.kind == .officialCLI else { return }
+            guard !catalog, installation != nil else { return }
             await checkForUpdates(forceRefresh: false)
         }
     }
@@ -214,21 +197,15 @@ struct AntigravitySettingsRow: View {
 
     private var managementMenu: some View {
         Menu("Manage…") {
-            if installation?.kind == .officialCLI {
-                if let availableUpdate {
-                    Button("Update to v\(availableUpdate)…") { performUpdate() }
-                } else {
-                    Button("Update CLI…") { performUpdate() }
-                }
-                Button(isCheckingUpdates ? "Checking for Updates…" : "Check for Updates") {
-                    Task { await checkForUpdates(forceRefresh: true) }
-                }
-                .disabled(isCheckingUpdates)
+            if let availableUpdate {
+                Button("Update to v\(availableUpdate)…") { performUpdate() }
             } else {
-                Button("Install Official CLI (`agy`) for Future Threads…") {
-                    showSetupSheet = true
-                }
+                Button("Update CLI…") { performUpdate() }
             }
+            Button(isCheckingUpdates ? "Checking for Updates…" : "Check for Updates") {
+                Task { await checkForUpdates(forceRefresh: true) }
+            }
+            .disabled(isCheckingUpdates)
 
             Divider()
 

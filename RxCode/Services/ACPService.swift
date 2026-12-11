@@ -57,12 +57,18 @@ actor ACPService {
         var stderr: String = ""
         var stdoutReaderTask: Task<Void, Never>?
         var stdoutLineCount: Int = 0
-        var supportsHostOwnedSteering = false
+        var steeringMode: SteeringMode = .none
 
         // Per-turn (reset before `session/prompt`)
         var currentStreamId: UUID?
         var continuation: AsyncStream<StreamEvent>.Continuation?
-        var promptRequestId: Int?
+        /// All in-flight `session/prompt` request IDs for the current turn.
+        /// Standard ACP turns hold one ID; overlapping-prompt steering (`agy acp`)
+        /// adds subsequent `session/prompt` IDs to the same turn.
+        var activePromptRequestIds: Set<Int> = []
+        var latestPromptResult: JSONValue?
+        var latestPromptError: Error?
+        var promptCompletion: CheckedContinuation<JSONValue, Error>?
         var cancellationRequested = false
         var permissionRequests: [JSONValue: PendingPermission] = [:]
         var steering: SteeringRequest?
@@ -142,7 +148,13 @@ actor ACPService {
         if entry.currentStreamId == streamId {
             entry.currentStreamId = nil
             entry.continuation = nil
-            entry.promptRequestId = nil
+            entry.activePromptRequestIds.removeAll()
+            if let promptCompletion = entry.promptCompletion {
+                entry.promptCompletion = nil
+                promptCompletion.resume(throwing: entry.latestPromptError ?? ACPError.streamClosed)
+            }
+            entry.latestPromptResult = nil
+            entry.latestPromptError = nil
             entry.cancellationRequested = false
             entry.applyingPermissionMode = false
             entry.acceptingUpdates = false
@@ -171,7 +183,7 @@ actor ACPService {
             return
         }
         guard !entry.cancellationRequested else { return }
-        guard let agentSid = entry.agentSessionId, entry.promptRequestId != nil else {
+        guard let agentSid = entry.agentSessionId, !entry.activePromptRequestIds.isEmpty else {
             // No prompt has started. Cancel only an in-progress setup.
             turnTasks[streamId]?.cancel()
             if entry.agentSessionId == nil || entry.isEphemeral {
@@ -186,6 +198,9 @@ actor ACPService {
         mutateSession(key) {
             $0.cancellationRequested = true
             $0.needsModeReapply = true
+        }
+        if entry.steeringMode != .none {
+            publishSteeringAvailability(key: key)
         }
         do {
             try writeFrame(key: key, frame: .object([
@@ -280,6 +295,11 @@ actor ACPService {
             entry.process.terminate()
         }
         entry.stdoutReaderTask?.cancel()
+        if let promptCompletion = entry.promptCompletion {
+            entry.promptCompletion = nil
+            promptCompletion.resume(throwing: entry.latestPromptError ?? ACPError.streamClosed)
+        }
+        entry.activePromptRequestIds.removeAll()
         for (_, cont) in entry.pending {
             cont.resume(throwing: ACPError.streamClosed)
         }
@@ -351,7 +371,16 @@ actor ACPService {
         for (_, cont) in entry.pending {
             cont.resume(throwing: ACPError.processExited(code: entry.process.terminationStatus))
         }
-        mutateSession(resolved) { $0.pending.removeAll() }
+        var promptCompletion: CheckedContinuation<JSONValue, Error>?
+        let exitError = ACPError.processExited(code: entry.process.terminationStatus)
+        mutateSession(resolved) { entry in
+            entry.pending.removeAll()
+            entry.activePromptRequestIds.removeAll()
+            entry.latestPromptError = exitError
+            promptCompletion = entry.promptCompletion
+            entry.promptCompletion = nil
+        }
+        promptCompletion?.resume(throwing: exitError)
         // Drop the entire pool entry — once the agent process is gone we
         // can't reuse it for the next turn anyway. The next `send()` will
         // spawn fresh.

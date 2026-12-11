@@ -1,5 +1,6 @@
 import Foundation
 import os
+import RxAgentClients
 import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
@@ -34,8 +35,9 @@ extension AppState {
     func loadACPClientsFromDisk() async {
         let loaded = await persistence.loadACPClients()
         acpClients = loaded
+        pruneLegacyAntigravityCatalogClients()
         var hydratedAny = false
-        for client in loaded {
+        for client in acpClients {
             if let persisted = client.thinkingLevelsByModel, !persisted.isEmpty {
                 acpThinkingLevelsByClient[client.id] = persisted
                 hydratedAny = true
@@ -132,6 +134,11 @@ extension AppState {
         from agent: ACPRegistryAgent, version: String? = nil,
         progress: (@Sendable (ACPInstallerService.Progress) -> Void)? = nil
     ) async throws -> ACPClientSpec {
+        if agent.id.lowercased() == "antigravity-acp" {
+            throw AntigravityRuntime.RuntimeError.unsupportedAction(
+                "Install Google Antigravity using the official `agy` CLI instead of the legacy ACP catalog client."
+            )
+        }
         let selectedVersion = version ?? agent.version
         let launch = try await resolveLaunch(for: agent, version: selectedVersion, progress: progress)
         let spec = ACPClientSpec(

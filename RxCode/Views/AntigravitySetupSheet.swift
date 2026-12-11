@@ -143,12 +143,6 @@ struct AntigravitySetupSheet: View {
                 Text("1. Antigravity CLI")
                     .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
                 if let installation {
-                    Text(installation.kind == .officialCLI ? "Official CLI" : "Catalog")
-                        .font(.system(size: ClaudeTheme.size(10), weight: .medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(ClaudeTheme.surfaceSecondary, in: Capsule())
-                        .foregroundStyle(.secondary)
                     if let version = installation.version {
                         Text("v\(version)")
                             .font(.system(size: ClaudeTheme.size(11)))
@@ -159,11 +153,6 @@ struct AntigravitySetupSheet: View {
                 if !appState.antigravityInstalled {
                     Button("Install CLI") { startInstall() }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(isBusy)
-                } else if installation?.kind == .catalogBinary {
-                    Button("Install Official CLI") { startInstall() }
-                        .buttonStyle(.bordered)
                         .controlSize(.small)
                         .disabled(isBusy)
                 }
@@ -230,14 +219,12 @@ struct AntigravitySetupSheet: View {
 
             if appState.antigravityInstalled {
                 HStack(spacing: 12) {
-                    if installation?.kind == .officialCLI {
-                        Button("Sign in without auto-opening browser…") {
-                            startSignIn(noBrowser: true)
-                        }
-                        .buttonStyle(.link)
-                        .font(.system(size: ClaudeTheme.size(11)))
-                        .disabled(isBusy)
+                    Button("Sign in without auto-opening browser…") {
+                        startSignIn(noBrowser: true)
                     }
+                    .buttonStyle(.link)
+                    .font(.system(size: ClaudeTheme.size(11)))
+                    .disabled(isBusy)
                     Button(showGuidedFallback ? "Hide CLI commands" : "Show CLI commands") {
                         showGuidedFallback.toggle()
                     }
@@ -400,31 +387,11 @@ struct AntigravitySetupSheet: View {
     private func startSignIn(noBrowser: Bool) {
         errorMessage = nil
         statusBanner = nil
-        if installation?.kind == .officialCLI {
-            Task {
-                do {
-                    terminalLogin = try await appState.antigravityTerminalSignInState(noBrowser: noBrowser)
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
-            }
-        } else if let catalog = appState.catalogAntigravityClient {
-            isSigningIn = true
-            Task {
-                defer { isSigningIn = false }
-                do {
-                    try await appState.authenticateACPClient(id: catalog.id, methodId: "oauth-personal")
-                    let ok = await appState.completeAntigravitySignIn(in: targetWindow)
-                    if ok {
-                        statusBanner = "Signed in to Google Antigravity."
-                        onCompleted?()
-                        if targetWindow != nil { dismiss() }
-                    } else {
-                        errorMessage = "Sign-in finished, but RxCode could not verify Google account credentials. Retry or check status."
-                    }
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
+        Task {
+            do {
+                terminalLogin = try await appState.antigravityTerminalSignInState(noBrowser: noBrowser)
+            } catch {
+                errorMessage = error.localizedDescription
             }
         }
     }

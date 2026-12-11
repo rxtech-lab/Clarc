@@ -12,31 +12,34 @@ extension AppState {
     static let antigravityCanonicalClientID = "antigravity"
     static let antigravitySetupSentinelID = "__antigravity_setup__"
 
+    nonisolated static func isLegacyCatalogAntigravityClient(_ spec: ACPClientSpec) -> Bool {
+        if spec.id.lowercased() == "antigravity-acp" { return true }
+        if spec.registryId?.lowercased() == "antigravity-acp" { return true }
+        switch spec.launch {
+        case .binary(let path, _, _), .custom(let path, _, _):
+            let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+            return ["agy_acp_server", "agy_acp_server.par", "antigravity-acp"].contains(name)
+        default:
+            return false
+        }
+    }
+
     nonisolated static func isAntigravityClient(_ spec: ACPClientSpec) -> Bool {
-        if spec.id == antigravityCanonicalClientID { return true }
-        if let registryId = spec.registryId?.lowercased(),
-           registryId == "antigravity" || registryId == "antigravity-acp" {
+        if isLegacyCatalogAntigravityClient(spec) { return false }
+        if spec.id == antigravityCanonicalClientID || spec.registryId?.lowercased() == "antigravity" {
             return true
         }
         switch spec.launch {
         case .binary(let path, _, _), .custom(let path, _, _):
             let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
-            return ["agy", "agy_acp_server", "agy_acp_server.par", "antigravity", "antigravity-acp"].contains(name)
+            return name == "agy" || name == "antigravity"
         default:
             return false
         }
     }
 
     nonisolated static func isOfficialAntigravityClient(_ spec: ACPClientSpec) -> Bool {
-        if spec.id == antigravityCanonicalClientID || spec.registryId?.lowercased() == "antigravity" {
-            return true
-        }
-        switch spec.launch {
-        case .binary(let path, _, _), .custom(let path, _, _):
-            return URL(fileURLWithPath: path).lastPathComponent.lowercased() == "agy"
-        default:
-            return false
-        }
+        isAntigravityClient(spec)
     }
 
     var antigravityInstalled: Bool { antigravityInstallation != nil }
@@ -45,25 +48,12 @@ extension AppState {
     var antigravityBinaryPath: String? { antigravityInstallation?.executablePath }
 
     var officialAntigravityClient: ACPClientSpec? {
-        acpClients.first { Self.isOfficialAntigravityClient($0) }
+        acpClients.first { Self.isAntigravityClient($0) }
     }
 
-    var catalogAntigravityClient: ACPClientSpec? {
-        acpClients.first { Self.isAntigravityClient($0) && !Self.isOfficialAntigravityClient($0) }
-    }
-
-    /// The single consolidated Antigravity client used for New Thread and Settings.
-    /// Prefers the official `agy acp` CLI when installed and enabled; otherwise falls
-    /// back to an existing catalog `antigravity-acp` installation without modifying
-    /// or deleting catalog specs used by older threads.
+    /// The Google Antigravity CLI client (`agy`).
     var primaryAntigravityClient: ACPClientSpec? {
-        if let official = officialAntigravityClient, official.enabled {
-            return official
-        }
-        if let catalog = catalogAntigravityClient, catalog.enabled {
-            return catalog
-        }
-        return officialAntigravityClient ?? catalogAntigravityClient
+        officialAntigravityClient
     }
 
     /// True when Google Antigravity needs either installation or Google sign-in
@@ -168,7 +158,30 @@ extension AppState {
 
     // MARK: - Discovery & Account Status
 
+    /// Removes any persisted legacy catalog `antigravity-acp` entries so Google
+    /// Antigravity runs exclusively through the official `agy` CLI.
+    func pruneLegacyAntigravityCatalogClients() {
+        let legacyClients = acpClients.filter(Self.isLegacyCatalogAntigravityClient)
+        guard !legacyClients.isEmpty else { return }
+
+        let legacyIDs = Set(legacyClients.map(\.id))
+        let hadLegacySelection = legacyIDs.contains(selectedACPClientId)
+        for client in legacyClients {
+            Task { await acp.retireSessions(clientId: client.id) }
+            removeACPClient(id: client.id, uninstallManagedBinary: true)
+        }
+
+        if hadLegacySelection {
+            selectedACPClientId = Self.antigravityCanonicalClientID
+        }
+        if let parts = Self.splitACPModelKey(selectedModel), legacyIDs.contains(parts.clientId) {
+            selectedModel = "\(Self.antigravityCanonicalClientID)::\(parts.model)"
+        }
+    }
+
     func refreshAntigravityInstallation(removeMissingOfficialClients: Bool = false) async {
+        pruneLegacyAntigravityCatalogClients()
+
         // Re-scan PATH after removal because the SDK may have cached the old binary path.
         let environment = removeMissingOfficialClients ? await acp.resolvedEnvironment() : nil
         let official = await AntigravityRuntime.shared.discoverOfficialCLI(environment: environment)
@@ -177,37 +190,12 @@ extension AppState {
             return
         }
         antigravityOfficialInstallation = official
-
-        var catalogInstall: AntigravityInstallation?
-        if let catalogSpec = catalogAntigravityClient {
-            let path: String?
-            let args: [String]
-            switch catalogSpec.launch {
-            case .binary(let p, let a, _), .custom(let p, let a, _):
-                path = p
-                args = a
-            default:
-                path = nil
-                args = []
-            }
-            if let path {
-                catalogInstall = AntigravityRuntime.shared.discoverCatalogBinary(
-                    executablePath: path,
-                    arguments: args,
-                    knownVersion: catalogSpec.installedVersion
-                )
-            }
-        }
-        antigravityCatalogInstallation = catalogInstall
-        antigravityInstallation = AntigravityRuntime.shared.preferredInstallation(
-            official: official,
-            catalog: catalogInstall
-        )
+        antigravityInstallation = official
 
         if let official {
             reconcileOfficialAntigravitySpec(with: official)
         } else if removeMissingOfficialClients {
-            for client in acpClients.filter(Self.isOfficialAntigravityClient) {
+            for client in acpClients.filter(Self.isAntigravityClient) {
                 removeACPClient(id: client.id, uninstallManagedBinary: false)
             }
             reconcileACPUsageIntegrations()
@@ -251,9 +239,8 @@ extension AppState {
             env: [:]
         )
         let registryIcon = acpRegistry?.agents.first(where: { $0.id == "antigravity-acp" })?.icon
-            ?? catalogAntigravityClient?.iconURL
 
-        if let index = acpClients.firstIndex(where: { Self.isOfficialAntigravityClient($0) }) {
+        if let index = acpClients.firstIndex(where: { Self.isAntigravityClient($0) }) {
             var updated = acpClients[index]
             var changed = false
             if updated.launch != launch {
@@ -539,10 +526,8 @@ extension AppState {
 
         if let official = antigravityOfficialInstallation {
             try await AntigravityRuntime.shared.signOut(for: official)
-        } else if let catalog = catalogAntigravityClient {
-            try await acp.signOut(spec: catalog, cwd: NSHomeDirectory())
         } else {
-            throw AntigravityRuntime.RuntimeError.unsupportedAction("Google Antigravity is not installed.")
+            throw AntigravityRuntime.RuntimeError.unsupportedAction("Google Antigravity CLI is not installed.")
         }
 
         for idx in acpClients.indices where Self.isAntigravityClient(acpClients[idx]) {

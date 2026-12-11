@@ -65,22 +65,20 @@ final class AntigravitySupportTests: XCTestCase {
         )
 
         XCTAssertTrue(ACPService.isAntigravityClient(official))
-        XCTAssertTrue(ACPService.isAntigravityClient(catalog))
+        XCTAssertFalse(ACPService.isAntigravityClient(catalog))
         XCTAssertFalse(ACPService.isAntigravityClient(generic))
 
         XCTAssertTrue(AppState.isAntigravityClient(official))
-        XCTAssertTrue(AppState.isOfficialAntigravityClient(official))
-        XCTAssertTrue(AppState.isAntigravityClient(catalog))
-        XCTAssertFalse(AppState.isOfficialAntigravityClient(catalog))
+        XCTAssertFalse(AppState.isLegacyCatalogAntigravityClient(official))
+        XCTAssertFalse(AppState.isAntigravityClient(catalog))
+        XCTAssertTrue(AppState.isLegacyCatalogAntigravityClient(catalog))
 
-        for spec in [official, catalog] {
-            let params = ACPService.initializeParams(for: spec)
-            let caps = params["clientCapabilities"]?.objectValue
-            let fs = caps?["fs"]?.objectValue
-            XCTAssertEqual(fs?["readTextFile"]?.boolValue, false, "\(spec.id) should keep native reads")
-            XCTAssertEqual(fs?["writeTextFile"]?.boolValue, true, "\(spec.id) should preserve writeTextFile")
-            XCTAssertEqual(caps?["terminal"]?.boolValue, false)
-        }
+        let params = ACPService.initializeParams(for: official)
+        let caps = params["clientCapabilities"]?.objectValue
+        let fs = caps?["fs"]?.objectValue
+        XCTAssertEqual(fs?["readTextFile"]?.boolValue, false, "\(official.id) should keep native reads")
+        XCTAssertEqual(fs?["writeTextFile"]?.boolValue, true, "\(official.id) should preserve writeTextFile")
+        XCTAssertEqual(caps?["terminal"]?.boolValue, false)
 
         let genericFS = ACPService.initializeParams(for: generic)["clientCapabilities"]?.objectValue?["fs"]?.objectValue
         XCTAssertEqual(genericFS?["readTextFile"]?.boolValue, true)
@@ -220,6 +218,15 @@ final class AntigravitySupportTests: XCTestCase {
             models: ["gemini-2.5-flash"]
         )
         appState.acpClients = [catalog, official]
+        appState.selectedACPClientId = "antigravity-acp"
+        appState.selectedModel = "antigravity-acp::gemini-2.5-pro"
+        appState.pruneLegacyAntigravityCatalogClients()
+        XCTAssertEqual(appState.acpClients.map(\.id), ["antigravity"])
+        XCTAssertEqual(appState.selectedACPClientId, "antigravity")
+        XCTAssertEqual(appState.selectedModel, "antigravity::gemini-2.5-pro")
+        XCTAssertEqual(appState.acpSelectionParts(for: "antigravity-acp::gemini-2.5-pro")?.clientId, "antigravity")
+        XCTAssertEqual(appState.acpSelectionParts(for: "antigravity-acp::gemini-2.5-pro")?.model, "gemini-2.5-pro")
+
         appState.antigravityInstallation = AntigravityInstallation(
             kind: .officialCLI,
             executablePath: "/Users/test/.local/bin/agy",
@@ -253,8 +260,8 @@ final class AntigravitySupportTests: XCTestCase {
             $0.id == "antigravity:setup" || $0.models.contains(where: { $0.id == AppState.antigravitySetupSentinelID })
         }))
 
-        // Usage reconciliation creates at most one Antigravity usage integration across official + catalog.
-        appState.acpClients = [catalog, official]
+        // Usage reconciliation creates a single Antigravity usage integration for the official CLI.
+        appState.acpClients = [official]
         appState.usageDashboard = UsageDashboard()
         appState.reconcileACPUsageIntegrations()
         let antigravityUsageIntegrations = appState.usageDashboard.integrations.filter {
@@ -262,7 +269,7 @@ final class AntigravitySupportTests: XCTestCase {
         }
         XCTAssertEqual(antigravityUsageIntegrations.count, 1)
         XCTAssertEqual(antigravityUsageIntegrations.first?.resource, "antigravity")
-        XCTAssertNotNil(appState.acpUsageIntegration(for: "antigravity-acp", provider: .antigravity))
+        XCTAssertNotNil(appState.acpUsageIntegration(for: "antigravity", provider: .antigravity))
     }
 
     // MARK: - Protocol: Verified Resume, Replay-Suppressed Load, Restore Failure, Fail-Closed Mode

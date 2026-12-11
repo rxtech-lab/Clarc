@@ -77,8 +77,7 @@ extension AppState {
             ("codex", AgentProvider.codex.displayNameText, .codex, nil, Self.availableCodexModels(codexModels)),
         ]
 
-        // Surface Google Antigravity right alongside Claude Code and Codex,
-        // consolidating official CLI and legacy catalog specs under one entry.
+        // Surface Google Antigravity (official `agy` CLI) right alongside Claude Code and Codex.
         if let antigravity = primaryAntigravityClient, antigravity.enabled {
             if includeAntigravitySetup && !antigravitySignedIn {
                 sections.append(("antigravity:setup", "Google Antigravity", .acp, antigravity.iconURL, [
@@ -129,8 +128,8 @@ extension AppState {
 
         // Preserve provider groups so subscription and separately billed models
         // remain distinguishable. Selection keys still identify the ACP client.
-        // Antigravity specs are consolidated above under the primary entry.
-        for client in acpClients where client.enabled && !Self.isAntigravityClient(client) {
+        // Antigravity is surfaced above under the official `agy` CLI entry.
+        for client in acpClients where client.enabled && !Self.isAntigravityClient(client) && !Self.isLegacyCatalogAntigravityClient(client) {
             appendACPClientSections(client, displayTitleOverride: nil, into: &sections)
         }
         return sections
@@ -409,7 +408,15 @@ extension AppState {
     func acpSelectionParts(for model: String?) -> (clientId: String, model: String)? {
         guard let model, !model.isEmpty else { return nil }
         if let parts = Self.splitACPModelKey(model) {
+            if parts.clientId.lowercased() == "antigravity-acp",
+               !acpClients.contains(where: { $0.id == parts.clientId }) {
+                return (Self.antigravityCanonicalClientID, parts.model)
+            }
             return parts
+        }
+        if model.lowercased() == "antigravity-acp",
+           !acpClients.contains(where: { $0.id == model }) {
+            return (Self.antigravityCanonicalClientID, "")
         }
         if acpClients.contains(where: { $0.id == model }) {
             return (model, "")

@@ -263,6 +263,24 @@ extension AppState {
         if provider == .claudeCode {
             updateState(sessionID) { $0.pendingSteers.append(pending) }
         }
+        if let acpService = backend(for: provider, streamID: turnID) as? ACPService {
+            let outcome = await acpService.steer(streamId: turnID, prompt: steerPrompt, message: nil)
+            guard outcome != .declined else { return false }
+            agentReportTurns.remove(turnID)
+            if outcome == .injected {
+                let key = resolveCurrentSessionId(sessionID)
+                let ids = Set(pending.messageIDs)
+                updateState(key) { state in
+                    for index in state.messages.indices where ids.contains(state.messages[index].id) {
+                        state.messages[index].markAgentRead()
+                    }
+                }
+                if stateForSession(key).activeStreamId != turnID {
+                    await saveSession(sessionId: key, projectId: agent.id, messages: stateForSession(key).messages)
+                }
+            }
+            return true
+        }
         guard await backend(for: provider, streamID: turnID).steer(streamId: turnID, prompt: steerPrompt) else {
             updateState(resolveCurrentSessionId(sessionID)) { $0.pendingSteers.removeAll { $0 === pending } }
             return false

@@ -207,7 +207,7 @@ struct AgentSettingsTab: View {
             if appState.antigravityInstalled {
                 AntigravitySettingsRow(catalog: false) { pendingAntigravityUninstall = $0 }
             }
-            ForEach(appState.acpClients.filter { !AppState.isAntigravityClient($0) }) { client in
+            ForEach(appState.acpClients.filter { !AppState.isAntigravityClient($0) && !AppState.isLegacyCatalogAntigravityClient($0) }) { client in
                 installedRow(client)
             }
         }

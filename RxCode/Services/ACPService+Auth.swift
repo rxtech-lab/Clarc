@@ -22,14 +22,13 @@ extension ACPService {
     ]
 
     nonisolated static func isAntigravityClient(_ spec: ACPClientSpec) -> Bool {
-        if let registryId = spec.registryId?.lowercased(),
-           registryId == "antigravity" || registryId == "antigravity-acp" {
+        if spec.id == "antigravity" || spec.registryId?.lowercased() == "antigravity" {
             return true
         }
         switch spec.launch {
         case .binary(let path, _, _), .custom(let path, _, _):
             let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
-            return ["agy", "antigravity", "agy_acp_server", "agy_acp_server.par", "antigravity-acp"].contains(name)
+            return name == "agy" || name == "antigravity"
         default:
             return false
         }
@@ -37,9 +36,9 @@ extension ACPService {
 
     static func initializeParams(for spec: ACPClientSpec) -> [String: JSONValue] {
         var params = initializeParams
-        // Both official Antigravity CLI (`agy acp`) and catalog `antigravity-acp`
-        // can omit terminal tool updates for client_view_file while their native
-        // view_file reports completion. Disable readTextFile so they use native reads.
+        // Official Antigravity CLI (`agy acp`) can omit terminal tool updates for
+        // client_view_file while its native view_file reports completion. Disable
+        // readTextFile so it uses native reads.
         if Self.isAntigravityClient(spec),
            var capabilities = params["clientCapabilities"]?.objectValue,
            var fileSystem = capabilities["fs"]?.objectValue {

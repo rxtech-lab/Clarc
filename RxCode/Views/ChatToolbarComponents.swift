@@ -151,16 +151,12 @@ struct ChatPermissionMenu: View {
         return activeACPSpec.map { AppState.isAntigravityClient($0) } ?? false
     }
 
-    private var isOfficialAntigravity: Bool {
-        activeACPSpec.map { AppState.isOfficialAntigravityClient($0) } ?? false
-    }
-
     private var hasNativeAuto: Bool {
         guard activeProvider == .acp else { return true }
         if sessionState?.acpAvailablePermissionModes != nil {
             return sessionState?.acpHasNativeAutoMode == true
         }
-        if isOfficialAntigravity {
+        if isAntigravity {
             return PermissionReviewSettings.load().reviewer != .threadModel
         }
         return false
@@ -173,7 +169,7 @@ struct ChatPermissionMenu: View {
         if let liveModes = sessionState?.acpAvailablePermissionModes, !liveModes.isEmpty {
             return liveModes.filter { $0 != .plan }
         }
-        if isOfficialAntigravity {
+        if isAntigravity {
             return [.default, .acceptEdits, .auto]
         }
         return PermissionMode.allCases.filter { $0 != .plan }

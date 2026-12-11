@@ -6464,9 +6464,6 @@
     "Cards in done columns and finished stories with no updates for this long are hidden from the board. Open work is never hidden. Reveal older items 10 at a time." : {
 
     },
-    "Catalog" : {
-
-    },
     "Category" : {
 
     },
@@ -16577,12 +16574,6 @@
     "Install Managed Copy" : {
 
     },
-    "Install Official CLI" : {
-
-    },
-    "Install Official CLI (`agy`) for Future Threads…" : {
-
-    },
     "Install one CLI, then check again." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -17496,9 +17487,6 @@
           }
         }
       }
-    },
-    "Legacy catalog installation (%@) preserved for existing threads." : {
-
     },
     "Let the agent decide" : {
       "localizations" : {
@@ -22359,9 +22347,6 @@
         }
       }
     },
-    "Official CLI" : {
-
-    },
     "Offline" : {
       "localizations" : {
         "ko" : {
@@ -25153,7 +25138,7 @@
     "README not analyzed" : {
 
     },
-    "Reads Antigravity quota windows using your existing Antigravity ACP or agy login in macOS Keychain or ~/.gemini/antigravity-acp." : {
+    "Reads Antigravity quota windows using your existing agy CLI login." : {
 
     },
     "Reads OpenCode Go usage limits using this client's existing login or OPENCODE_API_KEY. Other providers and prepaid balances are not reported." : {

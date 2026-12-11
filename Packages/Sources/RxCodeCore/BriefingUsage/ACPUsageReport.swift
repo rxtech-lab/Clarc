@@ -29,7 +29,7 @@ public enum ACPUsageProvider: String, CaseIterable, Sendable {
         if let registry = client.registryId {
             switch registry.lowercased() {
             case "opencode": return .opencode
-            case "antigravity", "antigravity-acp": return .antigravity
+            case "antigravity": return .antigravity
             default: return nil
             }
         }
@@ -41,7 +41,7 @@ public enum ACPUsageProvider: String, CaseIterable, Sendable {
         }
         switch command {
         case "opencode": return .opencode
-        case "agy", "agy_acp_server", "agy_acp_server.par", "antigravity", "antigravity-acp":
+        case "agy", "antigravity":
             return .antigravity
         default: return nil
         }

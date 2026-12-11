@@ -193,14 +193,17 @@ extension ACPService {
     }
 
     func resolveResponse(key: String, id: Int, body: [String: JSONValue]) {
-        if sessions[key]?.steering?.id == id {
+        if let steering = sessions[key]?.steering, steering.id == id, steering.mode == .hostOwnedRPC {
             resolveSteering(key: key, body: body)
+            return
+        }
+        if sessions[key]?.activePromptRequestIds.contains(id) == true {
+            resolvePromptResponse(key: key, id: id, body: body)
             return
         }
         var cont: CheckedContinuation<JSONValue, Error>?
         mutateSession(key) { entry in
             cont = entry.pending.removeValue(forKey: id)
-            if id == entry.promptRequestId { entry.acceptingUpdates = false }
         }
         guard let cont else {
             logger.warning("[ACP] ← response id=\(id) had no pending continuation key=\(key, privacy: .public)")
@@ -552,6 +555,9 @@ extension ACPService {
                                                  streamId: entry.currentStreamId, generation: entry.generation)
         }
         mutateSession(key) { $0.permissionRequests[id] = PendingPermission(toolUseId: toolUseId, params: params, task: task) }
+        if entry.steeringMode == .overlappingPrompt {
+            publishSteeringAvailability(key: key)
+        }
     }
 
     /// Answers a permission request with an option actually offered by the agent.
@@ -590,6 +596,9 @@ extension ACPService {
             request.task.cancel()
             resolved.append(request.toolUseId)
         }
+        if sessions[key]?.steeringMode == .overlappingPrompt {
+            publishSteeringAvailability(key: key)
+        }
         return resolved
     }
 
@@ -611,7 +620,12 @@ extension ACPService {
         }
         guard isCurrent(), let entry = sessions[key] else { return }
         defer {
-            if isCurrent() { mutateSession(key) { $0.permissionRequests.removeValue(forKey: id) } }
+            if isCurrent() {
+                mutateSession(key) { $0.permissionRequests.removeValue(forKey: id) }
+                if sessions[key]?.steeringMode == .overlappingPrompt {
+                    publishSteeringAvailability(key: key)
+                }
+            }
         }
         let toolCall = params.objectValue?["toolCall"]?.objectValue ?? [:]
         if entry.isEphemeral {
