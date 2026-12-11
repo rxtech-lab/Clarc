@@ -19,6 +19,7 @@ struct PetCodexRealtimeEngine: VoiceEngine {
         var voice: String
         var model: String?
         var configOverrides: [String]
+        var binaryPath: String? = nil
         /// An agent's own conversation: it assigns work instead of doing it.
         var isReadOnly = false
         var sessionKey: String
@@ -42,7 +43,7 @@ struct PetCodexRealtimeEngine: VoiceEngine {
     let notifications: PetRealtimeVoiceNotifications
     var waitForMediaConnection = false
     var makeClient: @Sendable (LaunchParameters) -> CodexClient = { launch in
-        CodexClient(approvalPolicy: .onRequest, sandbox: launch.isReadOnly ? .readOnly : .workspaceWrite, configOverrides: launch.configOverrides)
+        CodexClient(binaryPath: launch.binaryPath, approvalPolicy: .onRequest, sandbox: launch.isReadOnly ? .readOnly : .workspaceWrite, configOverrides: launch.configOverrides)
     }
     var makePeer: @Sendable (@escaping @Sendable (CodexRealtimePeer.State) -> Void) -> any PetCodexVoicePeer = { CodexRealtimePeer(onStateChange: $0) }
 

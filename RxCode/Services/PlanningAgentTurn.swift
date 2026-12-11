@@ -133,9 +133,12 @@ extension AppState {
 
     func planningTurn(
         model: AgentModel, prompt: String, cwd: String,
+        effort: String? = nil,
         inactivityTimeout: Duration = .seconds(300),
         questions: CodingPlanQuestions? = nil,
         validateText: (@Sendable (String) throws -> Void)? = nil,
+        streamID: UUID = UUID(),
+        onSteeringAvailable: (@MainActor @Sendable (Bool) -> Void)? = nil,
         onUpdate: @escaping @MainActor @Sendable (PlanningTurn) -> Void = { _ in }
     ) async throws -> PlanningTurn {
         let parts = model.provider == .acp ? acpSelectionParts(for: model.id) : nil
@@ -143,7 +146,7 @@ extension AppState {
         if model.provider == .acp && spec == nil {
             throw PlanningTurnError(message: "The selected ACP client is unavailable.")
         }
-        let id = UUID()
+        let id = streamID
         var bridge: MCPBridgeCommand?
         if let questions, model.provider != .flowcy && model.provider != .localAgent {
             guard let port = await ideMCPServer.allocate(sessionKey: id.uuidString, capabilities: [], handler: questions) else {
@@ -170,9 +173,11 @@ extension AppState {
                 try await questions.ideHandleToolCall(name: name, arguments: arguments, sessionKey: id.uuidString)
             }
         } else { nil }
+        let acceptedEffort = await sanitizedEffort(effort, for: model.provider, model: model.id)
+        try Task.checkCancellation()
         let request = BackendSendRequest(
             streamId: id, prompt: prompt, cwd: cwd, sessionId: nil,
-            model: parts.map { $0.model.isEmpty ? nil : $0.model } ?? model.id,
+            model: parts.map { $0.model.isEmpty ? nil : $0.model } ?? model.id, effort: acceptedEffort,
             permissionMode: .plan, planMode: true, isEphemeral: true,
             mcpClaudeConfigPath: model.provider == .claudeCode && bridge != nil
                 ? MCPConfigRenderer.claudeConfigJSON(servers: servers, toolServer: nil) : nil,
@@ -182,13 +187,15 @@ extension AppState {
             acpSpec: spec, clientSessionKey: id.uuidString, ideBridgeCommand: bridge, askUser: askUser, inProcessTools: localTools
         )
         return try await Self.readPlanningTurn(request, backend: backend(for: model.provider),
-                                               inactivityTimeout: inactivityTimeout, questions: questions, validateText: validateText, onUpdate: onUpdate)
+                                               inactivityTimeout: inactivityTimeout, questions: questions, validateText: validateText,
+                                               onSteeringAvailable: onSteeringAvailable, onUpdate: onUpdate)
     }
 
     private nonisolated static func readPlanningTurn(
         _ request: BackendSendRequest, backend: any AgentBackend,
         inactivityTimeout: Duration, questions: CodingPlanQuestions?,
         validateText: (@Sendable (String) throws -> Void)?,
+        onSteeringAvailable: (@MainActor @Sendable (Bool) -> Void)?,
         onUpdate: @escaping @MainActor @Sendable (PlanningTurn) -> Void
     ) async throws -> PlanningTurn {
         let id = request.streamId
@@ -200,11 +207,13 @@ extension AppState {
                 group.addTask {
                     var buffer = AgentTurnBuffer()
                     var publishAt = clock.now
+                    var reportedSteering = false
                     for await event in stream {
                         try Task.checkCancellation()
                         // Reasoning and tool activity also keep the turn alive between text updates.
                         idleDeadline.withLock { $0 = clock.now.advanced(by: inactivityTimeout) }
                         if case .result(let result) = event, !result.isTaskNotification {
+                            await onSteeringAvailable?(false)
                             let answer = buffer.text.trimmingCharacters(in: .whitespacesAndNewlines)
                             if result.isError {
                                 let detail = await backend.consumeStderr(for: id) ?? buffer.failure
@@ -215,6 +224,19 @@ extension AppState {
                             try validateText?(final)
                             guard !final.isEmpty else { throw PlanningTurnError(message: "The agent returned an empty response.") }
                             return PlanningTurn(text: final, toolCalls: buffer.toolCalls)
+                        }
+                        if let onSteeringAvailable {
+                            if case .acpSteeringAvailable(let available) = event {
+                                await onSteeringAvailable(available)
+                            } else if backend.supportsSteering, !reportedSteering {
+                                // Codex opens the thread before the active turn can accept input.
+                                switch event {
+                                case .system where backend.provider == .codex: break
+                                default:
+                                    reportedSteering = true
+                                    await onSteeringAvailable(true)
+                                }
+                            }
                         }
                         let change = buffer.receive(event)
                         if change != .none { try validateText?(buffer.text) }

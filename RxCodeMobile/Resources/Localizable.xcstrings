@@ -361,6 +361,16 @@
         }
       }
     },
+    "%lld entities, %lld relationships" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld entities, %2$lld relationships"
+          }
+        }
+      }
+    },
     "%lld environment(s), %lld file(s)" : {
       "localizations" : {
         "en" : {
@@ -502,6 +512,9 @@
         }
       }
     },
+    "%lld relationships" : {
+
+    },
     "%lld selected" : {
       "localizations" : {
         "zh-Hans" : {
@@ -641,6 +654,9 @@
 
     },
     "1 question pending" : {
+
+    },
+    "1 relationship" : {
 
     },
     "1 selected" : {
@@ -954,6 +970,9 @@
     "Add a workflow_dispatch trigger to a workflow, then rescan workflows." : {
 
     },
+    "Add an entity, then connect it to others with relationships." : {
+
+    },
     "Add Argument" : {
       "localizations" : {
         "en" : {
@@ -1013,6 +1032,9 @@
           }
         }
       }
+    },
+    "Add Entity" : {
+
     },
     "Add Git Source" : {
       "localizations" : {
@@ -1112,6 +1134,12 @@
         }
       }
     },
+    "Add Relationship" : {
+
+    },
+    "Add Relationship From Here…" : {
+
+    },
     "Add Repository" : {
 
     },
@@ -1177,6 +1205,9 @@
           }
         }
       }
+    },
+    "Agent Memory" : {
+
     },
     "Agent operation failed." : {
       "localizations" : {
@@ -1608,6 +1639,9 @@
         }
       }
     },
+    "Arranging Graph…" : {
+
+    },
     "Ask about your projects, issues, and builds. Flowcy uses your signed-in account to access tools." : {
 
     },
@@ -1747,6 +1781,9 @@
 
     },
     "Auto-merge requires GitHub repository auto-merge to be enabled and respects required checks and reviews." : {
+
+    },
+    "Auto-Rotate" : {
 
     },
     "Auto: %@" : {
@@ -2507,6 +2544,9 @@
     "Clear All Messages…" : {
 
     },
+    "Clear Filter" : {
+
+    },
     "Close" : {
       "localizations" : {
         "en" : {
@@ -2990,6 +3030,9 @@
         }
       }
     },
+    "Connect to Mac" : {
+
+    },
     "Connect to your Mac and try again." : {
       "localizations" : {
         "en" : {
@@ -3134,6 +3177,9 @@
     "Connection: %@" : {
 
     },
+    "Connections (%lld)" : {
+
+    },
     "Contents" : {
       "localizations" : {
         "en" : {
@@ -3210,6 +3256,9 @@
     "Conversation" : {
 
     },
+    "Copied" : {
+
+    },
     "Copied %@." : {
 
     },
@@ -3244,6 +3293,9 @@
 
     },
     "Could Not Install Token" : {
+
+    },
+    "Could Not Load Documents" : {
 
     },
     "Could Not Load Folders" : {
@@ -4160,6 +4212,9 @@
         }
       }
     },
+    "Delete Entity…" : {
+
+    },
     "Delete environment?" : {
       "localizations" : {
         "ko" : {
@@ -4191,6 +4246,9 @@
           }
         }
       }
+    },
+    "Delete from Graph Memory?" : {
+
     },
     "Delete Message" : {
       "localizations" : {
@@ -4239,6 +4297,9 @@
           }
         }
       }
+    },
+    "Delete Relationship…" : {
+
     },
     "Delete Story" : {
       "localizations" : {
@@ -4724,6 +4785,9 @@
         }
       }
     },
+    "Direction" : {
+
+    },
     "Directory" : {
 
     },
@@ -4871,6 +4935,9 @@
           }
         }
       }
+    },
+    "Documents saved by this agent in this scope will appear here." : {
+
     },
     "Dog" : {
 
@@ -5055,6 +5122,9 @@
     "Edit Queued Message" : {
 
     },
+    "Edit Relationship…" : {
+
+    },
     "Edit Story" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5108,6 +5178,9 @@
       }
     },
     "Edit Webhook" : {
+
+    },
+    "Elements" : {
 
     },
     "Email me about dependency vulnerabilities" : {
@@ -5295,6 +5368,12 @@
           }
         }
       }
+    },
+    "Entities (%lld)" : {
+
+    },
+    "Entity" : {
+
     },
     "Environment" : {
       "localizations" : {
@@ -5957,6 +6036,9 @@
     "Filter" : {
 
     },
+    "Filter Graph by “%@”" : {
+
+    },
     "Filter Skills" : {
       "localizations" : {
         "en" : {
@@ -6008,6 +6090,9 @@
           }
         }
       }
+    },
+    "Find Entities or Relationships" : {
+
     },
     "Finished" : {
 
@@ -6370,6 +6455,12 @@
         }
       }
     },
+    "Graph DB" : {
+
+    },
+    "Graph Memory" : {
+
+    },
     "Hang Up" : {
 
     },
@@ -6447,6 +6538,9 @@
           }
         }
       }
+    },
+    "Highlight" : {
+
     },
     "Host" : {
 
@@ -7141,7 +7235,13 @@
     "Loading folders…" : {
 
     },
+    "Loading Graph…" : {
+
+    },
     "Loading image…" : {
+
+    },
+    "Loading Memory…" : {
 
     },
     "Loading messages" : {
@@ -7721,6 +7821,9 @@
           }
         }
       }
+    },
+    "Memory Type" : {
+
     },
     "Merge Settings" : {
       "localizations" : {
@@ -8465,6 +8568,12 @@
         }
       }
     },
+    "No Documents Yet" : {
+
+    },
+    "No Entities Yet" : {
+
+    },
     "No environments yet. Tap + to add one." : {
       "localizations" : {
         "ko" : {
@@ -8528,6 +8637,9 @@
     "No jobs are available yet. Pull to refresh." : {
 
     },
+    "No Longer in This Graph" : {
+
+    },
     "No matches" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8537,6 +8649,9 @@
           }
         }
       }
+    },
+    "No Matches" : {
+
     },
     "No matching items on this page." : {
 
@@ -8706,6 +8821,9 @@
           }
         }
       }
+    },
+    "No relationships yet." : {
+
     },
     "No Release Repositories" : {
 
@@ -9242,6 +9360,9 @@
         }
       }
     },
+    "NoSQL" : {
+
+    },
     "Not configured" : {
 
     },
@@ -9308,6 +9429,12 @@
           }
         }
       }
+    },
+    "Notes remembered by this agent will appear here." : {
+
+    },
+    "Nothing Here Yet" : {
+
     },
     "Nothing to filter by yet" : {
 
@@ -9458,6 +9585,9 @@
       }
     },
     "On-device language availability depends on your device and installed dictation languages. Audio is never sent to a speech recognition server." : {
+
+    },
+    "Only" : {
 
     },
     "Only the selected text is quoted." : {
@@ -9803,6 +9933,12 @@
         }
       }
     },
+    "Pair with RxCode on your Mac to browse NoSQL agent memory." : {
+
+    },
+    "Pair with RxCode on your Mac to view and edit Graph DB memory." : {
+
+    },
     "Pair with the Mac that runs this task, then let it sync encrypted history to the cloud." : {
 
     },
@@ -10013,6 +10149,9 @@
 
     },
     "Personality" : {
+
+    },
+    "Photo expired" : {
 
     },
     "Pick a desktop folder remotely, then start or continue its threads from mobile." : {
@@ -10484,6 +10623,12 @@
     "Refresh this project before running its tasks." : {
 
     },
+    "Relationship" : {
+
+    },
+    "Relationships (%lld)" : {
+
+    },
     "Relay" : {
 
     },
@@ -10818,6 +10963,9 @@
     "Rename Computer" : {
 
     },
+    "Rename Entity…" : {
+
+    },
     "Rename Mac" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -10955,6 +11103,9 @@
 
     },
     "Reset Filters" : {
+
+    },
+    "Reset View" : {
 
     },
     "Resets %@" : {
@@ -11449,6 +11600,9 @@
           }
         }
       }
+    },
+    "Saving Graph…" : {
+
     },
     "Saving in this column runs the assigned agent on your Mac." : {
       "localizations" : {
@@ -13441,6 +13595,9 @@
         }
       }
     },
+    "The entity and its connected relationships will be deleted." : {
+
+    },
     "The first line of the instructions tells teammates what this agent is good at, so they know when to ask it for help." : {
 
     },
@@ -13886,6 +14043,9 @@
         }
       }
     },
+    "This relationship will be removed from the graph." : {
+
+    },
     "This removes “%@” and all its threads from RxCode. Your files on the Mac are not deleted." : {
       "localizations" : {
         "ko" : {
@@ -14261,6 +14421,9 @@
           }
         }
       }
+    },
+    "Tries again" : {
+
     },
     "Trigger scan now" : {
       "extractionState" : "stale",
@@ -15489,6 +15652,12 @@
           }
         }
       }
+    },
+    "Zoom In" : {
+
+    },
+    "Zoom Out" : {
+
     }
   },
   "version" : "1.1"

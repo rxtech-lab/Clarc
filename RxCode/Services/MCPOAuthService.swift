@@ -43,6 +43,7 @@ actor MCPOAuthService {
         let account: Account
         var generation: UUID?
         var redirectURI: String = MCPOAuthService.redirectURI
+        var audience: String?
     }
 
     enum AuthError: LocalizedError {
@@ -82,10 +83,21 @@ actor MCPOAuthService {
 
     private let service = "com.rxlab.RxCode.mcp.oauth"
 
-    func begin(for account: Account, clientID: String?, redirectURI: String = MCPOAuthService.redirectURI) async throws -> Authorization {
+    func begin(for account: Account, clientID: String?, redirectURI: String = MCPOAuthService.redirectURI,
+               configuration: MCPMarketplaceMetadata.OAuth? = nil) async throws -> Authorization {
         let resource = account.resource
         let generation = generations[account]
         try Self.validate(resource)
+        if configuration?.mode == "static" {
+            guard let authorizationEndpoint = configuration?.authorizationUrl,
+                  let tokenEndpoint = configuration?.tokenUrl,
+                  let clientID = clientID?.trimmingCharacters(in: .whitespacesAndNewlines), !clientID.isEmpty else {
+                throw AuthError.invalid("This server requires OAuth endpoints and a registered client ID.")
+            }
+            return try makeAuthorization(account: account, clientID: clientID, redirectURI: redirectURI,
+                                         authorizationEndpoint: authorizationEndpoint, tokenEndpoint: tokenEndpoint,
+                                         scope: configuration?.scopes?.joined(separator: " "), generation: generation)
+        }
         // Discover from the challenge first, then the path-aware RFC 9728 URL.
         var request = URLRequest(url: requestURL(resource))
         request.httpMethod = "POST"
@@ -107,7 +119,12 @@ actor MCPOAuthService {
             if !metadataURLs.contains(components.url!) { metadataURLs.append(components.url!) }
         }
         let protectedResource = try await firstMetadata(metadataURLs)
-        guard protectedResource["resource"]?.stringValue == resource.absoluteString,
+        // A server can advertise its endpoint without configuration query parameters.
+        // Keep the request URL and the account identity tied to the original configuration.
+        var endpoint = URLComponents(url: resource, resolvingAgainstBaseURL: false)
+        endpoint?.query = nil
+        guard let audience = protectedResource["resource"]?.stringValue,
+              audience == resource.absoluteString || audience == endpoint?.url?.absoluteString,
               let issuerString = protectedResource["authorization_servers"]?.arrayValue?.first?.stringValue,
               let issuer = URL(string: issuerString) else {
             throw AuthError.invalid("The server did not advertise matching OAuth resource metadata.")
@@ -151,31 +168,43 @@ actor MCPOAuthService {
             resolvedClientID = registered["client_id"]?.stringValue ?? ""
             guard !resolvedClientID.isEmpty else { throw AuthError.invalid("OAuth registration returned no client ID.") }
         }
+        let scope = configuration?.scopes?.joined(separator: " ")
+            ?? Self.challengeParameter("scope", in: challenge)
+            ?? protectedResource["scopes_supported"]?.arrayValue?.compactMap(\.stringValue).joined(separator: " ")
+        return try makeAuthorization(account: account, clientID: resolvedClientID, redirectURI: redirectURI,
+                                     authorizationEndpoint: authorizationEndpoint, tokenEndpoint: tokenEndpoint,
+                                     scope: scope, generation: generation, audience: audience)
+    }
+
+    private func makeAuthorization(account: Account, clientID: String, redirectURI: String,
+                                   authorizationEndpoint: URL, tokenEndpoint: URL, scope: String?,
+                                   generation: UUID?, audience: String? = nil) throws -> Authorization {
+        try Self.validate(authorizationEndpoint)
+        try Self.validate(tokenEndpoint)
         let verifier = Self.randomString()
         let state = Self.randomString()
         let challengeValue = Data(SHA256.hash(data: Data(verifier.utf8))).base64URLEncoded
         var components = URLComponents(url: authorizationEndpoint, resolvingAgainstBaseURL: false)!
         var items = [
             URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "client_id", value: resolvedClientID),
+            URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "code_challenge", value: challengeValue),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
-            URLQueryItem(name: "resource", value: resource.absoluteString)
+            URLQueryItem(name: "resource", value: audience ?? account.resource.absoluteString)
         ]
-        let scope = Self.challengeParameter("scope", in: challenge)
-            ?? protectedResource["scopes_supported"]?.arrayValue?.compactMap(\.stringValue).joined(separator: " ")
         if let scope, !scope.isEmpty { items.append(URLQueryItem(name: "scope", value: scope)) }
         components.queryItems = (components.queryItems ?? []) + items
-        return Authorization(url: components.url!, state: state, verifier: verifier,
-                             clientID: resolvedClientID, tokenEndpoint: tokenEndpoint, account: account, generation: generation, redirectURI: redirectURI)
+        guard let url = components.url else { throw AuthError.invalid("Invalid OAuth authorization URL.") }
+        return Authorization(url: url, state: state, verifier: verifier,
+                             clientID: clientID, tokenEndpoint: tokenEndpoint, account: account, generation: generation, redirectURI: redirectURI, audience: audience)
     }
 
     func complete(_ authorization: Authorization, callback: URL) async throws {
         let code = try Self.callbackCode(authorization, callback: callback)
         let account = authorization.account
-        let resource = account.resource.absoluteString
+        let resource = authorization.audience ?? account.resource.absoluteString
         guard generations[account] == authorization.generation else { throw CancellationError() }
         let token = try await exchange(endpoint: authorization.tokenEndpoint, fields: [
             "grant_type": "authorization_code", "code": code, "code_verifier": authorization.verifier,
@@ -227,7 +256,7 @@ actor MCPOAuthService {
         }
         let id = UUID()
         let generation = generations[account]
-        let resource = account.resource.absoluteString
+        let resource = saved.resource
         let pending = Task {
             let token = try await exchange(endpoint: saved.tokenEndpoint, fields: [
                 "grant_type": "refresh_token", "refresh_token": refresh,

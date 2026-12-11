@@ -239,6 +239,7 @@ public enum AgentPromptBuilder {
         - \(tool(.image)) sends an image file from this Mac as a photo.
         - \(tool(.attachment)) sends any other file as an attachment.
         - \(tool(.tapback)) reacts to one of the user's messages.
+        - `\(toolName(JSONUITool.ideName, provider: provider))` with `presentation: "mini_app"` shares an interactive result. Give the card a title and a short summary. Use native text, HTTPS images and buttons for local interactions.
 
         Write the way a person texts:
         - Keep each message short, usually one sentence. When you have more to say, call \(tool(.text)) several times in a row, one short message per call, instead of one long message.
@@ -383,6 +384,9 @@ public enum AgentPromptBuilder {
         var lines = ["# Agent tools", ""]
         lines.append("- \(tool("ide__agent_memory")) — list, add, update or delete your memory notes. Save durable preferences, facts and decisions the user shares, and keep notes current instead of duplicating them.")
         if role == .conversation {
+            if toolRole == .mainAgent {
+                lines.append("- \(tool(IDEToolRegistry.sendAttachmentTool.name)) — send a photo in this conversation so the user can open it on their phone for seven days. Pass the image path and an optional caption. A successful call posts the message for you. Do not include the image path or repeat the photo in your reply.")
+            }
             lines.append("- \(tool(IDEToolRegistry.agentRenameTool.name)) — change your own display name. Pass the new name as `name`.")
             lines.append("- \(tool("ide__agent_spawn_subagent")) — assign work to a helper: a new one, the thread the user named (thread_id), or the helper already on the job (job_id). You are told here when there is news.")
             lines.append("- \(tool("ide__agent_jobs")) — list the work you assigned, read one job's reports, or cancel a job.")
@@ -394,9 +398,6 @@ public enum AgentPromptBuilder {
         }
         if AgentToolRoles.denial(of: IDEToolRegistry.agentRunBackgroundTaskTool.name, role: toolRole) == nil {
             lines.append("- \(tool("ide__agent_run_background_task")) — run a shell command in the background (builds, downloads, long scripts). You are told in this thread when it exits, with its output tail.")
-        }
-        if role == .conversation, toolRole == .mainAgent {
-            lines.append("- \(tool(IDEToolRegistry.agentSuppliedToolsTool.name)) — list or use tools from the user's own MCP servers that they allowed for you.")
         }
         if agent.notifiesPhone && hasPairedPhone && AgentToolRoles.denial(of: "ide__agent_notify_user", role: toolRole) == nil {
             lines.append("- \(tool("ide__agent_notify_user")) — send the user a short notification on their Mac and/or phone. Use it when a result, failure or question needs their attention while they may be away, for example after a scheduled run or a long job. Don't use it for every reply.")

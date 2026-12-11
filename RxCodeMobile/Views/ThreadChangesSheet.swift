@@ -163,14 +163,11 @@ struct ThreadChangesSheet: View {
         {
             return .snapshot(original: original, modified: modified)
         }
-        if let modified = edit.modifiedContent,
-            edit.originalContent == nil,
-            !modified.isEmpty
-        {
-            return .snapshot(original: "", modified: modified)
-        }
         if let fullFileDiff = edit.fullFileDiff, !fullFileDiff.isEmpty {
             return .unified(fullFileDiff)
+        }
+        if let modified = edit.modifiedContent, edit.originalContent == nil, !modified.isEmpty {
+            return .snapshot(original: "", modified: modified)
         }
         return .hunks(
             edit.hunks.map {
@@ -300,12 +297,19 @@ extension SyncFileEdit {
     /// renders; falls back to hunk-newline counting for legacy edits or when
     /// the snapshot pair collapsed to zero (race-loss on the original capture).
     var diffStat: (added: Int, removed: Int) {
-        if let modifiedContent {
+        if let modifiedContent, let originalContent {
             let stat = ChangeDiffView.snapshotStat(
-                original: originalContent ?? "", modified: modifiedContent)
+                original: originalContent, modified: modifiedContent)
             if stat.added > 0 || stat.removed > 0 {
                 return stat
             }
+        }
+        if let fullFileDiff, !fullFileDiff.isEmpty {
+            let lines = DiffComputation.parseUnifiedDiff(fullFileDiff)
+            return (lines.count { $0.kind == .added }, lines.count { $0.kind == .removed })
+        }
+        if let modifiedContent, originalContent == nil, !modifiedContent.isEmpty {
+            return ChangeDiffView.snapshotStat(original: "", modified: modifiedContent)
         }
         var added = 0
         var removed = 0

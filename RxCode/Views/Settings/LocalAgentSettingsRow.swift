@@ -5,6 +5,7 @@ import SwiftUI
 /// agent that needs nothing installed outside RxCode.
 struct LocalAgentSettingsRow: View {
     @Environment(AppState.self) private var appState
+    @State private var showMCPServers = false
     @State private var showModels = false
     @State private var showRuntimes = false
 
@@ -40,6 +41,7 @@ struct LocalAgentSettingsRow: View {
                     .foregroundStyle(.secondary)
             }
             Menu("Manage…") {
+                Button("MCP Servers…") { showMCPServers = true }
                 Button("Models…") { showModels = true }
                 Button("Runtimes…") { showRuntimes = true }
             }
@@ -53,6 +55,9 @@ struct LocalAgentSettingsRow: View {
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(ClaudeTheme.border, lineWidth: 1),
         )
+        .sheet(isPresented: $showMCPServers) {
+            AgentMCPServersSheet(title: "RxCode Agent", agentID: AppState.mcpAgentID(provider: .localAgent))
+        }
         .sheet(isPresented: $showModels) {
             LocalModelsSheet()
                 .localModelsSheetFrame()

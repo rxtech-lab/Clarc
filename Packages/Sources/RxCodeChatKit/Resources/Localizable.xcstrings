@@ -237,6 +237,9 @@
     "%lld frames" : {
 
     },
+    "%lld Images" : {
+
+    },
     "%lld lines added" : {
 
     },
@@ -265,6 +268,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "%lld of %lld images" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld images"
           }
         }
       }
@@ -1133,6 +1146,9 @@
         }
       }
     },
+    "Back" : {
+
+    },
     "Bash" : {
       "localizations" : {
         "ko" : {
@@ -1999,6 +2015,9 @@
     "Couldn't Delete Generation" : {
 
     },
+    "Couldn’t Delete Message" : {
+
+    },
     "Couldn't Delete Video" : {
 
     },
@@ -2232,7 +2251,13 @@
     "Delete Generation…" : {
 
     },
+    "Delete Message?" : {
+
+    },
     "Delete Video from Disk?" : {
+
+    },
+    "Deleting Message…" : {
 
     },
     "Deleting…" : {
@@ -3282,6 +3307,16 @@
         }
       }
     },
+    "Image %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Image %1$lld of %2$lld"
+          }
+        }
+      }
+    },
     "Image generation failed" : {
 
     },
@@ -4176,6 +4211,9 @@
         }
       }
     },
+    "Mini App" : {
+
+    },
     "Mobile app QR code" : {
       "localizations" : {
         "en" : {
@@ -4348,6 +4386,9 @@
         }
       }
     },
+    "Next" : {
+
+    },
     "Next category" : {
 
     },
@@ -4366,6 +4407,9 @@
           }
         }
       }
+    },
+    "Next image" : {
+
     },
     "Next page" : {
 
@@ -4588,7 +4632,13 @@
         }
       }
     },
+    "Opens a mini app" : {
+
+    },
     "Opens the file" : {
+
+    },
+    "Opens the image" : {
 
     },
     "Optional longer description shown in command details" : {
@@ -4891,6 +4941,9 @@
     "Preview image" : {
 
     },
+    "Previous" : {
+
+    },
     "Previous category" : {
 
     },
@@ -4909,6 +4962,9 @@
           }
         }
       }
+    },
+    "Previous image" : {
+
     },
     "Previous page" : {
 
@@ -6224,6 +6280,9 @@
     "Shown in a dialog." : {
 
     },
+    "Shows all images" : {
+
+    },
     "Side question not added to conversation" : {
       "localizations" : {
         "en" : {
@@ -6645,6 +6704,9 @@
       }
     },
     "This instruction is still queued." : {
+
+    },
+    "This message will be removed from the conversation." : {
 
     },
     "This message will be sent when the button is clicked" : {

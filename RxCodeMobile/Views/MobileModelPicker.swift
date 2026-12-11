@@ -3,16 +3,16 @@ import RxCodeCore
 import SwiftUI
 
 /// Freeze the catalog for one presentation so sync traffic cannot reset scrolling.
-struct NewThreadModelPickerSnapshot: Identifiable {
+struct MobileModelPickerSnapshot: Identifiable {
     let id = UUID()
     let sections: [AgentModelSection]
     let selectedProvider: AgentProvider?
     let selectedModelID: String?
 }
 
-struct NewThreadModelPicker: View {
+struct MobileModelPicker: View {
     @Environment(\.dismiss) private var dismiss
-    let snapshot: NewThreadModelPickerSnapshot
+    let snapshot: MobileModelPickerSnapshot
     let onSelect: (AgentModel) -> Void
     @State private var search = ""
     private static let logger = Logger(subsystem: "com.idealapp.RxCodeMobile", category: "ModelPicker")
@@ -57,7 +57,7 @@ struct NewThreadModelPicker: View {
                     }
                 }
             }
-            .accessibilityIdentifier("new-thread-model-list")
+            .accessibilityIdentifier("mobile-model-list")
             .overlay {
                 if filteredSections.allSatisfy({ $0.models.isEmpty }) {
                     ContentUnavailableView("No Models", systemImage: "cpu",

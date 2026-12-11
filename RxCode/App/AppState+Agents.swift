@@ -415,6 +415,7 @@ extension AppState {
     // MARK: - MCP Actions
 
     func refreshMCPServers() async {
+        await managedMCPToolsDidChange()
         let revision = mcpStateRevision
         let mcp = mcp
         mcpIsLoading = true
@@ -430,24 +431,12 @@ extension AppState {
             let list = try await mcp.list(projectPath: activeProjectPath)
             // Preserve last-known status for rows that already exist so a list
             // refresh doesn't visually downgrade everything to .unknown.
-            var merged: [MCPServerInfo] = []
-            merged.reserveCapacity(list.count)
-            for info in list {
+            let merged = list.map { info in
+                var row = info
                 if let existing = mcpServers.first(where: { $0.id == info.id }) {
-                    merged.append(MCPServerInfo(
-                        name: info.name,
-                        transport: info.transport,
-                        endpoint: info.endpoint,
-                        status: existing.status,
-                        scope: info.scope,
-                        projectPath: info.projectPath,
-                        isGloballyEnabled: info.isGloballyEnabled,
-                        projectOverride: info.projectOverride,
-                        effectiveEnabled: info.effectiveEnabled
-                    ))
-                } else {
-                    merged.append(info)
+                    row.status = existing.status
                 }
+                return row
             }
             guard revision == mcpStateRevision else { return }
             mcpServers = merged
@@ -497,18 +486,7 @@ extension AppState {
             : (result.requiresAuthentication ? .needsAuth : .failed(result.error ?? "Probe failed"))
 
         if let idx = mcpServers.firstIndex(where: { $0.id == id }) {
-            let row = mcpServers[idx]
-            mcpServers[idx] = MCPServerInfo(
-                name: row.name,
-                transport: row.transport,
-                endpoint: row.endpoint,
-                status: newStatus,
-                scope: row.scope,
-                projectPath: row.projectPath,
-                isGloballyEnabled: row.isGloballyEnabled,
-                projectOverride: row.projectOverride,
-                effectiveEnabled: row.effectiveEnabled
-            )
+            mcpServers[idx].status = newStatus
         }
 
         // Disconnect notification: only fire on the connected→failed edge so we

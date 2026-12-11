@@ -1,5 +1,5 @@
 {
-  "originHash" : "d9a35c7a5776744b0d602335580e9a2e40cec8d53087c39361b3b32f8862c267",
+  "originHash" : "1433e7cc3c06071ec68d76a00fdeb90207169d874e85c1ffea5edc5a98769265",
   "pins" : [
     {
       "identity" : "abseil-cpp-binary",
@@ -17,6 +17,15 @@
       "state" : {
         "revision" : "61b85103a1aeed8218f17c794687781505fbbef5",
         "version" : "11.2.0"
+      }
+    },
+    {
+      "identity" : "couchbase-lite-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/couchbase/couchbase-lite-swift.git",
+      "state" : {
+        "revision" : "404faf97e2a20037c7ea977752cc4dbc18eb8e1e",
+        "version" : "4.1.2"
       }
     },
     {

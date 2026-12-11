@@ -40,6 +40,7 @@ struct AgentPromptUIModifier: ViewModifier {
     func body(content: Content) -> some View {
         let prompt = presentedPrompt
         content
+            .jsonUIMiniAppPresentation()
             .background(WindowAttentionBadge(attention: appState.windowAttention(in: windowState)))
             .sheet(item: Binding(
                 get: { presentedPrompt },

@@ -24,6 +24,14 @@ enum UITestSupport {
     /// WebSocket URL of the in-process mock relay server.
     static var relayURL: String? { value(for: "-uitest-relay-url") }
 
+    /// A loopback object endpoint used by the synthetic Agent photo UI test.
+    static var agentPhotoFixtureURL: URL? {
+        guard isActive, let value = value(for: "-uitest-agent-photo-url"),
+              let components = URLComponents(string: value), components.scheme == "http",
+              components.host == "127.0.0.1" else { return nil }
+        return components.url
+    }
+
     /// Public-key hex of the deterministic desktop identity the mock impersonates.
     static var desktopPubkeyHex: String? { value(for: "-uitest-desktop-pubkey") }
 
@@ -32,11 +40,13 @@ enum UITestSupport {
     /// survives. Must run as the first statement of `MobileAppState.init()`.
     static func applyDefaultsOverrides() {
         guard isActive else { return }
-        if let id = value(for: "-uitest-cached-photo").flatMap(UUID.init(uuidString:)), let peer = desktopPubkeyHex,
+        if let photoIDs = value(for: "-uitest-cached-photo"), let peer = desktopPubkeyHex,
            let encoded = ProcessInfo.processInfo.environment["UITEST_PHOTO_PNG"], let png = Data(base64Encoded: encoded) {
-            let file = MobileChatImage.uploadedFile(peer: peer, id: id, index: 0)
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? png.write(to: file, options: .atomic)
+            for id in photoIDs.split(separator: ",").compactMap({ UUID(uuidString: String($0)) }) {
+                let file = MobileChatImage.uploadedFile(peer: peer, id: id, index: 0)
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? png.write(to: file, options: .atomic)
+            }
         }
         let defaults = UserDefaults.standard
         if ProcessInfo.processInfo.arguments.contains("-uitest-reset-column-order") {

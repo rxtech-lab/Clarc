@@ -597,6 +597,8 @@ extension MobileAppState {
     func clearDesktopMirror() {
         flushThreadHistorySaves()
         restoredThreadHistories.removeAll()
+        agentRelayHistory.removeAll()
+        agentRelaySubscription = nil
         automaticHistorySessions.removeAll()
         threadHistoryAnchors.removeAll()
         receivedLiveAgentHub = false

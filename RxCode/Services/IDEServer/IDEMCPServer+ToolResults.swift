@@ -57,8 +57,10 @@ extension IDEMCPServer {
     /// envelope: a `content` array with `text` blocks. Handlers may either
     /// pass a string scalar (auto-wrapped) or the full object form.
     static func wrapToolResult(_ value: JSONValue) -> [String: Any] {
-        if case .object(let dict) = value, dict["content"] != nil {
-            return value.toAny() as? [String: Any] ?? [:]
+        if case .object(let dict) = value, dict["content"] != nil || dict["structuredContent"] != nil {
+            var result = value.toAny() as? [String: Any] ?? [:]
+            if result["content"] == nil { result["content"] = [[String: Any]]() }
+            return result
         }
         let text: String
         switch value {

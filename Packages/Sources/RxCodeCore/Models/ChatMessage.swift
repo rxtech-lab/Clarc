@@ -19,6 +19,19 @@ public struct MessageBlock: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
+/// Identifies one visible bubble, or the entire message when it renders as one row.
+public nonisolated struct AgentMessageDeletion: Codable, Sendable {
+    public let messageID: UUID
+    public let bubbleID: String?
+
+    public init(messageID: UUID, bubbleID: String? = nil) {
+        self.messageID = messageID
+        self.bubbleID = bubbleID
+    }
+
+    public var key: String { bubbleID ?? "" }
+}
+
 // MARK: - Chat Message
 
 public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
@@ -29,12 +42,24 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
     public var isResponseComplete: Bool
     public let timestamp: Date
     public var attachmentPaths: [AttachmentInfo]
+    public var agentPhoto: AgentPhotoReference?
     public var duration: TimeInterval?
     public var isError: Bool
 
     /// Set for outgoing agent conversation messages with delivery tracking.
     public var agentHasRead: Bool?
     public var agentReadAt: Date?
+    /// Display deletions retain provider history and stable pagination anchors.
+    public var deletedAgentBubbles: Set<String>?
+
+    public func hidesAgentBubble(_ id: String = "") -> Bool {
+        deletedAgentBubbles?.contains("") == true || deletedAgentBubbles?.contains(id) == true
+    }
+
+    public mutating func mergeAgentBubbleDeletions(_ other: Set<String>?) {
+        guard let other, !other.isEmpty else { return }
+        deletedAgentBubbles = (deletedAgentBubbles ?? []).union(other)
+    }
 
     public mutating func markAgentRead(at date: Date = .now) {
         guard agentHasRead == false else { return }
@@ -58,7 +83,8 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         duration: TimeInterval? = nil,
         isError: Bool = false,
         isCompactBoundary: Bool = false,
-        referencedProjectIDs: [UUID]? = nil
+        referencedProjectIDs: [UUID]? = nil,
+        agentPhoto: AgentPhotoReference? = nil
     ) {
         self.id = id
         self.role = role
@@ -75,6 +101,7 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         self.attachmentPaths = attachments.map {
             AttachmentInfo(name: $0.name, path: $0.path, type: $0.type.rawValue)
         }
+        self.agentPhoto = agentPhoto
         self.duration = duration
         self.isError = isError
         self.isCompactBoundary = isCompactBoundary
@@ -85,12 +112,13 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, role, blocks, isStreaming, isResponseComplete, timestamp, attachmentPaths, duration, isError, isCompactBoundary
-        case agentHasRead, agentReadAt, referencedProjectIDs
+        case agentHasRead, agentReadAt, referencedProjectIDs, agentPhoto, deletedAgentBubbles
         case content, toolCalls
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        deletedAgentBubbles = try container.decodeIfPresent(Set<String>.self, forKey: .deletedAgentBubbles)
         agentHasRead = try container.decodeIfPresent(Bool.self, forKey: .agentHasRead)
         agentReadAt = try container.decodeIfPresent(Date.self, forKey: .agentReadAt)
         referencedProjectIDs = try container.decodeIfPresent([UUID].self, forKey: .referencedProjectIDs)
@@ -100,6 +128,7 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         isResponseComplete = try container.decodeIfPresent(Bool.self, forKey: .isResponseComplete) ?? false
         timestamp = try container.decode(Date.self, forKey: .timestamp)
         attachmentPaths = try container.decodeIfPresent([AttachmentInfo].self, forKey: .attachmentPaths) ?? []
+        agentPhoto = try container.decodeIfPresent(AgentPhotoReference.self, forKey: .agentPhoto)
         duration = try container.decodeIfPresent(TimeInterval.self, forKey: .duration)
         isError = try container.decodeIfPresent(Bool.self, forKey: .isError) ?? false
         isCompactBoundary = try container.decodeIfPresent(Bool.self, forKey: .isCompactBoundary) ?? false
@@ -123,6 +152,7 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(deletedAgentBubbles, forKey: .deletedAgentBubbles)
         try container.encodeIfPresent(agentHasRead, forKey: .agentHasRead)
         try container.encodeIfPresent(agentReadAt, forKey: .agentReadAt)
         try container.encodeIfPresent(referencedProjectIDs, forKey: .referencedProjectIDs)
@@ -133,6 +163,7 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
         try container.encode(isResponseComplete, forKey: .isResponseComplete)
         try container.encode(timestamp, forKey: .timestamp)
         try container.encode(attachmentPaths, forKey: .attachmentPaths)
+        try container.encodeIfPresent(agentPhoto, forKey: .agentPhoto)
         try container.encodeIfPresent(duration, forKey: .duration)
         if isError { try container.encode(isError, forKey: .isError) }
         if isCompactBoundary { try container.encode(isCompactBoundary, forKey: .isCompactBoundary) }
@@ -231,14 +262,27 @@ public struct AttachmentInfo: Codable, Sendable, Equatable {
     public let type: String
     /// The encrypted copy a paired phone downloads, for files an agent sent.
     public var transfer: AgentFileTransfer?
+    /// Pixel size of an image, upright, when the sender measured it. Lets a
+    /// conversation reserve the photo's frame before the photo loads.
+    public var width: Int?
+    public var height: Int?
 
     public var isImage: Bool { type == "image" }
 
-    public init(name: String, path: String, type: String, transfer: AgentFileTransfer? = nil) {
+    /// Whether the image is wider than tall, or `nil` when it wasn't measured.
+    public var imageOrientation: ImageOrientation? {
+        guard let width, let height, width > 0, height > 0 else { return nil }
+        return ImageOrientation(width: width, height: height)
+    }
+
+    public init(name: String, path: String, type: String, transfer: AgentFileTransfer? = nil,
+                width: Int? = nil, height: Int? = nil) {
         self.name = name
         self.path = path
         self.type = type
         self.transfer = transfer
+        self.width = width
+        self.height = height
     }
 }
 
@@ -374,9 +418,7 @@ public extension ToolCall {
             self.diff = diff
         }
 
-        /// Synthesize a single `(oldString, newString)` hunk from a unified diff
-        /// body so Codex `fileChange` calls can flow through the same
-        /// `ThreadFileEdit` storage as Claude Edit/MultiEdit/Write.
+        /// The changed lines flattened in the format used by older thread records.
         public var hunk: PreviewFile.EditHunk {
             guard let lines = changedLines else {
                 return PreviewFile.EditHunk(oldString: "", newString: diff)
@@ -385,6 +427,40 @@ public extension ToolCall {
                 oldString: lines.removed.joined(separator: "\n"),
                 newString: lines.added.joined(separator: "\n")
             )
+        }
+
+        /// Keep each patch hunk's context and position so it can be reverse-applied.
+        public var anchoredHunks: [PreviewFile.EditHunk] {
+            var hunks: [PreviewFile.EditHunk] = []
+            var old = ""
+            var new = ""
+            var offset: Int?
+
+            func appendHunk() {
+                guard let offset, old != new else { return }
+                hunks.append(PreviewFile.EditHunk(oldString: old, newString: new, newLineOffset: offset))
+            }
+
+            for line in diff.components(separatedBy: "\n") {
+                if line.hasPrefix("@@ ") {
+                    appendHunk()
+                    old = ""
+                    new = ""
+                    let range = line.split(separator: " ").dropFirst(2).first
+                    let bounds = range?.dropFirst().split(separator: ",") ?? []
+                    if range?.first == "+", let first = bounds.first, let start = Int(first), start >= 0 {
+                        // A zero-length range starts after the preceding line.
+                        offset = bounds.count == 2 && bounds.last == "0" ? start : max(0, start - 1)
+                    } else {
+                        offset = nil
+                    }
+                } else if offset != nil, let marker = line.first {
+                    if marker == " " || marker == "-" { old += line.dropFirst() + "\n" }
+                    if marker == " " || marker == "+" { new += line.dropFirst() + "\n" }
+                }
+            }
+            appendHunk()
+            return hunks.isEmpty ? [hunk] : hunks
         }
 
         /// Counts patch rows directly so blank changed lines are included.

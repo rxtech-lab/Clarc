@@ -144,6 +144,11 @@ extension AppState {
             do { try await seedAgentsHistoryUITest() }
             catch { logger.error("Cannot load the Agents history test fixture: \(error.localizedDescription)") }
         }
+        if AppSupport.isUnitTesting, testEnvironment["RXCODE_UI_TESTING"] == "1",
+           testEnvironment["RXCODE_UI_TEST_AGENT_CHAT"] == "1" {
+            for summary in await persistence.loadAllLegacySessionSummaries() { threadStore.upsert(summary) }
+            await loadAgentHubFromDisk()
+        }
         if AppSupport.isUnitTesting, ProcessInfo.processInfo.environment["RXCODE_UI_TESTING"] == "1",
            let title = ProcessInfo.processInfo.environment["RXCODE_UI_TEST_SAVED_THREAD"] {
             let session = ChatSession(id: UUID().uuidString, projectId: Project.globalChatID, title: title,

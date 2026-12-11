@@ -5,6 +5,15 @@ import RxCodeCore
 
 /// Shows the chat checkout and lets the user switch branches or create a worktree.
 struct BranchPickerChip: View {
+    enum Style {
+        /// Filled chip for headers and toolbars.
+        case chip
+        /// Borderless label for the composer's context footer.
+        case inline
+    }
+
+    var style: Style = .chip
+
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var windowState
     @Environment(RepositoryStatus.self) private var repository
@@ -14,8 +23,6 @@ struct BranchPickerChip: View {
     @State private var switchingTo: String?
     @State private var isInitializingGit = false
     @State private var error: String?
-
-    var onCreateBranch: ((String, String) -> Void)? = nil
 
     var body: some View {
         if let path = appState.sourceControlPath(in: windowState) {
@@ -44,14 +51,8 @@ struct BranchPickerChip: View {
                         .frame(minWidth: 420, minHeight: 360)
                     }
                 case .ready(let tree):
-                    Group {
-                        if let onCreateBranch {
-                            branchOptions(tree: tree) { onCreateBranch(tree.head, path) }
-                        } else {
-                            branchMenu(tree: tree)
-                                .help("\(Self.branchLabel(tree))\n\(path)")
-                        }
-                    }
+                    branchMenu(tree: tree)
+                    .help("\(Self.branchLabel(tree))\n\(path)")
                     .task(id: tree.head) {
                         let list = await GitHelper.listLocalBranches(at: tree.root)
                         if !Task.isCancelled { branches = list }
@@ -75,7 +76,9 @@ struct BranchPickerChip: View {
     }
 
     private func branchMenu(tree: GitWorkingTree) -> some View {
-        Menu {
+        let branch = Self.branchLabel(tree)
+        let title = branch.count > 28 ? "\(branch.prefix(12))…\(branch.suffix(15))" : branch
+        return Menu {
             if !branches.isEmpty {
                 Section("Switch branch") {
                     branchChoices(tree: tree)
@@ -87,41 +90,27 @@ struct BranchPickerChip: View {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: ClaudeTheme.size(10)))
-                Text(Self.branchLabel(tree))
+                Text(verbatim: title)
                     .font(.system(size: ClaudeTheme.size(12), weight: .medium))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: ClaudeTheme.size(8), weight: .semibold))
             }
             .foregroundStyle(ClaudeTheme.textSecondary)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, style == .inline ? 6 : 8)
             .padding(.vertical, 4)
-            .background(ClaudeTheme.surfaceSecondary, in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall))
+            .background(
+                style == .chip ? ClaudeTheme.surfaceSecondary : Color.clear,
+                in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityIdentifier("composer-branch-menu")
-    }
-
-    private func branchOptions(tree: GitWorkingTree, onCreate: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if tree.isDetached || branches.isEmpty {
-                Text(Self.branchLabel(tree))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 8)
-            }
-            if !branches.isEmpty {
-                ScrollView {
-                    VStack(spacing: 2) { branchChoices(tree: tree) }
-                }
-                .frame(height: min(CGFloat(branches.count) * 32, 176))
-            }
-            Divider()
-            createBranchButton(action: onCreate)
-        }
+        .accessibilityLabel("Git branch")
+        .accessibilityValue(branch)
+        .accessibilityIdentifier("thread-branch-menu")
     }
 
     private func branchChoices(tree: GitWorkingTree) -> some View {

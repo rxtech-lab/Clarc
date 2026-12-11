@@ -31,12 +31,54 @@ extension AppState {
             return await inFlight.value
         }
         // The banner and inspector can request the same snapshot concurrently.
-        let read = Task { [threadStoreReader] in
-            await threadStoreReader.loadThreadDiffPreview(sessionId: loadID.sessionId)
+        let liveMessages = sessionStates[loadID.sessionId]?.messages ?? []
+        let read = Task { [threadStoreReader, persistence] in
+            let edits = await threadStoreReader.loadThreadDiffPreview(sessionId: loadID.sessionId)
+            let needsRecovery = edits.contains { edit in
+                (edit.hasExternalInterleaving || edit.originalContent == nil || edit.modifiedContent == nil
+                    || edit.originalContent == edit.modifiedContent)
+                    && edit.hunks.contains { $0.newLineOffset == nil }
+            }
+            guard needsRecovery else { return edits }
+            return await Task.detached(priority: .userInitiated) {
+                let messages = liveMessages.isEmpty
+                    ? persistence.loadSessionSync(sessionId: loadID.sessionId)?.messages ?? []
+                    : liveMessages
+                return Self.restoreLegacyPatchHunks(in: edits, from: messages)
+            }.value
         }
         threadDiffLoads[loadID] = read
         defer { threadDiffLoads.removeValue(forKey: loadID) }
         return await read.value
+    }
+
+    nonisolated static func restoreLegacyPatchHunks(
+        in edits: [FileEditSummary], from messages: [ChatMessage]
+    ) -> [FileEditSummary] {
+        var patchesByPath: [String: [ToolCall.FileChangeDiff]] = [:]
+        for message in messages where message.role == .assistant {
+            for block in message.blocks {
+                guard let call = block.toolCall, call.result != nil, !call.isError else { continue }
+                for patch in call.fileChangeDiffs {
+                    patchesByPath[patch.path, default: []].append(patch)
+                }
+            }
+        }
+        return edits.map { edit in
+            guard var patches = patchesByPath[edit.path] else { return edit }
+            let hunks = edit.hunks.flatMap { hunk in
+                guard hunk.newLineOffset == nil,
+                      let index = patches.firstIndex(where: { $0.hunk == hunk }) else { return [hunk] }
+                return patches.remove(at: index).anchoredHunks
+            }
+            guard hunks != edit.hunks else { return edit }
+            return FileEditSummary(
+                path: edit.path, name: edit.name, hunks: hunks, containsWrite: edit.containsWrite,
+                originalContent: edit.originalContent, modifiedContent: edit.modifiedContent,
+                hasExternalInterleaving: edit.hasExternalInterleaving,
+                isDeleted: edit.isDeleted, isAmbiguous: edit.isAmbiguous
+            )
+        }
     }
 
     func isStreaming(in window: WindowState) -> Bool {

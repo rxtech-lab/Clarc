@@ -458,6 +458,21 @@ final class ThreadStore {
             }
             if let data = row.readableCodingPlanData { existingAtNew.codingPlanData = data }
             existingAtNew.checkoutBranch = row.checkoutBranch ?? existingAtNew.checkoutBranch
+            if let photos = row.agentPhotoMessagesData {
+                if let existing = existingAtNew.agentPhotoMessagesData {
+                    let already = Self.decodeAgentPhotos(existing)
+                    let ids = Set(already.map(\.id))
+                    let merged = already + Self.decodeAgentPhotos(photos).filter { !ids.contains($0.id) }
+                    existingAtNew.agentPhotoMessagesData = (try? JSONEncoder().encode(merged)) ?? existing
+                } else {
+                    existingAtNew.agentPhotoMessagesData = photos
+                }
+            }
+            if let data = row.agentMessageDeletionsData {
+                let merged = Self.decodeAgentMessageDeletions(data)
+                    .merging(Self.decodeAgentMessageDeletions(existingAtNew.agentMessageDeletionsData)) { $0.union($1) }
+                existingAtNew.agentMessageDeletionsData = (try? JSONEncoder().encode(merged)) ?? data
+            }
             context.delete(row)
         } else {
             row.id = newId

@@ -90,6 +90,7 @@ struct AgentDetailView: View {
                 }
                 Menu {
                     Button("Edit Agent…", systemImage: "slider.horizontal.3", action: onEdit)
+                    AgentMemorySettingsLink()
                     Divider()
                     Button("Clear All Messages…", systemImage: "trash", role: .destructive) { confirmsClear = true }
                     Button("Delete Agent…", systemImage: "trash", role: .destructive, action: onDelete)
@@ -185,25 +186,35 @@ struct AgentDetailView: View {
     // MARK: Chat
 
     private var chat: some View {
-        VStack(spacing: 0) {
+        let sessionID = window.currentSessionId
+        return VStack(spacing: 0) {
             AgentThreadContextBanner(agent: agent, openConversation: {
                 state.openAgentConversation(agent.id, in: window)
             })
-            ChatView(showsStatusLine: isSubagentThread, inputAccessory: {
-                if isSubagentThread { ChatToolbarControls(placement: .composer) }
+            ChatView(showsStatusLine: isSubagentThread, leadingInputAccessory: {
+                if isSubagentThread { ChatModelControls() }
+            }, inputAccessory: {
+                if isSubagentThread { ChatPermissionMenu() }
             }, aboveInputAccessory: {
                 VStack(spacing: 8) {
                     AgentConfirmationBanner()
                     PermissionQueueBanner()
                     ComputerUsePreviewBanner()
                 }
+            }, statusAccessory: {
+                ThreadUsageStatusAccessory()
             })
             .environment(\.showsTranscriptMessageSlider, false)
+            .modifier(DesktopAgentPhotoRendering())
             // A messaging-app transcript: bubbles, no pinned prompt, sends
             // go straight to the agent even while it is replying. Subagent
             // threads keep the full transcript of their tool work.
             .environment(\.isAgentConversation, !isSubagentThread)
             .environment(\.agentConversationActions, isSubagentThread ? nil : conversationActions)
+            .agentMessageDeletion(enabled: !isSubagentThread && sessionID != nil) { deletion in
+                guard let sessionID else { return }
+                try await state.deleteAgentConversationMessage(deletion, in: sessionID)
+            }
             .modifier(ChatDetailModifiers())
             .onChange(of: window.currentSessionId) { _, _ in window.agentReplyQuote = nil }
         }
@@ -584,7 +595,7 @@ struct AgentJobDetailSheet: View {
 
 // MARK: - Memory
 
-private struct AgentMemoryView: View {
+struct AgentDefaultMemoryView: View {
     @Environment(AppState.self) private var state
     let agent: AgentProfile
     @State private var deleting: AgentMemoryNote?

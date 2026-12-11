@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// Supplies a small starting point even when the selected planner has no filesystem tools.
 nonisolated enum WebDesignWorkspace {
     private static let imageExtensions: Set<String> = ["png", "jpeg", "jpg", "webp", "gif", "svg", "avif"]
+    private static let siteDirectories = ["website", "apps/web", "web", "frontend", "client", ""]
 
     static func websiteContext(cwd: String) -> String {
         guard cwd.hasPrefix("/") else { return "" }
@@ -13,7 +14,7 @@ nonisolated enum WebDesignWorkspace {
         let entries = ["src/app/page.tsx", "app/page.tsx", "src/App.tsx", "src/App.jsx",
                        "src/App.vue", "src/pages/index.astro", "pages/index.tsx", "index.html"]
         let styles = ["src/app/globals.css", "app/globals.css", "src/index.css", "src/App.css", "style.css"]
-        for directory in ["website", "apps/web", "web", "frontend", "client", ""] {
+        for directory in siteDirectories {
             let site = root.appendingPathComponent(directory)
             let paths = (entries + styles).compactMap { name -> (String, URL)? in
                 let url = site.appendingPathComponent(name).resolvingSymlinksInPath()
@@ -48,16 +49,46 @@ nonisolated enum WebDesignWorkspace {
         return ""
     }
 
-    static func projectImage(_ path: String, cwd: String) throws -> URL {
+    static func projectImage(_ path: String, cwd: String, baseSourceFolder: URL? = nil) throws -> URL {
         let root = URL(fileURLWithPath: cwd).standardizedFileURL.resolvingSymlinksInPath()
         let url = root.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
         guard cwd.hasPrefix("/"), !path.hasPrefix("/"), !path.split(separator: "/").contains(".."),
               url.path.hasPrefix(root.path + "/"),
-              imageExtensions.contains(url.pathExtension.lowercased()),
-              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+              imageExtensions.contains(url.pathExtension.lowercased()) else {
             throw DesignFormatError("Cannot import project image '\(path)'.")
         }
-        return url
+        if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+            return url
+        }
+        if let baseSourceFolder {
+            let baseRoot = baseSourceFolder.standardizedFileURL.resolvingSymlinksInPath()
+            for directory in siteDirectories {
+                let prefix = directory.isEmpty ? "public/" : directory + "/public/"
+                guard path.hasPrefix(prefix) else { continue }
+                let relativePath = "public/" + path.dropFirst(prefix.count)
+                let asset = baseRoot.appendingPathComponent(relativePath).standardizedFileURL.resolvingSymlinksInPath()
+                if asset.path.hasPrefix(baseRoot.path + "/"),
+                   (try? asset.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    return asset
+                }
+            }
+        }
+        throw DesignFormatError("Image '\(path)' is unavailable. Reference a verified project image, reuse an existing design asset, or request a generated PNG.")
+    }
+
+    static func importImages(_ images: [WebDesignCandidatePayload.ImageAsset], cwd: String,
+                             baseSourceFolder: URL?) throws -> [String: Data] {
+        var imported: [String: Data] = [:]
+        for image in images {
+            try Task.checkCancellation()
+            guard let source = image.projectPath else { continue }
+            let url = try projectImage(source, cwd: cwd, baseSourceFolder: baseSourceFolder)
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+                throw DesignFormatError("Image '\(source)' could not be read. Reuse a readable image or request a generated PNG.")
+            }
+            imported[image.path] = data
+        }
+        return imported
     }
 
     static func generatedPNG(at url: URL) throws -> Data {

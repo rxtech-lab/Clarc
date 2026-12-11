@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 nonisolated enum SettingsPane: CaseIterable, Identifiable, Sendable {
-    case general, notifications, agent, media, message, commands, skills, extensions, mcp, mobile, flowcy, tasks, developer
+    case general, notifications, agent, memory, media, message, commands, skills, extensions, mcp, mobile, flowcy, tasks, developer
 
     var id: Self { self }
 
@@ -11,6 +11,7 @@ nonisolated enum SettingsPane: CaseIterable, Identifiable, Sendable {
         case .general: ("General", "slider.horizontal.3")
         case .notifications: ("Notifications", "bell.badge")
         case .agent: ("Agent", "person.crop.rectangle.stack")
+        case .memory: ("Memory", "brain")
         case .media: ("Media", "photo.on.rectangle")
         case .message: ("Message", "bubble.left.and.bubble.right")
         case .commands: ("Commands", "command")
@@ -26,11 +27,11 @@ nonisolated enum SettingsPane: CaseIterable, Identifiable, Sendable {
 }
 
 nonisolated enum SettingsSection: Hashable, Sendable {
-    case theme, fontSize, browser, pet, githubActions, menuBar, searchIndex, storage, prompts, memory, hooks, contextMenus
+    case theme, fontSize, browser, pet, githubActions, menuBar, searchIndex, storage, prompts, hooks, contextMenus
     case defaultModel, summarization, generalAI, permissionMode, autoReview, effort, focusMode, autoPreview, archive, autoDelete
 
     static let general: [Self] = [
-        .theme, .fontSize, .browser, .pet, .githubActions, .menuBar, .searchIndex, .storage, .prompts, .memory, .hooks, .contextMenus,
+        .theme, .fontSize, .browser, .pet, .githubActions, .menuBar, .searchIndex, .storage, .prompts, .hooks, .contextMenus,
     ]
     static let message: [Self] = [
         .defaultModel, .summarization, .generalAI, .permissionMode, .autoReview, .effort, .focusMode, .autoPreview, .archive, .autoDelete,
@@ -47,7 +48,6 @@ nonisolated enum SettingsSection: Hashable, Sendable {
         case .searchIndex: "Search Index"
         case .storage: "Storage and Cache"
         case .prompts: "Agent Prompts"
-        case .memory: "Memory"
         case .hooks: "Hooks"
         case .contextMenus: "Context Menus"
         case .defaultModel: "Default Model"
@@ -75,9 +75,9 @@ final class SettingsNavigation {
     var request: Request?
     var openSettings: OpenSettingsAction?
 
-    func open(_ pane: SettingsPane, section: SettingsSection?) {
+    func open(_ pane: SettingsPane, section: SettingsSection?, using action: OpenSettingsAction? = nil) {
         request = Request(pane: pane, section: section)
-        openSettings?()
+        (action ?? openSettings)?()
     }
 }
 

@@ -7,6 +7,7 @@ import SwiftUI
 struct ThreadTitlePopoverButton: View {
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var windowState
+    @Environment(\.usesCompactWorkspaceToolbar) private var usesCompactToolbar
 
     let title: String
 
@@ -26,6 +27,8 @@ struct ThreadTitlePopoverButton: View {
         summaryItem?.summary.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
+    private var titleWidth: CGFloat { usesCompactToolbar ? 96 : 160 }
+
     var body: some View {
         let hasSummary = !trimmedSummary.isEmpty
         if hasSummary {
@@ -39,11 +42,12 @@ struct ThreadTitlePopoverButton: View {
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(ClaudeTheme.textTertiary)
                 }
-                .toolbarTitleWidth()
-                .padding(.trailing, 10)
+                .toolbarTitleWidth(maxWidth: titleWidth)
+                .padding(.trailing, 16)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(title)
             .help("Show thread summary")
             .popover(isPresented: $showingPopover, arrowEdge: .bottom) {
                 ThreadSummaryPopoverContent(item: summaryItem)
@@ -51,8 +55,8 @@ struct ThreadTitlePopoverButton: View {
         } else {
             Text(title)
                 .foregroundStyle(ClaudeTheme.textPrimary)
-                .toolbarTitleWidth()
-                .padding(.trailing, 10)
+                .toolbarTitleWidth(maxWidth: titleWidth)
+                .padding(.trailing, 16)
                 .help(title)
         }
     }

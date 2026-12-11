@@ -15,6 +15,7 @@ struct MobileChatView: View {
 
     @EnvironmentObject var state: MobileAppState
     @Environment(\.isAgentConversation) var isAgentConversation
+    @Environment(\.mobileAgentTabActivity) private var agentTabActivity
     @Environment(\.scenePhase) private var scenePhase
     let sessionID: String
     /// Invoked after the thread is archived or deleted so the parent can pop
@@ -155,6 +156,21 @@ struct MobileChatView: View {
         }
     }
 
+    private var activeAgentRelayTarget: MobileAgentRelayTarget? {
+        MobileAgentRelayTarget(
+            session: resolvedSessionID, peer: state.pairedDesktopPubkey, account: agentTabActivity?.account,
+            producerAccountTag: state.agentHub.agentRelayAccountTag, relayURL: state.relayURL,
+            isVisibleAgentChat: isAgentConversation && attachmentAgent != nil && agentTabActivity?.isVisible == true,
+            supportsRelay: state.isPaired && state.agentHub.supportsAgentRelay == true && state.client.supportsAgentMessageRelay
+        )
+    }
+
+    private var legacySubscriptionSession: String? {
+        guard !MobileDraftSessionID.isDraft(resolvedSessionID), activeAgentRelayTarget == nil else { return nil }
+        if isAgentConversation, attachmentAgent != nil, agentTabActivity?.isVisible == false { return nil }
+        return resolvedSessionID
+    }
+
     private var regularChat: some View {
         activeThreadLayout
             .task(id: visibleAssistantReply) {
@@ -181,11 +197,14 @@ struct MobileChatView: View {
                 ])
                 await runThreadLoadingGate()
             }
-            .task(id: resolvedSessionID) {
-                if !MobileDraftSessionID.isDraft(resolvedSessionID) {
-                    await state.subscribe(to: resolvedSessionID, automaticallyLoadHistory: isAgentConversation)
-                    if !isAgentConversation { await refreshDiffBanner() }
-                }
+            .task(id: legacySubscriptionSession) {
+                guard let session = legacySubscriptionSession else { return }
+                await state.subscribe(to: session, automaticallyLoadHistory: isAgentConversation)
+                if !isAgentConversation { await refreshDiffBanner() }
+            }
+            .task(id: activeAgentRelayTarget) {
+                guard let target = activeAgentRelayTarget else { return }
+                await state.followAgentRelay(target)
             }
             .onChange(of: isThreadLoadingMessages) { _, isLoading in
                 handleThreadLoadingChange(isLoading)
@@ -241,6 +260,7 @@ struct MobileChatView: View {
                     .environmentObject(state)
                     .mobileSheetPresentation([.large])
             }
+            .jsonUIMiniAppPresentation()
             .environment(\.onJSONUIAction) { action in
                 MobileHaptics.buttonTap()
                 presentedCardDetail = MobileCardDetailTarget(
@@ -617,6 +637,7 @@ struct MobileChatView: View {
                 composerMinY = newValue
             }
         }
+        .mobileProjectMentionOverlay()
         .overlay(alignment: .bottom) {
             if !pendingMessages.isEmpty {
                 // Neither placeholder may cover a message that is still sending.

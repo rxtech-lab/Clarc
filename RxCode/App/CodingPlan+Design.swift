@@ -92,8 +92,10 @@ nonisolated extension CodingPlan {
         Inspect the existing website in the project working directory using read-only file tools. Follow imports from its
         entry page to find its real layout, styles, navigation and imagery. Use the existing site as the design baseline.
         Return changes only through one \(WebDesignCandidatePayload.fence) fenced JSON block. Leave the project files untouched.
-        For imagery, reuse actual project assets by listing {"path":"public/hero.webp","projectPath":"website/public/hero.webp"}
-        in images. For every missing visual or placeholder, request a generated image with {"path":"public/hero.png","prompt":"..."}.
+        Reference an image already listed under Existing public assets directly by its URL (for example, /hero.webp).
+        Use projectPath in images only when you have verified the source file exists in the project working directory.
+        For example, {"path":"public/hero.webp","projectPath":"website/public/hero.webp"} imports a project image.
+        For every missing visual or placeholder, request a generated image with {"path":"public/hero.png","prompt":"..."}.
         RxCode runs the image tool before building. Reference these files from the page or CSS using /hero.webp or /hero.png.
         Replace empty frames and broken image references. Preserve existing version images when appropriate.
         JSON schema:
@@ -156,7 +158,7 @@ nonisolated extension CodingPlan {
         - Do NOT modify `package.json`, `package-lock.json`, `next.config.ts`, `tsconfig.json`, `postcss.config.mjs`, or `tailwind.config.ts`. Only emit files under `src/` and `public/`.
         - Use BOTH Tailwind utility classes (via `src/app/globals.css`) AND ordinary CSS rules in `src/app/custom.css` imported by `src/app/layout.tsx`.
         - Include realistic interactive TypeScript controls (`"use client"` components) and Next.js `<Link>` navigation between all listed routes.
-        - Every route listed in `routes` MUST have a matching `src/app/.../page.tsx` that builds cleanly with `tsc --noEmit` and `next build` and returns HTTP 200.
+        - Every route listed in `routes` MUST have a matching `src/app/.../page.tsx` that builds cleanly with `tsc --noEmit` and `next build` and returns HTTP 200 directly in a fresh Design Studio preview. If a page needs sign-in, show its signed-out or demo state at the same URL, or list a dedicated demo route.
         - Add stable `data-rxcode-id="..."` attributes on major sections, headings, controls, and cards so comments survive styling edits.
         - Use only packages already in the starter (`next`, `react`, `react-dom`, `tailwindcss`). Use inline SVG or local assets under `public/`.
         \(webDesignReplyFormat)
@@ -180,7 +182,7 @@ nonisolated extension CodingPlan {
         Template rules:
         - Keep unaffected files and preserve existing `data-rxcode-id="..."` attributes across styling edits so comments stay attached.
         - Only return files under `src/` and `public/` that you are creating or updating (plus optional `deletedFiles` for removed files).
-        - Keep TypeScript strict mode passing (`tsc --noEmit`) and Next.js production build passing (`next build`), and ensure every listed route serves HTTP 200.
+        - Keep TypeScript strict mode passing (`tsc --noEmit`) and Next.js production build passing (`next build`). Every listed route must return HTTP 200 directly in a fresh Design Studio preview. If a page needs sign-in, show its signed-out or demo state at the same URL, or list a dedicated demo route.
         - Preserve both Tailwind utility classes and ordinary CSS rules in `src/app/custom.css`.
         - Include `reply` with one or two plain sentences summarizing your changes.
         \(webDesignReplyFormat)

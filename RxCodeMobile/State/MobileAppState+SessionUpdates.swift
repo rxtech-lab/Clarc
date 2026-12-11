@@ -154,6 +154,7 @@ extension MobileAppState {
             if sessionsWithMoreMessages.remove(previous) != nil {
                 sessionsWithMoreMessages.insert(update.sessionID)
             }
+            agentRelayHistory.removeValue(forKey: previous)
             loadingMoreSessions.remove(previous)
             pendingLoadMoreRequests = pendingLoadMoreRequests.filter { $0.value.sessionID != previous }
             if automaticHistorySessions.remove(previous) != nil {
@@ -175,6 +176,19 @@ extension MobileAppState {
                 activeSessionID = update.sessionID
             }
             sessions.removeAll { $0.id == previous }
+        }
+
+        if let revision = update.agentRelayRevision {
+            var history = agentRelayHistory[update.sessionID] ?? MobileAgentRelayHistory()
+            if let message = update.message {
+                let hasMessage = messagesBySession[update.sessionID]?.contains { $0.id == message.id } == true
+                guard history.accepts(revision, for: message.id, replacing: hasMessage) else { return }
+                if hasMessage || update.kind == .messageAppended {
+                    history.messageRevisions[message.id] = revision
+                }
+            }
+            if update.isStreaming != nil { _ = history.acceptStreamingRevision(revision) }
+            agentRelayHistory[update.sessionID] = history
         }
 
         if let summary = update.summary {
@@ -214,7 +228,9 @@ extension MobileAppState {
                var list = messagesBySession[update.sessionID],
                let idx = list.firstIndex(where: { $0.id == m.id }),
                list[idx] != m {
-                list[idx] = m
+                var merged = m
+                merged.mergeAgentBubbleDeletions(list[idx].deletedAgentBubbles)
+                list[idx] = merged
                 messagesBySession[update.sessionID] = list
                 saveThreadHistoryAfterMessageUpdate(session: update.sessionID, isStreaming: m.isStreaming)
             }

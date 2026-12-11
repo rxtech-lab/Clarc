@@ -131,12 +131,12 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     /// WebSocket URL the app should connect to. Valid only after `start()`.
     var relayURL: String { "ws://127.0.0.1:\(port)/ws" }
 
-    init(fixtures: MockFixtures, settings: MobileSettingsSnapshot? = nil) {
+    init(fixtures: MockFixtures, settings: MobileSettingsSnapshot? = nil, desktopKeyByte: UInt8? = nil) {
         self.settings = settings
         self.baseFixtures = fixtures
         // Fixed 32 bytes — guaranteed a valid private key, so `try!` is safe.
         let key = try! Curve25519.KeyAgreement.PrivateKey(
-            rawRepresentation: Data(Self.desktopPrivateKeyBytes)
+            rawRepresentation: Data(desktopKeyByte.map { [UInt8](repeating: $0, count: 32) } ?? Self.desktopPrivateKeyBytes)
         )
         self.desktopIdentity = DeviceIdentity(privateKey: key)
     }
@@ -203,6 +203,35 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
             uploadListeners.forEach { $0.cancel() }
             uploadListeners.removeAll()
         }
+    }
+
+    /// Serves synthetic, sealed photo bytes on loopback. The app still runs its
+    /// production ciphertext size, decryption, and WebP validation.
+    func serveEncryptedPhoto(_ ciphertext: Data) throws -> URL {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        let download = try NWListener(using: parameters)
+        let ready = DispatchSemaphore(value: 0)
+        download.stateUpdateHandler = { state in
+            switch state {
+            case .ready, .failed: ready.signal()
+            default: break
+            }
+        }
+        download.newConnectionHandler = { [queue] connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, error in
+                guard error == nil else { connection.cancel(); return }
+                let response = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: \(ciphertext.count)\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(response.utf8) + ciphertext,
+                                completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        queue.sync { uploadListeners.append(download) }
+        download.start(queue: queue)
+        guard ready.wait(timeout: .now() + 5) == .success else { throw MockError.startTimedOut }
+        guard let port = download.port else { throw MockError.noPort }
+        return URL(string: "http://127.0.0.1:\(port)/agent-photo")!
     }
 
     // MARK: - Connection handling
@@ -357,6 +386,16 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
             } catch {
                 send(.agentResult(.init(clientRequestID: request.clientRequestID, ok: false, error: error.localizedDescription)), on: connection)
             }
+        case .agentRequest(let request) where request.operation == .deleteMessage:
+            guard let session = request.messageSessionID, let deletion = request.messageDeletion,
+                  var messages = dynamicMessagesBySession[session] ?? baseFixtures.messagesBySession[session],
+                  let index = messages.firstIndex(where: { $0.id == deletion.messageID }) else {
+                send(.agentResult(.init(clientRequestID: request.clientRequestID, ok: false, error: "Message unavailable.")), on: connection)
+                return
+            }
+            messages[index].mergeAgentBubbleDeletions([deletion.key])
+            dynamicMessagesBySession[session] = messages
+            send(.agentResult(.init(clientRequestID: request.clientRequestID, ok: true, sessionID: session)), on: connection)
         case .agentRequest(let request) where request.operation == .setHookEnabled:
             if let name = request.hookName, let index = baseFixtures.agentHub?.agents.firstIndex(where: { $0.id == request.agentID }) {
                 baseFixtures.agentHub?.agents[index].profile.hookSubscriptions.removeAll { $0 == name }

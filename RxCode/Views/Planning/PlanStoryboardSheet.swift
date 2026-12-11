@@ -119,7 +119,10 @@ struct PlanStoryboardSheet: View {
             isEnabled: canEdit, openItem: { selection = nil; refining = $0 },
             removeItem: { id in room.storyboardRefinements.removeAll { $0.id == id } },
             stop: { room.storyboardTask?.cancel() }
-        ) { appState.refineStoryboard(room: room, versionID: versionID, message: $0, cwd: cwd) }
+        ) { message in
+            appState.refineStoryboard(room: room, versionID: versionID, message: message, cwd: cwd)
+            return true
+        }
     }
 
     private var queuedItems: [PlanStudioMessage.Item] {

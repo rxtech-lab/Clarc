@@ -160,18 +160,32 @@ struct WebDesignBrowserPane: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .popover(item: $controller.pickedElement) { picked in
-                WebDesignCommentPopover(
-                    picked: picked,
-                    versionNumber: controller.displayedVersion?.number ?? 1,
-                    notes: notesForElement(picked)
-                ) { text in
-                    try onAddComment(picked, text)
-                    controller.pickedElement = nil
-                }
-            }
+            .overlay { refinementAnchor }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var refinementAnchor: some View {
+        GeometryReader { geometry in
+            let viewport = CGRect(origin: .zero, size: geometry.size)
+            let bounds = controller.pickedElement?.anchorRect?.intersection(viewport)
+            let anchor = bounds.flatMap { $0.isEmpty ? nil : $0 }
+                ?? CGRect(x: viewport.midX, y: viewport.midY, width: 1, height: 1)
+            Color.clear
+                .frame(width: anchor.width, height: anchor.height)
+                .popover(item: $controller.pickedElement, attachmentAnchor: .point(.top), arrowEdge: .top) { picked in
+                    WebDesignCommentPopover(
+                        picked: picked,
+                        versionNumber: controller.displayedVersion?.number ?? 1,
+                        notes: notesForElement(picked)
+                    ) { text in
+                        try onAddComment(picked, text)
+                        controller.pickedElement = nil
+                    }
+                }
+                .position(x: anchor.midX, y: anchor.midY)
+                .allowsHitTesting(false)
+        }
     }
 
     private var browserBar: some View {

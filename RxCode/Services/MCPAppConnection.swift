@@ -6,6 +6,9 @@ import RxCodeCore
 actor MCPAppConnection {
     private let detail: MCPServerDetail
     private var sessionID: String?
+    private var sseTask: URLSessionTask?
+    private var sseEndpoint: URL?
+    private var sseEvents: AsyncStream<SSEEvent>.Iterator?
     private var process: Process?
     private var input: FileHandle?
     private var output: FileHandle?
@@ -17,15 +20,17 @@ actor MCPAppConnection {
     typealias Approval = @Sendable (MCPJSONUIActionContext) async throws -> Bool
 
     private let oauth: MCPOAuthService
+    private let oauthAccount: MCPOAuthService.Account?
     private let validateOrigin: @Sendable () async throws -> Void
     private let timeoutSeconds: Int
     private var initialized = false
     private var pendingActions = Set<String>()
 
     init(detail: MCPServerDetail, timeoutSeconds: Int = 30, oauth: MCPOAuthService = .shared,
-         validateOrigin: @escaping @Sendable () async throws -> Void = {}) {
+         oauthAccount: MCPOAuthService.Account? = nil, validateOrigin: @escaping @Sendable () async throws -> Void = {}) {
         self.detail = detail
         self.oauth = oauth
+        self.oauthAccount = oauthAccount
         self.validateOrigin = validateOrigin
         self.timeoutSeconds = timeoutSeconds
     }
@@ -38,12 +43,19 @@ actor MCPAppConnection {
     /// This entry point is for native clients such as the Xcode preview inspector.
     /// Embedded HTML continues through the visibility checks in appRequest.
     func callNativeTool(_ name: String, arguments: [String: JSONValue]) async throws -> JSONValue {
+        try await callNativeTool(name, arguments: arguments, forModel: false)
+    }
+
+    func callNativeTool(_ name: String, arguments: [String: JSONValue], forModel: Bool) async throws -> JSONValue {
         try await connect()
-        guard tools.contains(where: { $0["name"]?.stringValue == name }) else { throw failure("MCP tool \(name) is unavailable.") }
+        guard tools.contains(where: { $0["name"]?.stringValue == name && (!forModel || MCPService.permitsModelCall($0)) }) else {
+            throw failure("MCP tool \(name) is unavailable.")
+        }
         return try await rpc("tools/call", params: .object(["name": .string(name), "arguments": .object(arguments)]))
     }
 
     deinit {
+        sseTask?.cancel()
         try? input?.close()
         try? output?.close()
         if let process, process.isRunning { process.terminate() }
@@ -231,7 +243,10 @@ actor MCPAppConnection {
         }
         guard let url = detail.url.flatMap(URL.init(string:)) else { throw failure("Missing MCP URL.") }
         try MCPOAuthService.validate(url)
-        var request = URLRequest(url: url, timeoutInterval: 30)
+        if detail.transport == .sse {
+            return try await legacySSE(url: url, data: data, requestID: expectsResponse ? message["id"] : nil)
+        }
+        var request = URLRequest(url: url, timeoutInterval: TimeInterval(timeoutSeconds))
         request.httpMethod = "POST"
         for (key, value) in detail.headers { request.setValue(value, forHTTPHeaderField: key) }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -239,7 +254,7 @@ actor MCPAppConnection {
         request.setValue("2025-11-25", forHTTPHeaderField: "MCP-Protocol-Version")
         if let sessionID { request.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id") }
         request.httpBody = data
-        let account = MCPOAuthService.Account(serverName: detail.name, resource: url)
+        let account = oauthAccount ?? MCPOAuthService.Account(serverName: detail.name, resource: url)
         let (bytes, response) = try await oauth.bytes(for: request, account: account, beforeSend: validateOrigin)
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -256,6 +271,104 @@ actor MCPAppConnection {
             responseData.append(byte)
         }
         return try JSONDecoder().decode(JSONValue.self, from: responseData)
+    }
+
+    private struct SSEEvent: Sendable {
+        let kind: String
+        let data: String
+    }
+
+    private func legacySSE(url: URL, data: Data, requestID: JSONValue?) async throws -> JSONValue {
+        let account = oauthAccount ?? MCPOAuthService.Account(serverName: detail.name, resource: url)
+        if sseEndpoint == nil {
+            var request = URLRequest(url: url, timeoutInterval: TimeInterval(timeoutSeconds))
+            for (key, value) in detail.headers { request.setValue(value, forHTTPHeaderField: key) }
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            let (bytes, response) = try await oauth.bytes(for: request, account: account, beforeSend: validateOrigin)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "text/event-stream" else {
+                bytes.task.cancel()
+                throw failure("The MCP SSE stream could not be opened. Test the connection or sign in in Settings.")
+            }
+            sseTask = bytes.task
+            let events = AsyncStream<SSEEvent>(bufferingPolicy: .bufferingNewest(8)) { continuation in
+                let reader = Task.detached {
+                    defer { continuation.finish() }
+                    var kind = "message"
+                    var data: [String] = []
+                    var size = 0
+                    var lineBytes = Data()
+                    for try await byte in bytes {
+                        if byte != 10 {
+                            guard lineBytes.count < 10_000_000 else { return }
+                            lineBytes.append(byte)
+                            continue
+                        }
+                        if lineBytes.last == 13 { lineBytes.removeLast() }
+                        let line = String(decoding: lineBytes, as: UTF8.self)
+                        lineBytes.removeAll(keepingCapacity: true)
+                        if line.isEmpty {
+                            if !data.isEmpty { continuation.yield(SSEEvent(kind: kind, data: data.joined(separator: "\n"))) }
+                            kind = "message"
+                            data.removeAll()
+                            size = 0
+                        } else if line.hasPrefix("event:") {
+                            kind = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                        } else if line.hasPrefix("data:") {
+                            size += line.utf8.count
+                            guard size <= 10_000_000 else { return }
+                            let value = line.dropFirst(5)
+                            data.append(String(value.first == " " ? value.dropFirst() : value))
+                        }
+                    }
+                }
+                continuation.onTermination = { _ in reader.cancel(); bytes.task.cancel() }
+            }
+            sseEvents = events.makeAsyncIterator()
+            guard let event = try await nextSSEEvent(where: { $0.kind == "endpoint" }),
+                  let endpoint = URL(string: event.data, relativeTo: url)?.absoluteURL,
+                  endpoint.scheme == url.scheme, endpoint.host == url.host, endpoint.port == url.port else {
+                throw failure("The MCP SSE server did not provide a same-origin message endpoint.")
+            }
+            sseEndpoint = endpoint
+        }
+        guard let endpoint = sseEndpoint else { throw failure("The MCP SSE message endpoint is unavailable.") }
+        try MCPOAuthService.validate(endpoint)
+        var request = URLRequest(url: endpoint, timeoutInterval: TimeInterval(timeoutSeconds))
+        request.httpMethod = "POST"
+        request.httpBody = data
+        for (key, value) in detail.headers { request.setValue(value, forHTTPHeaderField: key) }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let (bytes, response) = try await oauth.bytes(for: request, account: account, beforeSend: validateOrigin)
+        bytes.task.cancel()
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw failure("The MCP SSE message was rejected.")
+        }
+        guard let requestID else { return .null }
+        let matches: @Sendable (SSEEvent) -> Bool = {
+            guard $0.kind == "message", let reply = try? JSONValue(jsonData: Data($0.data.utf8)) else { return false }
+            return reply["id"] == requestID
+        }
+        guard let event = try await nextSSEEvent(where: matches) else {
+            throw failure("The MCP SSE stream closed or timed out.")
+        }
+        return try JSONValue(jsonData: Data(event.data.utf8))
+    }
+
+    private func nextSSEEvent(where matches: @Sendable (SSEEvent) -> Bool) async throws -> SSEEvent? {
+        guard var iterator = sseEvents, let stream = sseTask else { return nil }
+        let timeout = Task.detached { [timeoutSeconds] in
+            try await Task.sleep(for: .seconds(timeoutSeconds))
+            stream.cancel()
+        }
+        defer {
+            timeout.cancel()
+            sseEvents = iterator
+        }
+        while let event = await iterator.next() {
+            if matches(event) { return event }
+        }
+        try Task.checkCancellation()
+        return nil
     }
 
     private func eventResponse(bytes: URLSession.AsyncBytes, requestID: JSONValue?) async throws -> JSONValue {
@@ -296,6 +409,7 @@ actor MCPAppConnection {
         try child.run()
         process = child
         input = stdin.fileHandleForWriting
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         output = stdout.fileHandleForReading
     }
 }

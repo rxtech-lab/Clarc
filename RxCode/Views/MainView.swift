@@ -148,7 +148,6 @@ struct MainView: View {
         } detail: {
             detailContent
         }
-        .toolbar(removing: .sidebarToggle)
         .background {
             Button("") {
                 columnVisibility = (columnVisibility == .all) ? .detailOnly : .all
@@ -224,11 +223,18 @@ struct MainView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        if columnVisibility == .detailOnly {
+        if columnVisibility != .detailOnly {
             ToolbarItem(placement: .navigation) {
-                SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
+                WorkspaceSwitcher(
+                    showingCreateSheet: $showCreateWorkspaceSheet,
+                    showingManageSheet: $showManageWorkspaceSheet
+                )
             }
-        } else {
+        }
+        ToolbarItem(placement: .navigation) {
+            SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
+        }
+        if columnVisibility != .detailOnly {
             ToolbarItemGroup(placement: .navigation) {
                 Menu {
                     Button {
@@ -297,19 +303,7 @@ struct MainView: View {
         }
         .background(ClaudeTheme.sidebarBackground.ignoresSafeArea())
         .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 500)
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                WorkspaceSwitcher(
-                    showingCreateSheet: $showCreateWorkspaceSheet,
-                    showingManageSheet: $showManageWorkspaceSheet
-                )
-            }
-            if columnVisibility != .detailOnly {
-                ToolbarItem(placement: .automatic) {
-                    SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
-                }
-            }
-        }
+        .toolbar(removing: .sidebarToggle)
         .sheet(isPresented: $showCreateWorkspaceSheet) {
             CreateWorkspaceSheet()
                 .environment(appState)
@@ -356,8 +350,10 @@ struct MainView: View {
                 ScheduledTasksView()
             } else if windowState.selectedProject != nil {
                 VStack(spacing: 0) {
-                    ChatView(inputAccessory: {
-                        ChatToolbarControls(placement: .composer, showsBranch: true)
+                    ChatView(leadingInputAccessory: {
+                        ChatModelControls()
+                    }, inputAccessory: {
+                        EmptyView()
                     }, bottomAccessory: {
                         RecentChatsSuggestionList()
                     }, aboveInputAccessory: {
@@ -368,6 +364,10 @@ struct MainView: View {
                             ThreadDiffBanner()
                             HookBannerHost(surface: .newProject, position: .aboveInputBox)
                         }
+                    }, composerFooter: {
+                        ComposerContextFooter()
+                    }, statusAccessory: {
+                        ThreadUsageStatusAccessory()
                     })
                 }
                 .modifier(ChatDetailModifiers())

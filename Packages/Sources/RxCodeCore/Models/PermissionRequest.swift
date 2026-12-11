@@ -84,7 +84,7 @@ public enum ToolCategory: Sendable, Equatable {
             self = .execution
         default:
             let normalized = toolName.lowercased()
-            if normalized.hasPrefix("mcp__") || normalized == "mcptoolcall" {
+            if normalized.hasPrefix("mcp__") || normalized.hasPrefix("mcp_route_") || normalized == "mcptoolcall" {
                 self = .mcp
             } else {
                 self = .unknown

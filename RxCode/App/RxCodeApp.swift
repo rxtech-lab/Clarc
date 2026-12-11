@@ -104,6 +104,7 @@ struct RxCodeApp: App {
                 workspaceID: value.workspaceID
             )
             .focusable(false)
+            .environment(settingsNavigation)
             .modifier(SettingsOpeningAction(navigation: settingsNavigation))
             .modifier(CacheStoragePresenter(workspaceManager: workspaceManager))
             .modifier(DownloadWindowPresenter())
@@ -155,6 +156,7 @@ struct RxCodeApp: App {
                     projectId: id
                 )
                 .focusable(false)
+                .environment(settingsNavigation)
                 .modifier(CacheStoragePresenter(workspaceManager: workspaceManager))
                 .modifier(DownloadWindowPresenter())
                 .appThemeForeground()
@@ -173,6 +175,7 @@ struct RxCodeApp: App {
                     localModelID: value.localModelID
                 )
                 .focusable(false)
+                .environment(settingsNavigation)
                 .modifier(CacheStoragePresenter(workspaceManager: workspaceManager))
                 .modifier(DownloadWindowPresenter())
                 .appThemeForeground()
@@ -185,6 +188,7 @@ struct RxCodeApp: App {
             if let value {
                 DesignStudioRoot(app: workspaceManager.appState(for: value.workspaceID), planID: value.planID)
                     .modifier(CacheStoragePresenter(workspaceManager: workspaceManager))
+                    .modifier(DownloadWindowPresenter())
                     .appThemeForeground()
             }
         }
@@ -203,6 +207,7 @@ struct RxCodeApp: App {
                     taskDetailProjectId: value.taskDetailProjectId
                 )
                 .focusable(false)
+                .environment(settingsNavigation)
                 .modifier(CacheStoragePresenter(workspaceManager: workspaceManager))
                 .modifier(DownloadWindowPresenter())
                 .appThemeForeground()

@@ -248,9 +248,6 @@
     "Bypass" : {
 
     },
-    "Call Me (Main Agent)" : {
-
-    },
     "Calling…" : {
 
     },
@@ -486,9 +483,6 @@
     "In Progress" : {
 
     },
-    "Information (Everyone)" : {
-
-    },
     "Inherit" : {
 
     },
@@ -563,9 +557,6 @@
       }
     },
     "Mentor" : {
-
-    },
-    "Message Me (Main Agent)" : {
 
     },
     "Midnight (Indigo)" : {
@@ -1070,9 +1061,6 @@
 
     },
     "Weekdays at 9:00" : {
-
-    },
-    "Work (Helpers)" : {
 
     },
     "Working" : {

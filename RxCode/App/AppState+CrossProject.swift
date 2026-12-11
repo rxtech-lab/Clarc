@@ -132,7 +132,6 @@ extension AppState {
                 acpMCPServers: preflight.acpMCPServers,
                 acpSpec: preflight.acpSpec,
                 clientSessionKey: sessionKey,
-                mcpServers: preflight.mcpRecords,
                 ideBridgeCommand: preflight.ideBridgeCommand,
                 history: history,
                 toolPolicy: preflight.toolPolicy,

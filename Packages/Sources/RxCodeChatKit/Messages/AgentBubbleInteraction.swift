@@ -15,9 +15,10 @@ struct AgentTextBubble: View {
     let ownMessageID: UUID?
     var reactions: AgentBubbleReactions
     var actions: AgentConversationActions?
+    var deletion: AgentMessageDeletion?
 
     var body: some View {
-        AgentBubbleInteraction(text: text, isImage: false, ownMessageID: ownMessageID, reactions: reactions, actions: actions) {
+        AgentBubbleInteraction(text: text, isImage: false, ownMessageID: ownMessageID, reactions: reactions, actions: actions, deletion: deletion) {
             bubble
         }
         .modifier(AgentSwipeToReply(isEnabled: actions != nil) { actions?.reply(text) })
@@ -46,6 +47,7 @@ struct AgentTextBubble: View {
 
 struct AgentBubbleInteraction<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.requestAgentMessageDeletion) private var requestDeletion
     #if os(iOS)
     @Environment(\.presentTapbackPicker) private var presentPicker
     #endif
@@ -54,6 +56,12 @@ struct AgentBubbleInteraction<Content: View>: View {
     let ownMessageID: UUID?
     let reactions: AgentBubbleReactions
     let actions: AgentConversationActions?
+    var deletion: AgentMessageDeletion? = nil
+
+    private var delete: (() -> Void)? {
+        guard let deletion, let requestDeletion else { return nil }
+        return { requestDeletion(deletion) }
+    }
 
     @ViewBuilder let content: () -> Content
 
@@ -87,7 +95,7 @@ struct AgentBubbleInteraction<Content: View>: View {
                 .contentShape(Rectangle())
                 .highPriorityGesture(LongPressGesture(minimumDuration: 0.35).onEnded { _ in
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    presentPicker(AgentTapbackSelection(text: text, preview: AnyView(decoratedBubble), isImage: isImage, ownMessageID: ownMessageID, reactions: reactions, actions: actions))
+                    presentPicker(AgentTapbackSelection(text: text, preview: AnyView(decoratedBubble), isImage: isImage, ownMessageID: ownMessageID, reactions: reactions, actions: actions, delete: delete))
                 })
         } else {
             decoratedBubble.contextMenu { menu }
@@ -98,6 +106,7 @@ struct AgentBubbleInteraction<Content: View>: View {
     }
 
     @ViewBuilder private var accessibilityButtons: some View {
+        if let delete { Button("Delete", role: .destructive, action: delete) }
         if let actions {
             if !isImage { Button("Reply") { actions.reply(text) } }
             if let react = actions.react {
@@ -139,6 +148,7 @@ struct AgentBubbleInteraction<Content: View>: View {
             }
             Button("Copy", systemImage: "doc.on.doc") { copyToPasteboard(text) }
         }
+        if let delete { Button("Delete", systemImage: "trash", role: .destructive, action: delete) }
     }
 }
 
@@ -180,6 +190,7 @@ struct AgentTapbackSelection {
     let ownMessageID: UUID?
     let reactions: AgentBubbleReactions
     let actions: AgentConversationActions
+    let delete: (() -> Void)?
 }
 
 extension EnvironmentValues {
@@ -244,22 +255,16 @@ struct AgentTapbackPicker: View {
                 .allowsHitTesting(false)
                 .frame(maxWidth: .infinity, alignment: selection.ownMessageID == nil ? .leading : .trailing)
 
-            if !selection.isImage {
+            if !selection.isImage || selection.delete != nil {
                 VStack(alignment: .leading, spacing: 0) {
-                    Button {
-                        dismiss()
-                        selection.actions.reply(selection.text)
-                    } label: {
-                        Label("Reply", systemImage: "arrowshape.turn.up.left")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    if !selection.isImage {
+                        menuButton("Reply", icon: "arrowshape.turn.up.left") { selection.actions.reply(selection.text) }
+                        Divider()
+                        menuButton("Copy", icon: "doc.on.doc") { copyToPasteboard(selection.text) }
                     }
-                    Divider()
-                    Button {
-                        dismiss()
-                        copyToPasteboard(selection.text)
-                    } label: {
-                        Label("Copy", systemImage: "doc.on.doc")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    if let delete = selection.delete {
+                        if !selection.isImage { Divider() }
+                        menuButton("Delete", icon: "trash", role: .destructive, action: delete)
                     }
                 }
                 .buttonStyle(.plain)
@@ -274,6 +279,18 @@ struct AgentTapbackPicker: View {
         }
         .frame(maxWidth: AgentBubbleMetrics.maxWidth, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func menuButton(_ title: LocalizedStringKey, icon: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
+        Button(role: role) {
+            dismiss()
+            action()
+        } label: {
+            Label(title, systemImage: icon)
+                .foregroundStyle(role == .destructive ? Color.red : Color.primary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(.rect)
+        }
     }
 }
 #endif

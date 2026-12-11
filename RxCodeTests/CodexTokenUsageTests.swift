@@ -7,7 +7,7 @@ import XCTest
 /// workspace file change detection across multi-message / parallel `exec-*` turns.
 final class CodexTokenUsageTests: XCTestCase {
 
-    func testMainAgentKeepsMCPTransportsWhenDisablingServers() {
+    func testThreadKeepsPluginSettingsWhenDisablingNativeServers() {
         let bridge: JSONValue = ["command": "/usr/bin/nc", "args": ["localhost", "1234"]]
         let servers: JSONValue = [
             "rxcode-ide": bridge,
@@ -18,34 +18,196 @@ final class CodexTokenUsageTests: XCTestCase {
             "postman@postman": ["enabled": true],
             "existing@disabled": ["enabled": false]
         ]
-        let config = CodexAppServer.mainAgentThreadConfig(from: ["mcp_servers": servers, "plugins": plugins])
-        XCTAssertEqual(config?["plugins"], [
-            "postman@postman": ["enabled": false],
-            "existing@disabled": ["enabled": false]
-        ])
+        let config = CodexAppServer.bridgedThreadConfig(from: ["mcp_servers": servers, "plugins": plugins])
+        XCTAssertEqual(config?["plugins"], plugins)
         XCTAssertEqual(config?["mcp_servers"], [
             "rxcode-ide": bridge,
             "NotionTeam": ["url": "https://example.test/mcp", "enabled": false],
             "Local.Tools": ["command": "example", "enabled": false]
         ])
-        XCTAssertNil(CodexAppServer.mainAgentThreadConfig(from: ["mcp_servers": [:]]))
+        XCTAssertNil(CodexAppServer.bridgedThreadConfig(from: ["mcp_servers": [:]]))
     }
 
     func testMainAgentRequiresAnIsolatedConnectedBridgeAcrossInventoryPages() throws {
         let bridge: JSONValue = ["name": "rxcode-ide", "runtimeStatus": "connected"]
         let disabled: JSONValue = ["name": "optional", "runtimeStatus": "disabled"]
-        var inventory = CodexAppServer.MainAgentMCPInventory()
-        XCTAssertEqual(try inventory.nextCursor(after: ["data": [bridge], "nextCursor": "page2"], cwd: "/tmp"), "page2")
-        XCTAssertNil(try inventory.nextCursor(after: ["data": [disabled]], cwd: "/tmp"))
+        var inventory = CodexAppServer.BridgedMCPInventory()
+        XCTAssertEqual(try inventory.advance(after: ["data": [bridge], "nextCursor": "page2"], cwd: "/tmp"), .nextPage("page2"))
+        XCTAssertEqual(try inventory.advance(after: ["data": [disabled]], cwd: "/tmp"), .ready)
+        var rejected = CodexAppServer.BridgedMCPInventory()
+        _ = try rejected.advance(after: ["data": [bridge], "nextCursor": "page2"], cwd: "/tmp")
+        XCTAssertThrowsError(try rejected.advance(after: [
+            "data": [["name": "late-entry", "runtimeStatus": "connected"]]
+        ], cwd: "/tmp"))
         for page: JSONValue in [
             ["data": [disabled]],
             ["data": [["name": "rxcode-ide", "runtimeStatus": "failed"]]],
             ["data": [bridge, ["name": "postman-mcp", "runtimeStatus": "connected"]]],
-            ["data": [["name": "rxcode-ide", "pluginId": "external", "runtimeStatus": "connected"]]]
+            ["data": [["name": "rxcode-ide", "pluginId": "external", "runtimeStatus": "connected"]]],
+            ["data": [["name": "postman-mcp", "runtimeStatus": "starting"]]]
         ] {
-            var check = CodexAppServer.MainAgentMCPInventory()
-            XCTAssertThrowsError(try check.nextCursor(after: page, cwd: "/tmp"))
+            var check = CodexAppServer.BridgedMCPInventory()
+            XCTAssertThrowsError(try check.advance(after: page, cwd: "/tmp"))
         }
+    }
+
+    func testMissingRolloutIsRecognizedForResumeFallback() {
+        XCTAssertTrue(CodexAppServer.isMissingRollout(["message": "no rollout found for thread id 01a264a8"]))
+        XCTAssertFalse(CodexAppServer.isMissingRollout(["message": "permission denied"]))
+        XCTAssertFalse(CodexAppServer.isMissingRollout(nil))
+        XCTAssertFalse(CodexAppServer.isMissingRollout(.null))
+    }
+
+    func testInventoryWaitsForAStartingBridge() throws {
+        let starting: JSONValue = ["name": "rxcode-ide", "runtimeStatus": "starting"]
+        let connected: JSONValue = ["name": "rxcode-ide", "runtimeStatus": "connected"]
+        var inventory = CodexAppServer.BridgedMCPInventory()
+        XCTAssertEqual(try inventory.advance(after: ["data": [starting], "nextCursor": "page2"], cwd: "/tmp"), .nextPage("page2"))
+        XCTAssertEqual(try inventory.advance(after: ["data": []], cwd: "/tmp"), .retry)
+        // Pagination restarts after a retry, so the same cursor is accepted again.
+        XCTAssertEqual(try inventory.advance(after: ["data": [connected], "nextCursor": "page2"], cwd: "/tmp"), .nextPage("page2"))
+        XCTAssertEqual(try inventory.advance(after: ["data": []], cwd: "/tmp"), .ready)
+
+        var stuck = CodexAppServer.BridgedMCPInventory()
+        for _ in 0..<CodexAppServer.BridgedMCPInventory.maxRetries {
+            XCTAssertEqual(try stuck.advance(after: ["data": [starting]], cwd: "/tmp"), .retry)
+        }
+        XCTAssertThrowsError(try stuck.advance(after: ["data": [starting]], cwd: "/tmp"))
+    }
+
+    func testMCPLaunchOverridesDisablesRemotePluginsAndPipelinesPluginReads() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appending(path: "server")
+        let script = #"""
+        #!/usr/bin/python3
+        import json
+        import sys
+
+        if "features.apps=false" not in sys.argv or "features.remote_plugin=false" not in sys.argv:
+            sys.exit(2)
+
+        pending_reads = []
+        mcp_by_plugin = {
+            "first": ["server-a"],
+            "second": [],
+            "third": ["server-b"],
+        }
+
+        for line in sys.stdin:
+            req = json.loads(line)
+            if "id" not in req:
+                continue
+            method = req["method"]
+            if method == "initialize":
+                print(json.dumps({"id": req["id"], "result": {}}), flush=True)
+            elif method == "config/read":
+                result = {
+                    "config": {
+                        "features": {"plugins": True, "remote_plugin": False},
+                        "mcp_servers": {
+                            "rxcode-ide": {"command": "/usr/bin/true", "enabled": True},
+                            "native": {"url": "https://example.test/mcp", "enabled": True},
+                        },
+                    }
+                }
+                print(json.dumps({"id": req["id"], "result": result}), flush=True)
+            elif method == "plugin/installed":
+                result = {
+                    "marketplaces": [
+                        {
+                            "name": "local",
+                            "path": "/tmp/marketplace.json",
+                            "plugins": [
+                                {"id": "first@local", "name": "first", "enabled": True},
+                                {"id": "second@local", "name": "second", "enabled": True},
+                                {"id": "third@local", "name": "third", "enabled": True},
+                                {"id": "off@local", "name": "off", "enabled": False},
+                            ],
+                        }
+                    ],
+                    "marketplaceLoadErrors": [],
+                }
+                print(json.dumps({"id": req["id"], "result": result}), flush=True)
+            elif method == "plugin/read":
+                pending_reads.append(req)
+                if len(pending_reads) == 3:
+                    for item in reversed(pending_reads):
+                        name = item["params"]["pluginName"]
+                        print(json.dumps({
+                            "id": item["id"],
+                            "result": {"plugin": {"mcpServers": mcp_by_plugin[name]}},
+                        }), flush=True)
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let server = CodexAppServer(executableURL: executable)
+        let overrides = try await server.mcpLaunchOverrides(
+            binary: executable.path,
+            cwd: directory.path,
+            overrides: ["-c", #"mcp_servers.rxcode-ide={command="/usr/bin/true"}"#]
+        )
+
+        XCTAssertTrue(overrides.contains("features.apps=false"))
+        XCTAssertTrue(overrides.contains("features.remote_plugin=false"))
+        XCTAssertTrue(overrides.contains(
+            #"plugins={"first@local"={"mcp_servers"={"server-a"={"enabled"=false}}},"third@local"={"mcp_servers"={"server-b"={"enabled"=false}}}}"#
+        ))
+    }
+
+    func testLateInventoryEntryPreventsSendingThePrompt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appending(path: "server")
+        let script = #"""
+        #!/usr/bin/python3
+        import json
+        from pathlib import Path
+        import sys
+
+        for line in sys.stdin:
+            req = json.loads(line)
+            if 'id' not in req:
+                continue
+            method = req['method']
+            if method == 'config/read':
+                result = {'config': {'features': {'plugins': False},
+                          'mcp_servers': {'rxcode-ide': {'command': '/usr/bin/true', 'enabled': True}}}}
+            elif method == 'thread/start':
+                result = {'thread': {'id': 'fixture-thread'}}
+            elif method == 'mcpServerStatus/list':
+                if req['params'].get('cursor') == 'next':
+                    result = {'data': [{'name': 'late-native', 'runtimeStatus': 'connected'}]}
+                else:
+                    result = {'data': [{'name': 'rxcode-ide', 'runtimeStatus': 'connected'}], 'nextCursor': 'next'}
+            elif method == 'turn/start':
+                Path('unexpected-prompt').touch()
+                break
+            else:
+                result = {}
+            print(json.dumps({'id': req['id'], 'result': result}), flush=True)
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let server = CodexAppServer(executableURL: executable)
+        let streamID = UUID()
+        let stream = await server.send(
+            streamId: streamID, prompt: "Never send this fixture prompt", cwd: directory.path,
+            threadId: nil, model: nil, permissionMode: .default, planMode: false,
+            mcpConfigOverrides: ["-c", #"mcp_servers.rxcode-ide={command="/usr/bin/true"}"#],
+            permissionServer: PermissionServer()
+        )
+        var result: ResultEvent?
+        for await event in stream {
+            if case .result(let value) = event { result = value }
+        }
+        let error = await server.consumeStderr(for: streamID)
+        XCTAssertTrue(error?.contains("Unexpected MCP connection state for late-native") == true)
+        XCTAssertTrue(result?.isError == true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "unexpected-prompt").path))
     }
 
     func testStartupRejectionsFinishTheTurnWhileTheServerIsStillOpen() async throws {
@@ -86,6 +248,50 @@ final class CodexTokenUsageTests: XCTestCase {
             let pid = await server.rootPid(for: streamID)
             XCTAssertNil(pid)
         }
+    }
+
+    func testSteerWaitsForCodexToAcceptOrRejectTheInput() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appending(path: "server")
+        let script = #"""
+        #!/bin/zsh
+        IFS= read -r request || exit 1
+        echo '{"id":1,"result":{}}'
+        IFS= read -r notification || exit 1
+        IFS= read -r request || exit 1
+        echo '{"id":2,"result":{"thread":{"id":"test-thread"}}}'
+        IFS= read -r request || exit 1
+        echo '{"id":3,"result":{}}'
+        echo '{"method":"turn/started","params":{"turn":{"id":"test-turn"}}}'
+        echo '{"method":"item/agentMessage/delta","params":{"delta":"Ready"}}'
+        IFS= read -r -t 5 request || exit 1
+        first_id=$(printf '%s' "$request" | /usr/bin/sed -E 's/.*"id":([0-9]+).*/\1/')
+        printf '{"id":%s,"error":{"code":-32000,"message":"Turn no longer accepts input"}}\n' "$first_id"
+        IFS= read -r -t 5 request || exit 1
+        second_id=$(printf '%s' "$request" | /usr/bin/sed -E 's/.*"id":([0-9]+).*/\1/')
+        [[ "$first_id" != "$second_id" ]] || exit 1
+        printf '{"id":%s,"result":{"turnId":"test-turn"}}\n' "$second_id"
+        echo '{"method":"turn/completed","params":{"turn":{"id":"test-turn"}}}'
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let server = CodexAppServer(executableURL: executable)
+        let streamID = UUID()
+        let events = await server.send(streamId: streamID, prompt: "Start", cwd: directory.path,
+                                       threadId: nil, model: nil, permissionMode: .default,
+                                       planMode: false, permissionServer: PermissionServer())
+        var receivedReady = false
+        for await event in events {
+            guard case .unknown(let raw) = event, raw.contains("Ready") else { continue }
+            receivedReady = true
+            let rejected = await server.steer(streamId: streamID, prompt: "First follow-up")
+            let accepted = await server.steer(streamId: streamID, prompt: "Second follow-up")
+            XCTAssertFalse(rejected)
+            XCTAssertTrue(accepted)
+        }
+        XCTAssertTrue(receivedReady)
     }
 
     func testRateLimitReadWaitsForTheAccountResponse() async throws {

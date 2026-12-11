@@ -83,7 +83,7 @@ final class ThreadVoiceResponder: VoiceResponder {
             planMode: sendMode == .plan, hookSettingsPath: hooks, mcpClaudeConfigPath: preflight.mcpClaudeConfigPath,
             extraSystemPrompt: preflight.extraSystemPrompt, mcpCodexOverrides: preflight.mcpCodexOverrides,
             acpMCPServers: preflight.acpMCPServers, acpSpec: preflight.acpSpec, clientSessionKey: backendKey,
-            mcpServers: preflight.mcpRecords, ideBridgeCommand: preflight.ideBridgeCommand,
+            ideBridgeCommand: preflight.ideBridgeCommand,
             history: state.messages + history, toolPolicy: preflight.toolPolicy, inProcessTools: preflight.inProcessTools
         )
         let events: AsyncStream<StreamEvent>

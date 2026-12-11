@@ -1,3 +1,4 @@
+import AgentChatUI
 import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
@@ -5,6 +6,75 @@ import SwiftUI
 /// The refinement chat beside a studio. Comments left on a scene or an element queue above the
 /// composer and go to the agent with the next message.
 struct PlanStudioSidebar: View {
+    struct ModelControl: View {
+        let host: AgentModel
+        let selection: AgentModel?
+        let sections: [AgentModelSection]
+        let isEnabled: Bool
+        let select: (AgentModel?) -> Void
+
+        var body: some View {
+            let model = selection ?? host
+            let title = model.provider == .codex ? "Codex · \(model.displayName)" : model.displayName
+            Menu {
+                Button {
+                    select(nil)
+                } label: {
+                    if selection == nil {
+                        Text("Use plan host (\(host.displayName)) ✓")
+                    } else {
+                        Text("Use plan host (\(host.displayName))")
+                    }
+                }
+                Divider()
+                Section("Model Picker") {
+                    AgentModelMenuRows(sections: sections, selectedKey: selection?.key) { select($0) }
+                }
+            } label: {
+                ComposerControlLabel(title: title, isAccent: false)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize(horizontal: false, vertical: true)
+            .disabled(!isEnabled)
+            .help("Choose the model for Design Studio")
+            .accessibilityLabel("Designer Model")
+            .accessibilityValue(title)
+            .accessibilityIdentifier("studio-chat-designer-model")
+        }
+    }
+
+    struct EffortControl: View {
+        let levels: [ReasoningLevel]
+        @Binding var selection: String?
+        let isEnabled: Bool
+
+        var body: some View {
+            let items = levels.map { AgentPickerItem(id: $0.id, title: $0.displayName, subtitle: $0.levelDescription) }
+            let title = levels.first { $0.id == selection }?.displayName ?? String(localized: "Thinking")
+            Menu {
+                Section("Effort Picker") {
+                    AgentPickerRows(items: items, selection: $selection, defaultTitle: String(localized: "Agent default"))
+                }
+            } label: {
+                ComposerControlLabel(title: title, icon: "brain", isAccent: false, isActive: selection != nil)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(!isEnabled)
+            .help("Effort level: \(title)")
+            .accessibilityLabel("Thinking Level")
+            .accessibilityValue(title)
+            .accessibilityIdentifier("studio-chat-designer-effort")
+        }
+    }
+
+    struct QueueControl {
+        let messages: [PlanStudioMessage]
+        let isDispatching: Bool
+        let sendNow: (UUID) -> Void
+        let remove: (UUID) -> Void
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var designActivity: [ToolCall]? = nil
     let messages: [PlanStudioMessage]
@@ -13,12 +83,15 @@ struct PlanStudioSidebar: View {
     /// Explains how to leave a comment in this studio.
     let hint: LocalizedStringKey
     let placeholder: LocalizedStringKey
-    /// False while the plan is closed to changes or another turn is running.
+    /// Whether the studio accepts input.
     let isEnabled: Bool
+    var modelControl: ModelControl? = nil
+    var effortControl: EffortControl? = nil
+    var queueControl: QueueControl? = nil
     let openItem: (UUID) -> Void
     let removeItem: (UUID) -> Void
     let stop: () -> Void
-    let send: (String) -> Void
+    let send: (String) -> Bool
     @State private var draft = ""
     /// Returned to the composer if the agent stops before it answers.
     @State private var sent = ""
@@ -27,7 +100,7 @@ struct PlanStudioSidebar: View {
     @FocusState private var focused: Bool
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { isEnabled && progress == nil && (!text.isEmpty || !queued.isEmpty) }
+    private var canSend: Bool { isEnabled && (progress == nil || queueControl != nil) && (!text.isEmpty || !queued.isEmpty) }
 
     var body: some View {
         // Like the debate room, the composer floats over the transcript, which scrolls beneath it.
@@ -42,7 +115,7 @@ struct PlanStudioSidebar: View {
             .accessibilityIdentifier("studio-chat")
             .onChange(of: queued) { old, new in if new.count >= old.count { focused = true } }
             .onChange(of: progress == nil) { _, finished in
-                guard finished else { return }
+                guard finished, queueControl == nil else { return }
                 if messages.last?.isUser == true, draft.isEmpty { draft = sent }
                 sent = ""
             }
@@ -181,41 +254,112 @@ struct PlanStudioSidebar: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let queueControl, !queueControl.messages.isEmpty {
+                queuedMessages(queueControl)
+            }
             if !queued.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) { ForEach(queued) { chip($0) } }
                 }
                 .scrollIndicators(.never)
+                .disabled(!isEnabled && progress == nil)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(placeholder, text: $draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...7)
-                    .focused($focused)
-                    .onSubmit(submit)
-                    .padding(.vertical, 4)
-                    .accessibilityIdentifier("studio-chat-text")
-                Group {
-                    if progress != nil {
-                        Button("Stop", systemImage: "stop.circle.fill", action: stop)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("studio-chat-stop")
-                    } else {
-                        Button("Send", systemImage: "arrow.up.circle.fill", action: submit)
-                            .foregroundStyle(ClaudeTheme.accent)
-                            .disabled(!canSend)
-                            .accessibilityIdentifier("studio-chat-send")
-                    }
+            if let modelControl {
+                composerInput
+                HStack(spacing: 8) {
+                    modelControl
+                    if let effortControl { effortControl }
+                    Spacer(minLength: 0)
+                    composerAction
                 }
-                .font(.title2)
+            } else {
+                HStack(alignment: .bottom, spacing: 8) {
+                    composerInput
+                    composerAction
+                }
             }
-            .labelStyle(.iconOnly).buttonStyle(.plain)
         }
         .padding(.leading, 14)
         .padding(.trailing, 10)
         .padding(.vertical, 10)
         .glassEffect(.regular, in: .rect(cornerRadius: ClaudeTheme.cornerRadiusPill))
-        .disabled(!isEnabled && progress == nil)
+    }
+
+    private var composerInput: some View {
+        TextField(placeholder, text: $draft, axis: .vertical)
+            .textFieldStyle(.plain)
+            .lineLimit(1...7)
+            .focused($focused)
+            .onSubmit(submit)
+            .padding(.vertical, 4)
+            .disabled(queueControl == nil ? !isEnabled && progress == nil : !isEnabled)
+            .accessibilityIdentifier("studio-chat-text")
+    }
+
+    private var composerAction: some View {
+        HStack(spacing: 6) {
+            if progress != nil {
+                Button("Stop", systemImage: "stop.circle.fill", action: stop)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("studio-chat-stop")
+            }
+            if progress == nil || queueControl != nil {
+                Button("Send", systemImage: "arrow.up.circle.fill", action: submit)
+                    .foregroundStyle(ClaudeTheme.accent)
+                    .disabled(!canSend)
+                    .accessibilityIdentifier("studio-chat-send")
+            }
+        }
+        .font(.title2)
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+    }
+
+    private func queuedMessages(_ control: QueueControl) -> some View {
+        ScrollView {
+            VStack(spacing: 4) {
+                ForEach(control.messages) { message in
+                    HStack(spacing: 8) {
+                        Label {
+                            Text(([message.text] + message.items.map(\.title)).filter { !$0.isEmpty }.joined(separator: " · "))
+                                .foregroundStyle(ClaudeTheme.textPrimary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } icon: {
+                            Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
+                        }
+                        Button(progress == nil ? "Send now" : "Interrupt and send now", systemImage: "paperplane.fill") {
+                            control.sendNow(message.id)
+                        }
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(ClaudeTheme.accent)
+                        .help(progress == nil ? "Send now" : "Interrupt and send now")
+                        .accessibilityIdentifier("studio-chat-send-queued")
+                        Button("Remove queued message", systemImage: "xmark") { control.remove(message.id) }
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(.secondary)
+                            .help("Remove queued message")
+                    }
+                    .font(.callout)
+                    .buttonStyle(.borderless)
+                    .padding(.horizontal, 8)
+                    .frame(height: 29)
+                    .background(ClaudeTheme.inputBackground, in: .rect(cornerRadius: ClaudeTheme.cornerRadiusSmall))
+                    .accessibilityIdentifier("studio-chat-queued-message")
+                }
+            }
+        }
+        .frame(height: CGFloat(min(control.messages.count, 3) * 33 - 4))
+        .scrollBounceBehavior(.basedOnSize)
+        .disabled(!isEnabled || control.isDispatching)
+        .overlay(alignment: .topTrailing) {
+            if control.isDispatching {
+                ProgressView().controlSize(.small).padding(5)
+                    .background(.regularMaterial, in: .capsule)
+                    .accessibilityLabel("Sending queued instruction")
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private func chip(_ item: PlanStudioMessage.Item) -> some View {
@@ -236,8 +380,9 @@ struct PlanStudioSidebar: View {
 
     private func submit() {
         guard canSend else { return }
-        sent = text
+        let message = text
+        guard send(message) else { return }
+        if queueControl == nil { sent = message }
         draft = ""
-        send(sent)
     }
 }

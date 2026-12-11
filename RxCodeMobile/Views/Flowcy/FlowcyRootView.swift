@@ -148,11 +148,15 @@ struct RootView: View {
     /// the navigation-bar dropdown switches between them.
     private var agentContent: some View {
         NavigationStack(path: $agentChatPath) {
-            MobileAssistantView(onPair: { showingPairing = true })
+            MobileAssistantView(onPair: { showingPairing = true }, onOpenRemote: openRemote)
                 .navigationDestination(for: String.self) { MobileChatView(sessionID: $0) }
         }
         .environment(\.showsTranscriptMessageSlider, false)
         .environment(\.isAgentConversation, true)
+        .environment(\.mobileAgentTabActivity, MobileAgentTabActivity(
+            isVisible: selected == .agent && agentChatPath.isEmpty && !showingRemote && !showingPairing && !state.showingAgentScreen,
+            account: cloud.isSigningOut ? nil : cloud.accountID
+        ))
         .environment(\.openURL, OpenURLAction { url in
             state.openLinkedThread(url) ? .handled : .systemAction
         })
@@ -191,8 +195,14 @@ struct FlowcyRemoteActions {
     var showInSidebar: Bool
 }
 
+struct MobileAgentTabActivity {
+    let isVisible: Bool
+    let account: String?
+}
+
 extension EnvironmentValues {
     @Entry var flowcyRemoteActions: FlowcyRemoteActions?
+    @Entry var mobileAgentTabActivity: MobileAgentTabActivity?
     /// True while these task views are covered by a workspace that reads a
     /// different task source. They keep their navigation but stop loading.
     @Entry var isTaskSyncSuspended = false

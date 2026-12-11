@@ -67,7 +67,7 @@ struct MobilePendingOutgoingMessage: View {
         VStack(alignment: .trailing, spacing: 4) {
             AgentConversationBubble(message: outgoingMessage, layout: AgentBubbleLayout(startsRun: false)) { path in
                 if let file = files.first(where: { $0.url.path == path }), let image = file.thumbnail {
-                    return AnyView(MobileAgentPhoto(image: image).accessibilityLabel(file.name))
+                    return AnyView(MobileAgentPhotoCard(image: image).accessibilityLabel(file.name))
                 }
                 return AnyView(EmptyView())
             }
@@ -92,7 +92,8 @@ struct MobilePendingOutgoingMessage: View {
     private var outgoingMessage: ChatMessage {
         var message = ChatMessage(id: messageID, role: .user, content: caption)
         message.attachmentPaths = files.map {
-            AttachmentInfo(name: $0.name, path: $0.url.path, type: $0.thumbnail == nil ? "file" : "image")
+            AttachmentInfo(name: $0.name, path: $0.url.path, type: $0.thumbnail == nil ? "file" : "image",
+                           width: $0.thumbnail?.width, height: $0.thumbnail?.height)
         }
         return message
     }

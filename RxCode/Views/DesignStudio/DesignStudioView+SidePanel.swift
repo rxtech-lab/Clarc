@@ -1,3 +1,5 @@
+import RxAuthSwift
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeDesignKit
 import SwiftUI
@@ -39,12 +41,15 @@ extension DesignStudioView {
     /// Open comments for the currently displayed version go with the next refinement message.
     var queuedComments: [DesignComment] {
         guard let version = displayedVersion ?? room.designVersions.last else { return [] }
-        let submitted = room.designRunID == nil ? [] : (room.lastDesignReworkRequest?.commentIDs ?? [])
+        let active = room.designRunID == nil ? [] : (room.lastDesignReworkRequest?.commentIDs ?? [])
+        let submitted = active.union(room.designQueue.flatMap(\.commentIDs))
         return notes(for: version).filter { $0.status == .open && !submitted.contains($0.id) }
     }
 
     private var chat: some View {
-        PlanStudioSidebar(
+        let model = room.plan.designModel
+        let levels = app.reasoningLevels(for: model.provider, model: model.id)
+        return PlanStudioSidebar(
             designActivity: room.designToolCalls,
             messages: room.plan.designChat ?? [],
             queued: queuedComments.map {
@@ -60,12 +65,38 @@ extension DesignStudioView {
                     ? "Select text and choose Refine from its context menu, or describe a change here."
                     : "Right-click an element or a screen to comment on it, or describe a change here."),
             placeholder: "Ask for a change…",
-            isEnabled: room.canRunDesign && !room.designVersions.isEmpty,
+            isEnabled: room.canSubmitDesign,
+            modelControl: .init(
+                host: room.plan.configuration.host,
+                selection: room.plan.designModelOverride,
+                sections: app.codingModelSections,
+                isEnabled: room.canRunDesign
+            ) { model in
+                do { try app.setDesignModel(model, room: room) } catch { self.error = error.localizedDescription }
+            },
+            effortControl: levels.isEmpty ? nil : .init(
+                levels: levels,
+                selection: Binding(
+                    get: { levels.first { $0.id == room.plan.designEffort }?.id },
+                    set: { effort in
+                        do { try app.setDesignEffort(effort, room: room) } catch { self.error = error.localizedDescription }
+                    }
+                ),
+                isEnabled: room.canRunDesign
+            ),
+            queueControl: .init(
+                messages: room.designQueue.map(\.message),
+                isDispatching: room.designIsSteering || room.designInterruptID != nil,
+                sendNow: { app.interruptAndSendDesign($0, room: room) },
+                remove: { app.removeQueuedDesign($0, room: room) }
+            ),
             openItem: { id in
                 guard let current = displayedVersion ?? room.designVersions.last,
                       let note = queuedComments.first(where: { $0.id == id }) else { return }
                 if isWebDesign {
-                    webPreview.navigate(to: note.screenID)
+                    let route = current.web?.route(for: note.screenID)
+                        ?? WebDesignRoute(name: note.screenID, path: note.screenID)
+                    webPreview.navigate(to: route)
                 } else {
                     if !activeSimulatorMode, versionID != current.id { versionID = current.id }
                     selectScreen(note.screenID)
@@ -84,6 +115,12 @@ extension DesignStudioView {
                 message: message,
                 cwd: cwd
             )
+        }
+        .task(id: app.rxUser?.id) {
+            if app.isSignedIn { await app.refreshFlowcyModels() }
+        }
+        .task(id: model.key) {
+            await app.loadReasoningLevels(for: model.provider, model: model.id, cwd: cwd.isEmpty ? NSHomeDirectory() : cwd)
         }
     }
 

@@ -170,6 +170,11 @@ public enum ToolActionName {
 
     public static func systemLabel(for name: String) -> String? {
         let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let leaf = name.components(separatedBy: "__").last ?? name
+        if leaf.hasPrefix("mcp_route_") {
+            let label = leaf.dropFirst("mcp_route_".count).drop(while: { $0 != "_" }).dropFirst()
+            if !label.isEmpty { return fallbackLabel(for: String(label)) }
+        }
         if let native = nativeLabels[key] { return native }
         if key.hasPrefix("functions.") { return nativeLabels[String(key.dropFirst(10))] }
         if let operation = ideOperation(for: key) { return ideLabels[operation] }

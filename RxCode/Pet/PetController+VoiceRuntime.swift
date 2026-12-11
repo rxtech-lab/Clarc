@@ -160,18 +160,25 @@ extension PetController {
     ) async throws -> PetCodexRealtimeEngine.LaunchParameters {
         let sessionKey = "pet-codex-realtime-\(UUID().uuidString.lowercased())"
         historyBinding?.runtimeSessionKey = sessionKey
+        appState.bindManagedMCP(sessionKey: threadID ?? sessionKey, projectID: project?.id, provider: .codex,
+                                profileID: threadID.flatMap { appState.agentContext(forSession: $0)?.agent.id }
+                                    ?? agentProfile(in: appState)?.id)
         let cwdPath = project?.path ?? FileManager.default.homeDirectoryForCurrentUser.path
         let idePort = await appState.ideMCPServer.allocate(
             sessionKey: sessionKey,
             capabilities: RxCodeCore.AgentProvider.codex.staticCapabilities, toolSessionKey: threadID
         )
         let bridge = idePort.map { IDEMCPServer.bridgeCommand(forPort: $0) }
-        let rawPairs = await appState.mcp.codexConfigOverrides(
+        var rawPairs = await appState.mcp.codexConfigOverrides(
             projectPath: cwdPath,
             bridgeCommand: bridge,
             disableAllServers: false,
             role: toolRole
         ) + CodexAppServer.toolRoleOverrides(toolRole)
+        guard bridge != nil, let binary = await appState.codex.findCodexBinary() else {
+            throw VoiceError.unavailable("Could not start the RxCode MCP bridge for Codex voice.")
+        }
+        rawPairs += try await appState.codex.mcpLaunchOverrides(binary: binary, cwd: cwdPath, overrides: rawPairs)
         let bareOverrides = CodexConfigOverrideParser.extractBareOverrides(from: rawPairs)
         return PetCodexRealtimeEngine.LaunchParameters(
             workingDirectory: URL(fileURLWithPath: cwdPath),
@@ -179,6 +186,7 @@ extension PetController {
             voice: configuration.resolvedCodexVoice.rawValue,
             model: configuration.codexRealtimeModel.isEmpty ? nil : configuration.codexRealtimeModel,
             configOverrides: bareOverrides,
+            binaryPath: binary,
             isReadOnly: toolRole == .mainAgent,
             sessionKey: sessionKey,
             idePort: idePort,
@@ -241,7 +249,10 @@ extension PetController {
             sessionKey = fresh
         }
 
-        let client: any RxAgentCore.AgentClient
+        var client: any RxAgentCore.AgentClient
+        let acpID = appState.acpSelectionParts(for: requestedModel)?.clientId ?? appState.selectedACPClientId
+        appState.bindManagedMCP(sessionKey: sessionKey, projectID: targetProject?.id, provider: provider,
+                                acpClientID: acpID, profileID: agentProfile(in: appState)?.id)
         switch provider {
         case .claudeCode:
             client = ClaudeCodeClient()
@@ -265,7 +276,8 @@ extension PetController {
             }
             let ideTools = IDEToolHarnessBridge.makeAllTools(
                 capabilities: provider.staticCapabilities,
-                additionalTools: appState.voiceCallTools(forSession: sessionKey),
+                additionalTools: appState.voiceCallTools(forSession: sessionKey)
+                    + (await appState.managedMCPTools(sessionKey: sessionKey)),
                 sessionKeyProvider: { sessionKey },
                 callHandler: { [weak appState] name, args, key in
                     guard let appState else { throw VoiceError.invalidState }
@@ -286,12 +298,18 @@ extension PetController {
             capabilities: provider.staticCapabilities
         )
         let bridge = idePort.map { IDEMCPServer.bridgeCommand(forPort: $0) }
-        let mcpRecords = await appState.mcp.enabledServerRecords(projectPath: cwdPath)
+        if provider == .codex {
+            guard let bridge, let binary = await appState.codex.findCodexBinary() else {
+                throw VoiceError.unavailable("Could not start the RxCode MCP bridge for Codex voice.")
+            }
+            let overrides = await appState.mcp.codexConfigOverrides(projectPath: cwdPath, bridgeCommand: bridge)
+            let isolation = try await appState.codex.mcpLaunchOverrides(binary: binary, cwd: cwdPath, overrides: overrides)
+            client = CodexClient(binaryPath: binary, configOverrides: CodexConfigOverrideParser.extractBareOverrides(from: isolation))
+        }
         var sdkMCPs: [RxAgentCore.MCPServerSpec] = []
         if let bridge {
             sdkMCPs.append(.stdio(name: "rxcode-ide", command: bridge.command, args: bridge.args))
         }
-        sdkMCPs += mcpRecords.sorted { $0.name < $1.name }.compactMap(RxAgentCore.MCPServerSpec.init)
 
         var context = contextOverride ?? Self.buildVoiceSystemInstructions(
             appState: appState, targetProject: targetProject, configuration: configuration, persona: agentProfile(in: appState)

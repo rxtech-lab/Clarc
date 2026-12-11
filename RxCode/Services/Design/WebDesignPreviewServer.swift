@@ -303,17 +303,14 @@ nonisolated final class WebDesignPreviewServer: @unchecked Sendable {
         }
 
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: toolchain.nodePath)
+        process.executableURL = URL(fileURLWithPath: toolchain.bunPath)
         process.arguments = [nextBinary, "start", "-H", "127.0.0.1", "-p", String(port)]
         process.currentDirectoryURL = workingDirectory
 
-        var env = ProcessInfo.processInfo.environment
-        let existingPath = env["PATH"] ?? "/usr/bin:/bin"
-        env["PATH"] = "\(toolchain.binDirectory):\(existingPath)"
+        var env = toolchain.environment
         env["PORT"] = String(port)
         env["HOSTNAME"] = "127.0.0.1"
         env["NODE_ENV"] = "production"
-        env["NEXT_TELEMETRY_DISABLED"] = "1"
         process.environment = env
 
         let stderrPipe = Pipe()

@@ -41,7 +41,6 @@ struct ProjectWindowView: View {
                     } detail: {
                         detailContent
                     }
-                    .toolbar(removing: .sidebarToggle)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background {
                         Button("") {
@@ -125,13 +124,7 @@ struct ProjectWindowView: View {
         }
         .background(ClaudeTheme.sidebarBackground.ignoresSafeArea())
         .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 360)
-        .toolbar {
-            if columnVisibility != .detailOnly {
-                ToolbarItem(placement: .automatic) {
-                    SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
-                }
-            }
-        }
+        .toolbar(removing: .sidebarToggle)
     }
 
     // MARK: - Chat Toolbar Area
@@ -175,8 +168,10 @@ struct ProjectWindowView: View {
                 VStack(spacing: 0) {
                     chatToolbarArea
                     ClaudeThemeDivider()
-                    ChatView(inputAccessory: {
-                        ChatToolbarControls(placement: .composer, showsBranch: true)
+                    ChatView(leadingInputAccessory: {
+                        ChatModelControls()
+                    }, inputAccessory: {
+                        EmptyView()
                     }, bottomAccessory: {
                         RecentChatsSuggestionList()
                     }, aboveInputAccessory: {
@@ -187,6 +182,10 @@ struct ProjectWindowView: View {
                             ThreadDiffBanner()
                             HookBannerHost(surface: .newProject, position: .aboveInputBox)
                         }
+                    }, composerFooter: {
+                        ComposerContextFooter()
+                    }, statusAccessory: {
+                        ThreadUsageStatusAccessory()
                     })
                 }
                 .modifier(ChatDetailModifiers())
@@ -208,10 +207,8 @@ struct ProjectWindowView: View {
         .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar(removing: .title)
         .toolbar {
-            if columnVisibility == .detailOnly {
-                ToolbarItem(placement: .navigation) {
-                    SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
-                }
+            ToolbarItem(placement: .navigation) {
+                SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
             }
             ToolbarItem(placement: .navigation) {
                 ThreadTitlePopoverButton(title: navigationTitleText)

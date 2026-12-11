@@ -2,11 +2,15 @@ import AppKit
 import RxCodeCore
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var usesCompactWorkspaceToolbar = false
+}
+
 extension View {
     /// Give the toolbar the label's ideal width, capped for long titles.
-    func toolbarTitleWidth() -> some View {
+    func toolbarTitleWidth(maxWidth: CGFloat = 240) -> some View {
         lineLimit(1)
-            .frame(maxWidth: 240, alignment: .leading)
+            .frame(maxWidth: maxWidth, alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
     }
 
@@ -63,7 +67,7 @@ struct RxCodeToolbarContent: ToolbarContent {
         ToolbarSpacer(.flexible, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
             TodoProgressToolbarItem()
-                .padding(.horizontal)
+                .padding(.horizontal, 6)
         }
         ToolbarItemGroup(placement: .primaryAction) {
             RunProfileToolbarGroup()

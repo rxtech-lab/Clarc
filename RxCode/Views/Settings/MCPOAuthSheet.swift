@@ -58,6 +58,7 @@ private final class MCPOAuthBrowser: NSObject, ASWebAuthenticationPresentationCo
 
 struct MCPOAuthSheet: View {
     let server: MCPServerInfo
+    let showAuthLater: Bool
     let onComplete: () async -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -68,6 +69,11 @@ struct MCPOAuthSheet: View {
     @State private var status: String?
     @State private var confirmSignOut = false
     @State private var canRetryWithHTTP = false
+    init(server: MCPServerInfo, showAuthLater: Bool = false, onComplete: @escaping () async -> Void) {
+        self.server = server
+        self.showAuthLater = showAuthLater
+        self.onComplete = onComplete
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -77,13 +83,15 @@ struct MCPOAuthSheet: View {
             TextField("OAuth client ID (optional)", text: $clientID)
                 .textFieldStyle(.roundedBorder)
                 .disabled(operation != nil)
-            Text("Leave blank to register automatically when the server supports it.")
+            Text(server.marketplace?.oauth?.mode == "static"
+                 ? "Enter the client ID registered with this provider."
+                 : "Leave blank to register automatically when the server supports it.")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
             HStack {
                 Button("Sign Out…", role: .destructive) { confirmSignOut = true }.disabled(operation != nil)
                 Spacer()
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(showAuthLater ? "Authenticate Later" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Sign In", systemImage: "person.crop.circle.badge.checkmark") { signIn() }
                     .buttonStyle(.borderedProminent).disabled(operation != nil)
             }
@@ -112,12 +120,15 @@ struct MCPOAuthSheet: View {
                     do {
                         let account = try await serverAccount()
                         try await appState.mcp.oauth.signOut(account)
+                        await appState.managedMCPToolsDidChange()
                         await onComplete()
                         dismiss()
                     } catch { self.error = error.localizedDescription }
                 }
             }
         }
+        .task { clientID = server.marketplace?.oauth?.clientId ?? "" }
+        .interactiveDismissDisabled(operation != nil)
         .onDisappear { operation?.cancel() }
     }
 
@@ -137,6 +148,7 @@ struct MCPOAuthSheet: View {
                 NSApp.activate(ignoringOtherApps: true)
                 status = "Finishing sign-in…"
                 try await appState.mcp.oauth.complete(authorization, callback: callback)
+                await appState.managedMCPToolsDidChange()
                 await onComplete()
                 dismiss()
             } catch is CancellationError {
@@ -147,7 +159,7 @@ struct MCPOAuthSheet: View {
 
     private func authorize(account: MCPOAuthService.Account) async throws -> (MCPOAuthService.Authorization, URL) {
         do {
-            let authorization = try await appState.mcp.oauth.begin(for: account, clientID: clientID)
+            let authorization = try await appState.mcp.oauth.begin(for: account, clientID: clientID, configuration: server.marketplace?.oauth)
             try Task.checkCancellation()
             canRetryWithHTTP = true
             defer { canRetryWithHTTP = false }
@@ -167,7 +179,7 @@ struct MCPOAuthSheet: View {
             defer { receiver.stop() }
             let redirect = try await receiver.start()
             let authorization = try await appState.mcp.oauth.begin(
-                for: account, clientID: clientID, redirectURI: redirect.absoluteString
+                for: account, clientID: clientID, redirectURI: redirect.absoluteString, configuration: server.marketplace?.oauth
             )
             try Task.checkCancellation()
             // The loopback listener receives the redirect. Keep this browser session private as well.

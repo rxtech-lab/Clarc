@@ -35,6 +35,8 @@ extension AppState {
             }
         )
         for (provider, backend) in backends where trialProvider == nil || provider == trialProvider {
+            // Codex chats use the app-server transport that verifies MCP inventory before turn/start.
+            guard provider != .codex else { continue }
             agentBackendOverrides[provider] = backend
         }
     }

@@ -119,6 +119,7 @@ struct SessionStreamState {
     var providerSessionIds: [String: String] = [:]
     /// Identifies which `ACPClientSpec` to use when `agentProvider == .acp`.
     var acpClientId: String?
+    var memoryProjectID: UUID?
     var effort: String?
     /// Distinguishes a session using Default from a session awaiting saved metadata.
     private var hasExplicitEffort = false

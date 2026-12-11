@@ -19,327 +19,140 @@ func effortDisplayName(_ effort: String) -> String {
     }
 }
 
-enum ChatToolbarControlsPlacement {
-    case toolbar
-    case composer
-}
+struct ChatModelControls: View {
+    @Environment(AppState.self) private var appState
+    @Environment(WindowState.self) private var windowState
 
-struct ChatToolbarControls: View {
-    private enum Setting {
-        case permissions, model, thinking, branch
-
-        var title: LocalizedStringKey {
-            switch self {
-            case .permissions: "Permissions"
-            case .model: "Model"
-            case .thinking: "Thinking"
-            case .branch: "Branch"
-            }
-        }
+    private var modelSelection: (provider: AgentProvider, model: String) {
+        appState.effectiveModelSelection(in: windowState)
     }
 
-    @Environment(AppState.self) var appState
-    @Environment(WindowState.self) var windowState
-    @Environment(\.isAgentConversation) private var isAgentConversation
-    @Environment(RepositoryStatus.self) private var repository: RepositoryStatus?
-    @State private var showSettings = false
-    @State private var selectedSetting: Setting?
-    @State private var branchCreation: BranchCreation?
-
-    private struct BranchCreation: Identifiable {
-        let id = UUID()
-        let head: String
-        let path: String
-    }
-
-    let placement: ChatToolbarControlsPlacement
-    let showsBranch: Bool
-
-    init(placement: ChatToolbarControlsPlacement = .toolbar, showsBranch: Bool = false) {
-        self.placement = placement
-        self.showsBranch = showsBranch
-    }
-
-    var effectiveMode: PermissionMode { windowState.sessionPermissionMode ?? appState.permissionMode }
-
-    /// What the selected agent actually accepts, rather than one list shared by
-    /// every provider — Claude's `--effort` and Codex's `model_reasoning_effort`
-    /// do not take the same values.
     private var reasoningLevels: [ReasoningLevel] {
-        appState.reasoningLevels(for: effectiveProvider, model: effectiveModel)
-    }
-
-    /// The provider's levels as picker rows. The one-line rationale rides along
-    /// as each row's subtitle, which the SDK's rows surface as a tooltip.
-    private var effortItems: [AgentPickerItem] {
-        reasoningLevels.map {
-            AgentPickerItem(id: $0.id, title: $0.displayName, subtitle: $0.levelDescription)
-        }
+        appState.reasoningLevels(for: modelSelection.provider, model: modelSelection.model)
     }
 
     private var effortSelection: Binding<String?> {
         Binding(
             get: { appState.effectiveSessionEffort(in: windowState) },
-            set: {
-                appState.setSessionEffort($0, in: windowState)
-                selectedSetting = nil
-            }
+            set: { appState.setSessionEffort($0, in: windowState) }
         )
     }
 
-    /// What the chip reads. Names the axis while nothing is pinned — the icon
-    /// alone doesn't say what "Auto" would be auto about — and the chosen level
-    /// once there is one.
-    ///
-    /// Falls back to the raw wire value for an effort the provider didn't
-    /// report, so a stale session setting still reads as itself rather than
-    /// silently showing the resting label.
     private var effortLabel: String {
-        guard let effort = appState.effectiveSessionEffort(in: windowState) else { return String(localized: "Thinking") }
+        guard let effort = effortSelection.wrappedValue else { return String(localized: "Thinking") }
         return reasoningLevels.first { $0.id == effort }?.displayName ?? effortDisplayName(effort)
     }
 
-    /// Names what clearing the pick falls back to, rather than calling it
-    /// "Auto".
-    private var effortDefaultRowTitle: String {
-        appState.defaultEffortTitle(for: effectiveProvider, model: effectiveModel)
-    }
-    var effectiveModel: String { appState.effectiveModelSelection(in: windowState).model }
-    var effectiveProvider: AgentProvider { appState.effectiveModelSelection(in: windowState).provider }
-
     var body: some View {
-        Group {
-            if placement == .composer {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        usageChip
-                        Spacer(minLength: 12)
-                        inlineSettings
-                    }
-                    HStack(spacing: 8) {
-                        ViewThatFits(in: .horizontal) {
-                            usageChip
-                            Color.clear.frame(width: 0, height: 0)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        compactSettingsButton
-                    }
-                }
-            } else {
-                HStack(spacing: 4) {
-                    inlineSettings
-                }
+        let (provider, model) = modelSelection
+        HStack(spacing: 6) {
+            modelMenu(provider: provider, model: model)
+            if !reasoningLevels.isEmpty {
+                effortMenu(provider: provider, model: model)
+                    .layoutPriority(1)
             }
         }
-        .task(id: "\(effectiveProvider.rawValue):\(effectiveModel)") {
-            let provider = effectiveProvider
-            await appState.loadReasoningLevels(for: provider, model: effectiveModel,
+        .task(id: AgentModel.key(for: model, provider: provider)) {
+            await appState.loadReasoningLevels(for: provider, model: model,
                                                cwd: windowState.selectedProject?.path ?? NSHomeDirectory())
             guard !Task.isCancelled else { return }
             appState.reconcileSessionEffort(in: windowState, provider: provider)
         }
-        .frame(maxWidth: placement == .composer ? .infinity : nil, alignment: .leading)
-        .sheet(item: $branchCreation) { creation in
-            CreateBranchSheet(currentBranch: creation.head) {
-                Task { await repository?.refresh(at: creation.path) }
-            }
-        }
     }
 
-    @ViewBuilder
-    private var usageChip: some View {
-        if !isAgentConversation, let threadID = windowState.currentSessionId {
-            ThreadUsageChip(threadID: threadID, preferredProvider: effectiveProvider)
-                .id(threadID)
-        }
-    }
-
-    private var compactSettingsButton: some View {
-        Button {
-            selectedSetting = nil
-            showSettings.toggle()
-        } label: {
-            Image(systemName: "slider.horizontal.3")
-                .font(.system(size: ClaudeTheme.size(14), weight: .medium))
-                .foregroundStyle(ClaudeTheme.accent)
-                .frame(width: 32, height: 32)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointerCursorOnHover()
-        .help("Chat settings")
-        .accessibilityLabel("Chat settings")
-        .accessibilityIdentifier("composer-settings-button")
-        .popover(isPresented: $showSettings, arrowEdge: .top) {
-            settingsPopover
-        }
-        .onDisappear { showSettings = false }
-    }
-
-    @ViewBuilder
-    private var inlineSettings: some View {
-        if !isAgentConversation {
-            permissionMenu
-            modelMenu
-        }
-        if !reasoningLevels.isEmpty { effortMenu }
-        if showsBranch { BranchPickerChip() }
-    }
-
-    private var settingsPopover: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                if let selectedSetting {
-                    Button { self.selectedSetting = nil } label: {
-                        Image(systemName: "chevron.left")
-                            .frame(width: 22, height: 22)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Back to Chat Settings")
-                    Text(selectedSetting.title)
-                } else {
-                    Text("Chat Settings")
-                }
-            }
-            .font(.headline)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-
-            if let selectedSetting {
-                settingsChoices(for: selectedSetting)
-                    .buttonStyle(ComposerSettingsRowStyle())
-            } else {
-                settingsSummary
-            }
-        }
-        .font(.callout)
-        .frame(width: 304)
-        .padding(12)
-        .background(ClaudeTheme.background)
-    }
-
-    private var settingsSummary: some View {
-        VStack(spacing: 2) {
-            settingRow(.permissions, value: effectiveMode.displayNameText, id: "permission-mode-menu")
-            settingRow(.model, value: "\(effectiveProvider.displayNameText) · \(modelTitle)", id: "provider-model-menu")
-            if !reasoningLevels.isEmpty {
-                let thinking = effortSelection.wrappedValue == nil ? effortDefaultRowTitle : effortLabel
-                settingRow(.thinking, value: thinking, id: "effort-menu")
-            }
-            if showsBranch, let path = appState.sourceControlPath(in: windowState) {
-                let state = repository?.path == path ? repository?.state : nil
-                let branch = switch state {
-                case .ready(let tree): BranchPickerChip.branchLabel(tree)
-                case .notRepository: String(localized: "Initialize Git")
-                case .unavailable: String(localized: "Unavailable")
-                case .loading, nil: String(localized: "Checking…")
-                }
-                settingRow(.branch, value: branch, id: "composer-branch-menu")
-            }
-        }
-    }
-
-    private func settingRow(_ setting: Setting, value: String, id: String) -> some View {
-        Button { selectedSetting = setting } label: {
-            HStack(spacing: 8) {
-                Text(setting.title)
-                    .fontWeight(.medium)
-                    .fixedSize()
-                Spacer(minLength: 8)
-                Text(verbatim: value)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-        }
-        .buttonStyle(ComposerSettingsRowStyle())
-        .help(value)
-        .accessibilityIdentifier(id)
-    }
-
-    @ViewBuilder
-    private func settingsChoices(for setting: Setting) -> some View {
-        switch setting {
-        case .permissions:
-            VStack(spacing: 2) { permissionChoices }
-        case .model:
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) { modelChoices(showsSectionLabels: true) }
-            }
-            .frame(height: 240)
-        case .thinking:
-            VStack(spacing: 2) { effortChoices }
-        case .branch:
-            BranchPickerChip(onCreateBranch: { head, path in
-                showSettings = false
-                branchCreation = BranchCreation(head: head, path: path)
-            })
-        }
-    }
-
-    private var effortChoices: some View {
-        AgentPickerRows(items: effortItems, selection: effortSelection, defaultTitle: effortDefaultRowTitle)
-    }
-
-    private var effortMenu: some View {
-        let isPinned = appState.effectiveSessionEffort(in: windowState) != nil
+    private func modelMenu(provider: AgentProvider, model: String) -> some View {
+        let modelTitle = appState.modelDisplayLabel(model, provider: provider)
+        let fullTitle = provider == .codex ? "Codex · \(modelTitle)" : modelTitle
         return Menu {
-            Section("Effort Picker") { effortChoices }
+            let sections = appState.availableAgentModelSections(in: windowState).map {
+                AgentModelSection(id: $0.id, title: $0.title, provider: $0.provider, iconURL: $0.iconURL, models: $0.models)
+            }
+            AgentModelMenuRows(sections: sections, selectedKey: AgentModel.key(for: model, provider: provider)) { selected in
+                appState.setSessionModel(selected.id, provider: selected.provider, in: windowState)
+            }
         } label: {
-            controlLabel(
-                title: effortLabel,
-                icon: "brain",
-                isAccent: false,
-                isActive: isPinned
-            )
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: fullTitle).fixedSize()
+                Text(verbatim: modelTitle)
+            }
+            .lineLimit(1)
+            .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
+            .foregroundStyle(ClaudeTheme.accent)
+        }
+        .menuStyle(.borderlessButton)
+        .frame(minWidth: 54)
+        .padding(.horizontal, 8)
+        .frame(minHeight: 26)
+        .background(ClaudeTheme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall))
+        .pointerCursorOnHover()
+        .help("Model: \(provider.displayNameText) · \(modelTitle)")
+        .accessibilityLabel("Model")
+        .accessibilityValue("\(provider.displayNameText) · \(modelTitle)")
+        .accessibilityIdentifier("provider-model-menu")
+        .popoverTip(RxCodeTips.AgentSelectionTip(), arrowEdge: .top)
+    }
+
+    private func effortMenu(provider: AgentProvider, model: String) -> some View {
+        let items = reasoningLevels.map {
+            AgentPickerItem(id: $0.id, title: $0.displayName, subtitle: $0.levelDescription)
+        }
+        return Menu {
+            Section("Thinking Level") {
+                AgentPickerRows(items: items, selection: effortSelection,
+                                defaultTitle: appState.defaultEffortTitle(for: provider, model: model))
+            }
+        } label: {
+            ComposerControlLabel(title: effortLabel, icon: "brain", isAccent: false)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Effort level: \(effortLabel)")
+        .help("Thinking level: \(effortLabel)")
+        .accessibilityLabel("Thinking level")
+        .accessibilityValue(effortLabel)
         .accessibilityIdentifier("effort-menu")
     }
+}
 
-    private var permissionMenu: some View {
+struct ChatPermissionMenu: View {
+    @Environment(AppState.self) private var appState
+    @Environment(WindowState.self) private var windowState
+
+    private var mode: PermissionMode { windowState.sessionPermissionMode ?? appState.permissionMode }
+
+    var body: some View {
         Menu {
-            Section("Permission Mode") { permissionChoices }
+            Section("Permission Mode") {
+                ForEach(PermissionMode.allCases.filter { $0 != .plan }, id: \.self) { option in
+                    Button {
+                        appState.setSessionPermissionMode(option, in: windowState)
+                    } label: {
+                        Text(option.displayName)
+                        if mode == option { Image(systemName: "checkmark") }
+                    }
+                }
+            }
         } label: {
-            controlLabel(
-                title: effectiveMode.displayNameText,
-                icon: nil,
-                isAccent: placement == .composer,
-                isActive: false
-            )
+            ComposerControlLabel(title: mode.displayNameText, isAccent: false)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Permission mode: \(effectiveMode.displayNameText)")
+        .layoutPriority(1)
+        .help("Permission mode: \(mode.displayNameText)")
+        .accessibilityLabel("Permission mode")
+        .accessibilityValue(mode.displayNameText)
         .accessibilityIdentifier("permission-mode-menu")
     }
+}
 
-    private var permissionChoices: some View {
-        ForEach(PermissionMode.allCases.filter { $0 != .plan }, id: \.self) { mode in
-            Button {
-                appState.setSessionPermissionMode(mode, in: windowState)
-                selectedSetting = nil
-            } label: {
-                HStack {
-                    Text(mode.displayName)
-                    Spacer(minLength: 0)
-                    if effectiveMode == mode { Image(systemName: "checkmark") }
-                }
-            }
-        }
-    }
+struct AgentModelMenuRows: View {
+    @Environment(AppState.self) private var appState
+    let sections: [AgentModelSection]
+    let selectedKey: String?
+    var showsSectionLabels = false
+    let onSelect: (AgentModel) -> Void
 
-    private var modelTitle: String { appState.modelDisplayLabel(effectiveModel, provider: effectiveProvider) }
-
-    private func modelChoices(showsSectionLabels: Bool) -> some View {
-        ForEach(appState.availableAgentModelSections(in: windowState), id: \.id) { section in
+    var body: some View {
+        ForEach(sections) { section in
             Section {
                 if showsSectionLabels {
                     Text(section.title)
@@ -350,11 +163,9 @@ struct ChatToolbarControls: View {
                 }
                 ForEach(section.models, id: \.key) { model in
                     Button {
-                        appState.setSessionModel(model.id, provider: model.provider, in: windowState)
-                        selectedSetting = nil
+                        onSelect(model)
                     } label: {
-                        let isSelected = effectiveProvider == model.provider && effectiveModel == model.id
-                        let title = isSelected ? "\(model.displayName) ✓" : model.displayName
+                        let title = selectedKey == model.key ? "\(model.displayName) ✓" : model.displayName
                         if let iconURL = section.iconURL {
                             Label {
                                 Text(title)
@@ -375,93 +186,6 @@ struct ChatToolbarControls: View {
                 if !showsSectionLabels { Text(section.title) }
             }
         }
-    }
-
-    private var modelMenu: some View {
-        let title = effectiveProvider == .codex ? "Codex · \(modelTitle)" : modelTitle
-        return Menu {
-            Section("Model Picker") { modelChoices(showsSectionLabels: false) }
-        } label: {
-            controlLabel(
-                title: title,
-                icon: nil,
-                isAccent: false,
-                isActive: false
-            )
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help("Model: \(effectiveProvider.displayNameText) · \(modelTitle)")
-        .accessibilityIdentifier("provider-model-menu")
-        .popoverTip(RxCodeTips.AgentSelectionTip(), arrowEdge: .top)
-    }
-
-    @ViewBuilder
-    private func controlLabel(
-        title: String,
-        icon: String?,
-        isAccent: Bool,
-        isActive: Bool
-    ) -> some View {
-        switch placement {
-        case .toolbar:
-            ToolbarChipLabel(title: title, icon: icon, isActive: isActive)
-        case .composer:
-            ComposerControlLabel(title: title, icon: icon, isAccent: isAccent, isActive: isActive)
-        }
-    }
-}
-
-struct ComposerSettingsRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-            .background(
-                configuration.isPressed ? ClaudeTheme.surfaceTertiary : Color.clear,
-                in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall)
-            )
-            .contentShape(Rectangle())
-            .pointerCursorOnHover()
-    }
-}
-
-struct ToolbarChipLabel: View {
-    let title: String
-    var icon: String? = nil
-    var isActive: Bool = false
-
-    @State private var isHovered = false
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: ClaudeTheme.size(11), weight: .medium))
-            }
-            Text(LocalizedStringKey(title))
-                .font(.system(size: ClaudeTheme.size(12), weight: .medium))
-        }
-        .foregroundStyle(isActive ? ClaudeTheme.accent : ClaudeTheme.textSecondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(
-            isActive
-                ? ClaudeTheme.accent.opacity(isHovered ? 0.18 : 0.12)
-                : (isHovered ? ClaudeTheme.surfaceTertiary : ClaudeTheme.surfaceSecondary),
-            in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall)
-                .strokeBorder(
-                    isActive ? ClaudeTheme.accent.opacity(0.45) : ClaudeTheme.borderSubtle,
-                    lineWidth: isActive ? 1 : 0.5
-                )
-        )
-        .onHover { isHovered = $0 }
-        .pointerCursorOnHover()
-        .animation(.easeInOut(duration: 0.15), value: isHovered)
-        .animation(.easeInOut(duration: 0.15), value: isActive)
     }
 }
 

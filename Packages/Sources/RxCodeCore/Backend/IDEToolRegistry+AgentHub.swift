@@ -124,6 +124,17 @@ extension IDEToolRegistry {
         ], required: ["action"])
     )
 
+    public static let sendAttachmentTool = IDETool(
+        name: "send_attachment",
+        description: "Send a photo directly in your personal Agent conversation. Pass a readable image in the conversation folder or a photo already attached to this conversation. On success RxCode posts the photo and optional caption as a chat message. The user can open it on their phone for seven days. Do not paste the image path or repeat the photo in a reply.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: object([
+            "path": string("Path to the photo, relative to the conversation folder or an allowed absolute path."),
+            "caption": string("Optional text to show with the photo."),
+            "request_id": string("Optional unique identifier for this send. Reuse it when retrying the same send."),
+        ], required: ["path"])
+    )
+
     public static let agentNotifyUserTool = IDETool(
         name: "ide__agent_notify_user",
         description: "Send the user a short message as a notification on their Mac and/or paired phone (whichever they chose in RxCode's notification settings). Opening it shows your conversation. Use it when something needs their attention while they may be away from the Mac. The message also appears in your conversation. When you are answering a helper's report, at most one message is sent.",
@@ -147,11 +158,18 @@ extension IDEToolRegistry {
 
     public static let agentSendImageTool = IDETool(
         name: AgentMessagingTool.Kind.image.rawValue,
-        description: "Send the user an image file from this Mac (PNG, JPEG, GIF, HEIC, WebP…) as a photo in the chat. Pass the file's absolute path, or a path relative to your working directory. RxCode keeps a copy, so the file can change or be deleted afterwards. The user's phone downloads an encrypted copy that is kept for 7 days. Send any words about it with ide__agent_send_text.",
+        description: "Send the user one or more image files from this Mac (PNG, JPEG, GIF, HEIC, WebP…) as photos in the chat. Pass absolute paths, or paths relative to your working directory. Several images sent in one call show as one swipeable stack of photos, like an album in Messages, so send related images together in one call instead of one call each. RxCode keeps a copy, so the files can change or be deleted afterwards. The user's phone downloads an encrypted copy that is kept for 7 days. Send any words about them with ide__agent_send_text.",
         visibility: .alwaysIDEOnly,
         inputSchema: object([
-            "path": string("Path of the image file, up to 25 MB."),
-        ], required: ["path"])
+            "paths": .object([
+                "type": .string("array"),
+                "items": .object(["type": .string("string")]),
+                "minItems": .number(1),
+                "maxItems": .number(Double(AgentMessagingTool.imageLimit)),
+                "description": .string("Paths of the image files, in the order to show them. Up to \(AgentMessagingTool.imageLimit) images, each up to 25 MB."),
+            ]),
+            "path": string("Path of a single image file. Use paths for several images."),
+        ])
     )
 
     public static let agentSendAttachmentTool = IDETool(
@@ -184,20 +202,6 @@ extension IDEToolRegistry {
             "message": string("What to tell the user in one or two sentences. Sent as a message if the phone can't ring now."),
             "approval_id": string("The approval this call is about, when a helper's report named one."),
         ], required: ["message"])
-    )
-
-    public static let agentSuppliedToolsTool = IDETool(
-        name: "ide__agent_supplied_tools",
-        description: "Use tools from the user's own MCP servers that they allowed for you. action=list returns each tool with its server, what it is for and its input schema; call runs one. Calling tools go through the same calendar check as ide__call_user: when the user is busy, message is sent instead and the tool does not run.",
-        visibility: .alwaysIDEOnly,
-        inputSchema: object([
-            "action": string("list or call.", enum: ["list", "call"]),
-            "server": string("For call: the server name."),
-            "tool": string("For call: the tool name."),
-            "arguments": .object(["type": .string("object"), "description": .string("For call: the tool's arguments.")]),
-            "message": string("For call, required for tools that call the user: what to send if they can't be called now."),
-            "approval_id": string("The approval this contact is about, when a helper's report named one."),
-        ], required: ["action"])
     )
 
     public static let helperReportTool = IDETool(
@@ -267,6 +271,7 @@ extension IDEToolRegistry {
         notifiesPhone: Bool,
         computerUse: AgentComputerUseDriver?,
         hasTeammates: Bool = false,
+        canSendAttachments: Bool = false,
         role: AgentToolRole = .direct,
         chatsWithUser: Bool = true
     ) -> [IDETool] {
@@ -275,7 +280,7 @@ extension IDEToolRegistry {
             if chatsWithUser { tools += agentMessagingTools }
             tools += [agentRenameTool, agentSpawnSubagentTool, agentJobsTool, agentScheduleTool, agentHooksTool]
             if hasTeammates { tools.append(agentContactTool) }
-            tools.append(agentSuppliedToolsTool)
+            if canSendAttachments { tools.append(sendAttachmentTool) }
         }
         tools.append(agentRunBackgroundTaskTool)
         if notifiesPhone { tools.append(agentNotifyUserTool) }
@@ -293,13 +298,13 @@ extension IDEToolRegistry {
     /// The names of every tool RxCode's server can offer, for clients that need
     /// an allowlist. What a session may really use is decided by RxCode.
     public static var everyToolName: [String] {
-        allTools.map(\.name) + agentHubToolNames.sorted() + helperTools.map(\.name) + [callUserTool.name]
+        allTools.map(\.name) + memoryDatabaseTools.map(\.name) + agentHubToolNames.sorted() + helperTools.map(\.name) + [callUserTool.name]
     }
 
     /// Every agent and computer-use tool name, for dispatch.
     public static let agentHubToolNames: Set<String> = Set([
         agentMemoryTool.name, agentRenameTool.name, agentSpawnSubagentTool.name, agentRunBackgroundTaskTool.name, agentJobsTool.name,
         agentScheduleTool.name, agentHooksTool.name, agentContactTool.name, agentNotifyUserTool.name, computerScreenshotTool.name, computerActionTool.name,
-        computerDelegateTool.name, agentSuppliedToolsTool.name,
+        computerDelegateTool.name, sendAttachmentTool.name,
     ]).union(AgentMessagingTool.names)
 }

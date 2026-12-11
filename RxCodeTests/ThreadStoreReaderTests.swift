@@ -123,7 +123,7 @@ final class ThreadStoreReaderTests: XCTestCase {
 
     func testDiffPreviewLoadsOnlyTheRequestedThreadsProjectFiles() async {
         let store = makeStore()
-        let hunks = [PreviewFile.EditHunk(oldString: "before", newString: "after")]
+        let hunks = [PreviewFile.EditHunk(oldString: "before\n", newString: "after\n", newLineOffset: 4)]
         store.appendFileEdit(sessionId: "session-a", path: "/tmp/file.swift", hunks: hunks, containsWrite: false)
         store.appendFileEdit(sessionId: "session-a", path: "/tmp/.claude/plans/plan.md", hunks: hunks, containsWrite: true)
         store.appendFileEdit(sessionId: "session-b", path: "/tmp/other.swift", hunks: hunks, containsWrite: false)
@@ -135,6 +135,32 @@ final class ThreadStoreReaderTests: XCTestCase {
         XCTAssertEqual(edits.map(\.path), ["/tmp/file.swift"])
         XCTAssertEqual(edits.first?.hunks, hunks)
         XCTAssertEqual(count, edits.count)
+    }
+
+    func testLegacyDiffRestoresHunkPositionsFromCompletedToolOutput() {
+        let patch = ToolCall.FileChangeDiff(path: "/tmp/file.swift", diff: """
+        @@ -2,2 +2,2 @@
+         context
+        -before
+        +after
+        @@ -9 +9 @@
+        -previous
+        +next
+        """)
+        let legacyEdit = FileEditSummary(path: patch.path, name: "file.swift", hunks: [patch.hunk], containsWrite: false)
+        var message = ChatMessage(role: .assistant, content: "")
+        message.appendToolCall(ToolCall(id: "failed", name: "Edit", input: [
+            "changes": [["path": .string(patch.path), "diff": .string(patch.diff)]],
+        ], result: "Failed", isError: true))
+        let unchanged = AppState.restoreLegacyPatchHunks(in: [legacyEdit], from: [message])
+        XCTAssertEqual(unchanged.first?.hunks, [patch.hunk])
+
+        message.appendToolCall(ToolCall(id: "completed", name: "Edit", input: [
+            "changes": [["path": .string(patch.path), "diff": .string(patch.diff)]],
+        ], result: "Applied"))
+        let restored = AppState.restoreLegacyPatchHunks(in: [legacyEdit], from: [message])
+        XCTAssertEqual(restored.first?.hunks.map(\.newLineOffset), [1, 8])
+        XCTAssertEqual(restored.first?.hunks.first?.newString, "context\nafter\n")
     }
 
     func testCheckoutBranchSurvivesSessionRenameWithoutAnAISummary() async {

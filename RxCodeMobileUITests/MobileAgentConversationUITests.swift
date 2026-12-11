@@ -1,8 +1,316 @@
+import CryptoKit
 import RxCodeCore
 import RxCodeSync
+import UIKit
 import XCTest
 
 final class MobileAgentConversationUITests: XCTestCase {
+    @MainActor
+    func testLongPressDeletesOnlyTheSelectedAgentBubble() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Nova")
+        let sessionID = UUID().uuidString
+        let session = SessionSummary(id: sessionID, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                     isPinned: false, isArchived: false, isStreaming: false)
+        let reply = ChatMessage(role: .assistant, content: "Delete this bubble.\n\nKeep this bubble.", isResponseComplete: true)
+        let fixtures = MockFixtures(projects: [], sessions: [session], branchBriefings: [], briefingPlans: [],
+                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [sessionID: [reply]],
+                                    agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: sessionID)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+        app.launch()
+        let agentTab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        agentTab.tap()
+        let bubbles = app.descendants(matching: .any).matching(identifier: "agent-bubble-incoming")
+        let selected = bubbles.matching(NSPredicate(format: "label CONTAINS %@", "Delete this bubble.")).firstMatch
+        let retained = bubbles.matching(NSPredicate(format: "label CONTAINS %@", "Keep this bubble.")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(retained.exists)
+        selected.press(forDuration: 0.6)
+        let delete = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        keepScreenshot("iPhone Agent message context menu", in: app)
+        delete.tap()
+        let confirmation = app.alerts["Delete Message?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["Delete"].tap()
+        XCTAssertTrue(selected.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(retained.exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        agentTab.tap()
+        XCTAssertTrue(retained.waitForExistence(timeout: 15))
+        XCTAssertFalse(selected.exists)
+    }
+
+    @MainActor
+    func testOpensMiniAppAndUpdatesItsLocalPreview() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Nova")
+        let sessionID = UUID().uuidString
+        let session = SessionSummary(id: sessionID, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                     isPinned: false, isArchived: false, isStreaming: false)
+        let appCall = ToolCall(id: "implementation-result", name: JSONUITool.ideName, input: [
+            "title": "Implementation Preview",
+            "summary": "Review the updated photo experience.",
+            "presentation": "mini_app",
+            "spec": [
+                "root": "root",
+                "elements": [
+                    "root": ["type": "Stack", "children": ["heading", "toggle", "button", "details"]],
+                    "heading": ["type": "Heading", "props": ["text": "Photo viewer"]],
+                    "toggle": ["type": "Toggle", "props": ["label": "Show details", "name": "details"]],
+                    "button": ["type": "Button", "props": [
+                        "label": "View changes", "action": ["type": "set", "name": "details", "value": true],
+                    ]],
+                    "details": ["type": "Text", "props": [
+                        "text": "Photos now fit the available space.",
+                        "visibleWhen": ["name": "details", "equals": true],
+                    ]],
+                ],
+            ],
+        ], result: "Added to the chat.")
+        var photo = ChatMessage(role: .assistant, content: "Here’s the updated view.")
+        photo.attachmentPaths = [.init(name: "Preview.png", path: "/tmp/Preview.png", type: "image")]
+        let card = ChatMessage(role: .assistant, blocks: [.toolCall(appCall)], isResponseComplete: true)
+        let fixtures = MockFixtures(projects: [], sessions: [session], branchBriefings: [],
+                                    briefingPlans: [], briefingDocuments: [], threadSummaries: [],
+                                    messagesBySession: [sessionID: [photo, card]],
+                                    agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: sessionID)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+        app.launch()
+        let agentTab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        agentTab.tap()
+        let open = app.buttons["json-ui-implementation-result"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        let loadingImage = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Loading image…")).firstMatch
+        XCTAssertTrue(loadingImage.exists, app.debugDescription)
+        keepScreenshot("Agent image loading and mini app card", in: app)
+
+        let surface = app.navigationBars["Implementation Preview"]
+        XCTAssertFalse(surface.exists)
+        open.tap()
+        XCTAssertTrue(surface.waitForExistence(timeout: 5))
+        let details = app.staticTexts["Photos now fit the available space."]
+        XCTAssertFalse(details.exists)
+        app.buttons["View changes"].tap()
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        app.buttons["Dismiss status"].tap()
+        keepScreenshot("Agent mini app full screen", in: app)
+        surface.buttons["Done"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func keepScreenshot(_ name: String, in app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    func testImageStackSwipesWithoutOpeningPhoto() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Photo Review Agent")
+        let session = SessionSummary(id: UUID().uuidString, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                     isPinned: false, isArchived: false, isStreaming: false)
+        let photoSize = CGSize(width: 420, height: 1180)
+        func photo(_ filename: String, endOfReply: Bool) -> ChatMessage {
+            var message = ChatMessage(role: .assistant, isResponseComplete: endOfReply)
+            message.attachmentPaths = [.init(name: filename, path: "/tmp/\(filename)", type: "image",
+                                             width: Int(photoSize.width), height: Int(photoSize.height))]
+            return message
+        }
+        let first = photo("First.png", endOfReply: false)
+        let second = photo("Second.png", endOfReply: true)
+        let messages = [
+            ChatMessage(role: .user, content: "Show me both photos."),
+            first,
+            ChatMessage(role: .assistant, content: "Here are both options."),
+            second,
+        ]
+        let fixtures = MockFixtures(projects: [], sessions: [session], branchBriefings: [], briefingPlans: [],
+                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [session.id: messages],
+                                    agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: session.id)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+
+        let png = UIGraphicsImageRenderer(size: photoSize).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: photoSize))
+            UIColor.systemYellow.setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 260, y: 180, width: 100, height: 100))
+            UIColor.systemIndigo.setFill()
+            context.fill(CGRect(x: 0, y: 980, width: photoSize.width, height: 200))
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString,
+                               "-uitest-cached-photo", [first.id, second.id].map(\.uuidString).joined(separator: ",")]
+        app.launchEnvironment["UITEST_PHOTO_PNG"] = png.base64EncodedString()
+        app.launch()
+        let agentTab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        agentTab.tap()
+
+        let count = app.buttons["agent-image-stack-count"]
+        let stack = app.descendants(matching: .any)["agent-image-stack"].firstMatch
+        XCTAssertTrue(stack.waitForExistence(timeout: 15))
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "1 of 2 images", timeout: 5))
+        stack.swipeLeft()
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "2 of 2 images", timeout: 5))
+        XCTAssertFalse(app.buttons["Done"].exists)
+
+        stack.swipeRight()
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "1 of 2 images", timeout: 5))
+        XCTAssertFalse(app.buttons["Done"].exists)
+        stack.swipeLeft()
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "2 of 2 images", timeout: 5))
+        keepScreenshot("Photo stack after swiping", in: app)
+
+        stack.tap()
+        let photoTitle = app.staticTexts["2 of 2"].firstMatch
+        let detailPhoto = app.images["Second.png"].firstMatch
+        XCTAssertTrue(photoTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(detailPhoto.waitForExistence(timeout: 5))
+        keepScreenshot("Selected photo detail after tapping", in: app)
+        XCTAssertLessThan(detailPhoto.frame.minY, photoTitle.frame.minY)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertGreaterThanOrEqual(detailPhoto.frame.maxY, app.frame.maxY - 4)
+        }
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(app.staticTexts["1 of 2"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        count.tap()
+        XCTAssertTrue(app.navigationBars["2 Images"].waitForExistence(timeout: 5))
+        let galleryPhotos = app.buttons.matching(identifier: "agent-image-gallery-cell")
+        XCTAssertEqual(galleryPhotos.count, 2)
+        galleryPhotos.firstMatch.tap()
+        let back = app.buttons["agent-photo-gallery-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(app.navigationBars["2 Images"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testAgentSentPhotoRendersFromEncryptedStorage() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Photo Review Agent")
+        let session = SessionSummary(id: UUID().uuidString, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                     isPinned: false, isArchived: false, isStreaming: false)
+        let fixture = try sentPhotoFixture()
+        let photo = fixture.message
+        let reference = try XCTUnwrap(photo.agentPhoto)
+        let expired = AgentPhotoReference(ticket: "synthetic-expired", key: reference.key, filename: "Expired.webp",
+                                          size: reference.size, expiresAt: .distantPast)
+        let expiredMessage = ChatMessage(role: .assistant, isResponseComplete: true, agentPhoto: expired)
+        let fixtures = MockFixtures(projects: [], sessions: [session], branchBriefings: [], briefingPlans: [],
+                                    briefingDocuments: [], threadSummaries: [],
+                                    messagesBySession: [session.id: [ChatMessage(role: .user, content: "Send me the mountain study.")]],
+                                    agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: session.id)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+        let photoURL = try server.serveEncryptedPhoto(fixture.ciphertext)
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex,
+                               "-flowcy.assistant.selection", agent.id.uuidString,
+                               "-uitest-agent-photo-url", photoURL.absoluteString]
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(app.staticTexts["Send me the mountain study."].waitForExistence(timeout: 12))
+        server.sendMessageUpdate(photo, in: session.id, kind: .messageAppended)
+
+        let bubble = app.buttons["agent-sent-photo"]
+        XCTAssertTrue(bubble.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(bubble.label, reference.filename)
+        if !photo.content.isEmpty { XCTAssertTrue(app.staticTexts[photo.content].exists) }
+        let sentScreenshot = XCTAttachment(screenshot: app.screenshot())
+        sentScreenshot.name = "rxcode-agent-sent-photo"
+        sentScreenshot.lifetime = .keepAlways
+        add(sentScreenshot)
+
+        bubble.tap()
+        XCTAssertTrue(app.staticTexts[reference.filename].firstMatch.waitForExistence(timeout: 5))
+        keepScreenshot("Single photo detail with glass title", in: app)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(bubble.waitForExistence(timeout: 5))
+
+        server.sendMessageUpdate(expiredMessage, in: session.id, kind: .messageAppended)
+        XCTAssertTrue(app.descendants(matching: .any)["agent-photo-expired"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons.matching(identifier: "agent-sent-photo").count, 1)
+        let expiredScreenshot = XCTAttachment(screenshot: app.screenshot())
+        expiredScreenshot.name = "rxcode-agent-photo-expired"
+        expiredScreenshot.lifetime = .keepAlways
+        add(expiredScreenshot)
+    }
+
+    private struct SentPhotoFixture: Decodable {
+        let message: ChatMessage
+        let ciphertext: Data
+    }
+
+    @MainActor
+    private func sentPhotoFixture() throws -> SentPhotoFixture {
+        // A desktop dispatch test can provide its exact emitted message and
+        // encrypted storage bytes for a local cross-app verification run.
+        if let encoded = ProcessInfo.processInfo.environment["RXCODE_SENT_PHOTO_FIXTURE"] {
+            return try JSONDecoder().decode(SentPhotoFixture.self, from: XCTUnwrap(Data(base64Encoded: encoded)))
+        }
+        let sky = UIColor(red: 0.26, green: 0.55, blue: 0.82, alpha: 1)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 420, height: 264)).image { context in
+            sky.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 420, height: 264))
+            UIColor(red: 1, green: 0.83, blue: 0.49, alpha: 1).setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 310, y: 35, width: 60, height: 60))
+            UIColor(red: 0.27, green: 0.37, blue: 0.58, alpha: 1).setFill()
+            let peaks = UIBezierPath()
+            peaks.move(to: CGPoint(x: 0, y: 206))
+            peaks.addLine(to: CGPoint(x: 128, y: 77))
+            peaks.addLine(to: CGPoint(x: 240, y: 190))
+            peaks.addLine(to: CGPoint(x: 308, y: 118))
+            peaks.addLine(to: CGPoint(x: 420, y: 206))
+            peaks.addLine(to: CGPoint(x: 420, y: 264))
+            peaks.addLine(to: CGPoint(x: 0, y: 264))
+            peaks.close()
+            peaks.fill()
+            UIColor(red: 0.14, green: 0.39, blue: 0.40, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 207, width: 420, height: 57))
+        }
+        let webp = try XCTUnwrap(WebPEncoder.encode(try XCTUnwrap(image.cgImage)))
+        let key = SymmetricKey(size: .bits256)
+        let ciphertext = try XCTUnwrap(AES.GCM.seal(webp, using: key).combined)
+        let reference = AgentPhotoReference(ticket: "synthetic-photo", key: key.withUnsafeBytes { Data($0) },
+                                            filename: "Mountain study.webp", size: webp.count,
+                                            expiresAt: .now.addingTimeInterval(7 * 24 * 60 * 60))
+        let photo = ChatMessage(role: .assistant, content: "Here’s the mountain study.", isResponseComplete: true, agentPhoto: reference)
+        return SentPhotoFixture(message: photo, ciphertext: ciphertext)
+    }
+
     @MainActor
     func testAssistantMenuKeepsScrollPositionDuringAgentUpdates() throws {
         continueAfterFailure = false
@@ -343,19 +651,20 @@ final class MobileAgentConversationUITests: XCTestCase {
         let fullPhoto = app.images["photo.png"]
         XCTAssertTrue(fullPhoto.exists)
         XCTAssertTrue(app.staticTexts["photo.png"].exists)
-        XCTAssertGreaterThanOrEqual(fullPhoto.frame.height, app.frame.height - 1)
-        XCTAssertGreaterThanOrEqual(fullPhoto.frame.width, app.frame.width - 1)
+        let fit = min(app.frame.width / size.width, app.frame.height / size.height)
         let initialHeight = fullPhoto.frame.height
+        XCTAssertEqual(fullPhoto.frame.width, size.width * fit, accuracy: 2)
+        XCTAssertEqual(initialHeight, size.height * fit, accuracy: 2)
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.doubleTap()
         XCTAssertGreaterThan(fullPhoto.frame.height, initialHeight * 1.5)
         center.doubleTap()
         XCTAssertEqual(fullPhoto.frame.height, initialHeight, accuracy: 2)
-        app.pinch(withScale: 0.5, velocity: -1)
-        let reducedHeight = fullPhoto.frame.height
-        XCTAssertLessThan(reducedHeight, app.frame.height - 1)
         app.pinch(withScale: 2, velocity: 1)
-        XCTAssertGreaterThan(fullPhoto.frame.height, reducedHeight)
+        let enlargedHeight = fullPhoto.frame.height
+        XCTAssertGreaterThan(enlargedHeight, initialHeight)
+        app.pinch(withScale: 0.5, velocity: -1)
+        XCTAssertLessThan(fullPhoto.frame.height, enlargedHeight)
         done.tap()
         photo.press(forDuration: 0.8)
         XCTAssertTrue(love.waitForExistence(timeout: 5))

@@ -19,6 +19,10 @@ public final class ChatThread {
     public var hasUnfinishedTurn: Bool? = nil
     @Attribute(.externalStorage) public var unfinishedTranscript: Data? = nil
 
+    /// Assistant photo messages added by RxCode, including in provider-owned transcripts.
+    @Attribute(.externalStorage) public var agentPhotoMessagesData: Data? = nil
+    @Attribute(.externalStorage) public var agentMessageDeletionsData: Data? = nil
+
     /// Per-provider native session/resume ids for this thread, keyed by
     /// `AgentProvider.rawValue` and JSON-encoded. Lets a single thread carry a
     /// distinct backend session id per provider it has run under, so switching

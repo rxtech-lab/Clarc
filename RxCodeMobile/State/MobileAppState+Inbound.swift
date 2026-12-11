@@ -192,7 +192,8 @@ extension MobileAppState {
                     // so an empty snapshot must also leave their messages intact.
                     let existing = messagesBySession[active]?.count ?? 0
                     if restoredThreadHistories.contains(active) {
-                        applyThreadHistoryPage(messages, hasMore: snap.activeSessionHasMore == true, session: active)
+                        applyThreadHistoryPage(messages, hasMore: snap.activeSessionHasMore == true,
+                                               session: active, agentRelayRevision: snap.agentRelayRevision)
                     } else if !messages.isEmpty || existing == 0 {
                         if messagesBySession[active] != messages {
                             messagesBySession[active] = messages
@@ -207,6 +208,9 @@ extension MobileAppState {
                     } else {
                         logger.warning("[MobileSync] refused to overwrite \(existing) messages with empty page for session=\(active, privacy: .public)")
                     }
+                }
+                if let deletions = snap.activeSessionAgentMessageDeletions {
+                    applyAgentMessageDeletions(deletions, session: active)
                 }
                 // A nil page acknowledges an unavailable transcript. Only a
                 // successful page (including []) establishes a history cache.
@@ -514,10 +518,11 @@ extension MobileAppState {
             }
         }
         lastSnapshotRequestAt = Date()
-        let payload = RequestSnapshotPayload(activeSessionID: activeSessionID, voiceCalls: voicePush.capabilities(for: activePairedDesktop))
+        let snapshotSession = hasActiveAgentRelayReplay ? nil : activeSessionID
+        let payload = RequestSnapshotPayload(activeSessionID: snapshotSession, voiceCalls: voicePush.capabilities(for: activePairedDesktop))
         do {
             try await client.send(.requestSnapshot(payload), toHex: pairedDesktopPubkey)
-            logger.info("[MobileSync] requested snapshot reason=\(reason, privacy: .public) activeSession=\(self.activeSessionID ?? "<nil>", privacy: .public) desktopKey=\(String(self.pairedDesktopPubkey.prefix(12)), privacy: .public)")
+            logger.info("[MobileSync] requested snapshot reason=\(reason, privacy: .public) activeSession=\(snapshotSession ?? "<nil>", privacy: .public) desktopKey=\(String(self.pairedDesktopPubkey.prefix(12)), privacy: .public)")
         } catch {
             logger.error("[MobileSync] snapshot request failed reason=\(reason, privacy: .public) desktopKey=\(String(self.pairedDesktopPubkey.prefix(12)), privacy: .public): \(error.localizedDescription, privacy: .public)")
         }

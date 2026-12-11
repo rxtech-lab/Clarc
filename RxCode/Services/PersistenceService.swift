@@ -199,9 +199,21 @@ actor PersistenceService: AppStatePersistenceService {
     /// - `.cliBacked` → CLI jsonl
     /// - `.legacyRxCode` / `.codexAppServer` / `.acpAgent` → RxCode's global json
     func loadFullSession(summary: ChatSession.Summary, cwd: String) async -> ChatSession? {
+        guard var session = await loadSessionAndPhotos(summary: summary, cwd: cwd) else { return nil }
+        let deletions = await threadReader?.agentMessageDeletions(sessionID: summary.id) ?? [:]
+        if !deletions.isEmpty {
+            for index in session.messages.indices {
+                session.messages[index].mergeAgentBubbleDeletions(deletions[session.messages[index].id])
+            }
+        }
+        return session
+    }
+
+    private func loadSessionAndPhotos(summary: ChatSession.Summary, cwd: String) async -> ChatSession? {
+        let photos = await threadReader?.agentPhotoMessages(sessionID: summary.id) ?? []
         if summary.hasUnfinishedTurn == true, let messages = await threadReader?.unfinishedMessages(sessionID: summary.id) {
             var session = summary.makeSession()
-            session.messages = messages
+            session.messages = Self.mergingAgentPhotos(photos, into: messages)
             return session
         }
         switch summary.origin {
@@ -218,10 +230,30 @@ actor PersistenceService: AppStatePersistenceService {
                     session?.messages[index].content = "Implement plan with approved design."
                 }
             }
-            return session
+            return Self.restoringAgentPhotos(photos, into: session, or: summary)
         case .legacyRxCode, .codexAppServer, .acpAgent:
-            return loadSessionSync(sessionId: summary.id)
+            return Self.restoringAgentPhotos(photos, into: loadSessionSync(sessionId: summary.id), or: summary)
         }
+    }
+
+    private static func restoringAgentPhotos(
+        _ photos: [ChatMessage], into session: ChatSession?, or summary: ChatSession.Summary
+    ) -> ChatSession? {
+        guard !photos.isEmpty else { return session }
+        var restored = session ?? summary.makeSession()
+        restored.messages = mergingAgentPhotos(photos, into: restored.messages)
+        return restored
+    }
+
+    static func mergingAgentPhotos(_ photos: [ChatMessage], into messages: [ChatMessage]) -> [ChatMessage] {
+        guard !photos.isEmpty else { return messages }
+        var merged = messages
+        let present = Set(merged.map(\.id))
+        for photo in photos where !present.contains(photo.id) {
+            let index = merged.firstIndex(where: { $0.timestamp > photo.timestamp }) ?? merged.endIndex
+            merged.insert(photo, at: index)
+        }
+        return merged
     }
 
     /// Compatibility accessor; new transcript locations never depend on project ID.

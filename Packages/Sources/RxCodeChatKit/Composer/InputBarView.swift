@@ -19,6 +19,46 @@ private struct FileMentionLookup: Equatable {
     let query: String
 }
 
+struct ComposerExpandedWidthPreferenceKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Measures the action row's unconstrained (expanded) horizontal width without
+/// duplicating its interactive controls or affecting its laid-out geometry.
+struct ComposerActionRowIdealWidthLayout: Layout {
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let row = subviews.first else { return .zero }
+        return row.sizeThatFits(proposal)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let row = subviews.first else { return }
+        row.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        if subviews.count > 1 {
+            let idealWidth = row.sizeThatFits(
+                ProposedViewSize(width: nil, height: bounds.height)
+            ).width
+            subviews[1].place(
+                at: bounds.origin,
+                proposal: ProposedViewSize(width: idealWidth, height: 0)
+            )
+        }
+    }
+}
+
 struct InputBarView<Accessory: View, TopAccessory: View>: View {
     @Environment(\.isAgentConversation) var isAgentConversation
     @Environment(\.offersCodingPlan) private var offersCodingPlan
@@ -29,6 +69,8 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     @State var inputEditor = ChatInputEditor()
 
     private let accessory: Accessory
+    private let leadingAccessory: AnyView?
+    private let footerAccessory: AnyView?
     private let topAccessory: TopAccessory
     private let injectedChatBridge: ChatBridge?
     private let injectedWindowState: WindowState?
@@ -57,8 +99,20 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     /// Non-private because the queue UI lives in an InputBarView extension in
     /// another file; it renders these as an inline "still queued" note.
     @State var steerDeclinedIDs: Set<UUID> = []
+    @State private var expandedActionRowWidth: CGFloat = 0
 
-    init(accessory: Accessory, @ViewBuilder topAccessory: () -> TopAccessory) {
+    /// Horizontal padding outside `composerActionRow` (inner 14pt * 2 + outer 8pt * 2)
+    /// plus a small rounding margin so `ViewThatFits` reliably expands at the threshold.
+    private static var composerHorizontalChrome: CGFloat { 48 }
+
+    init(
+        leadingAccessory: AnyView? = nil,
+        footerAccessory: AnyView? = nil,
+        accessory: Accessory,
+        @ViewBuilder topAccessory: () -> TopAccessory
+    ) {
+        self.leadingAccessory = leadingAccessory
+        self.footerAccessory = footerAccessory
         self.accessory = accessory
         self.topAccessory = topAccessory()
         self.injectedChatBridge = nil
@@ -71,6 +125,8 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
         accessory: Accessory,
         @ViewBuilder topAccessory: () -> TopAccessory
     ) {
+        self.leadingAccessory = nil
+        self.footerAccessory = nil
         self.accessory = accessory
         self.topAccessory = topAccessory()
         self.injectedChatBridge = chatBridge
@@ -114,10 +170,15 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            inputComposer
-            .padding(.horizontal, 14)
-            .padding(.top, 16)
-            .padding(.bottom, 10)
+            VStack(spacing: 0) {
+                inputComposer
+                    .padding(.horizontal, 14)
+                    .padding(.top, 16)
+                    .padding(.bottom, 10)
+                if let footerAccessory, !isAgentConversation {
+                    composerFooter(footerAccessory)
+                }
+            }
             .background(ClaudeTheme.inputBackground)
             .clipShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusPill))
             .overlay(
@@ -242,6 +303,10 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
             shortcuts = ChatShortcutRegistry.currentShortcuts
         }
         .frame(maxWidth: .infinity)
+        .preference(
+            key: ComposerExpandedWidthPreferenceKey.self,
+            value: expandedActionRowWidth > 0 ? expandedActionRowWidth + Self.composerHorizontalChrome : 0
+        )
         .rxCodeAttachmentPreviews()
         .contentShape(Rectangle())
         .onTapGesture { inputFocusTrigger = UUID() }
@@ -269,15 +334,42 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                 .accessibilityIdentifier("video-start-image-required")
             }
             inputTextField
-            composerActionRow
+            ComposerActionRowIdealWidthLayout {
+                composerActionRow
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        ceil(proxy.size.width)
+                    } action: { width in
+                        expandedActionRowWidth = width
+                    }
+            }
         }
         .disabled(awaitingPlanDecision)
         .opacity(awaitingPlanDecision ? 0.55 : 1.0)
         .animation(.easeInOut(duration: 0.15), value: awaitingPlanDecision)
     }
 
+    /// Context strip docked to the bottom of the composer card — where and how
+    /// the next turn runs (project, branch, permission mode), kept apart from
+    /// the send-side controls in the action row.
+    private func composerFooter(_ content: AnyView) -> some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(ClaudeTheme.inputBorder.opacity(0.7))
+                .frame(height: 1)
+            content
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .background(ClaudeTheme.surfaceSecondary.opacity(0.35))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composer-context-footer")
+    }
+
     private var composerActionRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: leadingAccessory == nil ? 10 : 6) {
             attachButton
 
             if chatBridge.studioKind.isStudio {
@@ -294,6 +386,11 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
 
             if isAgentConversation {
                 Spacer(minLength: 0)
+            } else if leadingAccessory != nil {
+                Spacer(minLength: 0)
+                accessory
+                // Model and thinking-level pickers sit just left of the send button.
+                leadingAccessory
             } else {
                 accessory
                     .frame(maxWidth: .infinity, alignment: .leading)

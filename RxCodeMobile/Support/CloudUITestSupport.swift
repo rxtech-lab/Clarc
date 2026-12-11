@@ -43,9 +43,15 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
         } else if path == "/api/v1/docs/repositories/quick-search" {
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "q" })?.value ?? ""
-            let name = "Cloud Workspace"
-            let matches = query.isEmpty || name.localizedCaseInsensitiveContains(query)
-            object = ["items": matches ? [["id": "quick-search-project", "displayName": name]] : []]
+            var projects = [["id": "quick-search-project", "displayName": "Cloud Workspace"]]
+            if ProcessInfo.processInfo.arguments.contains("-uitest-project-mention-results") {
+                projects.append(contentsOf: (1...6).map { index in
+                    ["id": "quick-search-project-\(index)", "displayName": "Cloud Workflow \(index)"]
+                })
+            }
+            object = ["items": projects.filter { project in
+                query.isEmpty || project["displayName"]?.localizedCaseInsensitiveContains(query) == true
+            }]
         } else if path == "/api/v1/docs/repositories" {
             if ProcessInfo.processInfo.arguments.contains("-uitest-project-cards") {
                 object = ["items": [

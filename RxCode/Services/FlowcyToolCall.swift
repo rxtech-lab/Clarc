@@ -28,10 +28,31 @@ nonisolated struct FlowcyToolCall {
         "inputSchema": IDEToolRegistry.createPlanStoryboard.inputSchema,
     ])
 
+    static let searchMCPTools = IDETool(
+        name: "rxcode_search_mcp_tools",
+        description: "Find additional MCP tools by server name or purpose. Matching tools are available in the next model step.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: ["type": "object", "properties": ["query": ["type": "string"]], "required": ["query"]]
+    )
+
+    var mcpSearchQuery: String? {
+        guard name == Self.searchMCPTools.name else { return nil }
+        return input["query"]?.stringValue ?? ""
+    }
+
+    static func matchingMCPTools(_ tools: [IDETool], query: String) -> [IDETool] {
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return tools }
+        return tools.filter { tool in
+            words.allSatisfy { tool.description.localizedCaseInsensitiveContains($0) || tool.name.localizedCaseInsensitiveContains($0) }
+        }
+    }
+
     private enum Action {
         case storyboard([String: JSONValue])
         case terminal(String)
         case question([String: JSONValue])
+        case managed(String, [String: JSONValue])
     }
 
     let id: String
@@ -42,17 +63,18 @@ nonisolated struct FlowcyToolCall {
         case .storyboard: "show_ui"
         case .terminal: "bash"
         case .question: IDEToolRegistry.askUser.name
+        case .managed(let name, _): name
         }
     }
     var displayName: String { name == "bash" ? "Bash" : name }
     var input: [String: JSONValue] {
         switch action {
         case .terminal(let command): ["command": .string(command)]
-        case .question(let arguments), .storyboard(let arguments): arguments
+        case .question(let arguments), .storyboard(let arguments), .managed(_, let arguments): arguments
         }
     }
 
-    init?(event: JSONValue, terminalEnabled: Bool, questionEnabled: Bool, storyboardEnabled: Bool = false) {
+    init?(event: JSONValue, terminalEnabled: Bool, questionEnabled: Bool, storyboardEnabled: Bool = false, managedNames: Set<String> = []) {
         guard let id = event["id"]?.stringValue, !id.isEmpty,
               let arguments = event["arguments"]?.objectValue else { return nil }
         switch event["name"]?.stringValue {
@@ -66,6 +88,8 @@ nonisolated struct FlowcyToolCall {
         case IDEToolRegistry.askUser.name where questionEnabled:
             guard (try? IDEUserQuestion(.object(arguments))) != nil else { return nil }
             action = .question(arguments)
+        case let name? where managedNames.contains(name):
+            action = .managed(name, arguments)
         default: return nil
         }
         self.id = id
@@ -77,10 +101,15 @@ nonisolated struct FlowcyToolCall {
 
     init?(saved: ToolCall) {
         let parts = saved.id.split(separator: ":", maxSplits: 2)
-        guard saved.name == "Bash", parts.count == 3, parts[0] == "flowcy",
-              let command = saved.input["command"]?.stringValue else { return nil }
+        guard parts.count == 3, parts[0] == "flowcy" else { return nil }
         id = String(parts[2])
-        action = .terminal(command)
+        if saved.name == "Bash", let command = saved.input["command"]?.stringValue {
+            action = .terminal(command)
+        } else if saved.name.hasPrefix("mcp_route_") {
+            action = .managed(saved.name, saved.input)
+        } else {
+            return nil
+        }
     }
 
     var callPart: JSONValue {
@@ -97,6 +126,25 @@ nonisolated struct FlowcyToolCall {
         let localID = localID(streamID: request.streamId)
         try Task.checkCancellation()
         switch action {
+        case .managed(let name, let arguments):
+            guard let tools = request.inProcessTools else { throw IDEToolError.notSupported("This turn has no MCP tools.") }
+            if request.permissionMode != .bypassPermissions {
+                let decision = await permission.requestDecision(
+                    toolUseId: localID, sessionId: sessionID, toolName: name, toolInput: arguments,
+                    mode: request.permissionMode
+                )
+                try Task.checkCancellation()
+                guard CodexAppServer.isApprovalDecision(decision) else {
+                    return UserMessage(toolUseId: localID, content: "The user denied this MCP tool call.", isError: true)
+                }
+            }
+            do {
+                let result = try await tools.call(name, .object(arguments))
+                return UserMessage(toolUseId: localID, content: result.prettyJSONString, isError: result["isError"]?.boolValue == true)
+            } catch {
+                try Task.checkCancellation()
+                return UserMessage(toolUseId: localID, content: error.localizedDescription, isError: true)
+            }
         case .storyboard(let arguments):
             guard let tools = request.inProcessTools else { throw IDEToolError.notSupported("No active debate.") }
             do {

@@ -91,6 +91,7 @@ struct SettingsView: View {
         case .notifications:
             NotificationsSettingsTab(onOpenMobileSettings: { selectedPane = .mobile })
         case .agent: AgentSettingsTab()
+        case .memory: MemorySettingsTab()
         case .media: MediaGenerationSettingsTab()
         case .message: ChatSettingsTab(scrollRequest: scrollRequest)
         case .commands: CommandsSettingsTab()
@@ -143,8 +144,6 @@ struct GeneralSettingsTab: View {
                 cacheSection.id(SettingsSection.storage)
                 ClaudeThemeDivider()
                 AgentPromptsSettingsSection().id(SettingsSection.prompts)
-                ClaudeThemeDivider()
-                MemorySettingsSection().id(SettingsSection.memory)
                 ClaudeThemeDivider()
                 HooksSettingsSection().id(SettingsSection.hooks)
                 ClaudeThemeDivider()

@@ -29,6 +29,15 @@ nonisolated struct PlanStudioMessage: Codable, Identifiable, Sendable {
     }
 }
 
+nonisolated struct DesignSubmission: Codable, Identifiable, Sendable {
+    var id: UUID { message.id }
+    let baseVersionID: UUID?
+    let message: PlanStudioMessage
+    let commentIDs: Set<UUID>
+    let issues: [DesignIssue]
+    let cwd: String
+}
+
 /// A change queued for one storyboard scene until the user sends it.
 nonisolated struct StoryboardRefinement: Identifiable, Equatable, Sendable {
     /// The scene this comment belongs to.

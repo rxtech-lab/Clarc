@@ -281,6 +281,146 @@ struct TranscriptMessageSliderTests {
         #expect(try await waitForLayout(in: host) { clip.bounds.minY > earlier })
     }
 
+    /// A gradual trackpad scroll away from a short pinned live turn must stay
+    /// in history while the turn keeps streaming.
+    @Test func gradualScrollAwayFromPinnedTurnSurvivesStreaming() async throws {
+        _ = NSApplication.shared
+        let bridge = ChatBridge()
+        let state = WindowState()
+        state.currentSessionId = "pinned-scroll-test"
+        bridge.messages = (1...8).flatMap { turn in
+            [ChatMessage(role: .user, content: "Question \(turn)"),
+             ChatMessage(role: .assistant, content: String(repeating: "Reply \(turn) line.\n", count: 6),
+                         isResponseComplete: true)]
+        }
+        bridge.messages.append(ChatMessage(role: .user, content: String(repeating: "Resume the interrupted job. ", count: 8)))
+        bridge.messages.append(ChatMessage(role: .assistant, content: "Checking status", isStreaming: true))
+        bridge.isStreaming = true
+        bridge.streamingStartDate = Date()
+        let host = NSHostingView(rootView: MessageListView().environment(bridge).environment(state))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 520, height: 520),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let table = try #require(await waitForScrollableTable(in: host))
+        let scroll = try #require(table.enclosingScrollView)
+        let clip = scroll.contentView
+        try await Task.sleep(for: .milliseconds(400))
+        try #require(await waitForLayout(in: host) {
+            abs(clip.documentVisibleRect.maxY - table.bounds.maxY) < 2
+                && table.rect(ofRow: table.numberOfRows - 1).height > 40
+        }, "The short live turn should rest at the top with reserved space below it.")
+
+        var tick = 0
+        func stream() {
+            tick += 1
+            bridge.liveOutputTokens = tick * 37
+            let reply = bridge.messages.count - 1
+            if tick.isMultiple(of: 3) {
+                bridge.messages[reply].appendText(" .")
+            }
+        }
+
+        // Scroll up the way a trackpad does: many small offsets in one live
+        // scroll, with layout and stream updates landing between them.
+        let center = NotificationCenter.default
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        for _ in 0..<16 {
+            var target = clip.bounds
+            target.origin.y -= 14
+            clip.scroll(to: clip.constrainBoundsRect(target).origin)
+            scroll.reflectScrolledClipView(clip)
+            center.post(name: NSView.boundsDidChangeNotification, object: clip)
+            stream()
+            for _ in 0..<2 {
+                host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                try await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        let readingOffset = clip.bounds.minY
+        try #require(clip.documentVisibleRect.maxY < table.bounds.maxY - 100,
+                     "The gesture should have moved away from the live turn. Offset \(readingOffset).")
+
+        for _ in 0..<40 {
+            stream()
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+            try #require(abs(clip.bounds.minY - readingOffset) < 2,
+                         "Streaming must not pull the reader back to the pinned turn. Expected \(readingOffset), got \(clip.bounds.minY).")
+        }
+    }
+
+    /// Overscrolling past the end of a pinned live turn and springing back
+    /// must leave the turn pinned.
+    @Test func elasticBounceAtPinnedTurnKeepsItPinned() async throws {
+        _ = NSApplication.shared
+        let bridge = ChatBridge()
+        let state = WindowState()
+        state.currentSessionId = "pinned-bounce-test"
+        let prompt = (1...3).map { "\($0). " + String(repeating: "Improve the image loading screen. ", count: 5) }
+            .joined(separator: "\n")
+        bridge.messages = [
+            ChatMessage(role: .user, content: prompt),
+            ChatMessage(role: .assistant, content: "Tracing how agent messages render images.", isStreaming: true),
+        ]
+        bridge.isStreaming = true
+        bridge.streamingStartDate = Date()
+        let host = NSHostingView(rootView: MessageListView().environment(bridge).environment(state))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 520, height: 520),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        func tailHeight(_ table: NSTableView) -> CGFloat { table.rect(ofRow: table.numberOfRows - 1).height }
+        let table = try #require(await waitForLayout(in: host) {
+            guard let table = findView(NSTableView.self, in: host) else { return false }
+            return findView(TranscriptScrollReader.Reader.self, in: table)?.surface != nil
+                && table.numberOfRows >= 4 && tailHeight(table) > 120
+        } ? findView(NSTableView.self, in: host) : nil)
+        let scroll = try #require(table.enclosingScrollView)
+        let clip = scroll.contentView
+        try await Task.sleep(for: .milliseconds(400))
+        host.layoutSubtreeIfNeeded()
+        let pinnedOffset = clip.bounds.minY
+        let maxOffset = max(0, table.bounds.height - clip.bounds.height)
+        try #require(abs(pinnedOffset - maxOffset) < 1, "The pinned turn should rest at the end.")
+
+        let center = NotificationCenter.default
+        for _ in 0..<3 {
+            center.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+            // A trackpad swipe past the end rubber-bands, then springs back
+            // to the end before the live scroll finishes.
+            for overscroll in [10.0, 24, 36, 22, 9, 0] {
+                clip.setBoundsOrigin(CGPoint(x: 0, y: maxOffset + overscroll))
+                center.post(name: NSView.boundsDidChangeNotification, object: clip)
+                bridge.liveOutputTokens += 11
+                for _ in 0..<2 {
+                    host.layoutSubtreeIfNeeded()
+                    window.displayIfNeeded()
+                    try await Task.sleep(for: .milliseconds(16))
+                }
+            }
+            center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        host.layoutSubtreeIfNeeded()
+        #expect(abs(clip.bounds.minY - pinnedOffset) < 2,
+                "The bounce should return to the pinned turn. Expected \(pinnedOffset), got \(clip.bounds.minY).")
+
+        // A pinned turn gives up reserved space as its reply grows. A released
+        // one keeps that space fixed below the reply.
+        let reservedBefore = tailHeight(table)
+        bridge.messages[1].appendText("\n" + String(repeating: "More streamed output for the reply.\n", count: 4))
+        #expect(try await waitForLayout(in: host) { tailHeight(table) < reservedBefore - 30 },
+                "The live turn should still be pinned after the bounce. Reserved \(reservedBefore), now \(tailHeight(table)).")
+    }
+
     @Test(arguments: [true, false])
     func scrollingRespectsMessageSliderVisibility(showsSlider: Bool) async throws {
         _ = NSApplication.shared

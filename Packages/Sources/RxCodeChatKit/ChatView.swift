@@ -5,11 +5,17 @@ import RxCodeCore
 #if os(macOS)
 
 public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAccessory: View>: View {
+    private static var defaultEmptyStateMaxWidth: CGFloat { 720 }
+
     @Environment(WindowState.self) private var windowState
     @Environment(ChatBridge.self) private var chatBridge
+    @State private var composerExpandedWidth: CGFloat = 0
 
     private let showsStatusLine: Bool
     private let inputAccessory: InputAccessory
+    private let leadingInputAccessory: AnyView?
+    private let composerFooter: AnyView?
+    private let statusAccessory: AnyView?
     private let bottomAccessory: BottomAccessory
     private let aboveInputAccessory: AboveInputAccessory
 
@@ -19,10 +25,58 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
         @ViewBuilder bottomAccessory: () -> BottomAccessory = { EmptyView() },
         @ViewBuilder aboveInputAccessory: () -> AboveInputAccessory = { EmptyView() }
     ) {
+        self.init(showsStatusLine: showsStatusLine, leadingInputAccessory: nil, inputAccessory: inputAccessory,
+                  bottomAccessory: bottomAccessory, aboveInputAccessory: aboveInputAccessory,
+                  composerFooter: nil, statusAccessory: nil)
+    }
+
+    public init<LeadingInputAccessory: View, StatusAccessory: View>(
+        showsStatusLine: Bool = true,
+        @ViewBuilder leadingInputAccessory: () -> LeadingInputAccessory,
+        @ViewBuilder inputAccessory: () -> InputAccessory,
+        @ViewBuilder bottomAccessory: () -> BottomAccessory = { EmptyView() },
+        @ViewBuilder aboveInputAccessory: () -> AboveInputAccessory = { EmptyView() },
+        @ViewBuilder statusAccessory: () -> StatusAccessory
+    ) {
+        self.init(showsStatusLine: showsStatusLine, leadingInputAccessory: AnyView(leadingInputAccessory()),
+                  inputAccessory: inputAccessory, bottomAccessory: bottomAccessory,
+                  aboveInputAccessory: aboveInputAccessory, composerFooter: nil,
+                  statusAccessory: AnyView(statusAccessory()))
+    }
+
+    /// Adds a context strip docked under the composer card (project, branch,
+    /// permission mode).
+    public init<LeadingInputAccessory: View, ComposerFooter: View, StatusAccessory: View>(
+        showsStatusLine: Bool = true,
+        @ViewBuilder leadingInputAccessory: () -> LeadingInputAccessory,
+        @ViewBuilder inputAccessory: () -> InputAccessory,
+        @ViewBuilder bottomAccessory: () -> BottomAccessory = { EmptyView() },
+        @ViewBuilder aboveInputAccessory: () -> AboveInputAccessory = { EmptyView() },
+        @ViewBuilder composerFooter: () -> ComposerFooter,
+        @ViewBuilder statusAccessory: () -> StatusAccessory
+    ) {
+        self.init(showsStatusLine: showsStatusLine, leadingInputAccessory: AnyView(leadingInputAccessory()),
+                  inputAccessory: inputAccessory, bottomAccessory: bottomAccessory,
+                  aboveInputAccessory: aboveInputAccessory, composerFooter: AnyView(composerFooter()),
+                  statusAccessory: AnyView(statusAccessory()))
+    }
+
+    private init(
+        showsStatusLine: Bool,
+        leadingInputAccessory: AnyView?,
+        inputAccessory: () -> InputAccessory,
+        bottomAccessory: () -> BottomAccessory,
+        aboveInputAccessory: () -> AboveInputAccessory,
+        composerFooter: AnyView?,
+        statusAccessory: AnyView?
+    ) {
         self.showsStatusLine = showsStatusLine
+        self.leadingInputAccessory = leadingInputAccessory
+        self.composerFooter = composerFooter
         self.inputAccessory = inputAccessory()
         self.bottomAccessory = bottomAccessory()
         self.aboveInputAccessory = aboveInputAccessory()
+        self.statusAccessory = statusAccessory
     }
 
     private var isEmptyState: Bool {
@@ -64,7 +118,7 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
                 bottomAccessory
             }
 
-            if showsStatusLine { StatusLineView() }
+            if showsStatusLine { StatusLineView(accessory: statusAccessory) }
         }
         .coordinateSpace(.named(AtMentionPopupPlacement.coordinateSpace))
         .background(ClaudeTheme.background)
@@ -122,7 +176,7 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
             .padding(.bottom, 12)
             .accessibilityIdentifier("computer-use-session-banner")
         } else {
-            InputBarView(accessory: inputAccessory) {
+            InputBarView(leadingAccessory: leadingInputAccessory, footerAccessory: composerFooter, accessory: inputAccessory) {
                 aboveInputAccessory
             }
         }
@@ -138,23 +192,63 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
         return String(localized: "How can I help you?", bundle: .module)
     }
 
+    private var emptyStateSubtitle: String? {
+        guard let project = windowState.selectedProject, !project.isGlobalChat else { return nil }
+        return (project.path as NSString).abbreviatingWithTildeInPath
+    }
+
+    private var emptyStateHeader: some View {
+        VStack(spacing: 10) {
+            Image(systemName: windowState.selectedProject?.isGlobalChat == false ? "folder.fill" : "sparkles")
+                .font(.system(size: ClaudeTheme.size(17), weight: .medium))
+                .foregroundStyle(ClaudeTheme.accent)
+                .frame(width: 40, height: 40)
+                .background(ClaudeTheme.accentSubtle, in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusMedium))
+                .overlay {
+                    RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusMedium)
+                        .strokeBorder(ClaudeTheme.accent.opacity(0.25), lineWidth: 1)
+                }
+                .accessibilityHidden(true)
+
+            Text(emptyStateTitle)
+                .font(.system(size: ClaudeTheme.size(24), weight: .semibold))
+                .foregroundStyle(ClaudeTheme.textPrimary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+
+            if let emptyStateSubtitle {
+                Text(verbatim: emptyStateSubtitle)
+                    .font(.system(size: ClaudeTheme.size(12), design: .monospaced))
+                    .foregroundStyle(ClaudeTheme.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(emptyStateSubtitle)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var emptyStateMaxWidth: CGFloat {
+        max(Self.defaultEmptyStateMaxWidth, composerExpandedWidth)
+    }
+
     private var emptyStateLayout: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 24)
 
-            VStack(spacing: 20) {
-                Text(emptyStateTitle)
-                    .font(.system(size: ClaudeTheme.size(22), weight: .medium))
-                    .foregroundStyle(ClaudeTheme.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .padding(.horizontal, 24)
+            VStack(spacing: 22) {
+                emptyStateHeader
 
                 composer
                 bottomAccessory
             }
-            .frame(maxWidth: 720)
+            .frame(maxWidth: emptyStateMaxWidth)
             .frame(maxWidth: .infinity)
+            .onPreferenceChange(ComposerExpandedWidthPreferenceKey.self) { width in
+                composerExpandedWidth = width
+            }
 
             Spacer(minLength: 24)
         }

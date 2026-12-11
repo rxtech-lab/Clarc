@@ -159,8 +159,6 @@ extension ClaudeCodeServer {
             args += ["--no-session-persistence", "--tools", "Read,Glob,Grep"]
             if mcpConfigPath != nil {
                 args += ["--allowedTools", IDEToolRegistry.qualifiedAskUserName, IDEToolRegistry.mcpToolPrefix + IDEToolRegistry.createPlanStoryboard.name]
-            } else {
-                args.append("--strict-mcp-config")
             }
         } else if toolPolicy.role == .mainAgent {
             // The CLI leaves every other built-in tool out of the session, in all
@@ -168,7 +166,6 @@ extension ClaudeCodeServer {
             let tools = BackendToolPolicy.mainAgentClaudeTools.joined(separator: ",")
             args += ["--tools", tools]
             if !permissionMode.skipsHookPipeline { args += ["--allowedTools", tools] }
-            if mcpConfigPath == nil { args.append("--strict-mcp-config") }
         } else if !permissionMode.skipsHookPipeline {
             // Pre-approve safe tools that don't need to go through hooks via --allowedTools.
             // This eliminates HTTP round-trips from internal agent mechanics like Read/Grep/Task,
@@ -191,8 +188,9 @@ extension ClaudeCodeServer {
             args += ["--settings", hookSettingsPath]
         }
 
+        args.append("--strict-mcp-config")
         if let mcpConfigPath {
-            args += ["--strict-mcp-config", "--mcp-config", mcpConfigPath]
+            args += ["--mcp-config", mcpConfigPath]
         }
 
         // Assemble the system-prompt additions for this turn into a single

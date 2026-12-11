@@ -11,6 +11,7 @@ struct WebPickedElement: Identifiable, Equatable {
     let elementID: String
     let elementLabel: String
     var selectedText: String? = nil
+    var anchorRect: CGRect? = nil
 }
 
 /// Verified offscreen render result ready to be promoted into a live Design Studio window.
@@ -370,6 +371,7 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
     private(set) var canGoForward: Bool = false
     private(set) var loadingStatus: String?
     var previewError: String?
+    var pageNavigationMessage: String?
     private(set) var failedVersionID: UUID?
     var pickedElement: WebPickedElement?
 
@@ -381,6 +383,7 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
     @ObservationIgnored private var forwardObservation: NSKeyValueObservation?
     @ObservationIgnored private var isClosed = false
     @ObservationIgnored private var pendingVersionID: UUID?
+    @ObservationIgnored private var pendingPage: (route: WebDesignRoute, navigation: WKNavigation)?
 
     var activePort: UInt16? { activeServer?.port }
 
@@ -469,6 +472,8 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
         previewError = nil
         failedVersionID = nil
         pickedElement = nil
+        pageNavigationMessage = nil
+        pendingPage = nil
 
         verified.webView.navigationDelegate = self
         attachObservers(to: verified.webView)
@@ -478,12 +483,10 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
         oldServer?.stop(removeWorkingDirectory: true)
     }
 
-    func navigate(to routePath: String) {
+    func navigate(to route: WebDesignRoute) {
         guard let server = activeServer, let webView = activeWebView else { return }
-        let normalized = WebDesignRoute.normalizePath(routePath)
-        let target = server.url(for: normalized)
-        currentPath = normalized
-        webView.load(URLRequest(url: target))
+        pageNavigationMessage = nil
+        pendingPage = webView.load(URLRequest(url: server.url(for: route.path))).map { (route, $0) }
     }
 
     func goBack() {
@@ -500,13 +503,14 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
 
     /// Inspect the DOM element under a view point in `activeWebView` for Web element commenting.
     func pickElement(at viewPoint: CGPoint, in webView: WKWebView, refineSelection: Bool = false) {
-        guard let version = displayedVersion, let web = version.web else { return }
+        guard activeWebView === webView, let version = displayedVersion, let web = version.web else { return }
+        let pageURL = webView.url
         let y = webView.isFlipped ? viewPoint.y - webView.bounds.minY : webView.bounds.maxY - viewPoint.y
         let x = viewPoint.x - webView.bounds.minX
         Task { @MainActor [weak self] in
             guard let self else { return }
             let script = """
-            const scale = window.innerWidth / Math.max(1, width);
+            const scale = Math.max(1, window.innerWidth) / Math.max(1, width);
             const cx = pointerX * scale;
             const cy = pointerY * scale;
             const selection = refineSelection ? window.getSelection() : null;
@@ -520,7 +524,9 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
             const target = tagged || hit;
             const id = tagged ? tagged.getAttribute('data-rxcode-id') : ('page:' + (window.location.pathname || '/'));
             const label = (target.getAttribute?.('aria-label') || target.getAttribute?.('title') || target.innerText || target.tagName || id).trim().replace(/\\s+/g, ' ').slice(0, 80);
-            return { id, label, selectedText, path: window.location.pathname || '/' };
+            const rect = selectedText ? range.getBoundingClientRect() : hit.getBoundingClientRect();
+            const anchor = [rect.left / scale, rect.top / scale, rect.width / scale, rect.height / scale];
+            return { id, label, selectedText, anchor, path: window.location.pathname || '/' };
             """
             guard let result = try? await webView.callAsyncJavaScript(
                 script,
@@ -528,20 +534,28 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
                 in: nil,
                 contentWorld: .defaultClient
             ) as? [String: Any],
-                  self.activeWebView === webView, self.displayedVersion?.id == version.id,
+                  self.activeWebView === webView, self.displayedVersion?.id == version.id, webView.url == pageURL,
                   let elementID = result["id"] as? String else { return }
             let rawPath = result["path"] as? String ?? self.currentPath
             let pagePath = WebDesignRoute.normalizePath(rawPath)
             let pageName = web.route(for: pagePath)?.name ?? pagePath
             let rawLabel = (result["label"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let label = rawLabel.isEmpty ? elementID : rawLabel
+            let pointer = CGRect(x: x, y: y, width: 1, height: 1)
+            let viewport = CGRect(origin: .zero, size: webView.bounds.size)
+            var anchor = pointer
+            if let bounds = result["anchor"] as? [Double], bounds.count == 4, bounds.allSatisfy(\.isFinite) {
+                let visible = CGRect(x: bounds[0], y: bounds[1], width: bounds[2], height: bounds[3]).intersection(viewport)
+                if !visible.isEmpty { anchor = visible }
+            }
             self.pickedElement = WebPickedElement(
                 versionID: version.id,
                 pagePath: pagePath,
                 pageName: pageName,
                 elementID: elementID,
                 elementLabel: label,
-                selectedText: (result["selectedText"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                selectedText: (result["selectedText"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                anchorRect: anchor
             )
         }
     }
@@ -552,6 +566,7 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
         loadTask?.cancel()
         loadTask = nil
         pendingVersionID = nil
+        pendingPage = nil
         detachObservers()
         activeWebView?.navigationDelegate = nil
         activeWebView?.stopLoading()
@@ -568,7 +583,7 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
     private func attachObservers(to webView: WKWebView) {
         urlObservation = webView.observe(\.url, options: [.new]) { [weak self] view, _ in
             Task { @MainActor [weak self] in
-                guard let self, let url = view.url else { return }
+                guard let self, self.activeWebView === view, self.pendingPage == nil, let url = view.url else { return }
                 self.syncPath(from: url)
             }
         }
@@ -595,20 +610,41 @@ final class WebDesignPreviewController: NSObject, WKNavigationDelegate {
 
     private func syncPath(from url: URL) {
         if let port = activeServer?.port, url.host == "127.0.0.1", url.port == Int(port) {
-            currentPath = WebDesignRoute.normalizePath(url.path)
+            let path = WebDesignRoute.normalizePath(url.path)
+            if currentPath != path { pageNavigationMessage = nil }
+            currentPath = path
         }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard activeWebView === webView else { return }
         if let url = webView.url { syncPath(from: url) }
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard activeWebView === webView else { return }
         if let url = webView.url { syncPath(from: url) }
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
+        guard let page = pendingPage, page.navigation === navigation else { return }
+        pendingPage = nil
+        if currentPath != page.route.path {
+            pageNavigationMessage = String(localized: "\(page.route.name) redirected to \(currentPath). Try opening it from the site preview.")
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard let page = pendingPage, page.navigation === navigation else { return }
+        pendingPage = nil
+        let failure = error as NSError
+        guard failure.domain != NSURLErrorDomain || failure.code != NSURLErrorCancelled else { return }
+        pageNavigationMessage = String(localized: "Could not open \(page.route.name). \(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        self.webView(webView, didFail: navigation, withError: error)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {

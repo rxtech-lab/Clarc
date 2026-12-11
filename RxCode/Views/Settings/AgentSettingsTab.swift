@@ -22,6 +22,8 @@ struct AgentSettingsTab: View {
     }
 
     @Environment(\.dismiss) private var dismiss
+    @State private var mcpClient: ACPClientSpec?
+    @State private var showFlowcyMCP = false
     @State private var showInstall = false
     @State private var pendingRemoval: ACPClientSpec?
     @State private var editingClient: ACPClientSpec?
@@ -109,6 +111,12 @@ struct AgentSettingsTab: View {
             }
         }
 
+        .sheet(item: $mcpClient) { client in
+            AgentMCPServersSheet(title: client.displayName, agentID: AppState.mcpAgentID(provider: .acp, acpClientID: client.id))
+        }
+        .sheet(isPresented: $showFlowcyMCP) {
+            AgentMCPServersSheet(title: "Flowcy", agentID: AppState.mcpAgentID(provider: .flowcy))
+        }
         .sheet(item: $editingClient) { client in
             ACPClientEditorSheet(
                 client: client,
@@ -175,6 +183,12 @@ struct AgentSettingsTab: View {
     private var installedSection: some View {
         VStack(spacing: 8) {
             LocalAgentSettingsRow()
+            LabeledContent("Flowcy") {
+                Button("MCP Servers…") { showFlowcyMCP = true }
+                    .controlSize(.small)
+            }
+            .padding(10)
+            .background(ClaudeTheme.surfacePrimary, in: RoundedRectangle(cornerRadius: 8))
             if appState.claudeInstalled {
                 AgentRuntimeSettingsView(runtime: .claude, catalog: false)
             }
@@ -277,6 +291,7 @@ struct AgentSettingsTab: View {
                 Button("Sign Out") { signOut(client) }
                     .disabled(signingOutClientID != nil)
             }
+            Button("MCP Servers…") { mcpClient = client }
             Button("Edit…") { editingClient = client }
             Divider()
             Button("Remove", role: .destructive) { pendingRemoval = client }

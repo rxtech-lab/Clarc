@@ -1,9 +1,18 @@
 extension CodingPlanUITests {
     static let acpClient = #"""
-    import json, pathlib, subprocess, sys, time, uuid
+    import json, os, pathlib, subprocess, sys, time, uuid
+
+    finish_draft = pathlib.Path(sys.argv[1])
+    probe_gate = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else None
+    model = os.environ.get("RXCODE_PLAN_FIXTURE_MODEL")
+    effort = "quick"
 
     def emit(payload):
         print(json.dumps(dict(jsonrpc="2.0", **payload)), flush=True)
+
+    def thinking_config():
+        return [{"id": "depth", "category": "thought_level", "type": "select", "currentValue": effort,
+                 "options": [{"value": "quick", "name": "Quick"}, {"value": "deep", "name": "Deep"}]}]
 
     def ask_user(servers):
         server = next(item for item in servers if item["name"] == "rxcode-ide")
@@ -31,6 +40,18 @@ extension CodingPlanUITests {
         elif method == "session/new":
             servers = call["params"]["mcpServers"]
             result = {"sessionId": str(uuid.uuid4())}
+            if probe_gate is not None and model == "alternate-model":
+                if not servers:
+                    probe_gate.with_suffix(".started").touch()
+                    deadline = time.monotonic() + 14
+                    while not probe_gate.exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    assert probe_gate.exists(), "The UI did not release the reasoning probe"
+                result["configOptions"] = thinking_config()
+        elif method == "session/set_config_option" and probe_gate is not None:
+            assert model == "alternate-model" and call["params"]["configId"] == "depth"
+            effort = call["params"]["value"]
+            result = {"configOptions": thinking_config()}
         elif method == "session/prompt":
             params = call["params"]
             prompt = params["prompt"][0]["text"]
@@ -50,29 +71,32 @@ extension CodingPlanUITests {
             elif "You are hosting" in prompt:
                 answer = "Review storage and reopening."
             elif "As host, reply to the user's latest messages" in prompt:
-                pathlib.Path(sys.argv[1]).with_name("reply-prompt").write_text(prompt)
+                finish_draft.with_name("reply-prompt").write_text(prompt)
                 answer = "A backup lets you recover settings." if "Why keep a backup?" in prompt and "Keep a local backup." in prompt else "Missing context."
             elif "You are reviewer 1." in prompt:
                 answer = "<!-- Protect writes. -->\n```suggestion\nSave settings.\n---\nSave settings atomically.\n```"
             elif "You are reviewer 2." in prompt:
-                pathlib.Path(sys.argv[1]).with_name("reviewer-2-prompt").write_text(prompt)
+                finish_draft.with_name("reviewer-2-prompt").write_text(prompt)
                 answer = "The acceptance check covers reopening."
             elif "You are the host." in prompt:
                 answer = "## Implementation\n\nSave settings atomically and verify reopening."
             elif "Return the plan itself" in prompt:
-                pathlib.Path(sys.argv[1]).with_name("draft-prompt").write_text(prompt)
+                finish_draft.with_name("draft-prompt").write_text(prompt)
                 emit({"method": "session/update", "params": {"sessionId": params["sessionId"],
                       "update": {"sessionUpdate": "tool_call", "toolCallId": "read-brief", "kind": "read",
                                  "title": "Read requirements", "status": "in_progress", "rawInput": {"path": "Plan requirements.md"}}}})
                 emit({"method": "session/update", "params": {"sessionId": params["sessionId"],
                       "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "## Implementation\n\nPersist stable keys.\n\n"}}}})
                 deadline = time.monotonic() + 90
-                while not pathlib.Path(sys.argv[1]).exists() and time.monotonic() < deadline:
+                while not finish_draft.exists() and time.monotonic() < deadline:
                     time.sleep(0.05)
                 emit({"method": "session/update", "params": {"sessionId": params["sessionId"],
                       "update": {"sessionUpdate": "tool_call_update", "toolCallId": "read-brief",
                                  "status": "completed", "rawOutput": "Support reopening."}}})
                 answer = "Save settings."
+            elif probe_gate is not None and "Implement this approved plan and verify the result." in prompt:
+                assert "Save settings atomically and verify reopening." in prompt
+                answer = f"Implementation complete using {model} with {effort} effort."
             else:
                 answer = "Implementation complete."
             emit({"method": "session/update", "params": {"sessionId": params["sessionId"],

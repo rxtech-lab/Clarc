@@ -33,11 +33,11 @@ public enum JSONUITool {
         public var summary: String?
     }
 
-    /// Where the view is shown: inline in the transcript, or in a dialog over the chat that a
-    /// card in the transcript reopens.
+    /// Where the view is shown and whether opening it is initiated by the user.
     public enum Presentation: String, Sendable, Hashable, CaseIterable {
         case inline
         case dialog
+        case miniApp = "mini_app"
     }
 
     public static func payload(from input: [String: JSONValue]) -> Payload {
@@ -64,7 +64,7 @@ public enum JSONUITool {
     public static func validated(_ arguments: JSONValue, supportsDialog: Bool = true) throws -> (payload: Payload, spec: JSONUISpec, message: String) {
         let payload = payload(from: arguments.objectValue ?? [:])
         if let raw = arguments["presentation"]?.stringValue, Presentation(rawValue: raw.lowercased()) == nil {
-            throw JSONUIToolError(message: "Unknown `presentation` \"\(raw)\". Use \"inline\" or \"dialog\".")
+            throw JSONUIToolError(message: "Unknown `presentation` \"\(raw)\". Use \"inline\", \"dialog\", or \"mini_app\".")
         }
         guard let spec = payload.spec else {
             throw JSONUIToolError(message: "Missing `spec`: pass an object { root, elements } where elements maps ids to { type, props, children? }.")
@@ -74,6 +74,9 @@ public enum JSONUITool {
             throw JSONUIToolError(message: "The view was not shown. Fix these problems and call again:\n" + issues.map { "- \($0)" }.joined(separator: "\n"))
         }
         let name = payload.title.map { "\"\($0)\"" } ?? "The view"
+        if payload.presentation == .miniApp {
+            return (payload, spec, "\(name) was added to the chat as a mini app. The user can open it from its card.")
+        }
         let place = supportsDialog && payload.presentation == .dialog
             ? "in a dialog; the chat shows a card that reopens it"
             : "in the chat"
@@ -126,6 +129,9 @@ public enum JSONUITool {
     Local form actions do not call tools, execute commands, persist data, or send answers back to the agent.
     The tool returns immediately. Form values are temporary and reset when the view is recreated.
     A host may explicitly supply a submission callback; standard chat rendering captures values locally only.
+    Set `props.visibleWhen` to `{ name: "input-name", equals: <value> }` to show content when an input matches.
+    In a Stack, add a Toggle named "details" and a Text with `visibleWhen: { name: "details", equals: true }`.
+    The text appears when the toggle is on.
 
     Leaves:
     - Heading { text, level?: 1-3 }
@@ -153,7 +159,9 @@ public enum JSONUITool {
     `presentation`: "inline" (default) draws the view in the chat. Always use inline unless the user explicitly asks \
     to open the view in a dialog or window, regardless of how large the view is. "dialog" opens it in a dialog over \
     the chat instead, and the chat shows a small card that reopens it; the thread's Views list keeps it after the \
-    user closes it. The call returns without waiting for the dialog to close.
+    user closes it. Use "mini_app" to share an implementation result as a tappable card in the Agent tab.
+    Include a short title and summary. Use images, text, and local controls to present the result.
+    The user opens it full screen on mobile or in a sheet on desktop. The call returns immediately.
     """
 
     public static let inputSchema: JSONValue = {
@@ -189,7 +197,7 @@ public enum JSONUITool {
                 "presentation": .object([
                     "type": .string("string"),
                     "enum": .array(Presentation.allCases.map { .string($0.rawValue) }),
-                    "description": .string("inline (default, preferred) draws the view in the chat. Use dialog only when the user explicitly asks for a dialog or window; it opens the view in a dialog, with a card in the chat to reopen it."),
+                    "description": .string("inline draws the view in chat. dialog opens it immediately. mini_app shares a card the user taps to open full screen on mobile or in a desktop sheet."),
                 ]),
             ]),
             "required": .array([.string("spec")]),

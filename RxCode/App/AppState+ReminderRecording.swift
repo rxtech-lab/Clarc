@@ -118,7 +118,6 @@ extension AppState {
         let spec = MCPServerSpec(name: "release-tests", command: "/usr/bin/python3",
                                  args: ["-I", "-B", take.root.appending(path: "release_tests.py").path, "--stdio"])
         try await mcp.add(spec: spec, scope: .local, projectPath: project.path)
-        try await mcp.setToolAccess(name: spec.name, ["testReminderFiresOnce": .information])
         try await marketplace.seedReminderTestingSkill()
     }
 

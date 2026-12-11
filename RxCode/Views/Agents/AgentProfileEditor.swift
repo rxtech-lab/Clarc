@@ -152,6 +152,9 @@ struct AgentProfileEditor: View {
                         TextField("Fallback model", text: $profile.computerUse.openSourceModel)
                     }
                 }
+                if !isNew {
+                    AgentMCPServersSection(agentID: AppState.mcpAgentID(provider: .localAgent, profileID: profile.id))
+                }
             }
             .formStyle(.grouped)
             .navigationTitle(isNew ? "New Agent" : "Edit Agent")

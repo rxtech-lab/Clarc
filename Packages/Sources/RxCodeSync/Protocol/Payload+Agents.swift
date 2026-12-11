@@ -108,6 +108,10 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
     /// Whether sending a message again with the same ID is safe. `nil` from a
     /// Mac that would pass it to the agent twice.
     public var recognizesRepeatedMessages: Bool?
+    /// Whether this desktop can publish its personal Agent transcripts to the relay.
+    public var supportsAgentRelay: Bool?
+    /// A tag for comparing signed-in accounts inside the encrypted hub.
+    public var agentRelayAccountTag: String?
 
     public init(
         workspaceID: String? = nil,
@@ -119,7 +123,9 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         canCaptureScreen: Bool = false,
         canControlInput: Bool = false,
         hooks: [AgentHookInfo]? = nil,
-        recognizesRepeatedMessages: Bool? = nil
+        recognizesRepeatedMessages: Bool? = nil,
+        supportsAgentRelay: Bool? = nil,
+        agentRelayAccountTag: String? = nil
     ) {
         self.workspaceID = workspaceID
         self.agents = agents
@@ -131,11 +137,13 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         self.canControlInput = canControlInput
         self.hooks = hooks
         self.recognizesRepeatedMessages = recognizesRepeatedMessages
+        self.supportsAgentRelay = supportsAgentRelay
+        self.agentRelayAccountTag = agentRelayAccountTag
     }
 
     private enum CodingKeys: String, CodingKey {
         case workspaceID, agents, memory, jobs, schedules, remoteAccess, canCaptureScreen, canControlInput, hooks
-        case recognizesRepeatedMessages
+        case recognizesRepeatedMessages, supportsAgentRelay, agentRelayAccountTag
     }
 
     public init(from decoder: Decoder) throws {
@@ -150,6 +158,8 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
         canControlInput = (try? c.decodeIfPresent(Bool.self, forKey: .canControlInput)) ?? false
         hooks = try? c.decodeIfPresent([AgentHookInfo].self, forKey: .hooks)
         recognizesRepeatedMessages = try? c.decodeIfPresent(Bool.self, forKey: .recognizesRepeatedMessages)
+        supportsAgentRelay = try? c.decodeIfPresent(Bool.self, forKey: .supportsAgentRelay)
+        agentRelayAccountTag = try? c.decodeIfPresent(String.self, forKey: .agentRelayAccountTag)
     }
 
     public func agent(id: UUID) -> AgentHubAgent? { agents.first { $0.id == id } }
@@ -193,6 +203,7 @@ public struct AgentRequestPayload: Codable, Sendable {
         case createAgent
         case updateAgent
         case clearMessages
+        case deleteMessage
         case deleteAgent
         /// Returns the agent's conversation thread, creating none.
         case openConversation
@@ -208,6 +219,11 @@ public struct AgentRequestPayload: Codable, Sendable {
         case addMemory
         case updateMemory
         case deleteMemory
+        case memoryListScopes
+        case memoryListCollections
+        case memoryListDocuments
+        case memoryReadGraph
+        case memoryApplyGraph
         case upsertSchedule
         case deleteSchedule
         case setScheduleEnabled
@@ -250,11 +266,17 @@ public struct AgentRequestPayload: Codable, Sendable {
     }
     public var attachmentService: AttachmentServiceRequest?
     public var chatImage: ChatImage?
+    public var messageDeletion: AgentMessageDeletion?
+    public var messageSessionID: String?
     public var attachments: [AgentAttachmentReference]?
     public var attachment: AgentAttachmentReference?
     public var newSession: NewSessionRequestPayload?
     public var memory: AgentMemoryNote?
     public var memoryID: UUID?
+    public var memoryProjectID: UUID?
+    public var memoryCollection: String?
+    public var memoryPageToken: String?
+    public var graphChange: AgentMemoryGraph.Change?
     public var schedule: ScheduledTask?
     public var scheduleID: UUID?
     public var enabled: Bool?
@@ -272,9 +294,15 @@ public struct AgentRequestPayload: Codable, Sendable {
         attachment: AgentAttachmentReference? = nil,
         attachments: [AgentAttachmentReference]? = nil,
         chatImage: ChatImage? = nil,
+        messageDeletion: AgentMessageDeletion? = nil,
+        messageSessionID: String? = nil,
         attachmentService: AttachmentServiceRequest? = nil,
         memory: AgentMemoryNote? = nil,
         memoryID: UUID? = nil,
+        memoryProjectID: UUID? = nil,
+        memoryCollection: String? = nil,
+        memoryPageToken: String? = nil,
+        graphChange: AgentMemoryGraph.Change? = nil,
         schedule: ScheduledTask? = nil,
         scheduleID: UUID? = nil,
         enabled: Bool? = nil,
@@ -289,11 +317,17 @@ public struct AgentRequestPayload: Codable, Sendable {
         self.agentID = agentID
         self.attachmentService = attachmentService
         self.chatImage = chatImage
+        self.messageDeletion = messageDeletion
+        self.messageSessionID = messageSessionID
         self.attachments = attachments
         self.attachment = attachment
         self.text = text
         self.memory = memory
         self.memoryID = memoryID
+        self.memoryProjectID = memoryProjectID
+        self.memoryCollection = memoryCollection
+        self.memoryPageToken = memoryPageToken
+        self.graphChange = graphChange
         self.schedule = schedule
         self.scheduleID = scheduleID
         self.enabled = enabled
@@ -306,6 +340,26 @@ public struct AgentRequestPayload: Codable, Sendable {
 
 /// Desktop → mobile: how an `AgentRequestPayload` ended.
 public struct AgentResultPayload: Codable, Sendable {
+    public struct MemoryScopeOption: Codable, Sendable, Equatable, Identifiable {
+        public let id: UUID
+        public let name: String
+
+        public init(id: UUID, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public struct MemoryCatalog: Codable, Sendable {
+        public let activeStore: String
+        public let collections: [MemoryCollectionSummary]
+
+        public init(activeStore: String, collections: [MemoryCollectionSummary]) {
+            self.activeStore = activeStore
+            self.collections = collections
+        }
+    }
+
     public let clientRequestID: UUID
     public let ok: Bool
     public let error: String?
@@ -318,6 +372,10 @@ public struct AgentResultPayload: Codable, Sendable {
     public var messageID: UUID?
     public var registration: AgentAttachmentTransfer.Registration?
     public var downloadURL: URL?
+    public var memoryScopes: [MemoryScopeOption]?
+    public var memoryCatalog: MemoryCatalog?
+    public var memoryPage: MemoryDatabasePage?
+    public var memoryGraph: AgentMemoryGraph?
 
     public init(clientRequestID: UUID, ok: Bool, error: String? = nil, agentID: UUID? = nil, sessionID: String? = nil, attachment: AgentAttachmentReference? = nil) {
         self.attachment = attachment

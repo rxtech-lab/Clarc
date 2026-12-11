@@ -7,8 +7,8 @@ struct MCPSettingsTab: View {
     @Environment(AppState.self) private var appState
 
     @State private var showEditor = false
+    @State private var showMarketplace = false
     @State private var authenticationServer: MCPServerInfo?
-    @State private var accessServer: MCPServerInfo?
     @State private var pendingRemoval: MCPServerInfo?
     @State private var actionError: String?
 
@@ -42,9 +42,9 @@ struct MCPSettingsTab: View {
                 return result
             }
         }
-        .sheet(item: $accessServer) { MCPToolAccessSheet(server: $0) }
+        .sheet(isPresented: $showMarketplace) { MCPMarketplaceSheet() }
         .sheet(item: $authenticationServer) { server in
-            MCPOAuthSheet(server: server) { await appState.probeMCPServer(info: server) }
+            MCPServerAuthenticationSheet(server: server)
         }
         .alert("Remove MCP server?", isPresented: removalBinding, presenting: pendingRemoval) { server in
             Button("Cancel", role: .cancel) { pendingRemoval = nil }
@@ -89,8 +89,9 @@ struct MCPSettingsTab: View {
             .disabled(appState.mcpIsLoading)
             .help("Refresh & Test All")
 
-            Button {
-                showEditor = true
+            Menu {
+                Button("Browse Marketplace…", systemImage: "storefront") { showMarketplace = true }
+                Button("Add Manually…", systemImage: "slider.horizontal.3") { showEditor = true }
             } label: {
                 Label("Add Server", systemImage: "plus")
                     .font(.system(size: ClaudeTheme.size(12)))
@@ -154,6 +155,11 @@ struct MCPSettingsTab: View {
 
     // MARK: - Server section
 
+    private var orderedServers: [MCPServerInfo] {
+        let servers = appState.mcpServers
+        return servers.filter { $0.marketplace != nil } + servers.filter { $0.marketplace == nil }
+    }
+
     private var serverSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .lastTextBaseline, spacing: 8) {
@@ -175,13 +181,12 @@ struct MCPSettingsTab: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             } else {
                 VStack(spacing: 6) {
-                    ForEach(appState.mcpServers) { server in
+                    ForEach(orderedServers) { server in
                         MCPServerRow(
                             server: server,
                             projectPath: appState.activeProjectPath,
                             probe: appState.mcpProbeResults[server.id],
                             isProbing: appState.mcpInFlightProbes.contains(server.id),
-                            onAccess: { accessServer = server },
                             onTest: { Task { await appState.probeMCPServer(info: server) } },
                             onAuthenticate: { authenticationServer = server },
                             onGlobalEnabledChange: { enabled in
@@ -231,7 +236,6 @@ private struct MCPServerRow: View {
     let projectPath: String?
     let probe: MCPProbeResult?
     let isProbing: Bool
-    let onAccess: () -> Void
     let onTest: () -> Void
     let onAuthenticate: () -> Void
     let onGlobalEnabledChange: (Bool) -> Void
@@ -246,11 +250,17 @@ private struct MCPServerRow: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 statusDot
+                if server.isMCPRouter || server.marketplace?.iconURL != nil {
+                    MCPMarketplaceIcon(url: server.marketplace?.iconURL, isMCPRouter: server.isMCPRouter, size: 30)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(verbatim: server.name)
                             .font(.system(size: ClaudeTheme.size(13), weight: .medium))
                         transportBadge
+                        if server.marketplace != nil {
+                            marketplaceBadge
+                        }
                         if inProject && server.projectOverride != .inherit {
                             overrideBadge
                         }
@@ -277,10 +287,9 @@ private struct MCPServerRow: View {
                     .help(toggleHelp)
 
                 Menu {
-                    if server.transport != .stdio {
+                    if server.transport != .stdio || server.marketplace?.fields.isEmpty == false {
                         Button("Authentication…", systemImage: "person.crop.circle.badge.checkmark", action: onAuthenticate)
                     }
-                    Button("Agent Tool Access…", systemImage: "person.badge.key", action: onAccess)
                     Button(isProbing ? "Testing…" : "Test connection", action: onTest)
                         .disabled(isProbing || !server.effectiveEnabled)
                     if probe != nil {
@@ -420,6 +429,16 @@ private struct MCPServerRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
+    private var marketplaceBadge: some View {
+        Text("Marketplace")
+            .font(.system(size: ClaudeTheme.size(10), weight: .medium))
+            .foregroundStyle(ClaudeTheme.accent)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(ClaudeTheme.accent.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
 }
 
 private struct MCPServerDetailsSheet: View {
@@ -433,11 +452,7 @@ private struct MCPServerDetailsSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "server.rack")
-                    .font(.title2)
-                    .foregroundStyle(ClaudeTheme.accent)
-                    .frame(width: 42, height: 42)
-                    .background(ClaudeTheme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                MCPMarketplaceIcon(url: server.marketplace?.iconURL, isMCPRouter: server.isMCPRouter, size: 42)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: server.name).font(.headline)
                     Text("MCP Server Details")

@@ -57,10 +57,11 @@ extension AppState {
     /// state when available, otherwise from disk (cached). `nil` only when the
     /// session genuinely can't be located.
     func fullMobileMessages(for resolvedID: String) async -> [ChatMessage]? {
+        let hidesAgentPhotoArguments = agentContext(forSession: resolvedID)?.role == .conversation
         if let state = sessionStates[resolvedID], !state.messages.isEmpty || state.isStreaming {
             return messagesWithPlanDecisions(
                 rehydrateDetectedToolChanges(in: cleanLoadedMessages(state.messages), sessionId: resolvedID),
-                summaries: state.planDecisionSummaries
+                summaries: state.planDecisionSummaries, hidesAgentPhotoArguments: hidesAgentPhotoArguments
             )
         }
         // Runtime metadata can exist before the transcript is loaded.
@@ -68,7 +69,7 @@ extension AppState {
         if let cache = mobileFullMessageCache, cache.sessionID == resolvedID {
             return messagesWithPlanDecisions(
                 rehydrateDetectedToolChanges(in: cache.messages, sessionId: resolvedID),
-                summaries: summaries
+                summaries: summaries, hidesAgentPhotoArguments: hidesAgentPhotoArguments
             )
         }
         guard let summary = allSessionSummaries.first(where: { $0.id == resolvedID }),
@@ -85,7 +86,7 @@ extension AppState {
             sessionId: resolvedID
         )
         mobileFullMessageCache = (resolvedID, cleaned)
-        return messagesWithPlanDecisions(cleaned, summaries: summaries)
+        return messagesWithPlanDecisions(cleaned, summaries: summaries, hidesAgentPhotoArguments: hidesAgentPhotoArguments)
     }
 
     /// Bake persisted plan decisions into `ExitPlanMode` tool results before
@@ -97,19 +98,35 @@ extension AppState {
     /// mobile plan banner reappears after a decision.
     func messagesWithPlanDecisions(
         _ messages: [ChatMessage],
-        summaries: [String: String]
+        summaries: [String: String],
+        hidesAgentPhotoArguments: Bool = false
     ) -> [ChatMessage] {
-        // Every message list sent to paired devices passes here, so it also
-        // carries the phone copies of files the agent sent.
-        messages.map { messageWithAgentFileTransfers(messageWithPlanDecisions($0, summaries: summaries)) }
+        // Every message list sent to paired devices also carries the phone
+        // copies of files the agent sent.
+        messages.map {
+            let message = messageWithPlanDecisions($0, summaries: summaries, hidesAgentPhotoArguments: hidesAgentPhotoArguments)
+            return messageWithAgentFileTransfers(message)
+        }
     }
 
     func messageWithPlanDecisions(
         _ message: ChatMessage,
-        summaries: [String: String]
+        summaries: [String: String],
+        hidesAgentPhotoArguments: Bool = false
     ) -> ChatMessage {
-        guard !summaries.isEmpty else { return message }
         var result = message
+        if hidesAgentPhotoArguments {
+            let name = IDEToolRegistry.sendAttachmentTool.name
+            for index in result.blocks.indices {
+                guard let call = result.blocks[index].toolCall else { continue }
+                let identifier = call.actionNameIdentifier
+                guard identifier == name || identifier == IDEToolRegistry.mcpToolPrefix + name ||
+                        identifier == "mcp__" + name else { continue }
+                // Keep tool activity intact while withholding host-only parameters and error details.
+                result.blocks[index].toolCall?.input = [:]
+                result.blocks[index].toolCall?.result = call.result == nil ? nil : (call.isError ? "Photo send failed." : "Photo sent.")
+            }
+        }
         for block in message.blocks {
             guard let toolCall = block.toolCall,
                   PlanLogic.isExitPlanMode(toolCall),
@@ -193,19 +210,11 @@ extension AppState {
         let resolvedID = resolveCurrentSessionId(request.sessionID)
 
         // This Turn: every file edited in the thread session (SwiftData history).
-        let editSummaries = threadStore.fetchFileEdits(sessionId: resolvedID)
-            .map { $0.toSummary() }
-            .filter { !PlanLogic.isPlanFilePath($0.path) }
+        let editSummaries = await loadThreadDiffPreview(sessionId: resolvedID)
         let unboundedEdits = await withTaskGroup(of: (Int, SyncFileEdit).self) { group in
             for (index, summary) in editSummaries.enumerated() {
                 group.addTask {
-                    let fullFileDiff = await Self.mobileFullFileDiff(
-                        path: summary.path,
-                        hunks: summary.hunks,
-                        originalContent: summary.originalContent,
-                        isDeleted: summary.isDeleted,
-                        preferHunks: summary.hasExternalInterleaving
-                    )
+                    let fullFileDiff = await Self.mobileFullFileDiff(for: summary)
                     return (index, SyncFileEdit(
                         path: summary.path,
                         name: summary.name,

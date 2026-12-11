@@ -12,6 +12,11 @@ struct AgentConversationProjectionTests {
         return .toolCall(ToolCall(id: id, name: "mcp__rxcode-ide__ide__agent_send_text", input: input, result: "Sent."))
     }
 
+    private func sendImage(_ name: String, transfer: AgentFileTransfer? = nil) -> MessageBlock {
+        let file = AgentSentFile(kind: "image", name: name, file: "/tmp/agent-files/\(name)", transfer: transfer)
+        return .toolCall(ToolCall(id: UUID().uuidString, name: "ide__agent_send_image", result: file.encoded()))
+    }
+
     private func texts(_ items: [ChatTranscriptListItem]) -> [String] {
         items.compactMap { item in
             guard case .message(let message) = item.kind, message.role == .assistant else { return nil }
@@ -56,6 +61,25 @@ struct AgentConversationProjectionTests {
         ]
         let items = ChatTranscriptListItem.items(for: messages, agentConversation: true)
         #expect(texts(items) == ["Hello from before", "All good."])
+    }
+
+    @Test("relayed photo messages and captions appear after explicit messaging starts")
+    func relayedPhotosAfterMessagingTools() {
+        let photo = AgentPhotoReference(ticket: "photo", key: Data(repeating: 1, count: 32),
+                                        filename: "Photo.webp", size: 10, expiresAt: .distantFuture)
+        let messages = [
+            ChatMessage(role: .assistant, blocks: [send("Here are the photos.")], isResponseComplete: true),
+            ChatMessage(role: .assistant, content: "A caption", isResponseComplete: true, agentPhoto: photo),
+            ChatMessage(role: .assistant, isResponseComplete: true, agentPhoto: photo),
+        ]
+        let items = ChatTranscriptListItem.items(for: messages, agentConversation: true)
+        #expect(items.count == 3)
+        #expect(texts(items) == ["Here are the photos.", "A caption", ""])
+        guard case .message(let shown) = items.last?.kind else {
+            Issue.record("Missing photo without a caption")
+            return
+        }
+        #expect(shown.agentPhoto == photo)
     }
 
     @Test("a streaming turn hides its plain text")
@@ -121,6 +145,81 @@ struct AgentConversationProjectionTests {
         #expect(projected.localChatImagePaths == [image.file])
         let decoded = try #require(AgentSentFile.decode(image.encoded()))
         #expect(decoded == image)
+    }
+
+    @Test("an image call with several photos becomes one attachment per photo, in order, with sizes")
+    func sentImageAlbum() throws {
+        let transfer = AgentFileTransfer(ticket: String(repeating: "b", count: 64), key: Data(repeating: 2, count: 32),
+                                         size: 10, filename: "b.webp", expiresAt: nil)
+        let files = [
+            AgentSentFile(kind: "image", name: "a.png", file: "/tmp/agent-files/1/a.png", width: 1600, height: 900),
+            AgentSentFile(kind: "image", name: "b.png", file: "/tmp/agent-files/2/b.png", transfer: transfer, width: 900, height: 1600),
+            AgentSentFile(kind: "image", name: "c.png", file: "/tmp/agent-files/3/c.png"),
+        ]
+        let combined = try #require(AgentSentFile.combined(files))
+        // Older readers see the first photo at the top level.
+        #expect(combined.file == files[0].file)
+        let reply = ChatMessage(role: .assistant, blocks: [
+            .toolCall(ToolCall(id: "i", name: "ide__agent_send_image",
+                               input: ["paths": .array(files.map { .string($0.name) })], result: combined.encoded())),
+        ])
+        let projected = AgentConversationProjection.visibleMessage(reply)
+        #expect(projected.attachmentPaths.map(\.path) == files.map(\.file))
+        #expect(projected.attachmentPaths.map(\.imageOrientation) == [.landscape, .portrait, nil])
+        #expect(projected.attachmentPaths[1].transfer == transfer)
+        #expect(AgentMessagingTool.sentFiles(of: reply.blocks[0].toolCall!).count == 3)
+        // A single file encodes without the album list.
+        #expect(AgentSentFile.combined([files[0]])?.images == nil)
+    }
+
+    @Test("photo cards have one fixed size per orientation")
+    func photoCardSizes() {
+        let landscape = AgentImageMetrics.cardSize(.landscape)
+        let portrait = AgentImageMetrics.cardSize(.portrait)
+        #expect(landscape.width > landscape.height)
+        #expect(portrait.height > portrait.width)
+        #expect(ImageOrientation(width: 100, height: 100) == .landscape)
+        let stack = AgentImageMetrics.stackSize([.landscape, .portrait])
+        #expect(stack.width >= landscape.width && stack.height >= portrait.height)
+    }
+
+    @Test("a reply stacks photos across text rows and keeps each photo's source and reaction")
+    func stacksPhotosAcrossText() throws {
+        let before = ChatMessage(role: .assistant, blocks: [send("Here are the screenshots.")])
+        let first = ChatMessage(role: .assistant, blocks: [sendImage("home.png")])
+        let caption = ChatMessage(role: .assistant, blocks: [send("The settings view is below.")])
+        let transfer = AgentFileTransfer(ticket: String(repeating: "a", count: 64), key: Data(repeating: 1, count: 32),
+                                         size: 10, filename: "settings.webp", expiresAt: nil)
+        let second = ChatMessage(role: .assistant, blocks: [sendImage("settings.png", transfer: transfer)])
+        let third = ChatMessage(role: .assistant, blocks: [sendImage("profile.png"), send("The profile also passed.")],
+                                isResponseComplete: true)
+        let reaction = ChatMessage(role: .user, content: AgentMessageMarkup.tapback(.like, on: second.imageQuote(at: 0)))
+        let messages = [before, first, caption, second, third, reaction]
+        let items = ChatTranscriptListItem.items(for: messages, agentConversation: true)
+
+        #expect(items.map(\.id) == [before, first, caption, third].map { ChatTranscriptListItem.message($0).id })
+        let stack = try #require(items.first { $0.id == ChatTranscriptListItem.message(first).id })
+        #expect(stack.groupedPhotos?.map(\.attachment.name) == ["home.png", "settings.png", "profile.png"])
+        #expect(stack.imageSourceMessages.map(\.id) == [first.id, second.id, third.id])
+        let secondPhoto = try #require(stack.groupedPhotos?.first { $0.message.id == second.id })
+        #expect(secondPhoto.attachment.transfer == transfer)
+        #expect(secondPhoto.quote == second.imageQuote(at: 0))
+        #expect(stack.agentLayout?.reactions[second.imageQuote(at: 0)]?.user == .like)
+        #expect(items.last?.groupedPhotos == [])
+        #expect(ChatTranscriptListItem.agentReplyTexts(in: messages, since: .distantPast) ==
+                ["Here are the screenshots.", "The settings view is below.", "The profile also passed."])
+    }
+
+    @Test("a completed response or a user message bounds photo grouping")
+    func keepsPhotosInTheirResponse() {
+        let first = ChatMessage(role: .assistant, blocks: [sendImage("one.png")])
+        let hiddenCompletion = ChatMessage(role: .assistant, content: "Private text", isResponseComplete: true)
+        let second = ChatMessage(role: .assistant, blocks: [sendImage("two.png")])
+        let user = ChatMessage(role: .user, content: "Send the next photo.")
+        let third = ChatMessage(role: .assistant, blocks: [sendImage("three.png")], isStreaming: true)
+        let items = ChatTranscriptListItem.items(for: [first, hiddenCompletion, second, user, third], agentConversation: true)
+        #expect(items.count == 4)
+        #expect(items.allSatisfy { $0.groupedPhotos == nil })
     }
 
     @Test("tool names are recognized however the runtime prefixed them")

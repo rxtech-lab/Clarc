@@ -1,5 +1,6 @@
 import CryptoKit
 import ImageIO
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
 import SwiftUI
@@ -24,6 +25,33 @@ struct MobileAgentPhoto: View {
             .resizable()
             .frame(width: size.width, height: size.height)
             .clipShape(.rect(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// A photo already on the phone, drawn in the frame the conversation asks for:
+/// the fixed card of its orientation, a grid cell or the whole photo.
+struct MobileAgentPhotoCard: View {
+    @Environment(\.agentImageDisplay) private var display
+    let image: CGImage
+
+    var body: some View {
+        switch display {
+        case .automatic:
+            MobileAgentPhoto(image: image)
+        case .card(let size):
+            photo.frame(width: size.width, height: size.height)
+                .clipShape(.rect(cornerRadius: 20, style: .continuous))
+        case .thumbnail:
+            photo
+        case .detail:
+            MobileZoomableImage(image: UIImage(cgImage: image), label: "", allowsDoubleTapZoom: true)
+        }
+    }
+
+    private var photo: some View {
+        Color.clear
+            .overlay { Image(decorative: image, scale: 1).resizable().scaledToFill() }
+            .clipped()
     }
 }
 
@@ -56,6 +84,8 @@ struct MobileRowResizerAnchor: UIViewRepresentable {
 }
 
 struct MobileChatImage: View {
+    /// Set by agent conversations: a fixed card, a grid cell or the full photo.
+    @Environment(\.agentImageDisplay) private var display
     let state: MobileAppState
     let peer: String
     let session: String
@@ -65,11 +95,13 @@ struct MobileChatImage: View {
     let usesBubbleStyle: Bool
     /// The encrypted copy of a photo the agent sent, readable without the Mac.
     var transfer: AgentFileTransfer? = nil
+    var remotePhoto: AgentPhotoReference? = nil
     @State private var preview: UIImage?
     @State private var error: String?
     @State private var showFullImage = false
     @State private var attempt = 0
     @State private var resizer = MobileRowResizer()
+    @State private var expired = false
 
     // Decoded previews survive cell recycling so revisiting a photo can draw it immediately.
     static let thumbnails: NSCache<NSURL, UIImage> = {
@@ -95,16 +127,9 @@ struct MobileChatImage: View {
 
     /// Reads only the header of a saved photo. The row needs its final height on
     /// the first frame because the native list animates any later size change.
-    private static func pixelSize(at url: URL) -> CGSize? {
+    static func pixelSize(at url: URL) -> CGSize? {
         if let known = pixelSizes.object(forKey: url as NSURL) { return known.cgSizeValue }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
-              let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
-              width > 0, height > 0 else { return nil }
-        // Orientations 5 through 8 are rotated a quarter turn.
-        let isRotated = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
-        let size = isRotated ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+        guard let size = ImagePixelSize.read(at: url) else { return nil }
         pixelSizes.setObject(NSValue(cgSize: size), forKey: url as NSURL)
         return size
     }
@@ -160,10 +185,104 @@ struct MobileChatImage: View {
     var downloadedURL: URL {
         let digest = SHA256.hash(data: Data("\(peer)/\(session)/\(messageID)/\(path)".utf8))
         let key = digest.map { String(format: "%02x", $0) }.joined()
-        return URL.cachesDirectory.appending(path: "ChatImages/\(key)")
+        let directory = remotePhoto == nil ? "ChatImages" : "AgentPhotos"
+        return URL.cachesDirectory.appending(path: "\(directory)/\(key)")
     }
 
     var body: some View {
+        Group {
+            if expired || remotePhoto?.isExpired() == true {
+                Label("Photo expired", systemImage: "photo")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("agent-photo-expired")
+            } else {
+                switch display {
+                case .automatic: automaticBody
+                case .card(let size): cardBody(size)
+                case .thumbnail: thumbnailBody
+                case .detail: detailBody
+                }
+            }
+        }
+        .transaction { $0.animation = nil }
+        .task(id: attempt) { await load() }
+        .task(id: remotePhoto?.expiresAt) {
+            guard let remotePhoto else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, remotePhoto.expiresAt.timeIntervalSinceNow)))
+                guard !Task.isCancelled else { return }
+                expireRemotePhoto()
+            } catch { return }
+        }
+        .fullScreenCover(isPresented: $showFullImage) {
+            MobileChatPhotoViewer(file: file, title: (path as NSString).lastPathComponent,
+                                  thumbnail: preview ?? cachedThumbnail)
+        }
+    }
+
+    /// Exactly the card's size before, during and after loading, so the row
+    /// never changes height when the photo arrives.
+    private func cardBody(_ size: CGSize) -> some View {
+        Group {
+            if let preview = preview ?? cachedThumbnail {
+                Button {
+                    MobileHaptics.buttonTap()
+                    showFullImage = true
+                } label: {
+                    Color.clear
+                        .overlay { Image(uiImage: preview).resizable().scaledToFill() }
+                        .clipped()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel((path as NSString).lastPathComponent)
+                .accessibilityIdentifier("agent-image-card")
+            } else if let error {
+                Button { attempt += 1 } label: {
+                    MobileChatImagePlaceholder(cornerRadius: 20, failure: error)
+                }
+                .buttonStyle(.plain)
+            } else {
+                MobileChatImagePlaceholder(cornerRadius: 20)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(.rect(cornerRadius: 20, style: .continuous))
+    }
+
+    /// Fills the grid cell it is placed in; the gallery handles taps.
+    private var thumbnailBody: some View {
+        Group {
+            if let preview = preview ?? cachedThumbnail {
+                Color.clear
+                    .overlay { Image(uiImage: preview).resizable().scaledToFill() }
+                    .clipped()
+            } else if let error {
+                Button { attempt += 1 } label: {
+                    MobileChatImagePlaceholder(cornerRadius: 0, failure: error)
+                }
+                .buttonStyle(.plain)
+            } else {
+                MobileChatImagePlaceholder(cornerRadius: 0)
+            }
+        }
+        .accessibilityLabel((path as NSString).lastPathComponent)
+    }
+
+    /// The whole photo, zoomable, for the gallery's detail page.
+    @ViewBuilder private var detailBody: some View {
+        if let preview = preview ?? cachedThumbnail {
+            MobileChatDetailPhoto(file: file, title: (path as NSString).lastPathComponent, thumbnail: preview)
+        } else if let error {
+            Button { attempt += 1 } label: { Label(error, systemImage: "arrow.clockwise") }
+                .font(.callout)
+                .foregroundStyle(.white)
+        } else {
+            ProgressView().tint(.white)
+        }
+    }
+
+    private var automaticBody: some View {
         Group {
             if let preview = preview ?? cachedThumbnail {
                 Button {
@@ -179,6 +298,7 @@ struct MobileChatImage: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel((path as NSString).lastPathComponent)
+                .accessibilityIdentifier(remotePhoto == nil ? "" : "agent-sent-photo")
             } else if let error {
                 Button { attempt += 1 } label: { Label(error, systemImage: "arrow.clockwise") }
                     .font(.caption)
@@ -186,33 +306,26 @@ struct MobileChatImage: View {
                 Group {
                     if usesBubbleStyle {
                         let size = MobileAgentPhoto.size(ofPixels: pixels)
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(.quaternary)
+                        MobileChatImagePlaceholder(cornerRadius: 20)
                             .frame(width: size.width, height: size.height)
                     } else {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(.quaternary)
+                        MobileChatImagePlaceholder(cornerRadius: 12)
                             .aspectRatio(pixels.width / pixels.height, contentMode: .fit)
                             .frame(maxWidth: 260, maxHeight: 240)
                     }
                 }
-                .accessibilityLabel("Loading image…")
             } else {
                 // The size is unknown until the download finishes.
-                ProgressView("Loading image…")
+                MobileChatImagePlaceholder(cornerRadius: usesBubbleStyle ? 20 : 12)
+                    .frame(width: 240, height: 150)
                     .background { MobileRowResizerAnchor(resizer: resizer).accessibilityHidden(true) }
             }
-        }
-        .transaction { $0.animation = nil }
-        .task(id: attempt) { await load() }
-        .fullScreenCover(isPresented: $showFullImage) {
-            MobileChatPhotoViewer(file: file, title: (path as NSString).lastPathComponent,
-                                  thumbnail: preview ?? cachedThumbnail)
         }
     }
 
     private func load() async {
         error = nil
+        guard !expired, remotePhoto?.isExpired() != true else { return }
         let url = file
         if let cached = Self.thumbnails.object(forKey: url as NSURL),
            FileManager.default.fileExists(atPath: url.path) {
@@ -223,31 +336,60 @@ struct MobileChatImage: View {
         let needsDownload = !FileManager.default.fileExists(atPath: url.path)
         do {
             if needsDownload {
-                let bytes: Data
-                if let sent = try? await Self.downloadSentCopy(transfer) {
-                    bytes = sent
-                } else {
-                    guard state.pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
-                    let result = try await state.performAgentRequest(.init(operation: .fetchChatImage,
-                        chatImage: .init(sessionID: session, messageID: messageID, path: path)), timeout: .seconds(150))
-                    guard let ref = result.attachment else { throw AgentAttachmentTransfer.TransferError.invalid }
-                    defer { Task { await AgentAttachmentTransfer.discard(ref) } }
-                    bytes = try await AgentAttachmentTransfer.download(ref)
-                }
+                guard state.pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
+                let bytes = try await download()
+                guard !Task.isCancelled, state.pairedDesktopPubkey == peer, !expired,
+                      remotePhoto?.isExpired() != true else { return }
+                let dataOptions: Data.WritingOptions = remotePhoto == nil ? .atomic : [.atomic, .completeFileProtection]
                 try await Task.detached(priority: .utility) {
                     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try bytes.write(to: url, options: .atomic)
+                    try bytes.write(to: url, options: dataOptions)
                 }.value
             }
             let image = try await Self.decodeThumbnail(at: url)
-            guard !Task.isCancelled else { return }
-            if needsDownload {
+            guard !Task.isCancelled, !expired, remotePhoto?.isExpired() != true else { return }
+            // Agent conversation photos keep a fixed frame, so only the
+            // automatic layout resizes its row.
+            if needsDownload, display == .automatic {
                 resizer.resizeWithoutAnimation { preview = image }
             } else {
                 preview = image
             }
+        } catch AgentAttachmentTransfer.TransferError.expired, AgentAttachmentTransfer.TransferError.http(410) {
+            if !Task.isCancelled { expireRemotePhoto() }
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    private func download() async throws -> Data {
+        if let remotePhoto {
+            #if DEBUG
+            if let fixture = UITestSupport.agentPhotoFixtureURL {
+                return try await AgentAttachmentTransfer.downloadAgentPhoto(remotePhoto, from: fixture)
+            }
+            #endif
+            return try await AgentAttachmentTransfer.downloadAgentPhoto(remotePhoto)
+        }
+        if let sent = try? await Self.downloadSentCopy(transfer) { return sent }
+        let result = try await state.performAgentRequest(.init(operation: .fetchChatImage,
+            chatImage: .init(sessionID: session, messageID: messageID, path: path)), timeout: .seconds(150))
+        guard let reference = result.attachment else { throw AgentAttachmentTransfer.TransferError.invalid }
+        defer {
+            if reference.expiresAt == nil { Task { await AgentAttachmentTransfer.discard(reference) } }
+        }
+        return try await AgentAttachmentTransfer.download(reference)
+    }
+
+    private func expireRemotePhoto() {
+        expired = true
+        showFullImage = false
+        preview = nil
+        if remotePhoto != nil {
+            let url = downloadedURL
+            Self.thumbnails.removeObject(forKey: url as NSURL)
+            Self.pixelSizes.removeObject(forKey: url as NSURL)
+            Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: url) }
         }
     }
 }
@@ -285,6 +427,91 @@ final class MobileChatPhotoWarmer {
     }
 }
 
+private struct MobileChatImagePlaceholder: View {
+    let cornerRadius: CGFloat
+    /// Shown instead of the loading state, with a retry hint.
+    var failure: String? = nil
+
+    var body: some View {
+        if let failure {
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .fill(Color.secondary.opacity(0.12))
+                .overlay {
+                    VStack(spacing: 6) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 18, weight: .semibold))
+                        Text(failure)
+                            .font(.caption2)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(10)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(failure)
+                .accessibilityHint("Tries again")
+        } else {
+            loading
+        }
+    }
+
+    private var loading: some View {
+        RoundedRectangle(cornerRadius: cornerRadius)
+            .fill(Color.accentColor.opacity(0.06).gradient)
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .strokeBorder(.tint.opacity(0.16))
+            }
+            .overlay {
+                ViewThatFits {
+                    VStack(spacing: 12) {
+                        Image(systemName: "photo")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(.tint)
+                            .frame(width: 50, height: 50)
+                            .background(.tint.opacity(0.10), in: .rect(cornerRadius: 15))
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading image…")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .padding(8)
+                    ProgressView().controlSize(.small).padding(4)
+                    Color.clear
+                }
+                .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading image…")
+            .accessibilityIdentifier("agent-image-loading")
+    }
+}
+
+/// One page of the gallery's detail view: the thumbnail at once, then the
+/// original photo, pinch to zoom.
+private struct MobileChatDetailPhoto: View {
+    let file: URL
+    let title: String
+    let thumbnail: UIImage
+    @State private var original: UIImage?
+
+    var body: some View {
+        MobileZoomableImage(image: original ?? thumbnail, label: title, allowsDoubleTapZoom: true)
+            .task(id: file) {
+                let url = file
+                let image = await Task.detached(priority: .userInitiated) {
+                    UIImage(contentsOfFile: url.path)
+                }.value
+                if !Task.isCancelled { original = image }
+            }
+    }
+}
+
 private struct MobileChatPhotoViewer: View {
     let file: URL
     let title: String
@@ -296,10 +523,11 @@ private struct MobileChatPhotoViewer: View {
         ZStack {
             Color.black
             if let image = original ?? thumbnail {
-                MobileZoomableImage(image: image, label: title, startsFilled: true)
+                MobileZoomableImage(image: image, label: title, allowsDoubleTapZoom: true)
             }
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(.container, edges: .vertical)
+        .preferredColorScheme(.dark)
         .overlay(alignment: .top) {
             HStack {
                 Text(verbatim: title)
@@ -319,7 +547,7 @@ private struct MobileChatPhotoViewer: View {
                 .controlSize(.large)
             }
             .padding(.horizontal)
-            .padding(.top, 12)
+            .padding(.vertical, 8)
         }
         .task(id: file) {
             let url = file

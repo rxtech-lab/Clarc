@@ -10,6 +10,12 @@ final class CodingPlanRoom {
     var designProgress: String?
     var designToolCalls: [ToolCall] = []
     var designError: String?
+    var designQueue: [DesignSubmission] { plan.queuedDesignSubmissions ?? [] }
+    var designIsSteering = false
+    var designInterruptID: UUID?
+    @ObservationIgnored var designSteeringStreamID: UUID?
+    @ObservationIgnored var designSteerTask: Task<Void, Never>?
+    @ObservationIgnored var designSteeredSubmissions: [DesignSubmission] = []
     struct DesignReworkRequest {
         let baseVersionID: UUID?
         let commentIDs: Set<UUID>
@@ -34,6 +40,9 @@ final class CodingPlanRoom {
     /// Set once the user stops the first draft or starts from scratch.
     @ObservationIgnored var skipsDesignDraft = false
     var resolvedDesignPlatform: DesignPlatform? { plan.designPlatform ?? designVersions.last?.platform }
+    var canSubmitDesign: Bool {
+        runID == nil && !isHandingOff && (designRunID != nil || (!designIsSteering && (!designVersions.isEmpty || !designQueue.isEmpty)))
+    }
     var canRunDesign: Bool { runID == nil && designRunID == nil && !isHandingOff }
     var canContinuePlan: Bool { runID == nil && !isHandingOff && (designRunID == nil || isDraftingDesign) }
 

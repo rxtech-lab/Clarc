@@ -4,9 +4,11 @@ import RxCodeCore
 import SwiftUI
 import TipKit
 
-// MARK: - Memory Settings Section
+// MARK: - Memory Settings Tab
 
-struct MemorySettingsSection: View {
+/// "Memory" tab in SettingsView: saved memories, the agent memory database
+/// and the local MCP server. Management happens in sheets.
+struct MemorySettingsTab: View {
     @Environment(AppState.self) private var appState
 
     @State private var editingDraft: MemoryDraft?
@@ -17,10 +19,18 @@ struct MemorySettingsSection: View {
     @AppStorage(IDEMCPServer.exposedToolsDefaultsKey) private var exposedMCPTools = IDEMCPServer.defaultExposedToolsValue
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            controlsSection
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                controlsSection
+                ClaudeThemeDivider()
+                AgentMemoryDatabaseSummary()
+                ClaudeThemeDivider()
+                memoryMCPServerSection
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ClaudeTheme.background)
         .sheet(item: $editingDraft) { draft in
             MemoryEditorSheet(draft: draft)
         }
@@ -119,10 +129,6 @@ struct MemorySettingsSection: View {
             Text("Global memories are shared by all pets and workspaces on this Mac. Project memories stay scoped to their project. Pet memories are available to pets in this workspace. Manage edits or forgets these same records; voice transcript history is separate. No cross-device memory sync is provided.")
                 .font(.system(size: ClaudeTheme.size(11)))
                 .foregroundStyle(.secondary)
-
-            ClaudeThemeDivider()
-
-            memoryMCPServerSection
         }
     }
 

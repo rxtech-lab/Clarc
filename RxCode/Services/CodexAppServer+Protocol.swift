@@ -54,63 +54,11 @@ extension CodexAppServer {
         return params
     }
 
-    /// Thread overrides replace the MCP table, so even disabled servers need their transport.
-    static func mainAgentThreadConfig(from config: JSONValue?) -> [String: JSONValue]? {
-        guard let effective = config?["mcp_servers"]?.objectValue,
-              effective["rxcode-ide"]?["command"]?.stringValue != nil else { return nil }
-        var servers: [String: JSONValue] = [:]
-        for (name, value) in effective {
-            guard let entry = value.objectValue else { return nil }
-            // config/read returns unset options such as tool_timeout_sec as null.
-            // Omit them when Codex converts this request back into TOML.
-            var fields = entry.filter { !$0.value.isNull }
-            if name != "rxcode-ide" { fields["enabled"] = .bool(false) }
-            servers[name] = .object(fields)
-        }
-        var overrides: [String: JSONValue] = ["mcp_servers": .object(servers)]
-        // Plugins can contribute servers that never appear in config/read's
-        // mcp_servers table. Main agents reach approved tools through the bridge.
-        if let plugins = config?["plugins"]?.objectValue, !plugins.isEmpty {
-            overrides["plugins"] = .object(plugins.mapValues { _ in ["enabled": false] })
-        }
-        return overrides
-    }
-
-    struct MainAgentMCPInventory {
-        private var hasConnectedIDEBridge = false
-        private var cursors = Set<String>()
-
-        mutating func nextCursor(after page: JSONValue, cwd: String) throws -> String? {
-            func failure(_ detail: String) -> CodexError {
-                .startupFailed(method: "mcpServerStatus/list", directory: cwd, detail: detail)
-            }
-
-            guard let servers = page["data"]?.arrayValue else { throw failure("Missing MCP server inventory.") }
-            for server in servers {
-                let name = server["name"]?.stringValue ?? "(unknown)"
-                let status = server["runtimeStatus"]?.stringValue ?? "unknown"
-                if name == "rxcode-ide", server["pluginId"]?.stringValue == nil, status == "connected" {
-                    hasConnectedIDEBridge = true
-                } else if status != "disabled" {
-                    throw failure("Unexpected MCP connection state for \(name): \(status).")
-                }
-            }
-            if let cursor = page["nextCursor"], !cursor.isNull {
-                guard let value = cursor.stringValue, !value.isEmpty, cursors.insert(value).inserted else {
-                    throw failure("Invalid MCP inventory cursor.")
-                }
-                return value
-            }
-            guard hasConnectedIDEBridge else { throw failure("The RxCode tool connection is unavailable.") }
-            return nil
-        }
-    }
-
     /// Config for a main agent's turn: no shell, no nested agents, no other way to
     /// act on the Mac. Servers besides RxCode's own are already disabled.
     static func toolRoleOverrides(_ role: AgentToolRole) -> [String] {
         guard role == .mainAgent else { return [] }
-        let features = ["shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "apps", "plugins", "browser_use", "browser_use_external", "in_app_browser",
+        let features = ["shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "in_app_browser",
                         "computer_use", "image_generation", "code_mode", "hooks"]
         return features.flatMap { ["-c", "features.\($0)=false"] }
     }
@@ -238,6 +186,14 @@ extension CodexAppServer {
     tools, routine requests, or other transient task details.
     """
 
+    /// True when `thread/resume` failed because Codex never persisted the thread,
+    /// which happens when the thread's first turn never started.
+    static func isMissingRollout(_ error: JSONValue?) -> Bool {
+        guard let error, !error.isNull else { return false }
+        let message = error["message"]?.stringValue ?? error.stringValue ?? ""
+        return message.localizedCaseInsensitiveContains("no rollout found")
+    }
+
     /// True when the `rxcode-ide` MCP bridge is present in the `-c` overrides.
     static func includesIDEServer(_ overrides: [String]) -> Bool {
         overrides.contains { $0.hasPrefix("mcp_servers.rxcode-ide=") }
@@ -279,11 +235,6 @@ extension CodexAppServer {
             return .object(["type": .string("workspaceWrite")])
         }
     }
-
-    /// Request id for `turn/steer`. The turn's own handshake uses 1-3 and the
-    /// loop dispatches on those, so steering picks an id outside that range —
-    /// its reply is not something the loop needs to correlate.
-    static let steerRequestId = 100
 
     /// The live turn id from a `turn/started` notification.
     static func startedTurnId(from params: [String: JSONValue]) -> String? {

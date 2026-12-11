@@ -114,7 +114,7 @@ extension AppState {
         raw.compactMap { message in
             var msg = message
             msg.isStreaming = false
-            if msg.blocks.isEmpty, msg.role == .assistant { return nil }
+            if msg.blocks.isEmpty, msg.agentPhoto == nil, msg.role == .assistant { return nil }
             return msg
         }
     }

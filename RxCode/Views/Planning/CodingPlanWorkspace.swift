@@ -109,14 +109,6 @@ struct CodingPlanWorkspace: View {
                                 initialRefinement: target.refining ? target.sceneID : nil,
                                 selection: target.refining ? nil : target.sceneID)
         }
-        .sheet(item: $implementing) { chosen in
-            CodingPlanImplementationSheet(model: plan.configuration.planner,
-                versionNumber: (plan.versions.firstIndex { $0.id == chosen.id } ?? 0) + 1,
-                designNumber: room.designVersions.first { $0.id == plan.approvedDesignVersionID }?.number) { model, effort in
-                implementing = nil
-                Task { await appState.implementCodingPlan(room, versionID: chosen.id, model: model, effort: effort, in: window) }
-            }
-        }
         .onChange(of: plan.versions.last?.id) { _, id in newestArrival = id }
         .onChange(of: room.dispatch?.id) {
             if let update = room.dispatch { radio.receive(update.text) }
@@ -534,6 +526,14 @@ struct CodingPlanWorkspace: View {
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("coding-plan-implement")
                     .disabled(room.storyboardProgress != nil)
+                    .popover(item: $implementing) { chosen in
+                        CodingPlanImplementationPopover(model: plan.configuration.planner,
+                            versionNumber: (plan.versions.firstIndex { $0.id == chosen.id } ?? 0) + 1,
+                            designNumber: room.designVersions.first { $0.id == plan.approvedDesignVersionID }?.number) { model, effort in
+                            implementing = nil
+                            Task { await appState.implementCodingPlan(room, versionID: chosen.id, model: model, effort: effort, in: window) }
+                        }
+                    }
             }
         }
         .disabled(room.isHandingOff || (room.designRunID != nil && !room.isDraftingDesign))

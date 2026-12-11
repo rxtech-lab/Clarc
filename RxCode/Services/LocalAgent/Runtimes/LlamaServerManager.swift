@@ -6,6 +6,7 @@ import class MLXLMCommon.ModelContainer
 import os
 import RxAgentHarness
 import RxAgentCore
+import enum RxCodeCore.IDEToolRegistry
 
 /// What the local inference server is doing, for the UI.
 nonisolated enum LlamaServerStatus: Equatable, Sendable {
@@ -501,9 +502,9 @@ nonisolated enum LocalModelContext {
     /// Every studio tool (`LocalStudioKind.toolNames`).
     static let studioToolNames: Set<String> = [videoToolName, "ImageGeneration", "AudioGeneration", "Decision"]
 
-    private static let coreTools: Set<String> = [
+    private static let alwaysCallableTools = Set([
         "read", "glob", "grep", "bash", "edit", "write", "patch", "todowrite", "todoread", "question",
-    ]
+    ]).union(IDEToolRegistry.memoryDatabaseReadTools).union(IDEToolRegistry.memoryDatabaseWriteTools)
 
     /// Check only the prompt that will actually reach inference. Leave enough
     /// room for output; skip proactive checks when no earlier turn can be folded.
@@ -526,11 +527,11 @@ nonisolated enum LocalModelContext {
             // Only studio models call these; chat models can't produce a clip,
             // an image, audio or a calibrated decision.
             if studioToolNames.contains(tool.name) { return nil }
-            // Discovery must be usable without first reading its own manual.
-            if coreTools.contains(tool.name) { return tool }
+            // Keep core and project memory tools callable on the first turn.
+            if alwaysCallableTools.contains(tool.name) { return tool }
             let parameters = compactSchema(tool.parameters)
             let schemaBytes = try encoder.encode(parameters).count
-            let shouldDefer = canReadDocumentation && !coreTools.contains(tool.name)
+            let shouldDefer = canReadDocumentation
             guard shouldDefer || tool.description.count > 400 || parameters != tool.parameters || schemaBytes > 2_000 else { return tool }
             let filename = SHA256.hash(data: Data(tool.name.utf8)).map { String(format: "%02x", $0) }.joined()
             let url = directory.appending(path: filename + ".json")

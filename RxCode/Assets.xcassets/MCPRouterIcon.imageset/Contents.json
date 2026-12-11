@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "mcprouter.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

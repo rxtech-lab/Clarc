@@ -312,6 +312,15 @@ struct DesignStudioView: View {
             .padding()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("design-web-error-banner")
+        } else if isWebDesign, let message = webPreview.pageNavigationMessage {
+            HStack(spacing: 10) {
+                Label(message, systemImage: "info.circle")
+                Button("Dismiss") { webPreview.pageNavigationMessage = nil }
+                    .controlSize(.small)
+            }
+            .padding(10)
+            .glassEffect(.regular, in: .rect(cornerRadius: 12))
+            .padding()
         }
     }
 
@@ -485,9 +494,7 @@ struct DesignStudioView: View {
                 version: displayedVersion,
                 currentPath: webPreview.currentPath,
                 comments: displayedVersion.map { notes(for: $0) } ?? [],
-                onSelectPage: { route in
-                    webPreview.navigate(to: route.path)
-                },
+                onSelectPage: webPreview.navigate(to:),
                 onCommentPage: { route in
                     guard let current = displayedVersion else { return }
                     webPreview.pickedElement = WebPickedElement(

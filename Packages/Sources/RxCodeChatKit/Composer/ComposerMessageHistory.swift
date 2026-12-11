@@ -23,7 +23,8 @@ public struct ComposerMessageHistory {
 
     public static func agentMessages(in messages: [ChatMessage]) -> [String] {
         messages.compactMap { message in
-            guard message.role == .user, !message.isLegacyAgentNotice, !message.isCompactBoundary else { return nil }
+            guard message.role == .user, !message.isLegacyAgentNotice, !message.isCompactBoundary,
+                  !message.hidesAgentBubble("user-text") else { return nil }
             let content = message.content
             guard AgentMessageMarkup.parseTapback(content) == nil else { return nil }
             let text = AgentMessageMarkup.parseReply(content).text

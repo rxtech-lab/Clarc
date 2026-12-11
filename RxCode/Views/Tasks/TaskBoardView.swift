@@ -77,49 +77,98 @@ struct TaskBoardView: View {
     }
 
     private var emptyProjectsState: some View {
-        VStack(spacing: 8) {
-            Spacer()
-            Image(systemName: "checklist")
-                .font(.system(size: ClaudeTheme.size(26)))
-                .foregroundStyle(ClaudeTheme.textTertiary)
-            Text("No projects yet")
-                .font(.system(size: ClaudeTheme.size(13)))
-                .foregroundStyle(ClaudeTheme.textSecondary)
-            Text("Add a project to start tracking tasks.")
-                .font(.system(size: ClaudeTheme.size(11)))
-                .foregroundStyle(ClaudeTheme.textTertiary)
-            Button {
-                windowState.newProjectPrefersCloud = false
-                windowState.showNewProjectSheet = true
-            } label: {
-                Label("New Project", systemImage: "plus.rectangle.on.folder")
+        let cloudProjects = appState.visibleUnopenedCloudProjects
+        let hasHiddenProjects = !appState.hiddenUnopenedCloudProjects.isEmpty
+        let showVisibility = !cloudProjects.isEmpty || hasHiddenProjects
+        return VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    emptyProjectsTitle
+                    Spacer(minLength: 12)
+                    emptyProjectsActions(showVisibility: showVisibility, visibilityLabelStyle: .titleAndIcon)
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    emptyProjectsTitle
+                    ViewThatFits(in: .horizontal) {
+                        emptyProjectsActions(showVisibility: showVisibility, visibilityLabelStyle: .titleAndIcon)
+                        emptyProjectsActions(showVisibility: showVisibility, visibilityLabelStyle: .iconOnly)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.glass)
-            .padding(.top, 4)
-            .accessibilityIdentifier("task-board-new-project")
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
 
-            TaskProjectVisibilityButton()
-                .padding(.top, 4)
+            ClaudeThemeDivider()
 
-            let cloudProjects = appState.visibleUnopenedCloudProjects
-            if !cloudProjects.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: TaskOverviewView.cardSpacing) {
-                        ForEach(cloudProjects) { cloud in
-                            CloudProjectCard(cloud: cloud)
-                                .frame(width: TaskOverviewView.cardWidth)
+            if cloudProjects.isEmpty {
+                ContentUnavailableView(
+                    hasHiddenProjects ? "Project cards are hidden" : "No projects yet",
+                    systemImage: hasHiddenProjects ? "eye.slash" : "folder.badge.plus",
+                    description: hasHiddenProjects
+                        ? Text("Restore your cloud projects from Project Cards.")
+                        : Text("Create a project to start tracking tasks.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Cloud Projects")
+                                .font(.system(size: ClaudeTheme.size(15), weight: .semibold))
+                                .foregroundStyle(ClaudeTheme.textPrimary)
+                                .accessibilityAddTraits(.isHeader)
+                            Text("Open a cloud project in a folder on this Mac to see and run its tasks.")
+                                .font(.system(size: ClaudeTheme.size(12)))
+                                .foregroundStyle(ClaudeTheme.textSecondary)
+                        }
+
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)], spacing: 12) {
+                            ForEach(cloudProjects) { cloud in
+                                CloudProjectCard(cloud: cloud)
+                            }
                         }
                     }
-                    .padding(16)
+                    .frame(maxWidth: 1_120, alignment: .leading)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("task-board-cloud-projects")
             }
-            Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             AnalyticsService.shared.log(.taskDashboardOpened)
         }
+    }
+
+    private var emptyProjectsTitle: some View {
+        Text("Projects")
+            .font(.system(size: ClaudeTheme.size(23), weight: .semibold))
+            .foregroundStyle(ClaudeTheme.textPrimary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func emptyProjectsActions<Style: LabelStyle>(
+        showVisibility: Bool,
+        visibilityLabelStyle: Style
+    ) -> some View {
+        HStack(spacing: 8) {
+            if showVisibility {
+                TaskProjectVisibilityButton()
+                    .labelStyle(visibilityLabelStyle)
+            }
+
+            Button {
+                windowState.newProjectPrefersCloud = false
+                windowState.showNewProjectSheet = true
+            } label: {
+                Label("New Project", systemImage: "plus")
+            }
+            .buttonStyle(ClaudeAccentButtonStyle())
+            .accessibilityIdentifier("task-board-new-project")
+        }
+        .fixedSize()
     }
 }
 

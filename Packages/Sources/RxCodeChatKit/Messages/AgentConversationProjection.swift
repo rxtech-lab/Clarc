@@ -32,7 +32,7 @@ public nonisolated enum AgentConversationProjection {
                 if messages[end - 1].isResponseComplete { break }
             }
             let turn = messages[start..<end]
-            if turn.contains(where: \.usesAgentMessagingTools) { usedTools = true }
+            if turn.contains(where: { $0.usesAgentMessagingTools || containsMiniApp($0) }) { usedTools = true }
             if usedTools || turn.contains(where: \.isStreaming) {
                 result += turn.map(visibleMessage)
             } else {
@@ -43,11 +43,18 @@ public nonisolated enum AgentConversationProjection {
         return result
     }
 
+    private static func containsMiniApp(_ message: ChatMessage) -> Bool {
+        message.toolCalls.contains { tool in
+            JSONUITool.matches(tool) && JSONUITool.payload(from: tool.input).presentation == .miniApp
+        }
+    }
+
     /// One assistant message with its plain text removed and its messaging
     /// calls in place: text calls become text blocks, files become attachments
     /// and the first tapback leads the message as tapback markup.
     public static func visibleMessage(_ message: ChatMessage) -> ChatMessage {
-        guard message.role == .assistant, !message.isError, !message.isCompactBoundary else { return message }
+        guard message.role == .assistant, !message.isError, !message.isCompactBoundary,
+              message.agentPhoto == nil else { return message }
         var visible = message
         var blocks: [MessageBlock] = []
         var tapback: MessageBlock?
@@ -65,11 +72,10 @@ public nonisolated enum AgentConversationProjection {
                 let verb = AgentTapback(rawValue: reaction.reaction)?.verb ?? AgentMessageMarkup.removedVerb
                 tapback = .text("\(AgentMessageMarkup.tapbackPrefix)\(verb) “\(quote)”", id: tool.id)
             case .image, .attachment:
-                guard let file = AgentMessagingTool.sentFile(of: tool),
-                      !visible.attachmentPaths.contains(where: { $0.path == file.file }) else { continue }
-                visible.attachmentPaths.append(AttachmentInfo(
-                    name: file.name, path: file.file, type: file.isImage ? "image" : "file", transfer: file.transfer
-                ))
+                for file in AgentMessagingTool.sentFiles(of: tool)
+                where !visible.attachmentPaths.contains(where: { $0.path == file.file }) {
+                    visible.attachmentPaths.append(file.attachment)
+                }
             case nil:
                 blocks.append(block)
             }

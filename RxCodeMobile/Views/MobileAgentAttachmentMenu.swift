@@ -99,6 +99,33 @@ final class MobileAgentAttachmentDraft {
     private(set) var pending: PendingSend?
     var isPreparing: Bool { !preparing.isEmpty }
     var hasAttachments: Bool { !files.isEmpty || isPreparing }
+    var canAddAttachments: Bool { !isPreparing && (pending == nil || pending?.phase == .delivered) }
+
+    func pastePhotos(from itemProviders: [NSItemProvider]) async {
+        guard canAddAttachments else { return }
+        let photos = itemProviders.compactMap { provider -> (NSItemProvider, UTType)? in
+            guard let type = provider.registeredTypeIdentifiers.compactMap(UTType.init)
+                .first(where: { $0.conforms(to: .image) }) else { return nil }
+            return (provider, type)
+        }
+        let selections = photos.map { _, type in
+            Preparation(name: "Photo." + (type.preferredFilenameExtension ?? "jpg"), requiresImage: true)
+        }
+        guard !selections.isEmpty else { return }
+        MobileHaptics.buttonTap()
+        await prepare(selections) { index in
+            let (provider, type) = photos[index]
+            return try await withCheckedThrowingContinuation { continuation in
+                _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
+                    if let data {
+                        continuation.resume(returning: data)
+                    } else {
+                        continuation.resume(throwing: error ?? AgentAttachmentTransfer.TransferError.invalid)
+                    }
+                }
+            }
+        }
+    }
 
     func prepare(_ selections: [Preparation], load: (Int) async throws -> Data) async {
         guard !isPreparing, !selections.isEmpty else { return }
@@ -252,7 +279,7 @@ struct MobileAgentAttachmentMenu: View {
                 .glassEffect(.regular.interactive(), in: .circle)
         }
         .buttonStyle(.plain)
-        .disabled(draft.isPreparing || (draft.pending != nil && draft.pending?.phase != .delivered))
+        .disabled(!draft.canAddAttachments)
         .accessibilityLabel("Attach File or Photo")
         .accessibilityValue(draft.files.map(\.name).joined(separator: ", "))
         .accessibilityIdentifier("agent-composer-attachment")

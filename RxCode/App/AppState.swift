@@ -289,6 +289,8 @@ final class AppState: IDEToolHandling {
     @ObservationIgnored var agentShellRuns: [UUID: BackgroundShellRun] = [:]
     /// Agent owning each session key seen in a preflight, kept across renames.
     @ObservationIgnored var agentSessionOwners: [String: UUID] = [:]
+    @ObservationIgnored var pendingAgentPhotoMessages: Set<UUID> = []
+    @ObservationIgnored var agentPhotoUploader: (@Sendable (Data) async throws -> AgentPhotoReference)?
     @ObservationIgnored var agentHubBroadcastTask: Task<Void, Never>?
     @ObservationIgnored var agentHubPersistenceTask: Task<Void, Never>?
     var agentHubLoaded = false
@@ -822,6 +824,7 @@ final class AppState: IDEToolHandling {
 
     // MARK: - Services
 
+    @ObservationIgnored var memoryDatabaseRouterInstance: MemoryDatabaseRouter?
     var rxAuth: RxAuthService
     let flowcyCloudBackend: FlowcyCloudBackend
     var autopilot: AutopilotService
@@ -894,6 +897,10 @@ final class AppState: IDEToolHandling {
     var extensionEnablementRequests: [ExtensionEnablementRequest] = []
     @ObservationIgnored var extensionDevelopmentWorkspaces: [UUID: URL] = [:]
     var mobileSyncObservers: [NSObjectProtocol] = []
+    @ObservationIgnored var agentRelayDeliveries: [AgentRelayDestination: AgentRelayDelivery] = [:]
+    @ObservationIgnored var agentRelayAuthObservationID: UUID?
+    @ObservationIgnored var agentRelayAnnouncedDestinations: [String: Set<AgentRelayDestination>] = [:]
+    @ObservationIgnored var agentRelayRevision = UInt64(Date().timeIntervalSince1970 * 1_000_000)
 
     /// The seam hooks act through (thread/IDE capabilities). Implicitly-unwrapped
     /// because it captures `self`; assigned at the end of `init`.
@@ -1029,6 +1036,7 @@ final class AppState: IDEToolHandling {
 
     // MARK: - MCP State
 
+    var managedMCPBindings: [String: ManagedMCPBinding] = [:]
     var mcpServers: [MCPServerInfo] = []
     /// Keyed by `MCPServerInfo.id` (scope:projectPath:name) so rows with the same
     /// name across different scopes/projects don't collide.

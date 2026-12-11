@@ -4,6 +4,7 @@ import AVFoundation
 import os
 import RxAgentCore
 import RxAgentHarness
+import enum RxCodeCore.IDEToolRegistry
 import struct RxCodeCore.VideoGenerationSettings
 @testable import RxCode
 
@@ -409,6 +410,22 @@ final class LocalModelTests: XCTestCase {
         XCTAssertEqual(activated.tools.map(\.name), ["read", "test"])
         XCTAssertEqual(activated.tools[1].parameters, output.tools[0].parameters)
         XCTAssertEqual(activated.system, deferred.system)
+    }
+
+    func testStructuredMemoryToolsAreCallableBeforeServiceDiscovery() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let read = HarnessToolSpec(name: "read", description: "Read a file", parameters: .object([:]))
+        let memory = IDEToolRegistry.memoryDatabaseTools.map {
+            HarnessToolSpec(name: $0.name, description: $0.description, parameters: SDKJSON($0.inputSchema))
+        }
+        let service = HarnessToolSpec(name: "other_service", description: "Call an external service", parameters: .object([:]))
+        let input = HarnessModelRequest(model: "local", system: "Instructions", messages: [.user("Remember a test result")],
+            tools: [read, service] + memory)
+
+        let result = try LocalModelContext.compact(input, directory: directory)
+
+        XCTAssertEqual(result.tools, ([read] + memory).sorted { $0.name < $1.name })
     }
 
     func testSmallServiceToolsDoNotInflateInitialPrompt() throws {

@@ -362,15 +362,31 @@ struct CloudProjectCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
+        let repository = cloud.repositoryFullName.flatMap { $0 == cloud.title || $0.isEmpty ? nil : $0 }
+        let shape = RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusMedium)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "icloud")
-                    .foregroundStyle(ClaudeTheme.textSecondary)
-                Text(cloud.title)
-                    .font(.system(size: ClaudeTheme.size(14), weight: .semibold))
-                    .foregroundStyle(ClaudeTheme.textPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(ClaudeTheme.accent)
+                    .frame(width: 34, height: 34)
+                    .background(ClaudeTheme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(cloud.title)
+                        .font(.system(size: ClaudeTheme.size(14), weight: .semibold))
+                        .foregroundStyle(ClaudeTheme.textPrimary)
+                        .lineLimit(1)
+                        .help(cloud.title)
+                    Text(repository ?? " ")
+                        .font(.system(size: ClaudeTheme.size(11)))
+                        .foregroundStyle(ClaudeTheme.textSecondary)
+                        .lineLimit(1, reservesSpace: true)
+                        .accessibilityHidden(repository == nil)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         appState.setCloudProject(cloud.id, hidden: true)
@@ -378,55 +394,31 @@ struct CloudProjectCard: View {
                 } label: {
                     Image(systemName: "eye.slash")
                         .font(.system(size: ClaudeTheme.size(12)))
-                        .foregroundStyle(ClaudeTheme.textTertiary)
+                        .foregroundStyle(ClaudeTheme.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Hide this cloud project. Show it again from Project Cards.")
                 .accessibilityLabel("Hide Cloud Project")
                 .accessibilityIdentifier("cloud-project-hide-\(cloud.id)")
             }
-            if let repo = cloud.repositoryFullName, repo != cloud.title {
-                Text(repo)
-                    .font(.system(size: ClaudeTheme.size(11)))
-                    .foregroundStyle(ClaudeTheme.textTertiary)
-                    .lineLimit(1)
-            }
-            Text("In the cloud. Open it in a folder on this Mac to see and run its tasks.")
-                .font(.system(size: ClaudeTheme.size(11)))
-                .foregroundStyle(ClaudeTheme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                Button {
-                    showFolderPicker = true
-                } label: {
-                    Label("Open on This Mac…", systemImage: "folder.badge.plus")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    cardActions
                 }
-                .buttonStyle(.glass)
-                .controlSize(.small)
-                .accessibilityIdentifier("cloud-project-open-\(cloud.id)")
-
-                if !linkableProjects.isEmpty {
-                    Menu {
-                        ForEach(linkableProjects) { project in
-                            Button(project.name) {
-                                Task { await appState.linkProject(project.id, toCloudProject: cloud.id) }
-                            }
-                        }
-                    } label: {
-                        Text("Link to Project")
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.glass)
-                    .controlSize(.small)
-                    .fixedSize()
-                    .help("Sync an existing project on this Mac with this cloud project")
+                VStack(alignment: .leading, spacing: 8) {
+                    cardActions
                 }
             }
+            .controlSize(.small)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusLarge))
+        .background(ClaudeTheme.surfacePrimary, in: shape)
+        .overlay { shape.strokeBorder(ClaudeTheme.borderSubtle, lineWidth: 1).allowsHitTesting(false) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("cloud-project-card-\(cloud.id)")
         .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
             Task {
@@ -435,6 +427,33 @@ struct CloudProjectCard: View {
                     windowState.taskDetailProjectId = project.id
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var cardActions: some View {
+        Button {
+            showFolderPicker = true
+        } label: {
+            Label("Open on This Mac…", systemImage: "folder")
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("cloud-project-open-\(cloud.id)")
+
+        if !linkableProjects.isEmpty {
+            Menu {
+                ForEach(linkableProjects) { project in
+                    Button(project.name) {
+                        Task { await appState.linkProject(project.id, toCloudProject: cloud.id) }
+                    }
+                }
+            } label: {
+                Text("Link to Project")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.bordered)
+            .fixedSize()
+            .help("Sync an existing project on this Mac with this cloud project")
         }
     }
 }

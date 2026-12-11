@@ -266,7 +266,7 @@ private func chatTextKind(_ text: String) -> ChatTextKind {
 
 private func chatIsPureTransientMessage(_ message: ChatMessage) -> Bool {
     guard message.role == .assistant, !message.isError, !message.isCompactBoundary,
-          message.attachmentPaths.isEmpty, message.blocks.allSatisfy({ $0.isText || $0.toolCall != nil })
+          message.agentPhoto == nil, message.attachmentPaths.isEmpty, message.blocks.allSatisfy({ $0.isText || $0.toolCall != nil })
     else { return false }
     let hasVisibleText = message.blocks.contains {
         guard let text = $0.text else { return false }
@@ -284,7 +284,7 @@ private func chatIsPureTransientMessage(_ message: ChatMessage) -> Bool {
 /// A message that only says the agent finished its browser or computer-use activity.
 private func chatIsActivityCompletion(_ message: ChatMessage) -> Bool {
     guard message.role == .assistant, !message.isError, !message.isCompactBoundary,
-          message.attachmentPaths.isEmpty, message.blocks.allSatisfy({ $0.toolCall == nil })
+          message.agentPhoto == nil, message.attachmentPaths.isEmpty, message.blocks.allSatisfy({ $0.toolCall == nil })
     else { return false }
     let kinds = message.blocks.map { chatTextKind($0.text ?? "") }
     return kinds.contains(.completion) && !kinds.contains(.visible)
@@ -292,7 +292,7 @@ private func chatIsActivityCompletion(_ message: ChatMessage) -> Bool {
 
 private func chatIsInvisibleMessage(_ message: ChatMessage) -> Bool {
     guard message.role == .assistant, !message.isError, !message.isCompactBoundary, !message.isStreaming,
-          message.attachmentPaths.isEmpty else { return false }
+          message.agentPhoto == nil, message.attachmentPaths.isEmpty else { return false }
     // Whitespace-only text (e.g. a "\n\n" emitted between tool calls) renders nothing,
     // so it must not split a run of tool calls into separate groups.
     return message.blocks.allSatisfy {

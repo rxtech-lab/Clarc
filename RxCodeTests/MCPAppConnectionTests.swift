@@ -34,47 +34,92 @@ final class MCPAppConnectionTests: XCTestCase {
         }
     }
 
-    func testSuppliedContactToolUsesTheCalendarGate() async throws {
+    func testManagedToolsRouteByServerAndRecheckCachedCalls() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let script = root.appendingPathComponent("provider.py")
         try fixture.write(to: script, atomically: true, encoding: .utf8)
-        try JSONEncoder().encode(MCPConfiguration()).write(to: root.appendingPathComponent("mcp.json"))
         let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         state.mcp = MCPService(baseURL: root, claudeService: state.claude)
-        try await state.mcp.add(spec: .init(name: "fixture", command: "/usr/bin/python3", args: [script.path]),
-                                scope: .user, projectPath: nil)
-        try await state.mcp.setToolAccess(name: "fixture", ["dashboard": .call])
-        let session = UUID().uuidString
-        var agent = AgentProfile(name: "Nova")
-        agent.workingDirectory = root.path
-        state.agentProfiles = [agent]
-        state.registerAgentSession(session, projectId: agent.id)
-        let tool = IDEToolRegistry.agentSuppliedToolsTool.name
-        func invoke(_ name: String) async throws -> JSONValue {
-            try await state.ideHandleToolCall(name: tool, arguments: .object([
-                "action": .string("call"), "server": .string("fixture"), "tool": .string(name),
-                "message": .string("The build needs your attention.")
-            ]), sessionKey: session)
+        for name in ["first", "second", "broken"] {
+            let arguments = name == "broken" ? ["/missing-mcp-test-file"] : [script.path, name]
+            try await state.mcp.add(spec: .init(name: name, command: "/usr/bin/python3", args: arguments),
+                                    scope: .user, projectPath: nil)
         }
+        state.bindManagedMCP(sessionKey: "first", projectID: nil, provider: .codex)
+        state.bindManagedMCP(sessionKey: "second", projectID: nil, provider: .claudeCode)
+        let tools = await state.ideAvailableTools(forSession: "first")
+        let first = try XCTUnwrap(tools.first { $0.description.hasPrefix("first · dashboard.") })
+        let second = try XCTUnwrap(tools.first { $0.description.hasPrefix("second · dashboard.") })
+        XCTAssertNotEqual(first.name, second.name)
+        XCTAssertFalse(tools.contains { $0.description.hasPrefix("broken ·") })
+        XCTAssertFalse(tools.contains { $0.description.contains(" · refresh.") })
+        for (tool, marker) in [(first, "first"), (second, "second")] {
+            let result = try await state.ideHandleToolCall(name: tool.name, arguments: .object([:]), sessionKey: "first")
+            XCTAssertEqual(result["structuredContent"]?["server"]?.stringValue, marker)
+        }
+        let records = try await state.mcp.globalRecords()
+        let id = try XCTUnwrap(records.first { $0.name == "first" }?.stableID)
+        try await state.mcp.setAgentEnabled(serverID: id, agentID: AgentProvider.codex.rawValue, enabled: false)
         do {
-            _ = try await invoke("model_only")
-            XCTFail("A helper-only tool reached the supplied-tool bridge")
+            _ = try await state.ideHandleToolCall(name: first.name, arguments: .object([:]), sessionKey: "first")
+            XCTFail("A cached call bypassed the agent switch.")
         } catch is IDEToolError {}
-        let calendar = FixtureCalendar()
-        state.calendarAvailability = calendar
-        _ = try await invoke("dashboard")
-        XCTAssertEqual(state.agentProfile(id: agent.id)?.phoneMessages.count, 1)
-        calendar.available = true
-        let response = try await invoke("dashboard")
-        XCTAssertEqual(response["structuredContent"]?["calls"]?.numberValue, 1)
-        XCTAssertEqual(state.agentProfile(id: agent.id)?.phoneMessages.count, 1)
+        let refreshed = await state.ideAvailableTools(forSession: "first")
+        XCTAssertFalse(refreshed.contains { $0.name == first.name })
+        let other = await state.ideAvailableTools(forSession: "second")
+        XCTAssertTrue(other.contains { $0.name == first.name })
+        let result = try await state.ideHandleToolCall(name: first.name, arguments: .object([:]), sessionKey: "second")
+        XCTAssertEqual(result["structuredContent"]?["server"]?.stringValue, "first")
     }
 
-    private final class FixtureCalendar: CalendarAvailabilityChecking {
-        var available = false
-        func current(at date: Date) async -> CallAvailability { available ? .free : .busy(until: nil) }
+    func testDelegatedTurnUsesTheReceivingAgentsServerSwitch() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let script = root.appending(path: "provider.py")
+        try fixture.write(to: script, atomically: true, encoding: .utf8)
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        state.mcp = MCPService(baseURL: root, claudeService: state.claude)
+        let project = Project(name: "Fixture", path: root.path)
+        state.projects = [project]
+        let senderID = UUID()
+        let recipientID = UUID()
+        let streamID = UUID()
+        let sessionKey = UUID().uuidString
+        var job = AgentJob(agentId: senderID, kind: .collaboration, title: "Fixture",
+                           prompt: "Check the dashboard", targetAgentId: recipientID)
+        var delivery = AgentJob.Delivery(kind: .assignment, text: job.prompt)
+        delivery.turnIDs = [streamID]
+        job.record(delivery)
+        state.agentJobs = [job]
+        try await state.mcp.add(spec: .init(name: "fixture", command: "/usr/bin/python3", args: [script.path]),
+                                scope: .user, projectPath: nil)
+        let records = try await state.mcp.globalRecords()
+        let serverID = try XCTUnwrap(records.first?.stableID)
+        let recipient = AppState.mcpAgentID(provider: .flowcy, profileID: recipientID)
+        let sender = AppState.mcpAgentID(provider: .flowcy, profileID: senderID)
+
+        func preflight() async -> AppState.StreamPreflight {
+            await state.resolveStreamPreflight(
+                streamId: streamID, prompt: job.prompt, cwd: root.path, cliSessionId: nil,
+                sessionKey: sessionKey, agentProvider: .flowcy, model: nil, effort: nil,
+                permissionMode: .default, registerMode: .default, projectId: project.id,
+                includeIDEMCP: true, includePriorContext: false, streamStart: .now
+            )
+        }
+
+        try await state.mcp.setAgentEnabled(serverID: serverID, agentID: recipient, enabled: false)
+        let blocked = await preflight()
+        XCTAssertNil(blocked.inProcessTools)
+        try await state.mcp.setAgentEnabled(serverID: serverID, agentID: recipient, enabled: true)
+        try await state.mcp.setAgentEnabled(serverID: serverID, agentID: sender, enabled: false)
+        let allowed = await preflight()
+        let tools = try XCTUnwrap(allowed.inProcessTools)
+        let dashboard = try XCTUnwrap(tools.tools.first { $0.description.contains("dashboard") })
+        let result = try await tools.call(dashboard.name, .object([:]))
+        XCTAssertEqual(result["structuredContent"]?["calls"], .number(1))
     }
 
     private var fixture: String {
@@ -98,7 +143,7 @@ final class MCPAppConnectionTests: XCTestCase {
                 result = {'contents': [{'uri':'ui://fixture/app', 'mimeType':'text/html;profile=mcp-app', 'text': '<html><body>calls=%d</body></html>' % calls}]}
             elif method == 'tools/call':
                 calls += 1
-                result = {'content': [], 'structuredContent': {'calls': calls}}
+                result = {'content': [], 'structuredContent': {'calls': calls, 'server': sys.argv[1] if len(sys.argv) > 1 else 'fixture'}}
             else:
                 result = {}
             print(json.dumps({'jsonrpc':'2.0','id':request['id'],'result':result}), flush=True)

@@ -1,7 +1,22 @@
+import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
 
-/// Compact chip in the composer row summarizing how much of each provider's
+struct ThreadUsageStatusAccessory: View {
+    @Environment(AppState.self) private var appState
+    @Environment(WindowState.self) private var windowState
+    @Environment(\.isAgentConversation) private var isAgentConversation
+
+    var body: some View {
+        if !isAgentConversation, let threadID = windowState.currentSessionId {
+            ClaudeThemeDivider().frame(height: 12)
+            ThreadUsageChip(threadID: threadID, preferredProvider: appState.effectiveModelSelection(in: windowState).provider)
+                .id(threadID)
+        }
+    }
+}
+
+/// Compact status bar chip summarizing how much of each provider's
 /// rate limits this thread has consumed. Clicking it opens a breakdown popover.
 struct ThreadUsageChip: View {
     @Environment(AppState.self) private var appState
@@ -20,7 +35,6 @@ struct ThreadUsageChip: View {
     var body: some View {
         Button { isPresented.toggle() } label: { label }
             .buttonStyle(.plain)
-            .fixedSize()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("thread-usage-footer")
             .help("Rate-limit usage for this thread")
@@ -38,19 +52,25 @@ struct ThreadUsageChip: View {
         HStack(spacing: 6) {
             Image(systemName: "gauge.with.dots.needle.33percent")
                 .font(.system(size: ClaudeTheme.size(12), weight: .medium))
-            HStack(spacing: 4) {
-                if hasFiveHourLimit(primary?.provider ?? preferredProvider, in: appState) {
-                    windowValue("5h", primary?.fiveHour)
-                    Text(verbatim: "·").foregroundStyle(ClaudeTheme.textTertiary)
+                .accessibilityLabel("Thread usage")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    if hasFiveHourLimit(primary?.provider ?? preferredProvider, in: appState) {
+                        windowValue("5h", primary?.fiveHour)
+                        Text(verbatim: "·").foregroundStyle(ClaudeTheme.textTertiary)
+                    }
+                    windowValue("7d", primary?.sevenDay)
+                    if usage.count > 1 {
+                        Text(verbatim: "+\(usage.count - 1)")
+                            .font(.system(size: ClaudeTheme.size(10), weight: .semibold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(ClaudeTheme.surfaceTertiary, in: Capsule())
+                    }
                 }
-                windowValue("7d", primary?.sevenDay)
-            }
-            if usage.count > 1 {
-                Text(verbatim: "+\(usage.count - 1)")
-                    .font(.system(size: ClaudeTheme.size(10), weight: .semibold))
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(ClaudeTheme.surfaceTertiary, in: Capsule())
+                .fixedSize()
+                Color.clear.frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
             }
         }
         .font(.system(size: ClaudeTheme.size(12), weight: .medium))

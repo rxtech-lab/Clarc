@@ -27,6 +27,10 @@ public enum DiffComputation {
             if hunks.count > 1 {
                 lines.append(DiffLine(text: "@@ edit \(index + 1) of \(hunks.count) @@", kind: .hunk))
             }
+            if hunk.newLineOffset != nil {
+                lines.append(contentsOf: unpositionedChanges(in: hunk))
+                continue
+            }
             let oldLines = contentLines(hunk.oldString)
             let newLines = contentLines(hunk.newString)
             let (trimmedOld, trimmedNew) = stripCommonIndent(old: oldLines, new: newLines)
@@ -85,19 +89,8 @@ public enum DiffComputation {
         hunks: [PreviewFile.EditHunk],
         preferHunks: Bool = false
     ) -> [DiffLine] {
-        if preferHunks, !hunks.isEmpty {
-            if let modifiedContent, !modifiedContent.isEmpty {
-                let fullLines = buildFullFileEditDiffLines(
-                    currentContent: modifiedContent,
-                    hunks: hunks
-                )
-                if fullLines.contains(where: { $0.kind == .added || $0.kind == .removed }) {
-                    return fullLines
-                }
-            }
-            return buildEditDiffLines(from: hunks)
-        }
-        if let modifiedContent {
+        if !preferHunks || hunks.isEmpty, let modifiedContent,
+           originalContent != nil || hunks.isEmpty {
             let snapshotLines = buildSnapshotDiffLines(
                 original: originalContent ?? "",
                 current: modifiedContent
@@ -108,6 +101,14 @@ public enum DiffComputation {
             let hasRealChange = snapshotLines.contains { $0.kind == .added || $0.kind == .removed }
             if hasRealChange {
                 return snapshotLines
+            }
+        }
+        if let modifiedContent, !modifiedContent.isEmpty, !hunks.isEmpty {
+            let fullLines = buildFullFileEditDiffLines(currentContent: modifiedContent, hunks: hunks)
+            if fullLines.contains(where: {
+                ($0.kind == .added && $0.newLineNumber != nil) || ($0.kind == .removed && $0.oldLineNumber != nil)
+            }) {
+                return fullLines
             }
         }
         return buildEditDiffLines(from: hunks)
@@ -145,10 +146,8 @@ public enum DiffComputation {
     /// Renders the full current file with the supplied hunks highlighted as
     /// edits on top of it. Works by reverse-applying each hunk's `newString` →
     /// `oldString` against the current content to reconstruct the pre-edit
-    /// state, then running a line diff against the current lines. Hunks that
-    /// can't be reverse-applied (pure deletions or hunks whose `newString` is
-    /// no longer present) become "orphan" hunks rendered at the top with a
-    /// header so the change still shows up.
+    /// state, then running a line diff against the current lines. Unmatched
+    /// edits are shown after the numbered file rows without line numbers.
     public nonisolated static func buildFullFileEditDiffLines(
         currentContent: String,
         hunks: [PreviewFile.EditHunk]
@@ -162,39 +161,63 @@ public enum DiffComputation {
         var orphans: [PreviewFile.EditHunk] = []
 
         for hunk in hunks.reversed() {
-            if hunk.newString.isEmpty {
-                if !hunk.oldString.isEmpty {
-                    orphans.insert(hunk, at: 0)
+            if let offset = hunk.newLineOffset {
+                var lines = contentLines(reconstructed)
+                let newLines = contentLines(hunk.newString)
+                guard let range = matchingRange(for: newLines, at: offset, in: lines) else {
+                    orphans.append(hunk)
+                    continue
                 }
-                continue
-            }
-            if let range = reconstructed.range(of: hunk.newString) {
+                lines.replaceSubrange(range, with: contentLines(hunk.oldString))
+                // Terminate the last row so a trailing blank line survives the next split.
+                reconstructed = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+            } else if !hunk.newString.isEmpty, let range = reconstructed.range(of: hunk.newString) {
                 reconstructed.replaceSubrange(range, with: hunk.oldString)
-            } else if !hunk.oldString.isEmpty {
-                orphans.insert(hunk, at: 0)
+            } else if hunk.oldString != hunk.newString {
+                orphans.append(hunk)
             }
         }
 
         let preEditLines = contentLines(reconstructed)
-        let unifiedLines = computeUnifiedDiffLines(old: preEditLines, new: currentLines)
-
-        guard !orphans.isEmpty else { return unifiedLines }
-
-        var result: [DiffLine] = []
-        for (idx, orphan) in orphans.enumerated() {
+        var result = computeUnifiedDiffLines(old: preEditLines, new: currentLines)
+        for (idx, orphan) in orphans.reversed().enumerated() {
             let header = orphans.count > 1
                 ? "@@ unmatched change \(idx + 1)/\(orphans.count) @@"
                 : "@@ unmatched change @@"
             result.append(DiffLine(text: header, kind: .hunk))
-            for line in contentLines(orphan.oldString) {
-                result.append(DiffLine(text: "-\(line)", kind: .removed))
-            }
-            for line in contentLines(orphan.newString) {
-                result.append(DiffLine(text: "+\(line)", kind: .added))
+            result.append(contentsOf: unpositionedChanges(in: orphan))
+        }
+        return result
+    }
+
+    private nonisolated static func matchingRange(
+        for needle: [String], at offset: Int, in lines: [String]
+    ) -> Range<Int>? {
+        let lastStart = lines.count - needle.count
+        guard lastStart >= 0 else { return nil }
+        if (0...lastStart).contains(offset), lines[offset...].starts(with: needle) {
+            return offset..<(offset + needle.count)
+        }
+        guard let first = needle.first else { return nil }
+        var match: Range<Int>?
+        for start in 0...lastStart where lines[start] == first && lines[start...].starts(with: needle) {
+            guard match == nil else { return nil }
+            match = start..<(start + needle.count)
+        }
+        return match
+    }
+
+    private nonisolated static func unpositionedChanges(in hunk: PreviewFile.EditHunk) -> [DiffLine] {
+        let old = contentLines(hunk.oldString)
+        let new = contentLines(hunk.newString)
+        if hunk.newLineOffset != nil {
+            return computeUnifiedDiffLines(old: old, new: new).compactMap { line in
+                guard line.kind == .added || line.kind == .removed else { return nil }
+                return DiffLine(text: line.text, kind: line.kind)
             }
         }
-        result.append(contentsOf: unifiedLines)
-        return result
+        return old.map { DiffLine(text: "-\($0)", kind: .removed) }
+            + new.map { DiffLine(text: "+\($0)", kind: .added) }
     }
 
     // MARK: - Unified diff text → DiffLine
@@ -205,29 +228,33 @@ public enum DiffComputation {
         guard !raw.isEmpty else { return [] }
         var lines = raw.components(separatedBy: "\n")
         if lines.last == "" { lines.removeLast() }
-        var oldLine = 0
-        var newLine = 0
+        var oldLine: Int? = 1
+        var newLine: Int? = 1
+        var isInHunk = false
         var result: [DiffLine] = []
         result.reserveCapacity(lines.count)
         for line in lines {
             if line.hasPrefix("@@") {
-                if let (o, n) = parseHunkHeader(line) {
-                    oldLine = o
-                    newLine = n
-                }
+                isInHunk = true
+                let range = parseHunkHeader(line)
+                oldLine = range?.oldStart
+                newLine = range?.newStart
                 result.append(DiffLine(text: line, kind: .hunk))
-            } else if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff ") || line.hasPrefix("index ") {
+            } else if line.hasPrefix("diff ") || line.hasPrefix("index ") || line.hasPrefix("\\ No newline") {
+                result.append(DiffLine(text: line, kind: .meta))
+                if line.hasPrefix("diff ") { isInHunk = false }
+            } else if !isInHunk, line.hasPrefix("+++ ") || line.hasPrefix("--- ") {
                 result.append(DiffLine(text: line, kind: .meta))
             } else if line.hasPrefix("+") {
                 result.append(DiffLine(text: line, kind: .added, oldLineNumber: nil, newLineNumber: newLine))
-                newLine += 1
+                newLine = newLine.map { $0 + 1 }
             } else if line.hasPrefix("-") {
                 result.append(DiffLine(text: line, kind: .removed, oldLineNumber: oldLine, newLineNumber: nil))
-                oldLine += 1
+                oldLine = oldLine.map { $0 + 1 }
             } else {
                 result.append(DiffLine(text: line, kind: .context, oldLineNumber: oldLine, newLineNumber: newLine))
-                oldLine += 1
-                newLine += 1
+                oldLine = oldLine.map { $0 + 1 }
+                newLine = newLine.map { $0 + 1 }
             }
         }
         return result

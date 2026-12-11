@@ -96,6 +96,9 @@ struct JSONUISpecTests {
         #expect(try JSONUITool.validated(dialog).payload.presentation == .dialog)
         #expect(try JSONUITool.result(for: dialog).contains("in a dialog"))
         #expect(try !JSONUITool.result(for: dialog, supportsDialog: false).contains("in a dialog"))
+        let miniApp: JSONValue = ["title": "Report", "spec": spec, "presentation": "mini_app"]
+        #expect(try JSONUITool.validated(miniApp).payload.presentation == .miniApp)
+        #expect(try JSONUITool.result(for: miniApp).contains("open it from its card"))
         #expect(throws: JSONUIToolError.self) {
             try JSONUITool.result(for: ["spec": spec, "presentation": "popover"])
         }

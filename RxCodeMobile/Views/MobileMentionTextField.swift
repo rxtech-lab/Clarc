@@ -1,6 +1,7 @@
 import RxCodeCore
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 typealias MobileComposerHistoryAction = @MainActor (Bool) -> (@MainActor () -> Void)?
 
@@ -19,6 +20,7 @@ struct MobileMentionTextField: View {
     @Binding var isFocused: Bool
     let accessibilityIdentifier: String
     var historyAction: MobileComposerHistoryAction? = nil
+    var photoAttachments: MobileAgentAttachmentDraft? = nil
 
     var body: some View {
         MobileMentionTextView(
@@ -29,7 +31,8 @@ struct MobileMentionTextField: View {
             maxLines: verticalSizeClass == .compact ? 3 : 6,
             placeholder: placeholder,
             accessibilityIdentifier: accessibilityIdentifier,
-            historyAction: historyAction
+            historyAction: historyAction,
+            photoAttachments: photoAttachments
         )
         .overlay(alignment: .topLeading) {
             if text.isEmpty {
@@ -53,6 +56,7 @@ private struct MobileMentionTextView: UIViewRepresentable {
     let placeholder: String
     let accessibilityIdentifier: String
     let historyAction: MobileComposerHistoryAction?
+    let photoAttachments: MobileAgentAttachmentDraft?
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -80,6 +84,7 @@ private struct MobileMentionTextView: UIViewRepresentable {
         uiView.accessibilityIdentifier = accessibilityIdentifier
         uiView.accessibilityLabel = placeholder
         uiView.historyAction = historyAction
+        uiView.photoAttachments = photoAttachments
 
         // Never touch the text while an IME (e.g. Pinyin) is composing marked text.
         let isComposing = uiView.markedTextRange != nil
@@ -236,6 +241,7 @@ final class MentionChipTextView: UITextView {
         didSet { if oldValue != mentionRanges { setNeedsLayout() } }
     }
     var historyAction: MobileComposerHistoryAction?
+    weak var photoAttachments: MobileAgentAttachmentDraft?
     private lazy var historyKeyCommands = [
         UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(recallPreviousMessage)),
         UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(recallNextMessage))
@@ -263,6 +269,9 @@ final class MentionChipTextView: UITextView {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         switch action {
+        case #selector(paste(_:)):
+            if photoAttachments?.canAddAttachments == true, UIPasteboard.general.hasImages { return true }
+            return super.canPerformAction(action, withSender: sender)
         case #selector(recallPreviousMessage):
             return markedTextRange == nil && historyAction?(true) != nil
         case #selector(recallNextMessage):
@@ -270,6 +279,21 @@ final class MentionChipTextView: UITextView {
         default:
             return super.canPerformAction(action, withSender: sender)
         }
+    }
+
+    override func paste(_ sender: Any?) {
+        let clipboard = UIPasteboard.general
+        guard let photoAttachments, photoAttachments.canAddAttachments, clipboard.hasImages else {
+            super.paste(sender)
+            return
+        }
+        // Read clipboard items only in response to the user's Paste action.
+        let providers = clipboard.itemProviders
+        guard providers.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }) else {
+            super.paste(sender)
+            return
+        }
+        Task { await photoAttachments.pastePhotos(from: providers) }
     }
 
     @objc private func recallPreviousMessage() {
@@ -403,6 +427,11 @@ final class KeyboardOverlapProbeView: UIView {
 
     @objc private func keyboardDidSettle(_ notification: Notification) {
         keyboardFrame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+        recompute()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
         recompute()
     }
 

@@ -186,8 +186,10 @@ private struct GeneralRouteWindowView: View {
 
             ClaudeThemeDivider()
 
-            ChatView(inputAccessory: {
-                ChatToolbarControls(placement: .composer, showsBranch: windowState.selectedProject?.isGlobalChat == false)
+            ChatView(leadingInputAccessory: {
+                ChatModelControls()
+            }, inputAccessory: {
+                EmptyView()
             }, aboveInputAccessory: {
                 VStack(spacing: 8) {
                     AgentConfirmationBanner()
@@ -195,6 +197,10 @@ private struct GeneralRouteWindowView: View {
                     ComputerUsePreviewBanner()
                     ThreadDiffBanner()
                 }
+            }, composerFooter: {
+                ComposerContextFooter()
+            }, statusAccessory: {
+                ThreadUsageStatusAccessory()
             })
         }
         .modifier(ChatDetailModifiers())

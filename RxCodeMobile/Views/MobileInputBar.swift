@@ -65,6 +65,14 @@ struct MobileInputBar: View {
 
             composer
                 .frame(maxWidth: .infinity)
+                .projectMentionSuggestions(
+                    text: $text,
+                    selection: $textSelection,
+                    selectedMentions: selectedProjectMentions ?? $fallbackSelectedMentions,
+                    candidates: projectCandidates,
+                    cloudAccountID: projectSearchAccountID,
+                    isEnabled: isInputFocused && voiceSession.mode == .idle
+                )
 
             if isStreaming {
                 stopButton
@@ -80,14 +88,6 @@ struct MobileInputBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .floatingProjectMentions(
-            text: $text,
-            selection: $textSelection,
-            selectedMentions: selectedProjectMentions ?? $fallbackSelectedMentions,
-            candidates: projectCandidates,
-            cloudAccountID: projectSearchAccountID,
-            isEnabled: voiceSession.mode == .idle
-        )
         .mobileKeyboardAvoidanceFallback(isActive: isInputFocused)
         .animation(.easeInOut(duration: 0.15), value: isStreaming)
         .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
@@ -215,7 +215,8 @@ struct MobileInputBar: View {
             mentions: selectedProjectMentions?.wrappedValue ?? fallbackSelectedMentions,
             isFocused: $isInputFocused,
             accessibilityIdentifier: "chat-input",
-            historyAction: recall
+            historyAction: recall,
+            photoAttachments: attachmentDraft
         )
         .padding(.vertical, 7)
     }

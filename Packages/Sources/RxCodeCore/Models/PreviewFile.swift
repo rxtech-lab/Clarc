@@ -4,10 +4,13 @@ public struct PreviewFile: Identifiable, Sendable {
     public struct EditHunk: Sendable, Equatable {
         public let oldString: String
         public let newString: String
+        /// Zero-based position of the hunk in the file after this edit.
+        public let newLineOffset: Int?
 
-        public init(oldString: String, newString: String) {
+        public init(oldString: String, newString: String, newLineOffset: Int? = nil) {
             self.oldString = oldString
             self.newString = newString
+            self.newLineOffset = newLineOffset
         }
 
         /// Counts the lines on each side of the reported replacement.
