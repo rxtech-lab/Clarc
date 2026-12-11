@@ -110,7 +110,7 @@ nonisolated struct FlowcyMemoryDatabase: MemoryPhysicalStore {
             throw MemoryDatabaseError(.signInRequired, "Sign in to Flowcy to access this memory database.")
         }
         guard let mapped = await project(scope.project) else {
-            throw MemoryDatabaseError(.mappingRequired, "Link this project to a Flowcy project to access cloud memory.")
+            throw MemoryDatabaseError(.mappingRequired, "Link this agent's memory to a Flowcy project to access cloud memory.")
         }
         let body = try MemoryValidation.canonical(Request(project: mapped, agent: scope.agent, operation: operation, input: payload))
         let url = baseURL.appendingPathComponent("api/v1/rxcode/memory")
@@ -142,7 +142,7 @@ nonisolated struct FlowcyMemoryDatabase: MemoryPhysicalStore {
             if status >= 500, writesRecord { throw unknown }
             if let error = try? JSONDecoder().decode(MemoryDatabaseError.self, from: data) { throw error }
             if (200..<300).contains(status), writesRecord { throw unknown }
-            throw MemoryDatabaseError(.unavailable, "The Flowcy memory API is unavailable for this project (HTTP \(status)).")
+            throw MemoryDatabaseError(.unavailable, "The Flowcy memory API is unavailable for this agent (HTTP \(status)).")
         }
         throw MemoryDatabaseError(.signInRequired, "Sign in to Flowcy to access this memory database.")
     }

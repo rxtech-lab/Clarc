@@ -53,7 +53,16 @@ extension AppState {
                 await sendMobileSnapshot(toHex: peer, activeSessionID: sessionID)
             }
             await MobileSyncService.shared.send(.agentResult(result), toHex: peer)
-            if request.operation != .fetchChatImage && request.operation != .attachmentService { await sendAgentHub(to: peer) }
+            let skipsHubBroadcast: Set<AgentRequestPayload.Operation> = [
+                .fetchChatImage,
+                .attachmentService,
+                .memoryListScopes,
+                .memoryListCollections,
+                .memoryListDocuments,
+                .memoryReadGraph,
+                .memoryApplyGraph,
+            ]
+            if !skipsHubBroadcast.contains(request.operation) { await sendAgentHub(to: peer) }
         default: break
         }
     }
@@ -158,6 +167,61 @@ extension AppState {
             guard let id = request.agentID, let agent = agentProfile(id: id) else { throw AgentHubError.unknownAgent }
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id,
                          sessionID: agentConversationSummary(agent)?.id)
+        case .memoryListScopes:
+            guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
+            let known = try await agentMemoryDatabase.knownScopes()
+            let key = MemoryDatabaseScope.profile(id, project: id).agent
+            let knownProjectIDs = Set(known.filter { $0.agent == key && $0.project != id }.map(\.project))
+            let workspaceProjectIDs = Set(projects.map(\.id))
+            let allProjectIDs = knownProjectIDs.union(workspaceProjectIDs).subtracting([id])
+            var options = [AgentResultPayload.MemoryScopeOption(id: id, name: String(localized: "Agent Memory"))]
+            options += allProjectIDs.map { projectID in
+                AgentResultPayload.MemoryScopeOption(
+                    id: projectID,
+                    name: sessionProject(id: projectID)?.name ?? projectID.uuidString
+                )
+            }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id)
+            result.memoryScopes = options
+            return result
+        case .memoryListCollections:
+            guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
+            let scope = MemoryDatabaseScope.profile(id, project: request.memoryProjectID ?? id)
+            let activeStore = try await agentMemoryDatabase.status(scope).active.title
+            let collections = try await agentMemoryDatabase.collections(scope).sorted { $0.name < $1.name }
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id)
+            result.memoryCatalog = .init(activeStore: activeStore, collections: collections)
+            return result
+        case .memoryListDocuments:
+            guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
+            guard let collection = request.memoryCollection, !collection.isEmpty else {
+                throw AgentHubError.sendFailed(String(localized: "Choose a collection to inspect."))
+            }
+            let scope = MemoryDatabaseScope.profile(id, project: request.memoryProjectID ?? id)
+            let page = try await agentMemoryDatabase.search(
+                .init(collection: collection, limit: 30, pageToken: request.memoryPageToken),
+                scope: scope
+            )
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id)
+            result.memoryPage = page
+            return result
+        case .memoryReadGraph:
+            guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
+            let scope = MemoryDatabaseScope.profile(id, project: request.memoryProjectID ?? id)
+            let graph = try await AgentGraphMemoryStore.shared.read(scope: scope, in: activeWorkspace.storageURL)
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id)
+            result.memoryGraph = graph
+            return result
+        case .memoryApplyGraph:
+            guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
+            guard let change = request.graphChange else {
+                throw AgentHubError.sendFailed(String(localized: "The phone sent an invalid graph update."))
+            }
+            let scope = MemoryDatabaseScope.profile(id, project: request.memoryProjectID ?? id)
+            let graph = try await AgentGraphMemoryStore.shared.apply(change, scope: scope, in: activeWorkspace.storageURL)
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true, agentID: id)
+            result.memoryGraph = graph
+            return result
         default:
             throw AgentHubError.sendFailed(String(localized: "Unsupported phone action."))
         }

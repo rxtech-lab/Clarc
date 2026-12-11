@@ -17,8 +17,6 @@ struct AgentMemoryView: View {
     @Environment(AppState.self) private var state
     let agent: AgentProfile
     @State private var section = Section.notes
-    @State private var documentsProject: UUID?
-    @State private var graphProject: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,26 +34,10 @@ struct AgentMemoryView: View {
                 case .notes:
                     AgentDefaultMemoryView(agent: agent)
                 case .documents:
-                    AgentDocumentMemoryView(agent: agent, project: $documentsProject)
+                    AgentDocumentMemoryView(agent: agent)
                 case .graph:
-                    let scope = MemoryDatabaseScope.profile(agent.id, project: graphProject ?? agent.id)
-                    VStack(spacing: 0) {
-                        if !state.projects.isEmpty {
-                            HStack {
-                                Picker("Project", selection: $graphProject) {
-                                    Text("Agent Memory").tag(nil as UUID?)
-                                    ForEach(state.projects) { Text($0.name).tag(Optional($0.id)) }
-                                }
-                                .fixedSize()
-                                Spacer()
-                            }
-                            .padding(12)
-                            ClaudeThemeDivider()
-                        }
-                        AgentGraphMemoryView(scope: scope, directory: state.activeWorkspace.storageURL)
-                            .id(scope)
-                    }
-                    .id(state.activeWorkspace.id)
+                    AgentGraphMemoryView(scope: .profile(agent.id), directory: state.activeWorkspace.storageURL)
+                        .id(state.activeWorkspace.id)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -66,61 +48,18 @@ struct AgentMemoryView: View {
 private struct AgentDocumentMemoryView: View {
     @Environment(AppState.self) private var state
     let agent: AgentProfile
-    @Binding var project: UUID?
-    @State private var projects: [UUID] = []
-    @State private var catalogError: String?
-    @State private var refresh = 0
-
-    private var projectID: UUID { project ?? agent.id }
-    private var heading: String {
-        projectID == agent.id ? String(localized: "Agent Memory") :
-            state.sessionProject(id: projectID)?.name ?? String(localized: "Previous Project")
-    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                if projects.count > 1 {
-                    Picker("Project", selection: Binding(get: { projectID }, set: { project = $0 })) {
-                        ForEach(projects, id: \.self) { id in
-                            Text(id == agent.id ? String(localized: "Agent Memory") : state.sessionProject(id: id)?.name ?? id.uuidString)
-                                .tag(id)
-                        }
-                    }
-                    .fixedSize()
-                } else {
-                    Text(heading).font(.headline)
-                }
+                Text("Agent Memory").font(.headline)
                 Spacer()
                 AgentMemorySettingsLink()
             }
             .padding(12)
             ClaudeThemeDivider()
-            if let catalogError {
-                ContentUnavailableView {
-                    Label("Could Not Read Memory Scopes", systemImage: "exclamationmark.circle")
-                } description: {
-                    Text(catalogError)
-                } actions: {
-                    Button("Retry") { refresh += 1 }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                AgentMemoryDocuments(scope: .profile(agent.id, project: projectID), router: state.agentMemoryDatabase)
-                    .id(MemoryDatabaseScope.profile(agent.id, project: projectID))
-            }
-        }
-        .task(id: refresh) {
-            do {
-                let scopes = try await state.agentMemoryDatabase.knownScopes()
-                let key = MemoryDatabaseScope.profile(agent.id, project: agent.id).agent
-                projects = [agent.id] + Set(scopes.filter { $0.agent == key && $0.project != agent.id }.map(\.project))
-                    .sorted { $0.uuidString < $1.uuidString }
-                if !projects.contains(projectID) { project = nil }
-                catalogError = nil
-            } catch {
-                catalogError = error.localizedDescription
-            }
+            AgentMemoryDocuments(scope: .profile(agent.id), router: state.agentMemoryDatabase)
+                .id(state.activeWorkspace.id)
         }
     }
 }
@@ -173,7 +112,7 @@ private struct AgentMemoryDocuments: View {
                     }
                 } else if records.isEmpty {
                     ContentUnavailableView("No Documents Yet", systemImage: "doc.on.doc",
-                        description: Text("Documents saved by this agent in this scope will appear here."))
+                        description: Text("Documents saved by this agent will appear here."))
                 } else {
                     List {
                         ForEach(records, id: \.id) { record in

@@ -87,37 +87,48 @@ final class AgentMemoryDatabaseTests: XCTestCase {
     }
 
     @MainActor
-    func testOrdinarySessionToolDispatchAndIdentity() async throws {
+    func testOnlyAgentsTabAgentsGetMemoryDatabaseTools() async throws {
         let app = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let project = Project(name: "Memory fixture", path: NSTemporaryDirectory())
         app.projects.append(project)
-        let rejected = try await app.ideHandleToolCall(name: "ide__memory_list_collections", arguments: [:], sessionKey: UUID().uuidString)
+        var ordinary = SessionStreamState()
+        ordinary.agentProvider = .claudeCode
+        let ordinaryKey = UUID().uuidString
+        app.sessionStates[ordinaryKey] = ordinary
+        let ordinaryTools = await app.ideAvailableTools(forSession: ordinaryKey)
+        XCTAssertFalse(ordinaryTools.contains { IDEToolRegistry.memoryDatabaseReadTools.contains($0.name) })
+        let rejected = try await app.ideHandleToolCall(name: "ide__memory_list_collections", arguments: [:], sessionKey: ordinaryKey)
         XCTAssertEqual(rejected["isError"]?.boolValue, true)
-        XCTAssertEqual(try decode(rejected)["code"]?.stringValue, "projectRequired")
+        XCTAssertEqual(try decode(rejected)["code"]?.stringValue, "unavailable")
+
+        let agent = AgentProfile(name: "Memory agent")
+        app.agentProfiles = [agent]
         for provider in [AgentProvider.claudeCode, .codex, .acp, .localAgent] {
             var state = SessionStreamState()
             state.agentProvider = provider
-            state.memoryProjectID = project.id
             state.acpClientId = provider == .acp ? "fixture-acp" : nil
             let initial = UUID().uuidString
             app.sessionStates[initial] = state
+            app.agentSessionOwners[initial] = agent.id
             let tools = await app.ideAvailableTools(forSession: initial)
             XCTAssertTrue(IDEToolRegistry.memoryDatabaseTools.allSatisfy { tool in tools.contains { $0.name == tool.name } })
-            let args: JSONValue = ["collection": "tests", "request_id": "insert", "id": "export",
+            let args: JSONValue = ["collection": "tests", "request_id": .string("insert-\(provider.rawValue)"), "id": .string(provider.rawValue),
                                    "document": ["platform": "macOS", "status": "failing", "agent": .string(provider.rawValue)]]
             let inserted = try await app.ideHandleToolCall(name: "ide__memory_insert_document", arguments: args, sessionKey: initial)
             let receipt = try decode(inserted)
+            // A later session of the same agent, in any runtime, sees the same store.
             let fresh = UUID().uuidString
             app.sessionStates[fresh] = state
+            app.agentSessionOwners[fresh] = agent.id
             let found = try await app.ideHandleToolCall(name: "ide__memory_find_documents",
-                arguments: ["collection": "tests", "filter": ["platform": "macOS", "status": "failing"]], sessionKey: fresh)
+                arguments: ["collection": "tests", "filter": ["_id": .string(provider.rawValue)]], sessionKey: fresh)
             XCTAssertEqual(try decode(found)["records"]?[0]?["document"]?["agent"]?.stringValue, provider.rawValue)
             XCTAssertEqual(try decode(found)["records"]?[0]?["revision"], receipt["revision"])
             var readOnly = state
             readOnly.planMode = true
             app.sessionStates[fresh] = readOnly
             let denied = try await app.ideHandleToolCall(name: "ide__memory_delete_document",
-                arguments: ["collection": "tests", "id": "export", "revision": try XCTUnwrap(receipt["revision"])], sessionKey: fresh)
+                arguments: ["collection": "tests", "id": .string(provider.rawValue), "revision": try XCTUnwrap(receipt["revision"])], sessionKey: fresh)
             XCTAssertEqual(denied["isError"]?.boolValue, true)
         }
     }

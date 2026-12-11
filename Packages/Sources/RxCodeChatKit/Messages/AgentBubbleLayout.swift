@@ -177,11 +177,11 @@ extension ChatTranscriptListItem {
 }
 
 extension ChatMessage {
-    func imageQuote(at index: Int) -> String {
+    nonisolated func imageQuote(at index: Int) -> String {
         "Photo \(index + 1) in message \(id.uuidString)"
     }
 
-    fileprivate func containsImageQuote(_ quote: String) -> Bool {
+    nonisolated func containsImageQuote(_ quote: String) -> Bool {
         guard quote.hasSuffix(id.uuidString) else { return false }
         return localChatImagePaths.indices.contains { imageQuote(at: $0) == quote }
     }

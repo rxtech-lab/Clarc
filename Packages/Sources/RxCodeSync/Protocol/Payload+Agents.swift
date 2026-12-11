@@ -208,6 +208,11 @@ public struct AgentRequestPayload: Codable, Sendable {
         case addMemory
         case updateMemory
         case deleteMemory
+        case memoryListScopes
+        case memoryListCollections
+        case memoryListDocuments
+        case memoryReadGraph
+        case memoryApplyGraph
         case upsertSchedule
         case deleteSchedule
         case setScheduleEnabled
@@ -255,6 +260,10 @@ public struct AgentRequestPayload: Codable, Sendable {
     public var newSession: NewSessionRequestPayload?
     public var memory: AgentMemoryNote?
     public var memoryID: UUID?
+    public var memoryProjectID: UUID?
+    public var memoryCollection: String?
+    public var memoryPageToken: String?
+    public var graphChange: AgentMemoryGraph.Change?
     public var schedule: ScheduledTask?
     public var scheduleID: UUID?
     public var enabled: Bool?
@@ -275,6 +284,10 @@ public struct AgentRequestPayload: Codable, Sendable {
         attachmentService: AttachmentServiceRequest? = nil,
         memory: AgentMemoryNote? = nil,
         memoryID: UUID? = nil,
+        memoryProjectID: UUID? = nil,
+        memoryCollection: String? = nil,
+        memoryPageToken: String? = nil,
+        graphChange: AgentMemoryGraph.Change? = nil,
         schedule: ScheduledTask? = nil,
         scheduleID: UUID? = nil,
         enabled: Bool? = nil,
@@ -294,6 +307,10 @@ public struct AgentRequestPayload: Codable, Sendable {
         self.text = text
         self.memory = memory
         self.memoryID = memoryID
+        self.memoryProjectID = memoryProjectID
+        self.memoryCollection = memoryCollection
+        self.memoryPageToken = memoryPageToken
+        self.graphChange = graphChange
         self.schedule = schedule
         self.scheduleID = scheduleID
         self.enabled = enabled
@@ -306,6 +323,26 @@ public struct AgentRequestPayload: Codable, Sendable {
 
 /// Desktop → mobile: how an `AgentRequestPayload` ended.
 public struct AgentResultPayload: Codable, Sendable {
+    public struct MemoryScopeOption: Codable, Sendable, Equatable, Identifiable {
+        public let id: UUID
+        public let name: String
+
+        public init(id: UUID, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public struct MemoryCatalog: Codable, Sendable {
+        public let activeStore: String
+        public let collections: [MemoryCollectionSummary]
+
+        public init(activeStore: String, collections: [MemoryCollectionSummary]) {
+            self.activeStore = activeStore
+            self.collections = collections
+        }
+    }
+
     public let clientRequestID: UUID
     public let ok: Bool
     public let error: String?
@@ -318,6 +355,10 @@ public struct AgentResultPayload: Codable, Sendable {
     public var messageID: UUID?
     public var registration: AgentAttachmentTransfer.Registration?
     public var downloadURL: URL?
+    public var memoryScopes: [MemoryScopeOption]?
+    public var memoryCatalog: MemoryCatalog?
+    public var memoryPage: MemoryDatabasePage?
+    public var memoryGraph: AgentMemoryGraph?
 
     public init(clientRequestID: UUID, ok: Bool, error: String? = nil, agentID: UUID? = nil, sessionID: String? = nil, attachment: AgentAttachmentReference? = nil) {
         self.attachment = attachment

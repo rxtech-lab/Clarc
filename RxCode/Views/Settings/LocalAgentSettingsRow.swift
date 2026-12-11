@@ -40,8 +40,7 @@ struct LocalAgentSettingsRow: View {
                     .foregroundStyle(.secondary)
             }
             Menu("Manage…") {
-                AgentMemorySettingsLink()
-                Button("Models…") { showModels = true }
+                    Button("Models…") { showModels = true }
                 Button("Runtimes…") { showRuntimes = true }
             }
             .fixedSize()

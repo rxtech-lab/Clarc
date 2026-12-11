@@ -5,8 +5,11 @@ import RxCodeCore
 #if os(macOS)
 
 public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAccessory: View>: View {
+    private static var defaultEmptyStateMaxWidth: CGFloat { 720 }
+
     @Environment(WindowState.self) private var windowState
     @Environment(ChatBridge.self) private var chatBridge
+    @State private var composerExpandedWidth: CGFloat = 0
 
     private let showsStatusLine: Bool
     private let inputAccessory: InputAccessory
@@ -138,6 +141,10 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
         return String(localized: "How can I help you?", bundle: .module)
     }
 
+    private var emptyStateMaxWidth: CGFloat {
+        max(Self.defaultEmptyStateMaxWidth, composerExpandedWidth)
+    }
+
     private var emptyStateLayout: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 24)
@@ -153,8 +160,11 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
                 composer
                 bottomAccessory
             }
-            .frame(maxWidth: 720)
+            .frame(maxWidth: emptyStateMaxWidth)
             .frame(maxWidth: .infinity)
+            .onPreferenceChange(ComposerExpandedWidthPreferenceKey.self) { width in
+                composerExpandedWidth = width
+            }
 
             Spacer(minLength: 24)
         }

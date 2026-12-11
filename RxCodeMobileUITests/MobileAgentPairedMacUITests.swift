@@ -4,14 +4,48 @@ import XCTest
 
 final class MobileAgentPairedMacUITests: XCTestCase {
     @MainActor
-    func testSwitchesMacFromAgentMoreWithoutLeavingAgentTab() throws {
+    func testSelectingPairedMacFromAgentMoreOpensPairedWorkspace() throws {
         continueAfterFailure = false
         let first = AgentProfile(name: "Demo Desk Agent")
         let second = AgentProfile(name: "Demo Studio Agent")
         var firstFixtures = MockFixtures.standard()
         firstFixtures.agentHub = AgentHubSnapshot(agents: [.init(profile: first, modelLabel: "Codex")])
-        var secondFixtures = MockFixtures.standard()
-        secondFixtures.agentHub = AgentHubSnapshot(agents: [.init(profile: second, modelLabel: "Codex")])
+
+        let studioProject = Project(id: UUID(), name: "Studio Project", path: "/tmp/studio-project")
+        let studioSession = SessionSummary(
+            id: "sess-studio-1",
+            projectId: studioProject.id,
+            title: "Studio Thread One",
+            updatedAt: Date(timeIntervalSince1970: 1_716_000_000),
+            isPinned: false,
+            isArchived: false
+        )
+        let secondFixtures = MockFixtures(
+            projects: [studioProject],
+            sessions: [studioSession],
+            branchBriefings: [
+                MobileBranchBriefing(
+                    projectId: studioProject.id,
+                    branch: "main",
+                    briefing: "Briefing for Studio Project on main.",
+                    updatedAt: Date(timeIntervalSince1970: 1_716_000_000)
+                ),
+            ],
+            briefingPlans: [],
+            briefingDocuments: [],
+            threadSummaries: [
+                MobileThreadSummary(
+                    sessionId: studioSession.id,
+                    projectId: studioProject.id,
+                    branch: "main",
+                    title: studioSession.title,
+                    summary: "Summary of Studio Thread One.",
+                    updatedAt: Date(timeIntervalSince1970: 1_716_000_000)
+                ),
+            ],
+            messagesBySession: [:],
+            agentHub: AgentHubSnapshot(agents: [.init(profile: second, modelLabel: "Codex")])
+        )
         let desk = MockRelayServer(fixtures: firstFixtures)
         let studio = MockRelayServer(fixtures: secondFixtures, desktopKeyByte: 0x63)
         try desk.start()
@@ -53,6 +87,12 @@ final class MobileAgentPairedMacUITests: XCTestCase {
         studioMac.tap()
 
         XCTAssertTrue(chooseMac.waitForNonExistence(timeout: 15))
+        let closeRemote = app.buttons["close-remote-workspace"].firstMatch
+        XCTAssertTrue(closeRemote.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Studio Project"].firstMatch.waitForExistence(timeout: 15))
+        capture("rxcode-agent-paired-workspace-after-switch", app: app)
+
+        closeRemote.tap()
         XCTAssertTrue(assistantPicker.waitForExistence(timeout: 15))
         assistantPicker.tap()
         let studioAgent = app.buttons[second.name]
@@ -66,7 +106,11 @@ final class MobileAgentPairedMacUITests: XCTestCase {
         computers.tap()
         XCTAssertTrue(chooseMac.waitForExistence(timeout: 5))
         XCTAssertTrue(studioMac.isSelected)
-        capture("rxcode-agent-paired-mac-after-switch", app: app)
+        studioMac.tap()
+
+        XCTAssertTrue(chooseMac.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(closeRemote.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Studio Project"].firstMatch.waitForExistence(timeout: 15))
     }
 
     @MainActor

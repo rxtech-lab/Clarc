@@ -115,7 +115,8 @@ private struct CompactChatMessageBubble: View {
     }
 
     private func assistantText(_ text: String) -> some View {
-        MarkdownContentView(text: text)
+        // Images next to each other show as one stack of photos.
+        ChatMarkdownWithImageStacks(text: text, message: message) { MarkdownContentView(text: $0) }
             .foregroundStyle(ClaudeTheme.textPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 2)

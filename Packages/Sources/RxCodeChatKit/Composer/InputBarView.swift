@@ -19,6 +19,46 @@ private struct FileMentionLookup: Equatable {
     let query: String
 }
 
+struct ComposerExpandedWidthPreferenceKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Measures the action row's unconstrained (expanded) horizontal width without
+/// duplicating its interactive controls or affecting its laid-out geometry.
+struct ComposerActionRowIdealWidthLayout: Layout {
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let row = subviews.first else { return .zero }
+        return row.sizeThatFits(proposal)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let row = subviews.first else { return }
+        row.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        if subviews.count > 1 {
+            let idealWidth = row.sizeThatFits(
+                ProposedViewSize(width: nil, height: bounds.height)
+            ).width
+            subviews[1].place(
+                at: bounds.origin,
+                proposal: ProposedViewSize(width: idealWidth, height: 0)
+            )
+        }
+    }
+}
+
 struct InputBarView<Accessory: View, TopAccessory: View>: View {
     @Environment(\.isAgentConversation) var isAgentConversation
     @Environment(\.offersCodingPlan) private var offersCodingPlan
@@ -57,6 +97,11 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     /// Non-private because the queue UI lives in an InputBarView extension in
     /// another file; it renders these as an inline "still queued" note.
     @State var steerDeclinedIDs: Set<UUID> = []
+    @State private var expandedActionRowWidth: CGFloat = 0
+
+    /// Horizontal padding outside `composerActionRow` (inner 14pt * 2 + outer 8pt * 2)
+    /// plus a small rounding margin so `ViewThatFits` reliably expands at the threshold.
+    private static var composerHorizontalChrome: CGFloat { 48 }
 
     init(accessory: Accessory, @ViewBuilder topAccessory: () -> TopAccessory) {
         self.accessory = accessory
@@ -242,6 +287,10 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
             shortcuts = ChatShortcutRegistry.currentShortcuts
         }
         .frame(maxWidth: .infinity)
+        .preference(
+            key: ComposerExpandedWidthPreferenceKey.self,
+            value: expandedActionRowWidth > 0 ? expandedActionRowWidth + Self.composerHorizontalChrome : 0
+        )
         .rxCodeAttachmentPreviews()
         .contentShape(Rectangle())
         .onTapGesture { inputFocusTrigger = UUID() }
@@ -269,7 +318,17 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                 .accessibilityIdentifier("video-start-image-required")
             }
             inputTextField
-            composerActionRow
+            ComposerActionRowIdealWidthLayout {
+                composerActionRow
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        ceil(proxy.size.width)
+                    } action: { width in
+                        expandedActionRowWidth = width
+                    }
+            }
         }
         .disabled(awaitingPlanDecision)
         .opacity(awaitingPlanDecision ? 0.55 : 1.0)

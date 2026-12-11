@@ -1,5 +1,6 @@
 import CryptoKit
 import ImageIO
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
 import SwiftUI
@@ -24,6 +25,33 @@ struct MobileAgentPhoto: View {
             .resizable()
             .frame(width: size.width, height: size.height)
             .clipShape(.rect(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// A photo already on the phone, drawn in the frame the conversation asks for:
+/// the fixed card of its orientation, a grid cell or the whole photo.
+struct MobileAgentPhotoCard: View {
+    @Environment(\.agentImageDisplay) private var display
+    let image: CGImage
+
+    var body: some View {
+        switch display {
+        case .automatic:
+            MobileAgentPhoto(image: image)
+        case .card(let size):
+            photo.frame(width: size.width, height: size.height)
+                .clipShape(.rect(cornerRadius: 20, style: .continuous))
+        case .thumbnail:
+            photo
+        case .detail:
+            MobileZoomableImage(image: UIImage(cgImage: image), label: "", allowsDoubleTapZoom: true)
+        }
+    }
+
+    private var photo: some View {
+        Color.clear
+            .overlay { Image(decorative: image, scale: 1).resizable().scaledToFill() }
+            .clipped()
     }
 }
 
@@ -56,6 +84,8 @@ struct MobileRowResizerAnchor: UIViewRepresentable {
 }
 
 struct MobileChatImage: View {
+    /// Set by agent conversations: a fixed card, a grid cell or the full photo.
+    @Environment(\.agentImageDisplay) private var display
     let state: MobileAppState
     let peer: String
     let session: String
@@ -95,16 +125,9 @@ struct MobileChatImage: View {
 
     /// Reads only the header of a saved photo. The row needs its final height on
     /// the first frame because the native list animates any later size change.
-    private static func pixelSize(at url: URL) -> CGSize? {
+    static func pixelSize(at url: URL) -> CGSize? {
         if let known = pixelSizes.object(forKey: url as NSURL) { return known.cgSizeValue }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
-              let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
-              width > 0, height > 0 else { return nil }
-        // Orientations 5 through 8 are rotated a quarter turn.
-        let isRotated = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
-        let size = isRotated ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+        guard let size = ImagePixelSize.read(at: url) else { return nil }
         pixelSizes.setObject(NSValue(cgSize: size), forKey: url as NSURL)
         return size
     }
@@ -165,6 +188,84 @@ struct MobileChatImage: View {
 
     var body: some View {
         Group {
+            switch display {
+            case .automatic: automaticBody
+            case .card(let size): cardBody(size)
+            case .thumbnail: thumbnailBody
+            case .detail: detailBody
+            }
+        }
+        .transaction { $0.animation = nil }
+        .task(id: attempt) { await load() }
+        .fullScreenCover(isPresented: $showFullImage) {
+            MobileChatPhotoViewer(file: file, title: (path as NSString).lastPathComponent,
+                                  thumbnail: preview ?? cachedThumbnail)
+        }
+    }
+
+    /// Exactly the card's size before, during and after loading, so the row
+    /// never changes height when the photo arrives.
+    private func cardBody(_ size: CGSize) -> some View {
+        Group {
+            if let preview = preview ?? cachedThumbnail {
+                Button {
+                    MobileHaptics.buttonTap()
+                    showFullImage = true
+                } label: {
+                    Color.clear
+                        .overlay { Image(uiImage: preview).resizable().scaledToFill() }
+                        .clipped()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel((path as NSString).lastPathComponent)
+                .accessibilityIdentifier("agent-image-card")
+            } else if let error {
+                Button { attempt += 1 } label: {
+                    MobileChatImagePlaceholder(cornerRadius: 20, failure: error)
+                }
+                .buttonStyle(.plain)
+            } else {
+                MobileChatImagePlaceholder(cornerRadius: 20)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(.rect(cornerRadius: 20, style: .continuous))
+    }
+
+    /// Fills the grid cell it is placed in; the gallery handles taps.
+    private var thumbnailBody: some View {
+        Group {
+            if let preview = preview ?? cachedThumbnail {
+                Color.clear
+                    .overlay { Image(uiImage: preview).resizable().scaledToFill() }
+                    .clipped()
+            } else if let error {
+                Button { attempt += 1 } label: {
+                    MobileChatImagePlaceholder(cornerRadius: 0, failure: error)
+                }
+                .buttonStyle(.plain)
+            } else {
+                MobileChatImagePlaceholder(cornerRadius: 0)
+            }
+        }
+        .accessibilityLabel((path as NSString).lastPathComponent)
+    }
+
+    /// The whole photo, zoomable, for the gallery's detail page.
+    @ViewBuilder private var detailBody: some View {
+        if let preview = preview ?? cachedThumbnail {
+            MobileChatDetailPhoto(file: file, title: (path as NSString).lastPathComponent, thumbnail: preview)
+        } else if let error {
+            Button { attempt += 1 } label: { Label(error, systemImage: "arrow.clockwise") }
+                .font(.callout)
+                .foregroundStyle(.white)
+        } else {
+            ProgressView().tint(.white)
+        }
+    }
+
+    private var automaticBody: some View {
+        Group {
             if let preview = preview ?? cachedThumbnail {
                 Button {
                     MobileHaptics.buttonTap()
@@ -201,12 +302,6 @@ struct MobileChatImage: View {
                     .background { MobileRowResizerAnchor(resizer: resizer).accessibilityHidden(true) }
             }
         }
-        .transaction { $0.animation = nil }
-        .task(id: attempt) { await load() }
-        .fullScreenCover(isPresented: $showFullImage) {
-            MobileChatPhotoViewer(file: file, title: (path as NSString).lastPathComponent,
-                                  thumbnail: preview ?? cachedThumbnail)
-        }
     }
 
     private func load() async {
@@ -239,7 +334,9 @@ struct MobileChatImage: View {
             }
             let image = try await Self.decodeThumbnail(at: url)
             guard !Task.isCancelled else { return }
-            if needsDownload {
+            // Agent conversation photos keep a fixed frame, so only the
+            // automatic layout resizes its row.
+            if needsDownload, display == .automatic {
                 resizer.resizeWithoutAnimation { preview = image }
             } else {
                 preview = image
@@ -285,8 +382,34 @@ final class MobileChatPhotoWarmer {
 
 private struct MobileChatImagePlaceholder: View {
     let cornerRadius: CGFloat
+    /// Shown instead of the loading state, with a retry hint.
+    var failure: String? = nil
 
     var body: some View {
+        if let failure {
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .fill(Color.secondary.opacity(0.12))
+                .overlay {
+                    VStack(spacing: 6) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 18, weight: .semibold))
+                        Text(failure)
+                            .font(.caption2)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(10)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(failure)
+                .accessibilityHint("Tries again")
+        } else {
+            loading
+        }
+    }
+
+    private var loading: some View {
         RoundedRectangle(cornerRadius: cornerRadius)
             .fill(Color.accentColor.opacity(0.06).gradient)
             .overlay {
@@ -319,6 +442,26 @@ private struct MobileChatImagePlaceholder: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Loading image…")
             .accessibilityIdentifier("agent-image-loading")
+    }
+}
+
+/// One page of the gallery's detail view: the thumbnail at once, then the
+/// original photo, pinch to zoom.
+private struct MobileChatDetailPhoto: View {
+    let file: URL
+    let title: String
+    let thumbnail: UIImage
+    @State private var original: UIImage?
+
+    var body: some View {
+        MobileZoomableImage(image: original ?? thumbnail, label: title, allowsDoubleTapZoom: true)
+            .task(id: file) {
+                let url = file
+                let image = await Task.detached(priority: .userInitiated) {
+                    UIImage(contentsOfFile: url.path)
+                }.value
+                if !Task.isCancelled { original = image }
+            }
     }
 }
 

@@ -439,9 +439,6 @@
         }
       }
     },
-    "%@ · Applies when this agent opens a project" : {
-
-    },
     "%@ · change in each limit between a task's start and finish." : {
       "localizations" : {
         "zh-Hans" : {
@@ -1107,6 +1104,9 @@
     "%lld added lines" : {
 
     },
+    "%lld agents" : {
+
+    },
     "%lld agents available" : {
       "localizations" : {
         "ko" : {
@@ -1305,6 +1305,16 @@
     },
     "%lld elements" : {
 
+    },
+    "%lld entities, %lld relationships" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld entities, %2$lld relationships"
+          }
+        }
+      }
     },
     "%lld env · %lld secrets" : {
       "localizations" : {
@@ -1618,6 +1628,12 @@
       }
     },
     "%lld pt" : {
+
+    },
+    "%lld records" : {
+
+    },
+    "%lld relationships" : {
 
     },
     "%lld repos" : {
@@ -2049,6 +2065,9 @@
         }
       }
     },
+    "1 agent" : {
+
+    },
     "1 briefing" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2084,6 +2103,12 @@
           }
         }
       }
+    },
+    "1 record" : {
+
+    },
+    "1 relationship" : {
+
     },
     "1 task" : {
       "localizations" : {
@@ -2567,6 +2592,9 @@
           }
         }
       }
+    },
+    "Actions" : {
+
     },
     "Actions for %@" : {
       "localizations" : {
@@ -3271,6 +3299,9 @@
     "Add Relationship" : {
 
     },
+    "Add Relationship From Here…" : {
+
+    },
     "Add Relay Server" : {
       "localizations" : {
         "ko" : {
@@ -3847,6 +3878,9 @@
     "Agents send a message when calendar availability is unknown." : {
 
     },
+    "Agents that use the default follow this database. Switching never deletes records from the previous database." : {
+
+    },
     "AI" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4392,6 +4426,9 @@
     "Analyzed By" : {
 
     },
+    "And %lld more" : {
+
+    },
     "Animation frame" : {
 
     },
@@ -4832,6 +4869,9 @@
           }
         }
       }
+    },
+    "Arranging Graph…" : {
+
     },
     "Ask before edits, commands, and MCP tools." : {
       "localizations" : {
@@ -5368,6 +5408,9 @@
           }
         }
       }
+    },
+    "Auto-Rotate" : {
+
     },
     "auto.preview.desc" : {
       "localizations" : {
@@ -6604,6 +6647,9 @@
     "Checking for Updates…" : {
 
     },
+    "Checking memory databases…" : {
+
+    },
     "Checking out commit…" : {
 
     },
@@ -6680,6 +6726,9 @@
       }
     },
     "Choose a client" : {
+
+    },
+    "Choose a collection to inspect." : {
 
     },
     "Choose a frequency to replace this custom expression." : {
@@ -7273,6 +7322,9 @@
         }
       }
     },
+    "Clear Filter" : {
+
+    },
     "Clear Finished Tasks" : {
 
     },
@@ -7307,6 +7359,9 @@
       }
     },
     "Clear Rating" : {
+
+    },
+    "Clear Search" : {
 
     },
     "Clear selection" : {
@@ -8674,6 +8729,9 @@
     "Connection settings…" : {
 
     },
+    "Connections (%lld)" : {
+
+    },
     "Contains…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9025,9 +9083,6 @@
         }
       }
     },
-    "Could Not Read Memory Scopes" : {
-
-    },
     "Could not read the selected file." : {
       "localizations" : {
         "zh-Hans" : {
@@ -9275,6 +9330,9 @@
 
     },
     "Create an agent in the Agents tab to choose the events it follows." : {
+
+    },
+    "Create an agent in the Agents tab to give it a memory database." : {
 
     },
     "Create an agent in the Agents tab, then choose it here." : {
@@ -10309,6 +10367,9 @@
     "Default branch" : {
 
     },
+    "Default Database" : {
+
+    },
     "Default Effort Level" : {
       "localizations" : {
         "en" : {
@@ -10438,6 +10499,9 @@
           }
         }
       }
+    },
+    "Default: %@" : {
+
     },
     "Delayed" : {
       "extractionState" : "stale",
@@ -11456,6 +11520,9 @@
         }
       }
     },
+    "Direction" : {
+
+    },
     "Disable" : {
 
     },
@@ -11722,7 +11789,7 @@
         }
       }
     },
-    "Documents saved by this agent in this scope will appear here." : {
+    "Documents saved by this agent will appear here." : {
 
     },
     "Don't notify" : {
@@ -12715,6 +12782,9 @@
         }
       }
     },
+    "Elements" : {
+
+    },
     "Email" : {
       "localizations" : {
         "zh-Hans" : {
@@ -13079,7 +13149,7 @@
     "Enter the repositories whose workflow queue times you want to monitor." : {
 
     },
-    "Entities" : {
+    "Entities (%lld)" : {
 
     },
     "Entity" : {
@@ -15006,9 +15076,6 @@
         }
       }
     },
-    "Global Default" : {
-
-    },
     "Global default · Off" : {
       "localizations" : {
         "zh-Hans" : {
@@ -15382,6 +15449,9 @@
           }
         }
       }
+    },
+    "Highlight" : {
+
     },
     "History" : {
       "localizations" : {
@@ -18736,6 +18806,9 @@
     "Memory Database Migration" : {
 
     },
+    "Memory database selection updated." : {
+
+    },
     "Memory fit" : {
 
     },
@@ -20575,10 +20648,16 @@
     "No Log" : {
 
     },
+    "No Longer in This Graph" : {
+
+    },
     "No look, shows the classic pet" : {
 
     },
     "No macOS Chrome for Testing release was found." : {
+
+    },
+    "No Matches" : {
 
     },
     "No matches." : {
@@ -20598,9 +20677,6 @@
       }
     },
     "No matching branches" : {
-
-    },
-    "No Matching Entities" : {
 
     },
     "No matching memories" : {
@@ -20924,7 +21000,7 @@
     "No Recorded Session" : {
 
     },
-    "No relationships yet" : {
+    "No relationships yet." : {
 
     },
     "No relay server configured" : {
@@ -21662,6 +21738,9 @@
     "NoSQL" : {
 
     },
+    "NoSQL documents and graph memory for agents in the Agents tab. Each agent keeps one store that it uses in every project." : {
+
+    },
     "Not a Git repository" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -21818,6 +21897,9 @@
           }
         }
       }
+    },
+    "Nothing Here Yet" : {
+
     },
     "Nothing playing" : {
 
@@ -22099,6 +22181,9 @@
           }
         }
       }
+    },
+    "Only" : {
+
     },
     "Only %@ Voices" : {
 
@@ -23921,9 +24006,6 @@
     "Previews and speech use your Flowcy account allowance." : {
 
     },
-    "Previous Project" : {
-
-    },
     "Previously assigned Mac" : {
       "localizations" : {
         "zh-Hans" : {
@@ -25207,7 +25289,7 @@
     "Relationship" : {
 
     },
-    "Relationships for %@" : {
+    "Relationships (%lld)" : {
 
     },
     "Relay" : {
@@ -25367,6 +25449,9 @@
 
     },
     "Reload Flowcy Models" : {
+
+    },
+    "Reload graph from disk" : {
 
     },
     "Reload the repository" : {
@@ -26172,6 +26257,9 @@
           }
         }
       }
+    },
+    "Reset View" : {
+
     },
     "Resets" : {
 
@@ -28376,9 +28464,6 @@
     "Select an element, then right-click to comment or refine" : {
 
     },
-    "Select an Entity" : {
-
-    },
     "Select an MCP server" : {
 
     },
@@ -29472,6 +29557,9 @@
 
     },
     "Show Desktop Pet across Spaces" : {
+
+    },
+    "Show Details" : {
 
     },
     "Show Details…" : {
@@ -32545,6 +32633,9 @@
     "The phone sent an invalid agent." : {
 
     },
+    "The phone sent an invalid graph update." : {
+
+    },
     "The phone sent an invalid request." : {
 
     },
@@ -33298,6 +33389,9 @@
     "This publishes a fresh Web starter as the next version, clears the refinement chat and removes any approval. Earlier versions stay in the version menu." : {
 
     },
+    "This relationship will be removed from the graph." : {
+
+    },
     "This removes the history stored on this Mac. RxCode also uses it to avoid sending a briefing twice." : {
       "localizations" : {
         "zh-Hans" : {
@@ -33951,6 +34045,12 @@
     "Turn All Off" : {
 
     },
+    "Turn off auto-rotate" : {
+
+    },
+    "Turn on auto-rotate" : {
+
+    },
     "Turning recording off keeps existing data. Exported files contain your prompt text." : {
 
     },
@@ -34081,6 +34181,9 @@
 
     },
     "Uninstall…" : {
+
+    },
+    "Unknown count" : {
 
     },
     "Unknown key combination: %@" : {
@@ -34488,6 +34591,9 @@
     "Use dark appearance" : {
 
     },
+    "Use Default" : {
+
+    },
     "Use default Makefile lookup" : {
       "localizations" : {
         "ko" : {
@@ -34523,9 +34629,6 @@
           }
         }
       }
-    },
-    "Use Global Default" : {
-
     },
     "Use Hidden Views to restore a view." : {
 
@@ -36172,6 +36275,12 @@
 
     },
     "Zone ID" : {
+
+    },
+    "Zoom In" : {
+
+    },
+    "Zoom Out" : {
 
     }
   },

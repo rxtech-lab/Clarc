@@ -147,11 +147,18 @@ extension IDEToolRegistry {
 
     public static let agentSendImageTool = IDETool(
         name: AgentMessagingTool.Kind.image.rawValue,
-        description: "Send the user an image file from this Mac (PNG, JPEG, GIF, HEIC, WebP…) as a photo in the chat. Pass the file's absolute path, or a path relative to your working directory. RxCode keeps a copy, so the file can change or be deleted afterwards. The user's phone downloads an encrypted copy that is kept for 7 days. Send any words about it with ide__agent_send_text.",
+        description: "Send the user one or more image files from this Mac (PNG, JPEG, GIF, HEIC, WebP…) as photos in the chat. Pass absolute paths, or paths relative to your working directory. Several images sent in one call show as one swipeable stack of photos, like an album in Messages, so send related images together in one call instead of one call each. RxCode keeps a copy, so the files can change or be deleted afterwards. The user's phone downloads an encrypted copy that is kept for 7 days. Send any words about them with ide__agent_send_text.",
         visibility: .alwaysIDEOnly,
         inputSchema: object([
-            "path": string("Path of the image file, up to 25 MB."),
-        ], required: ["path"])
+            "paths": .object([
+                "type": .string("array"),
+                "items": .object(["type": .string("string")]),
+                "minItems": .number(1),
+                "maxItems": .number(Double(AgentMessagingTool.imageLimit)),
+                "description": .string("Paths of the image files, in the order to show them. Up to \(AgentMessagingTool.imageLimit) images, each up to 25 MB."),
+            ]),
+            "path": string("Path of a single image file. Use paths for several images."),
+        ])
     )
 
     public static let agentSendAttachmentTool = IDETool(
@@ -293,7 +300,7 @@ extension IDEToolRegistry {
     /// The names of every tool RxCode's server can offer, for clients that need
     /// an allowlist. What a session may really use is decided by RxCode.
     public static var everyToolName: [String] {
-        allTools.map(\.name) + agentHubToolNames.sorted() + helperTools.map(\.name) + [callUserTool.name]
+        allTools.map(\.name) + memoryDatabaseTools.map(\.name) + agentHubToolNames.sorted() + helperTools.map(\.name) + [callUserTool.name]
     }
 
     /// Every agent and computer-use tool name, for dispatch.

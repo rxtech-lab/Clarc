@@ -16,7 +16,7 @@ struct MobileAssistantView: View {
     /// The selected agent's id, or empty for Flowcy.
     @AppStorage(Self.selectionKey) private var selection = ""
     var onPair: () -> Void
-    var onPairFromComputerPicker: () -> Void
+    var onOpenRemote: () -> Void
     @State private var editing: MobileAgentEditorDraft?
     @State private var deleting: AgentHubAgent?
     @State private var status: String?
@@ -27,7 +27,9 @@ struct MobileAssistantView: View {
     @State private var afterPickerDismiss: (() -> Void)?
     @State private var showingAgentActions = false
     @State private var showingPairedComputers = false
-    @State private var pairingAfterComputerPicker = false
+    /// Runs after the paired-computers sheet finishes dismissing, so the next
+    /// presentation (paired workspace or pairing) isn't presented on top of it.
+    @State private var afterComputerPickerDismiss: (() -> Void)?
     /// Picked in the actions sheet; delivered once the sheet finishes dismissing.
     @State private var pendingAgentAction: MobileAgentAction?
     /// Delivered to the conversation view, which performs it.
@@ -141,15 +143,16 @@ struct MobileAssistantView: View {
             }
         }
         .sheet(isPresented: $showingPairedComputers, onDismiss: {
-            guard pairingAfterComputerPicker else { return }
-            pairingAfterComputerPicker = false
-            onPairFromComputerPicker()
+            let action = afterComputerPickerDismiss
+            afterComputerPickerDismiss = nil
+            action?()
         }) {
             MobilePairedComputersView(onSelect: { desktop in
                 await state.switchPairedDesktop(desktop)
+                afterComputerPickerDismiss = onOpenRemote
                 showingPairedComputers = false
             }, onPair: {
-                pairingAfterComputerPicker = true
+                afterComputerPickerDismiss = onPair
                 showingPairedComputers = false
             })
             .mobileSheetPresentation()
@@ -691,23 +694,6 @@ private struct MobileAgentJobsView: View {
                 MobileHaptics.connectionError()
             }
         }
-    }
-}
-
-private struct MobileAgentMemoryView: View {
-    @EnvironmentObject private var state: MobileAppState
-    let agentID: UUID
-
-    var body: some View {
-        let notes = state.agentHub.memory(for: agentID)
-        List(notes) { MarkdownContentView(text: $0.content, style: .rxCodeCompact) }
-            .overlay {
-                if notes.isEmpty {
-                    ContentUnavailableView("No Memory Yet", systemImage: "brain")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .navigationTitle("Memory")
     }
 }
 

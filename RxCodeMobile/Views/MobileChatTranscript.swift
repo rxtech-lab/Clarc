@@ -109,16 +109,20 @@ struct MobileChatTranscript: View, Equatable {
             accessoryContent(accessory)
         }
         .environment(\.agentConversationActions, agentActions)
+        // Photos without a recorded size take their card shape from the copy
+        // saved on this phone, such as one the user uploaded.
+        .environment(\.agentImagePixelSize, { message, attachment in
+            MobileChatImage.pixelSize(at: photo(attachment.path, in: message).file)
+        })
         .environment(\.openAgentAttachment, { attachment in
             MobileHaptics.buttonTap()
             previewedFile = try await Self.downloadSentFile(attachment)
         })
         .quickLookPreview($previewedFile)
-        .onChange(of: items.map(\.id), initial: true) {
-            photoWarmer.update(items.flatMap { item -> [MobileChatImage] in
-                guard case .message(let message) = item.kind else { return [] }
-                return message.localChatImagePaths.map { photo($0, in: message) }
-            })
+        .onChange(of: items.flatMap(\.imageSourceMessages).map { "\($0.id):\($0.attachmentPaths.count)" }, initial: true) {
+            var seen = Set<UUID>()
+            let messages = items.flatMap(\.imageSourceMessages).filter { seen.insert($0.id).inserted }
+            photoWarmer.update(messages.flatMap { message in message.localChatImagePaths.map { photo($0, in: message) } })
         }
     }
 

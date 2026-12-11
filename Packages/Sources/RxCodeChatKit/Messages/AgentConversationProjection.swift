@@ -71,11 +71,10 @@ public nonisolated enum AgentConversationProjection {
                 let verb = AgentTapback(rawValue: reaction.reaction)?.verb ?? AgentMessageMarkup.removedVerb
                 tapback = .text("\(AgentMessageMarkup.tapbackPrefix)\(verb) “\(quote)”", id: tool.id)
             case .image, .attachment:
-                guard let file = AgentMessagingTool.sentFile(of: tool),
-                      !visible.attachmentPaths.contains(where: { $0.path == file.file }) else { continue }
-                visible.attachmentPaths.append(AttachmentInfo(
-                    name: file.name, path: file.file, type: file.isImage ? "image" : "file", transfer: file.transfer
-                ))
+                for file in AgentMessagingTool.sentFiles(of: tool)
+                where !visible.attachmentPaths.contains(where: { $0.path == file.file }) {
+                    visible.attachmentPaths.append(file.attachment)
+                }
             case nil:
                 blocks.append(block)
             }

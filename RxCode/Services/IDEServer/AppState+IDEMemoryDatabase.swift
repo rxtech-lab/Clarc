@@ -21,26 +21,15 @@ extension AppState {
     }
 
     private func structuredMemoryScope(sessionKey: String) throws -> MemoryDatabaseScope {
-        let resolved = resolveCurrentSessionId(sessionKey)
-        let state = sessionStates[resolved] ?? sessionStates[sessionKey]
-        let projectID = state?.memoryProjectID ?? projectID(forPromptSession: sessionKey) ?? agentSessionOwners[sessionKey] ?? agentSessionOwners[resolved]
-        guard let projectID, let project = sessionProject(id: projectID), !project.isGlobalChat else {
-            throw MemoryDatabaseError(.projectRequired, "Open a chat in a project to use the agent memory database.")
+        guard let context = agentContext(forSession: sessionKey) else {
+            throw MemoryDatabaseError(.unavailable, "The memory database is available only to agents in the Agents tab.")
         }
-        if let context = agentContext(forSession: sessionKey) {
-            return .profile(context.agent.id, project: projectID)
-        }
-        let summary = allSessionSummaries.first { $0.id == resolved || $0.id == sessionKey }
-        guard let provider = state?.agentProvider ?? summary?.agentProvider else {
-            throw MemoryDatabaseError(.projectRequired, "The chat must identify its agent runtime before accessing memory.")
-        }
-        if provider == .acp {
-            guard let client = state?.acpClientId, !client.isEmpty else {
-                throw MemoryDatabaseError(.projectRequired, "The chat must identify its installed ACP client before accessing memory.")
-            }
-            return .init(project: projectID, agent: "acp:\(client)")
-        }
-        return .init(project: projectID, agent: "runtime:\(provider.rawValue)")
+        return .profile(context.agent.id)
+    }
+
+    /// NoSQL and graph memory tools, offered only to agents from the Agents tab.
+    func agentMemoryDatabaseTools(forSession sessionKey: String) -> [IDETool] {
+        agentContext(forSession: sessionKey) == nil ? [] : IDEToolRegistry.memoryDatabaseTools
     }
 
     func handleMemoryDatabaseTool(_ name: String, arguments: JSONValue, sessionKey: String) async throws -> JSONValue {

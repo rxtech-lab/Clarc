@@ -41,30 +41,62 @@ extension AppState {
             }
             return textResult(reaction == "remove" ? "Reaction removed." : "Reacted.")
         case .image, .attachment:
-            let file = try await sendAgentFile(kind, agent: agent, arguments: arguments)
-            return textResult(file.encoded())
+            let paths = try Self.agentFilePaths(kind, arguments: arguments)
+            // Copies and uploads run side by side; the stack keeps the order given.
+            let files = try await withThrowingTaskGroup(of: (Int, AgentSentFile).self) { group in
+                for (index, path) in paths.enumerated() {
+                    group.addTask { (index, try await self.sendAgentFile(kind, path: path, agent: agent)) }
+                }
+                var sent: [(Int, AgentSentFile)] = []
+                for try await file in group { sent.append(file) }
+                return sent.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+            guard let result = AgentSentFile.combined(files) else {
+                throw IDEToolError.invalidArguments("path is required: the file to send.")
+            }
+            return textResult(result.encoded())
         }
+    }
+
+    /// The paths a file call sends: `path`, and for images also `paths`.
+    private nonisolated static func agentFilePaths(_ kind: AgentMessagingTool.Kind, arguments: JSONValue) throws -> [String] {
+        var paths: [String] = []
+        if let path = arguments["path"]?.stringValue { paths.append(path) }
+        if kind == .image, let list = arguments["paths"]?.arrayValue {
+            paths += list.compactMap(\.stringValue)
+        }
+        var seen = Set<String>()
+        paths = paths.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard !paths.isEmpty else {
+            throw IDEToolError.invalidArguments(kind == .image
+                ? "paths is required: the image files to send."
+                : "path is required: the file to send.")
+        }
+        guard paths.count <= AgentMessagingTool.imageLimit else {
+            throw IDEToolError.invalidArguments("Send at most \(AgentMessagingTool.imageLimit) images in one call.")
+        }
+        return paths
     }
 
     /// Keeps a copy of the file on this Mac and uploads an encrypted copy for
     /// paired phones. Returns what the tool reports to the agent.
-    private func sendAgentFile(_ kind: AgentMessagingTool.Kind, agent: AgentProfile, arguments: JSONValue) async throws -> AgentSentFile {
-        let rawPath = arguments["path"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !rawPath.isEmpty else { throw IDEToolError.invalidArguments("path is required: the file to send.") }
+    private func sendAgentFile(_ kind: AgentMessagingTool.Kind, path rawPath: String, agent: AgentProfile) async throws -> AgentSentFile {
         let root = URL(fileURLWithPath: agentWorkingDirectory(agent), isDirectory: true)
         let source = URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath, relativeTo: root)
             .standardizedFileURL.resolvingSymlinksInPath()
         let isImage = kind == .image
         let agentID = agent.id
         let maximum = AgentAttachmentTransfer.maximumSize
-        let copy = try await Task.detached(priority: .userInitiated) { () throws -> URL in
+        let (copy, pixels) = try await Task.detached(priority: .userInitiated) { () throws -> (URL, CGSize?) in
             let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
             guard values?.isRegularFile == true else {
                 throw IDEToolError.invalidArguments("No file at \(source.path).")
             }
             guard (values?.fileSize ?? 0) <= maximum else {
-                throw IDEToolError.invalidArguments("The file is larger than 25 MB.")
+                throw IDEToolError.invalidArguments("\(source.lastPathComponent) is larger than 25 MB.")
             }
+            var pixels: CGSize?
             if isImage {
                 let ext = source.pathExtension.lowercased()
                 let declared = AttachmentFactory.imageExtensions.contains(ext)
@@ -72,11 +104,14 @@ extension AppState {
                 guard declared else {
                     throw IDEToolError.invalidArguments("\(source.lastPathComponent) is not an image. Send it with ide__agent_send_attachment.")
                 }
+                // The conversation reserves a horizontal or vertical frame from this.
+                pixels = ImagePixelSize.read(at: source)
             }
-            return try AgentSentFileStore.keepCopy(of: source, agentID: agentID)
+            return (try AgentSentFileStore.keepCopy(of: source, agentID: agentID), pixels)
         }.value
 
-        var file = AgentSentFile(kind: isImage ? "image" : "file", name: source.lastPathComponent, file: copy.path)
+        var file = AgentSentFile(kind: isImage ? "image" : "file", name: source.lastPathComponent, file: copy.path,
+                                 width: pixels.map { Int($0.width) }, height: pixels.map { Int($0.height) })
         guard let token = await rxAuth.accessToken() else { return file }
         do {
             let transfer = try await Self.uploadSentFile(copy, isImage: isImage, token: token)
@@ -106,11 +141,18 @@ extension AppState {
     func messageWithAgentFileTransfers(_ message: ChatMessage) -> ChatMessage {
         guard message.role == .assistant, message.usesAgentMessagingTools else { return message }
         var result = message
+        let store = AgentSentFileStore.shared
         for (index, block) in message.blocks.enumerated() {
-            guard let tool = block.toolCall, var file = AgentMessagingTool.sentFile(of: tool), file.transfer == nil,
-                  let transfer = AgentSentFileStore.shared.transfer(for: file.file) else { continue }
-            file.transfer = transfer
-            result.blocks[index].toolCall?.result = file.encoded()
+            guard let tool = block.toolCall else { continue }
+            let files = AgentMessagingTool.sentFiles(of: tool)
+            guard files.contains(where: { $0.transfer == nil && store.transfer(for: $0.file) != nil }) else { continue }
+            let withTransfers = files.map { file in
+                var file = file
+                if file.transfer == nil { file.transfer = store.transfer(for: file.file) }
+                return file
+            }
+            guard let combined = AgentSentFile.combined(withTransfers) else { continue }
+            result.blocks[index].toolCall?.result = combined.encoded()
         }
         return result
     }

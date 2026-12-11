@@ -18,12 +18,24 @@ public struct AgentConversationBubble: View {
     let message: ChatMessage
     let layout: AgentBubbleLayout
 
-    let imagePreview: ((String) -> AnyView)?
+    private let groupedPhotos: [AgentConversationPhoto]?
+    private let sourceImagePreview: ((ChatMessage, String) -> AnyView)?
+
+    private var imagePreview: ((String) -> AnyView)? {
+        sourceImagePreview.map { preview in { preview(message, $0) } }
+    }
 
     public init(message: ChatMessage, layout: AgentBubbleLayout, imagePreview: ((String) -> AnyView)? = nil) {
+        self.init(message: message, layout: layout, groupedPhotos: nil,
+                  imagePreview: imagePreview.map { preview in { _, path in preview(path) } })
+    }
+
+    init(message: ChatMessage, layout: AgentBubbleLayout, groupedPhotos: [AgentConversationPhoto]?,
+         imagePreview: ((ChatMessage, String) -> AnyView)?) {
         self.message = message
         self.layout = layout
-        self.imagePreview = imagePreview
+        self.groupedPhotos = groupedPhotos
+        sourceImagePreview = imagePreview
     }
 
     private var isOutgoing: Bool { message.role == .user }
@@ -34,10 +46,11 @@ public struct AgentConversationBubble: View {
         case completion(id: String, AgentDirective)
         case card(ToolCall)
         case attachment(id: String, AttachmentInfo)
+        case imageStack(id: String, [AgentConversationPhoto])
 
         var id: String {
             switch self {
-            case .text(let id, _), .completion(let id, _), .attachment(let id, _): id
+            case .text(let id, _), .completion(let id, _), .attachment(let id, _), .imageStack(let id, _): id
             case .card(let tool): tool.id
             case .replyQuote(let id, _): id
             }
@@ -45,7 +58,7 @@ public struct AgentConversationBubble: View {
 
         var isBubble: Bool {
             switch self {
-            case .text, .attachment: true
+            case .text, .attachment, .imageStack: true
             case .completion, .card, .replyQuote: false
             }
         }
@@ -108,6 +121,9 @@ public struct AgentConversationBubble: View {
                     } else {
                         attachmentView(attachment, hasTail: hasTail)
                     }
+                case .imageStack(_, let images):
+                    AgentImageStack(images: images, isOutgoing: isOutgoing, reactions: layout.reactions,
+                                    actions: actions, imagePreview: sourceImagePreview)
                 case .completion(_, let directive):
                     ActivityCompletionRow(directive: directive)
                 case .card(let tool):
@@ -121,31 +137,62 @@ public struct AgentConversationBubble: View {
 
     @ViewBuilder
     private func attachmentView(_ attachment: AttachmentInfo, hasTail: Bool) -> some View {
-        if attachment.isImage, let imagePreview {
-            imagePreview(attachment.path)
+        if attachment.isImage, showsPhoto(attachment) {
+            AgentSinglePhoto(message: message, attachment: attachment, imagePreview: imagePreview)
                 .padding(isOutgoing ? .trailing : .leading, AgentBubbleMetrics.tailWidth)
         } else {
             AgentAttachmentBubble(attachment: attachment, isOutgoing: isOutgoing, hasTail: hasTail)
         }
     }
 
+    /// Photos draw as cards when the host loads them or the file is on this device.
+    private func showsPhoto(_ attachment: AttachmentInfo) -> Bool {
+        imagePreview != nil || AgentLocalImageLoader.exists(attachment.path)
+    }
+
+    /// One photo as a card, several as one stack.
+    private func photoPieces(_ photos: [AttachmentInfo], id: String) -> [Piece] {
+        switch photos.count {
+        case 0: []
+        case 1: [.attachment(id: "\(id)-\(photos[0].path)", photos[0])]
+        default: [.imageStack(id: id, photos.map { AgentConversationPhoto(message: message, attachment: $0) })]
+        }
+    }
+
     private var pieces: [Piece] {
-        var result: [Piece] = message.attachmentPaths.enumerated().map { index, attachment in
-            .attachment(id: "attachment-\(index)-\(attachment.path)", attachment)
+        var photos: [AttachmentInfo] = []
+        var files: [Piece] = []
+        for (index, attachment) in message.attachmentPaths.enumerated() {
+            if attachment.isImage, groupedPhotos != nil { continue }
+            if attachment.isImage, showsPhoto(attachment) {
+                photos.append(attachment)
+            } else {
+                files.append(.attachment(id: "attachment-\(index)-\(attachment.path)", attachment))
+            }
         }
         if isOutgoing {
             let displayed = ChatSession.extractDisplayedContent(from: message.content)
             if message.attachmentPaths.isEmpty {
-                for (index, path) in displayed.imagePaths.enumerated() {
+                for path in displayed.imagePaths {
                     let name = (path as NSString).lastPathComponent
-                    result.append(.attachment(id: "inline-\(index)-\(path)", AttachmentInfo(name: name, path: path, type: "image")))
+                    let image = AttachmentInfo(name: name, path: path, type: "image")
+                    if showsPhoto(image) {
+                        photos.append(image)
+                    } else {
+                        files.append(.attachment(id: "inline-\(files.count)-\(path)", image))
+                    }
                 }
             }
+            var result = photoPieces(photos, id: "photos") + files
             let reply = AgentMessageMarkup.parseReply(displayed.text)
             if let quote = reply.quote { result.insert(.replyQuote(id: "user-quote", quote), at: 0) }
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { result.append(.text(id: "user-text", text)) }
             return result
+        }
+        var result = photoPieces(photos, id: "photos") + files
+        if let groupedPhotos, !groupedPhotos.isEmpty {
+            result.insert(.imageStack(id: "photos", groupedPhotos), at: 0)
         }
         if message.isError {
             let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -173,9 +220,10 @@ public struct AgentConversationBubble: View {
         }
         if imagePreview != nil {
             let attachedPaths = Set(message.attachmentPaths.map(\.path))
-            for path in message.localChatImagePaths where !attachedPaths.contains(path) {
-                result.append(.attachment(id: "inline-\(path)", AttachmentInfo(name: (path as NSString).lastPathComponent, path: path, type: "image")))
+            let inline = message.localChatImagePaths.filter { !attachedPaths.contains($0) }.map {
+                AttachmentInfo(name: ($0 as NSString).lastPathComponent, path: $0, type: "image")
             }
+            result += photoPieces(inline, id: "inline")
         }
         return result
     }

@@ -7,13 +7,13 @@ final class AgentGraphMemoryTests: XCTestCase {
     @MainActor
     func testGraphToolsUseTheSessionScopeAndRejectPlanWrites() async throws {
         let app = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
-        let project = Project(name: "Graph fixture", path: NSTemporaryDirectory())
-        app.projects.append(project)
+        let agent = AgentProfile(name: "Graph fixture")
+        app.agentProfiles = [agent]
         var session = SessionStreamState()
         session.agentProvider = .codex
-        session.memoryProjectID = project.id
         let key = UUID().uuidString
         app.sessionStates[key] = session
+        app.agentSessionOwners[key] = agent.id
 
         let id = UUID().uuidString
         let write = try await app.ideHandleToolCall(name: "ide__memory_graph_save_entity",
@@ -35,9 +35,8 @@ final class AgentGraphMemoryTests: XCTestCase {
     func testGraphPersistsDirectedRelationshipsAndIsolatesScopes() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let project = UUID()
         let agent = UUID()
-        let scope = MemoryDatabaseScope.profile(agent, project: project)
+        let scope = MemoryDatabaseScope.profile(agent)
         let graph = AgentGraphMemoryStore()
         let product = AgentMemoryGraph.Entity(id: UUID(), name: "Release")
         let dependency = AgentMemoryGraph.Entity(id: UUID(), name: "Export Test")
@@ -57,10 +56,8 @@ final class AgentGraphMemoryTests: XCTestCase {
         let snapshot = try await reopened.read(scope: scope, in: directory)
         XCTAssertEqual(snapshot.entities, [product, dependency])
         XCTAssertEqual(snapshot.relationships, [relationship])
-        let otherAgent = try await reopened.read(scope: .profile(UUID(), project: project), in: directory)
-        let otherProject = try await reopened.read(scope: .profile(agent, project: UUID()), in: directory)
+        let otherAgent = try await reopened.read(scope: .profile(UUID()), in: directory)
         XCTAssertEqual(otherAgent, AgentMemoryGraph())
-        XCTAssertEqual(otherProject, AgentMemoryGraph())
 
         var renamed = dependency
         renamed.name = "Export Regression"

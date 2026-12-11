@@ -245,7 +245,6 @@ struct AgentSettingsTab: View {
     private func managementMenu(_ client: ACPClientSpec) -> some View {
         let isSignedIn = signedInClientIDs.contains(client.id)
         return Menu("Manage…") {
-            AgentMemorySettingsLink()
             Toggle("Enabled", isOn: Binding(
                 get: { client.enabled },
                 set: { newValue in

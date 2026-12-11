@@ -44,6 +44,16 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
     /// messaging-app bubbles.
     public var agentLayout: AgentBubbleLayout?
 
+    /// The first photo row owns the stack. Other rows in the stack keep only
+    /// their text and non-image attachments on screen.
+    var groupedPhotos: [AgentConversationPhoto]?
+
+    public var imageSourceMessages: [ChatMessage] {
+        guard case .message(let message) = kind else { return [] }
+        var seen = Set([message.id])
+        return [message] + (groupedPhotos ?? []).map(\.message).filter { seen.insert($0.id).inserted }
+    }
+
     public init(id: String, kind: Kind, agentLayout: AgentBubbleLayout? = nil) {
         self.id = id
         self.kind = kind
@@ -97,7 +107,7 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
         agentConversation: Bool = false
     ) -> [ChatTranscriptListItem] {
         if agentConversation {
-            return agentItems(for: AgentConversationProjection.visibleMessages(messages))
+            return agentItems(for: AgentConversationProjection.visibleMessages(messages), groupPhotos: true)
         }
         return chatMessageGroups(messages, minGroupSize: transientGroupMinSize).compactMap { group in
             if group.isTransientGroup {
@@ -109,9 +119,9 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
     }
 
     /// Rows of an agent conversation whose messages are already projected.
-    @MainActor private static func agentItems(for messages: [ChatMessage]) -> [ChatTranscriptListItem] {
+    @MainActor private static func agentItems(for messages: [ChatMessage], groupPhotos: Bool = false) -> [ChatTranscriptListItem] {
         let folded = foldingTapbacks(messages)
-        let rows = applyingAgentLayout(folded.messages.compactMap { message in
+        let rows: [ChatTranscriptListItem] = folded.messages.compactMap { message in
             guard !message.isLegacyAgentNotice, !message.isCompactBoundary else { return nil }
             var visible = message
             // show_ui is a message to the user. Its rendered content, like
@@ -135,16 +145,71 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
             }
             guard !visible.blocks.isEmpty || !visible.attachmentPaths.isEmpty else { return nil }
             visible.duration = nil
-            return .message(visible)
-        })
-        guard !folded.reactions.isEmpty else { return rows }
-        return rows.map { row in
-            guard case .message(let message) = row.kind, let reactions = folded.reactions[message.id] else { return row }
-            var row = row
-            row.agentLayout?.reactions = reactions
-            row.agentLayout?.receivedTapback = folded.deliveries[message.id]
+            var row = Self.message(visible)
+            if let reactions = folded.reactions[message.id] {
+                row.agentLayout = AgentBubbleLayout(reactions: reactions)
+                row.agentLayout?.receivedTapback = folded.deliveries[message.id]
+            }
             return row
         }
+        return applyingAgentLayout(groupPhotos ? stackingAgentPhotos(rows, across: folded.messages) : rows)
+    }
+
+    /// Group explicit image attachments in the same response, including
+    /// responses whose individual image sends are separated by text rows.
+    private static func stackingAgentPhotos(_ rows: [Self], across messages: [ChatMessage]) -> [Self] {
+        let rowIndices = Dictionary(rows.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        var result = rows
+        var sources: [Int] = []
+        var photos: [AgentConversationPhoto] = []
+        var hidden = Set<Int>()
+        var previous: ChatMessage?
+
+        func finishStack() {
+            defer {
+                photos.removeAll(keepingCapacity: true)
+                sources.removeAll(keepingCapacity: true)
+            }
+            // A single source already renders its own attachment stack.
+            guard sources.count > 1, let first = sources.first else { return }
+            result[first].groupedPhotos = photos
+            var layout = result[first].agentLayout ?? AgentBubbleLayout()
+            for index in sources.dropFirst() {
+                guard case .message(let message) = rows[index].kind else { continue }
+                if let reactions = rows[index].agentLayout?.reactions {
+                    for (quote, reaction) in reactions where message.containsImageQuote(quote) {
+                        layout.reactions[quote] = reaction
+                    }
+                }
+                if message.blocks.isEmpty, message.attachmentPaths.allSatisfy(\.isImage) {
+                    hidden.insert(index)
+                } else {
+                    result[index].groupedPhotos = []
+                }
+            }
+            result[first].agentLayout = layout
+        }
+
+        for message in messages {
+            defer { previous = message }
+            if let previous, message.timestamp.timeIntervalSince(previous.timestamp) >= AgentBubbleLayout.timestampGap {
+                finishStack()
+            }
+            guard message.role == .assistant, !message.isError, !message.isCompactBoundary else {
+                finishStack()
+                continue
+            }
+            if let index = rowIndices["message-\(message.id.uuidString)"], case .message(let source) = rows[index].kind {
+                let images = source.attachmentPaths.filter(\.isImage)
+                if !images.isEmpty {
+                    sources.append(index)
+                    photos += images.map { AgentConversationPhoto(message: source, attachment: $0) }
+                }
+            }
+            if message.isResponseComplete { finishStack() }
+        }
+        finishStack()
+        return result.enumerated().compactMap { hidden.contains($0.offset) ? nil : $0.element }
     }
 
     /// The original text of each assistant bubble from the completed turn, in transcript order.
@@ -465,13 +530,16 @@ struct ChatTranscriptMessageRow: View, Equatable {
     var body: some View {
         switch item.kind {
         case .message(let message):
-            if let layout = item.agentLayout, let mobileImages {
-                AgentConversationBubble(message: message, layout: layout, imagePreview: { mobileImages(message, $0) })
+            if let layout = item.agentLayout {
+                AgentConversationBubble(message: message, layout: layout, groupedPhotos: item.groupedPhotos, imagePreview: mobileImages)
             } else {
                 VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {
-                    row(message)
+                    ChatMessageBubble(message: message)
+                        .environment(\.chatImagePreview, mobileImages.map { images in { images(message, $0) } })
                     if let mobileImages {
-                        ForEach(message.localChatImagePaths, id: \.self) { path in
+                        // Images grouped into a stack already show inside the message.
+                        let stacked = Self.stackedImagePaths(in: message)
+                        ForEach(message.localChatImagePaths.filter { !stacked.contains($0) }, id: \.self) { path in
                             mobileImages(message, path)
                         }
                     }
@@ -484,13 +552,11 @@ struct ChatTranscriptMessageRow: View, Equatable {
         }
     }
 
-    @ViewBuilder private func row(_ message: ChatMessage) -> some View {
-        if let layout = item.agentLayout {
-            AgentConversationBubble(message: message, layout: layout)
-        } else {
-            ChatMessageBubble(message: message)
-        }
+    static func stackedImagePaths(in message: ChatMessage) -> Set<String> {
+        guard message.role == .assistant else { return [] }
+        return Set(message.blocks.compactMap(\.text).flatMap(MarkdownImageStacks.stackedImagePaths(in:)))
     }
+
 }
 
 extension ChatMessage {

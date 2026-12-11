@@ -231,14 +231,27 @@ public struct AttachmentInfo: Codable, Sendable, Equatable {
     public let type: String
     /// The encrypted copy a paired phone downloads, for files an agent sent.
     public var transfer: AgentFileTransfer?
+    /// Pixel size of an image, upright, when the sender measured it. Lets a
+    /// conversation reserve the photo's frame before the photo loads.
+    public var width: Int?
+    public var height: Int?
 
     public var isImage: Bool { type == "image" }
 
-    public init(name: String, path: String, type: String, transfer: AgentFileTransfer? = nil) {
+    /// Whether the image is wider than tall, or `nil` when it wasn't measured.
+    public var imageOrientation: ImageOrientation? {
+        guard let width, let height, width > 0, height > 0 else { return nil }
+        return ImageOrientation(width: width, height: height)
+    }
+
+    public init(name: String, path: String, type: String, transfer: AgentFileTransfer? = nil,
+                width: Int? = nil, height: Int? = nil) {
         self.name = name
         self.path = path
         self.type = type
         self.transfer = transfer
+        self.width = width
+        self.height = height
     }
 }
 

@@ -38,7 +38,7 @@ extension AppState {
     /// get this short list rather than everything RxCode offers.
     func inProcessAgentTools(sessionKey: String, role: AgentToolRole) -> BackendSendRequest.InProcessTools {
         let lookups = ["ide__get_projects", "ide__get_threads", "ide__get_thread_messages", "ide__get_tasks"]
-        var tools = IDEToolRegistry.memoryDatabaseTools
+        var tools = agentMemoryDatabaseTools(forSession: sessionKey)
         if role != .direct {
             tools += agentHubTools(forSession: sessionKey) + voiceCallTools(forSession: sessionKey)
                 + (role == .helper ? IDEToolRegistry.helperTools : IDEToolRegistry.allTools.filter { lookups.contains($0.name) })

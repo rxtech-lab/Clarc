@@ -23,7 +23,7 @@ extension AppState {
         // phone and computer-use tools.
         let role = agentToolRole(forSession: sessionKey)
         let tools = IDEToolRegistry.tools(for: caps, provider: provider) + agentHubTools(forSession: sessionKey)
-            + voiceCallTools(forSession: sessionKey) + (role == .helper ? IDEToolRegistry.helperTools : [])
+            + agentMemoryDatabaseTools(forSession: sessionKey) + voiceCallTools(forSession: sessionKey) + (role == .helper ? IDEToolRegistry.helperTools : [])
         return tools.filter { AgentToolRoles.denial(of: $0.name, role: role) == nil || allowsScheduledEmail($0.name, sessionKey: sessionKey) }
     }
 

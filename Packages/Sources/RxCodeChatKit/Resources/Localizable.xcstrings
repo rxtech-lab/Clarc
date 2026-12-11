@@ -237,6 +237,9 @@
     "%lld frames" : {
 
     },
+    "%lld Images" : {
+
+    },
     "%lld lines added" : {
 
     },
@@ -265,6 +268,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "%lld of %lld images" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld images"
           }
         }
       }
@@ -3282,6 +3295,16 @@
         }
       }
     },
+    "Image %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Image %1$lld of %2$lld"
+          }
+        }
+      }
+    },
     "Image generation failed" : {
 
     },
@@ -4351,6 +4374,9 @@
         }
       }
     },
+    "Next" : {
+
+    },
     "Next category" : {
 
     },
@@ -4895,6 +4921,9 @@
 
     },
     "Preview image" : {
+
+    },
+    "Previous" : {
 
     },
     "Previous category" : {
@@ -6228,6 +6257,9 @@
 
     },
     "Shown in a dialog." : {
+
+    },
+    "Shows all images" : {
 
     },
     "Side question not added to conversation" : {

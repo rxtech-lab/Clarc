@@ -64,7 +64,7 @@ public enum IDEToolRegistry {
         return toolNamesWithoutApproval.contains(String(name.dropFirst(mcpToolPrefix.count)))
     }
 
-    public static let allTools: [IDETool] = memoryDatabaseTools + extensionDevelopmentTools + designTools + petCaptureTools + petInteractionTools + flowcyTools + mediaTools + [
+    public static let allTools: [IDETool] = extensionDevelopmentTools + designTools + petCaptureTools + petInteractionTools + flowcyTools + mediaTools + [
         usageCardsTool,
         integrationUsageTool,
         taskViewsTool,

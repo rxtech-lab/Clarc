@@ -19,7 +19,7 @@ struct MobilePairedComputersView: View {
                         Button {
                             MobileHaptics.buttonTap()
                             busy = true
-                            status = "Switching computer…"
+                            status = desktop.id == state.activePairedDesktop?.id ? "Opening computer…" : "Switching computer…"
                             Task {
                                 await onSelect(desktop)
                                 busy = false

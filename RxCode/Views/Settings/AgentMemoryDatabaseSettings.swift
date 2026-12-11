@@ -1,24 +1,112 @@
 import RxCodeCore
 import SwiftUI
 
-struct AgentMemoryDatabaseSettings: View {
-    private struct AgentRow: Identifiable {
-        let id: String
-        let name: String
-        let scopes: [MemoryDatabaseScope]
+/// One agent from the Agents tab and its single memory store.
+private struct AgentMemoryRow: Identifiable {
+    let id: String
+    let name: String
+    let scope: MemoryDatabaseScope
+
+    @MainActor static func all(in app: AppState) -> [AgentMemoryRow] {
+        app.agentProfiles.map { profile in
+            let scope = MemoryDatabaseScope.profile(profile.id)
+            return AgentMemoryRow(id: scope.agent, name: profile.displayName, scope: scope)
+        }
+    }
+}
+
+/// Memory tab card summarizing the agent memory database. Opens the
+/// management sheet.
+struct AgentMemoryDatabaseSummary: View {
+    @Environment(AppState.self) private var app
+    @State private var defaultDatabase: MemoryDatabase?
+    @State private var records: Int?
+    @State private var needsAttention = 0
+    @State private var showManager = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Agent Memory Database")
+                .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
+            Text("NoSQL documents and graph memory for agents in the Agents tab. Each agent keeps one store that it uses in every project.")
+                .font(.system(size: ClaudeTheme.size(11)))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { showManager = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "externaldrive")
+                        .font(.system(size: ClaudeTheme.size(17)))
+                        .foregroundStyle(ClaudeTheme.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Default: \(defaultDatabase?.title ?? "…")")
+                            .font(.system(size: ClaudeTheme.size(13), weight: .medium))
+                        Text(detail)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if needsAttention > 0 {
+                        Label("\(needsAttention) need attention", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(ClaudeTheme.statusWarning)
+                    }
+                    Text("Manage")
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .foregroundStyle(ClaudeTheme.textTertiary)
+                }
+                .font(.system(size: ClaudeTheme.size(11)))
+                .padding(12)
+                .contentShape(Rectangle())
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings-agent-memory-database")
+        }
+        .task(id: app.activeWorkspace.id) { await refresh() }
+        .sheet(isPresented: $showManager, onDismiss: { Task { await refresh() } }) {
+            AgentMemoryDatabaseSheet()
+        }
     }
 
+    private var detail: String {
+        let agents = app.agentProfiles.count
+        let agentText = agents == 1 ? String(localized: "1 agent") : String(localized: "\(agents) agents")
+        guard let records else { return agentText }
+        return agentText + " · " + (records == 1 ? String(localized: "1 record") : String(localized: "\(records) records"))
+    }
+
+    private func refresh() async {
+        let router = app.agentMemoryDatabase
+        guard let choices = try? await router.choices() else { return }
+        defaultDatabase = choices.global
+        var total = 0
+        var attention = 0
+        for row in AgentMemoryRow.all(in: app) {
+            guard let status = try? await router.status(row.scope) else { continue }
+            total += status.count ?? 0
+            if status.issue != nil || status.active != status.requested { attention += 1 }
+        }
+        records = total
+        needsAttention = attention
+    }
+}
+
+/// Chooses the database each agent's memory lives in and migrates records
+/// between databases.
+struct AgentMemoryDatabaseSheet: View {
     private struct MigrationSelection: Identifiable {
         let id = UUID()
         let scopes: [MemoryDatabaseScope]
     }
 
     @Environment(AppState.self) private var app
+    @Environment(\.dismiss) private var dismiss
     @State private var selectedDefault = MemoryDatabase.sqlite
     @State private var savedDefault = MemoryDatabase.sqlite
     @State private var overrides: [String: MemoryDatabase] = [:]
     @State private var statuses: [MemoryDatabaseScope: MemoryRouteStatus] = [:]
-    @State private var agents: [AgentRow] = []
+    @State private var agents: [AgentMemoryRow] = []
+    @State private var loaded = false
     @State private var selection: MigrationSelection?
     @State private var mappingProject: UUID?
     @State private var showSignIn = false
@@ -26,82 +114,39 @@ struct AgentMemoryDatabaseSettings: View {
     @State private var feedback: String?
     @State private var confirmSwitch = false
     @State private var switchScopes: [MemoryDatabaseScope] = []
-    @State private var impact: [AgentRow] = []
+    @State private var impact: [AgentMemoryRow] = []
 
     private var router: MemoryDatabaseRouter { app.agentMemoryDatabase }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Agent Memory Database").font(.headline)
-            Picker("Global Default", selection: $selectedDefault) {
-                databaseOptions
+        NavigationStack {
+            Form {
+                defaultSection
+                agentsSection
             }
-            .fixedSize()
-            .onChange(of: selectedDefault) { _, choice in
-                guard choice != savedDefault else { return }
-                impact = agents.filter { overrides[$0.id] == nil }
-                perform {
-                    try await router.setDefault(choice, scopes: impact.flatMap(\.scopes))
+            .formStyle(.grouped)
+            .overlay {
+                if loaded && agents.isEmpty {
+                    ContentUnavailableView("No Agents", systemImage: "person.crop.rectangle.stack",
+                        description: Text("Create an agent in the Agents tab to give it a memory database."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.background)
                 }
             }
-
-            if !impact.isEmpty {
-                let pending = impact.flatMap(\.scopes).filter(needsSwitch)
-                let explicit = agents.filter { overrides[$0.id] != nil }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Affects \(impact.count) agents following the default: \(impact.map(\.name).joined(separator: ", "))")
-                    if !explicit.isEmpty {
-                        Text("Overrides kept: \(explicit.map { "\($0.name) (\(overrides[$0.id]?.title ?? ""))" }.joined(separator: ", "))")
-                            .foregroundStyle(.secondary)
-                    }
-                    if !pending.isEmpty {
-                        HStack {
-                            Button("Migrate All Affected (\(impact.filter { $0.scopes.contains(where: needsSwitch) }.count))") { openMigration(pending) }
-                            Button("Switch Without Migrating") { requestSwitch(pending) }
-                        }
-                    }
+            .navigationTitle("Agent Memory Database")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
-                .font(.callout)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
-            }
-
-            ForEach(agents) { agent in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(agent.name).fontWeight(.medium)
-                        Spacer()
-                        Picker("Database for \(agent.name)", selection: Binding(
-                            get: { overrides[agent.id] }, set: { choice in
-                                perform { try await router.setOverride(choice, agent: agent.id, scopes: agent.scopes) }
-                            }
-                        )) {
-                            Text("Use Global Default").tag(nil as MemoryDatabase?)
-                            ForEach(MemoryDatabase.allCases) { database in
-                                Text(database.title).tag(Optional(database))
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-                    if agent.scopes.isEmpty {
-                        Text("\((overrides[agent.id] ?? savedDefault).title) · Applies when this agent opens a project")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    ForEach(agent.scopes, id: \.self) { scope in
-                        if let status = statuses[scope] { scopeRow(status, showProject: agent.scopes.count > 1) }
-                    }
-                }
-                if agent.id != agents.last?.id { Divider() }
             }
         }
+        .frame(minWidth: 620, minHeight: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: app.activeWorkspace.id) { await refresh() }
         .onChange(of: app.rxAuth.isAuthenticated) { Task { await refresh() } }
         .sheet(item: $selection, onDismiss: { Task { await refresh() } }) { selection in
             AgentMemoryMigrationSheet(scopes: selection.scopes, router: router) { scope in
-                let name = agents.first(where: { $0.id == scope.agent })?.name ?? scope.agent
-                return "\(name) · \(scopeLabel(scope))"
+                agents.first(where: { $0.id == scope.agent })?.name ?? scope.agent
             }
         }
         .sheet(isPresented: $showSignIn, onDismiss: { Task { await refresh() } }) {
@@ -124,9 +169,9 @@ struct AgentMemoryDatabaseSettings: View {
                     var failures: [String] = []
                     for scope in scopes {
                         do { try await router.switchWithoutMigrating(scope) }
-                        catch { failures.append("\(scopeLabel(scope)): \(error.localizedDescription)") }
+                        catch { failures.append("\(name(of: scope)): \(error.localizedDescription)") }
                     }
-                    feedback = failures.isEmpty ? "Memory database selection updated." : failures.joined(separator: "\n")
+                    feedback = failures.isEmpty ? String(localized: "Memory database selection updated.") : failures.joined(separator: "\n")
                 }
             }
         } message: {
@@ -137,17 +182,104 @@ struct AgentMemoryDatabaseSettings: View {
             if working || feedback != nil {
                 HStack {
                     if working { ProgressView().controlSize(.small) }
-                    Text(feedback ?? "Checking memory databases…")
+                    Text(feedback ?? String(localized: "Checking memory databases…"))
                     if !working { Button("Dismiss") { feedback = nil } }
                 }
                 .padding(12)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .padding(.bottom, 16)
             }
         }
     }
 
-    private var databaseOptions: some View {
-        ForEach(MemoryDatabase.allCases) { database in Text(database.title).tag(database) }
+    private var defaultSection: some View {
+        Section {
+            Picker("Default Database", selection: $selectedDefault) {
+                ForEach(MemoryDatabase.allCases) { database in Text(database.title).tag(database) }
+            }
+            .onChange(of: selectedDefault) { _, choice in
+                guard choice != savedDefault else { return }
+                impact = agents.filter { overrides[$0.id] == nil }
+                perform { try await router.setDefault(choice, scopes: impact.map(\.scope)) }
+            }
+            if !impact.isEmpty {
+                let pending = impact.map(\.scope).filter(needsSwitch)
+                let explicit = agents.filter { overrides[$0.id] != nil }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Affects \(impact.count) agents following the default: \(impact.map(\.name).joined(separator: ", "))")
+                    if !explicit.isEmpty {
+                        Text("Overrides kept: \(explicit.map { "\($0.name) (\(overrides[$0.id]?.title ?? ""))" }.joined(separator: ", "))")
+                            .foregroundStyle(.secondary)
+                    }
+                    if !pending.isEmpty {
+                        HStack {
+                            Button("Migrate All Affected (\(pending.count))") { selection = .init(scopes: pending) }
+                            Button("Switch Without Migrating") { requestSwitch(pending) }
+                        }
+                    }
+                }
+                .font(.callout)
+            }
+        } footer: {
+            Text("Agents that use the default follow this database. Switching never deletes records from the previous database.")
+        }
+    }
+
+    private var agentsSection: some View {
+        Section("Agents") {
+            ForEach(agents) { agent in
+                agentRow(agent)
+            }
+        }
+    }
+
+    private func agentRow(_ agent: AgentMemoryRow) -> some View {
+        let status = statuses[agent.scope]
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.name).fontWeight(.medium)
+                    if let status {
+                        let transition = status.active == status.requested
+                            ? status.active.title : "\(status.active.title) → \(status.requested.title)"
+                        Text("\(transition) · \(status.count.map { String(localized: "\($0) records") } ?? String(localized: "Unknown count"))")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Picker("Database for \(agent.name)", selection: Binding(
+                    get: { overrides[agent.id] }, set: { choice in
+                        perform { try await router.setOverride(choice, agent: agent.id, scopes: [agent.scope]) }
+                    }
+                )) {
+                    Text("Use Default").tag(nil as MemoryDatabase?)
+                    ForEach(MemoryDatabase.allCases) { database in
+                        Text(database.title).tag(Optional(database))
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            if let status, status.active != status.requested, status.issue == nil {
+                HStack {
+                    Button(status.job == nil ? "Migrate" : "View Migration") { selection = .init(scopes: [agent.scope]) }
+                    Button("Switch Without Migrating") { requestSwitch([agent.scope]) }
+                }
+            }
+            if let status, let issue = status.issue {
+                Text(issue).font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    if status.requested == .flowcy, !app.rxAuth.isAuthenticated {
+                        Button("Sign in to Flowcy") { showSignIn = true }
+                    } else if status.requested == .flowcy, app.sessionProject(id: agent.scope.project)?.cloudId == nil {
+                        Button("Link to Flowcy Project") { mappingProject = agent.scope.project }
+                    }
+                    Button("Retry") { perform { try await router.retry(agent.scope) } }
+                }
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     private func needsSwitch(_ scope: MemoryDatabaseScope) -> Bool {
@@ -155,47 +287,13 @@ struct AgentMemoryDatabaseSettings: View {
         return status.active != status.requested
     }
 
-    private func scopeRow(_ status: MemoryRouteStatus, showProject: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                if showProject { Text(scopeLabel(status.scope)).fontWeight(.medium) }
-                let transition = status.active == status.requested ? status.active.title : "\(status.active.title) → \(status.requested.title)"
-                Text("\(transition) · \(status.count.map { "\($0) records" } ?? "Unknown count")")
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(.quaternary.opacity(0.5), in: Capsule())
-                Spacer()
-                if status.active != status.requested && status.issue == nil {
-                    Button(status.job == nil ? "Migrate" : "View Migration") { openMigration([status.scope]) }
-                    Button("Switch Without Migrating") { requestSwitch([status.scope]) }
-                }
-            }
-            if let issue = status.issue {
-                HStack {
-                    Text(issue).foregroundStyle(.secondary)
-                    if status.requested == .flowcy, !app.rxAuth.isAuthenticated {
-                        Button("Sign in to Flowcy") { showSignIn = true }
-                    } else if status.requested == .flowcy, app.sessionProject(id: status.scope.project)?.cloudId == nil {
-                        Button("Link to Flowcy Project") { mappingProject = status.scope.project }
-                    }
-                    Button("Retry") { perform { try await router.retry(status.scope) } }
-                }
-            }
-        }
-        .font(.callout)
-    }
-
-    private func scopeLabel(_ scope: MemoryDatabaseScope) -> String {
-        app.sessionProject(id: scope.project)?.name ?? "Previous Project"
+    private func name(of scope: MemoryDatabaseScope) -> String {
+        agents.first(where: { $0.scope == scope })?.name ?? scope.agent
     }
 
     private func requestSwitch(_ scopes: [MemoryDatabaseScope]) {
         switchScopes = scopes
         confirmSwitch = true
-    }
-
-    private func openMigration(_ scopes: [MemoryDatabaseScope]) {
-        selection = .init(scopes: scopes)
     }
 
     private func perform(_ operation: @escaping @MainActor () async throws -> Void) {
@@ -214,41 +312,12 @@ struct AgentMemoryDatabaseSettings: View {
             savedDefault = choices.global
             selectedDefault = choices.global
             overrides = choices.overrides
-            let known = try await router.knownScopes()
-            let runtimes = AgentProvider.allCases.filter { $0 != .acp }.map { ("runtime:\($0.rawValue)", $0.displayNameText) }
-            let acp = app.acpClients.map { ("acp:\($0.id)", $0.displayName) }
-            let personal = app.agentProfiles.map { ("profile:\($0.id.uuidString.lowercased())", $0.displayName) }
-            var scopesByAgent = Dictionary(grouping: known, by: \.agent).mapValues(Set.init)
-            let projects = app.projects.filter { !$0.isGlobalChat }
-            let projectIDs = Set(projects.map(\.id))
-            func include(_ project: UUID, _ provider: AgentProvider, _ model: String?) {
-                let agent: String
-                if provider == .acp {
-                    guard let client = app.acpSelectionParts(for: model)?.clientId else { return }
-                    agent = "acp:\(client)"
-                } else {
-                    agent = "runtime:\(provider.rawValue)"
-                }
-                scopesByAgent[agent, default: []].insert(.init(project: project, agent: agent))
-            }
-            for project in projects {
-                if let provider = project.lastAgentProvider { include(project.id, provider, project.lastModel) }
-            }
-            for thread in app.allSessionSummaries where projectIDs.contains(thread.projectId) {
-                include(thread.projectId, thread.agentProvider, thread.model)
-            }
-            for profile in app.agentProfiles {
-                let agent = "profile:\(profile.id.uuidString.lowercased())"
-                scopesByAgent[agent, default: []].insert(.init(project: profile.id, agent: agent))
-            }
-            agents = (runtimes + acp + personal).map { id, name in
-                let scopes = scopesByAgent[id, default: []].sorted { scopeLabel($0) < scopeLabel($1) }
-                return AgentRow(id: id, name: name, scopes: scopes)
-            }
+            agents = AgentMemoryRow.all(in: app)
             var values: [MemoryDatabaseScope: MemoryRouteStatus] = [:]
-            for scope in agents.flatMap(\.scopes) { values[scope] = try await router.status(scope) }
+            for agent in agents { values[agent.scope] = try await router.status(agent.scope) }
             statuses = values
         } catch { feedback = error.localizedDescription }
+        loaded = true
     }
 }
 
@@ -374,7 +443,7 @@ struct AgentMemorySettingsLink: View {
 
     var body: some View {
         Button("Agent Memory Database…", systemImage: "externaldrive") {
-            navigation.open(.general, section: .memory, using: openSettings)
+            navigation.open(.memory, section: nil, using: openSettings)
         }
     }
 }

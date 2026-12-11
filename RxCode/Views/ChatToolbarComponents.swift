@@ -111,10 +111,19 @@ struct ChatToolbarControls: View {
         Group {
             if placement == .composer {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        usageChip
-                        Spacer(minLength: 12)
-                        inlineSettings
+                    if hasUsageChip {
+                        HStack(spacing: 8) {
+                            usageChip
+                            Spacer(minLength: 12)
+                            inlineSettings
+                        }
+                    } else {
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            HStack(spacing: 8) {
+                                inlineSettings
+                            }
+                        }
                     }
                     HStack(spacing: 8) {
                         ViewThatFits(in: .horizontal) {
@@ -146,9 +155,13 @@ struct ChatToolbarControls: View {
         }
     }
 
+    private var hasUsageChip: Bool {
+        !isAgentConversation && windowState.currentSessionId != nil
+    }
+
     @ViewBuilder
     private var usageChip: some View {
-        if !isAgentConversation, let threadID = windowState.currentSessionId {
+        if hasUsageChip, let threadID = windowState.currentSessionId {
             ThreadUsageChip(threadID: threadID, preferredProvider: effectiveProvider)
                 .id(threadID)
         }

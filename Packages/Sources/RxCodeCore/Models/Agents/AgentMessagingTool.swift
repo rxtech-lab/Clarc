@@ -76,11 +76,20 @@ public enum AgentMessagingTool {
         return (reaction, quote)
     }
 
-    /// The file an image or attachment call delivered, read from its result.
+    /// Most images one image call sends; they show as one stack of photos.
+    public static let imageLimit = 10
+
+    /// The first file an image or attachment call delivered, read from its result.
     public static func sentFile(of toolCall: ToolCall) -> AgentSentFile? {
+        sentFiles(of: toolCall).first
+    }
+
+    /// Every file an image or attachment call delivered, in the order sent.
+    public static func sentFiles(of toolCall: ToolCall) -> [AgentSentFile] {
         guard let kind = kind(of: toolCall), kind == .image || kind == .attachment,
-              !toolCall.isError, let result = toolCall.result else { return nil }
-        return AgentSentFile.decode(result)
+              !toolCall.isError, let result = toolCall.result,
+              let file = AgentSentFile.decode(result) else { return [] }
+        return file.allFiles
     }
 }
 
@@ -94,19 +103,49 @@ public struct AgentSentFile: Codable, Sendable, Equatable {
     public var file: String
     public var expiresAt: Date?
     public var transfer: AgentFileTransfer?
+    /// Upright pixel size of an image, measured when it was sent.
+    public var width: Int?
+    public var height: Int?
+    /// Every image of a call that sent several, this one first. The first
+    /// image stays at the top level so older readers still show one photo.
+    public var images: [AgentSentFile]?
 
     public var isImage: Bool { kind == "image" }
 
-    public init(kind: String, name: String, file: String, expiresAt: Date? = nil, transfer: AgentFileTransfer? = nil) {
+    /// This file, or every image of a call that sent several.
+    public var allFiles: [AgentSentFile] {
+        guard let images, !images.isEmpty else { return [self] }
+        return images.filter { !$0.file.isEmpty }
+    }
+
+    public init(kind: String, name: String, file: String, expiresAt: Date? = nil, transfer: AgentFileTransfer? = nil,
+                width: Int? = nil, height: Int? = nil, images: [AgentSentFile]? = nil) {
         self.kind = kind
         self.name = name
         self.file = file
         self.expiresAt = expiresAt
         self.transfer = transfer
+        self.width = width
+        self.height = height
+        self.images = images
+    }
+
+    /// One result for the files a call sent: a single file as is, several as
+    /// the first one with all of them under `images`.
+    public static func combined(_ files: [AgentSentFile]) -> AgentSentFile? {
+        guard var first = files.first else { return nil }
+        first.images = files.count > 1 ? files.map { var file = $0; file.images = nil; return file } : nil
+        return first
+    }
+
+    /// The attachment a conversation shows for this file.
+    public var attachment: AttachmentInfo {
+        AttachmentInfo(name: name, path: file, type: isImage ? "image" : "file", transfer: transfer,
+                       width: width, height: height)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case kind, name, file, transfer
+        case kind, name, file, transfer, width, height, images
         case expiresAt = "phone_copy_expires_at"
     }
 
