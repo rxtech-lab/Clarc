@@ -80,11 +80,10 @@ struct MessageListView: View {
             // stable when the CLI assigns the running session its final ID.
             .id(isAgentConversation ? chatBridge.messages.first?.id : nil)
             .opacity(isSessionReady || shouldShowEndLoadingIndicator ? 1 : 0)
-        let scrolling = base
+        let session = base
             .task(id: windowState.currentSessionId) {
                 await handleSessionTask()
             }
-        return scrolling
             .onChange(of: chatBridge.isLoadingFromDisk) { _, isLoading in
                 handleLoadingChange(isLoading)
             }
@@ -94,10 +93,13 @@ struct MessageListView: View {
             .onChange(of: chatBridge.sendRequestID) { _, _ in
                 prepareForNewUserSend()
             }
+        let lastReadMessageID = isAgentConversation
+            ? chatBridge.messages.last(where: { $0.agentHasRead == true })?.id : nil
+        let messageChanges = session
             .onChange(of: chatBridge.interruptedSessionID) { rebuildSettledItems() }
             .onChange(of: windowState.focusMode) { rebuildSettledItems() }
             .onChange(of: isAgentConversation) { rebuildSettledItems() }
-            .onChange(of: isAgentConversation ? chatBridge.messages.last(where: { $0.agentHasRead == true })?.id : nil) {
+            .onChange(of: lastReadMessageID) {
                 rebuildSettledItems()
             }
             .onChange(of: chatBridge.messages.last?.id) { _, _ in
@@ -112,17 +114,20 @@ struct MessageListView: View {
             .onChange(of: chatBridge.messages.last?.isResponseComplete) { _, _ in
                 handleLastMessageChange()
             }
+        let deletionCount: Int? = isAgentConversation && chatBridge.isStreaming
+            ? chatBridge.messages.reduce(0) { $0 + ($1.deletedAgentBubbles?.count ?? 0) } : nil
+        let scrollChanges = messageChanges
             .onChange(of: chatBridge.messages.last?.content) { _, _ in
                 guard isSessionReady, !isAgentConversation else { return }
                 requestScrollToBottomIfAtBottom()
             }
-            .onChange(of: isAgentConversation && chatBridge.isStreaming
-                      ? chatBridge.messages.reduce(0) { $0 + ($1.deletedAgentBubbles?.count ?? 0) } : nil) { _, deletionCount in
+            .onChange(of: deletionCount) { _, deletionCount in
                 if deletionCount != nil { rebuildSettledItems() }
             }
             .onChange(of: chatBridge.isStreaming ? nil : chatBridge.messages) { _, messages in
                 if let messages, settled.source != messages { rebuildSettledItems() }
             }
+        return scrollChanges
             .onChange(of: isSessionReady) { _, new in
                 PerformanceDiagnostics.increment(new ? "chat.session_ready.true" : "chat.session_ready.false")
             }
