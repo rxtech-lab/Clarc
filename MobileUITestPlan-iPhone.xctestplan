@@ -48,7 +48,7 @@
         "FlowcyAIDraftUITests/testTaskAndStoryDraftReviewBeforeSave()",
         "FlowcyProductionUITests/testDashboardWithoutPairingAndRootNavigation()",
         "FlowcyProductionUITests/testAgentNavigationWithoutTools()",
-        "FlowcyProductionUITests/testProjectMentionSearchWithoutPairedDesktop()",
+        "FlowcyProductionUITests/testCloudGroupMentionsWithoutPairedDesktop()",
         "CloudWorkspaceUITests/testDroppedTaskRefreshKeepsProjectsUsable()",
         "FlowcyProductionUITests/testSelectingPairedAgentsLoadsAndRetriesTheirConversations()",
         "FlowcyProductionUITests/testAgentApprovalLinkOpensTheThreadInThePairedWorkspace()",

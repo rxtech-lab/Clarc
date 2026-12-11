@@ -159,7 +159,7 @@ struct AgentSettingsTab: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(catalog ? "Install Client" : "Agent")
                     .font(.system(size: ClaudeTheme.size(15), weight: .semibold))
-                Text(catalog ? "Choose Claude Code, Codex, or an ACP registry client." : "Manage your installed agent runtimes and accounts.")
+                Text(catalog ? "Choose Claude Code, Codex, Google Antigravity, or an ACP registry client." : "Manage your installed agent runtimes and accounts.")
                     .font(.system(size: ClaudeTheme.size(11)))
                     .foregroundStyle(.secondary)
             }
@@ -195,7 +195,10 @@ struct AgentSettingsTab: View {
             if appState.codexInstalled {
                 AgentRuntimeSettingsView(runtime: .codex, catalog: false)
             }
-            ForEach(appState.acpClients) { client in
+            if appState.antigravityInstalled {
+                AntigravitySettingsRow(catalog: false)
+            }
+            ForEach(appState.acpClients.filter { !AppState.isAntigravityClient($0) }) { client in
                 installedRow(client)
             }
         }
@@ -304,11 +307,12 @@ struct AgentSettingsTab: View {
     // MARK: - Registry
 
     private func registrySection(availableHeight: CGFloat) -> some View {
-        let agents = appState.acpRegistry?.agents ?? []
+        let agents = (appState.acpRegistry?.agents ?? []).filter { $0.id != "antigravity-acp" }
         let filtered = filteredAgents(agents)
         let runtimes = filteredRuntimes
-        let totalCount = agents.count + 2
-        let filteredCount = filtered.count + runtimes.count
+        let showAntigravityInCatalog = matchesAntigravitySearch
+        let totalCount = agents.count + 3
+        let filteredCount = filtered.count + runtimes.count + (showAntigravityInCatalog ? 1 : 0)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Registry")
@@ -367,6 +371,9 @@ struct AgentSettingsTab: View {
                 VStack(spacing: 8) {
                     ForEach(runtimes, id: \.rawValue) { runtime in
                         AgentRuntimeSettingsView(runtime: runtime, catalog: true)
+                    }
+                    if showAntigravityInCatalog {
+                        AntigravitySettingsRow(catalog: true)
                     }
                     ForEach(filtered) { agent in
                         registryRow(agent)
@@ -462,6 +469,14 @@ struct AgentSettingsTab: View {
             || !ACPPackageVersion.isPinned(client.launch, to: agent.version)
     }
 
+    private var matchesAntigravitySearch: Bool {
+        let query = registrySearch.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !query.isEmpty else { return true }
+        return "google antigravity agy gemini".contains(query)
+            || "google antigravity".contains(query)
+            || "antigravity".contains(query)
+    }
+
     private var filteredRuntimes: [AgentRuntimeInstaller.Runtime] {
         let runtimes: [AgentRuntimeInstaller.Runtime] = [.claude, .codex]
         let query = registrySearch.trimmingCharacters(in: .whitespaces).lowercased()
@@ -500,9 +515,10 @@ struct AgentSettingsTab: View {
     }
 
     private func refreshSignInStatuses() async {
+        await appState.refreshAntigravityAccountStatus()
         var signedIn: Set<String> = []
         var canLogOut: Set<String> = []
-        for client in appState.acpClients {
+        for client in appState.acpClients where !AppState.isAntigravityClient(client) {
             if await appState.isACPClientSignedIn(client) {
                 signedIn.insert(client.id)
             }

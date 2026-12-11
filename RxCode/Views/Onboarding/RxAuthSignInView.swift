@@ -9,6 +9,7 @@ struct RxAuthSignInView: View {
     @Environment(\.dismiss) private var dismiss
 
     private static let logger = Logger(subsystem: "com.claudework", category: "RxAuthSignInView")
+    var subtitle: LocalizedStringKey = "Sign in with rxlab to import GitHub repositories."
 
     var body: some View {
         let manager = appState.rxAuth.manager
@@ -16,7 +17,7 @@ struct RxAuthSignInView: View {
             manager: manager,
             appearance: RxSignInAppearance(
                 title: "Welcome to RxCode",
-                subtitle: "Sign in with rxlab to import GitHub repositories.",
+                subtitle: subtitle,
                 accentColor: ClaudeTheme.accent
             ),
             onAuthSuccess: { [appState] in

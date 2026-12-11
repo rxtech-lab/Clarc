@@ -453,6 +453,7 @@ public final class WindowState {
     public var chatCreationIntent: ChatCreationIntent?
     public var showModelPicker = false
     public var showEffortPicker = false
+    public var showAntigravitySetup = false
     /// Per-session model override. When set, this model is used instead of the global default.
     /// Cleared when a new chat is started or a different session is selected.
     public var sessionModel: String?

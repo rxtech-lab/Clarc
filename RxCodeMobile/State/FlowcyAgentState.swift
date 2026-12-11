@@ -37,7 +37,7 @@ final class FlowcyAgentState {
         }
     }
 
-    private(set) var conversations: [FlowcyConversation] = []
+    var conversations: [FlowcyConversation] = []
     private(set) var activeConversationID: UUID = UUID()
     private(set) var messages: [FlowcyChatMessage] = []
     private(set) var isStreaming = false
@@ -47,35 +47,58 @@ final class FlowcyAgentState {
     private(set) var retryAt: Date?
     var pendingTool: FlowcyPendingTool?
 
-    @ObservationIgnored private let api: FlowcyAPI
-    @ObservationIgnored private let outcomeTransport: any FlowcyOutcomeTransport
+    @ObservationIgnored let api: FlowcyAPI
+    @ObservationIgnored let outcomeTransport: any FlowcyOutcomeTransport
     @ObservationIgnored private let storageDirectory: URL?
+
+    @ObservationIgnored let makeCloudTransport: (String) -> any FlowcyCloudTransport
+    @ObservationIgnored var cloudTransport: (any FlowcyCloudTransport)?
+    @ObservationIgnored var cloudSession = UUID()
+    @ObservationIgnored var cloudDirectoryRequest = UUID()
+    @ObservationIgnored var cloudSubscription: Task<Void, Never>?
+    @ObservationIgnored var cloudSubscriptionID = UUID()
+    @ObservationIgnored var cloudReadTask: Task<Void, Never>?
+    @ObservationIgnored var cloudSendTasks: [String: FlowcyCloudSendTask] = [:]
+    var cloudContacts: [CloudAgentContact] = []
+    var cloudGroups: [CloudConversation] = []
+    var cloudDirectConversations: [CloudConversation] = []
+    var cloudDirectoryLoading = false
+    var cloudDirectoryError: String?
+    var cloudMessages: [String: [CloudMessage]] = [:]
+    var lastReceivedSeq: [String: Int] = [:]
+    var pendingCloudSends: [String: FlowcyCloudPendingSend] = [:]
+    var activeCloudConversationID: String?
+    var cloudConnection: FlowcyCloudConnection = .idle
+    var cloudStoppedConversations: Set<String> = []
+    private var restoredConversationIDs: Set<UUID> = []
 
     init(
         api: FlowcyAPI? = nil,
         outcomeTransport: (any FlowcyOutcomeTransport)? = nil,
-        storageDirectory: URL? = nil
+        storageDirectory: URL? = nil,
+        cloudTransport: @escaping (String) -> any FlowcyCloudTransport = FlowcyAgentState.accountCloudTransport
     ) {
         let resolvedAPI = api ?? FlowcyAPI()
         self.api = resolvedAPI
         self.outcomeTransport = outcomeTransport ?? FlowcyAPIOutcomeTransport(api: resolvedAPI)
         self.storageDirectory = storageDirectory
+        self.makeCloudTransport = cloudTransport
     }
 
     @ObservationIgnored private var runsByConversation: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var activeRequestByConversation: [UUID: UUID] = [:]
-    @ObservationIgnored private var generationByConversation: [UUID: UUID] = [:]
+    @ObservationIgnored var generationByConversation: [UUID: UUID] = [:]
     @ObservationIgnored private var progressByConversation: [UUID: String] = [:]
-    @ObservationIgnored private var pendingToolByConversation: [UUID: FlowcyPendingTool] = [:]
-    @ObservationIgnored private var approvalByConversation: [UUID: CheckedContinuation<Bool, Never>] = [:]
-    @ObservationIgnored private var performedWriteByConversation: [UUID: Bool] = [:]
+    @ObservationIgnored var pendingToolByConversation: [UUID: FlowcyPendingTool] = [:]
+    @ObservationIgnored var approvalByConversation: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    @ObservationIgnored var performedWriteByConversation: [UUID: Bool] = [:]
     @ObservationIgnored private var retryableConversations: Set<UUID> = []
     private(set) var activeAccountID: String?
     private var accountID: String? { get { activeAccountID } set { activeAccountID = newValue } }
     /// Cleared when the chat endpoint predates `show_ui` and rejects the declaration.
-    @ObservationIgnored private var declaresLocalTools = true
+    @ObservationIgnored var declaresLocalTools = true
     /// Cleared when the chat endpoint rejects conversation/request metadata fields.
-    @ObservationIgnored private var sendsConversationMetadata = true
+    @ObservationIgnored var sendsConversationMetadata = true
 
     /// Tools the phone answers itself instead of calling the Flowcy MCP service.
     nonisolated static let localTools = [
@@ -106,7 +129,7 @@ final class FlowcyAgentState {
         return dir?.appendingPathComponent(name + ".json")
     }
 
-    private func conversationIndex(for id: UUID) -> Int? {
+    func conversationIndex(for id: UUID) -> Int? {
         conversations.firstIndex { $0.id == id }
     }
 
@@ -117,7 +140,7 @@ final class FlowcyAgentState {
         return 0
     }
 
-    private func syncActiveConversationSnapshot() {
+    func syncActiveConversationSnapshot() {
         if let idx = conversationIndex(for: activeConversationID) {
             messages = conversations[idx].messages
         } else {
@@ -135,6 +158,7 @@ final class FlowcyAgentState {
 
     func restore(accountID: String?) {
         guard accountID != self.accountID else { return }
+        resetCloudState(for: accountID)
         cancelAllConversations()
         retryAt = nil
         error = nil
@@ -146,6 +170,7 @@ final class FlowcyAgentState {
         self.accountID = accountID
         modelError = nil
         conversations = []
+        restoredConversationIDs = []
         activeConversationID = UUID()
         messages = []
         isStreaming = false
@@ -159,6 +184,7 @@ final class FlowcyAgentState {
             if let store = try? JSONDecoder().decode(AccountStore.self, from: data),
                !store.conversations.isEmpty {
                 conversations = store.conversations
+                restoredConversationIDs = Set(conversations.map(\.id))
                 if conversations.contains(where: { $0.id == store.activeConversationID }) {
                     activeConversationID = store.activeConversationID
                 } else {
@@ -176,6 +202,7 @@ final class FlowcyAgentState {
                     history: legacy.history
                 )
                 conversations = [migrated]
+                restoredConversationIDs = [migrated.id]
                 activeConversationID = migratedID
                 selectedModelID = legacy.selectedModelID
                 syncActiveConversationSnapshot()
@@ -189,6 +216,18 @@ final class FlowcyAgentState {
         conversations = [initial]
         activeConversationID = initial.id
         syncActiveConversationSnapshot()
+    }
+
+    /// An account can have empty placeholder conversations in either cache format.
+    var earlierChats: [FlowcyConversation] {
+        conversations.filter { conversation in
+            restoredConversationIDs.contains(conversation.id)
+                && conversation.messages.contains(where: \.isTranscriptVisible)
+        }
+    }
+
+    func earlierChat(id: UUID) -> FlowcyConversation? {
+        earlierChats.first { $0.id == id }
     }
 
     /// Starts a fresh conversation with a new stable ID while leaving earlier
@@ -216,6 +255,9 @@ final class FlowcyAgentState {
     }
 
     func deleteMessage(_ id: UUID, in conversationID: UUID) throws {
+        guard !restoredConversationIDs.contains(conversationID) else {
+            throw FlowcyError.message("Earlier chats are read-only.")
+        }
         guard let index = conversationIndex(for: conversationID),
               let position = conversations[index].messages.firstIndex(where: { $0.id == id }) else { return }
         if runsByConversation[conversationID] != nil,
@@ -234,6 +276,7 @@ final class FlowcyAgentState {
 
     /// Deletes a conversation and cancels any work belonging specifically to it.
     func deleteConversation(_ id: UUID) {
+        guard !restoredConversationIDs.contains(id) else { return }
         cancelConversation(id)
         conversations.removeAll { $0.id == id }
         if conversations.isEmpty {
@@ -341,7 +384,8 @@ final class FlowcyAgentState {
     }
 
     func retry(tools: FlowcyToolsState, cloud: MobileCloudState) {
-        guard canRetry, !isStreaming, accountID != nil, canSubmit() else { return }
+        guard canRetry, !isStreaming, accountID != nil, canSubmit(),
+              !restoredConversationIDs.contains(activeConversationID) else { return }
         let conversationID = activeConversationID
         let requestID = activeRequestByConversation[conversationID] ?? UUID()
         // Resume the rejected model step with its existing tool results and user message.
@@ -384,7 +428,8 @@ final class FlowcyAgentState {
         cloud: MobileCloudState
     ) {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !isStreaming, let accountID, canSubmit() else { return }
+        guard !prompt.isEmpty, !isStreaming, let accountID, canSubmit(),
+              !restoredConversationIDs.contains(activeConversationID) else { return }
         let idx = ensureActiveConversationExists()
         let conversationID = conversations[idx].id
         let reconciled = ProjectMentionMatcher.reconcileSelections(referencedProjects, in: prompt)
@@ -424,128 +469,6 @@ final class FlowcyAgentState {
         persist()
 
         start(conversationID: conversationID, requestID: requestID, tools: tools, cloud: cloud)
-    }
-
-    // MARK: - Durable Outcome Delivery (Offline Retention & Save-Before-Ack)
-
-    /// Fetches outcomes retained while the phone was offline and delivers each one
-    /// into its originating conversation, saving to disk before acknowledging receipt.
-    func syncPendingOutcomes() async {
-        guard let accountID else { return }
-        guard let outcomes = try? await outcomeTransport.fetchPendingOutcomes(accountID: accountID) else { return }
-        for outcome in outcomes {
-            _ = await deliverOutcome(outcome)
-        }
-    }
-
-    /// Delivers a single outcome into its originating conversation.
-    /// - Rejects outcomes belonging to a different account or missing conversation.
-    /// - Discards outcomes for cancelled requests without reopening them.
-    /// - Suppresses repeated unchanged `.statusUpdate` messages.
-    /// - Deduplicates by `outcome.id` on replay after an interrupted acknowledgement.
-    /// - Saves the conversation to disk BEFORE acknowledging receipt to the transport.
-    @discardableResult
-    func deliverOutcome(_ outcome: FlowcyJobOutcome) async -> Bool {
-        guard let accountID, outcome.accountID == accountID else { return false }
-        guard let idx = conversationIndex(for: outcome.conversationID) else {
-            // Originating conversation was deleted; acknowledge to close delivery without leaking elsewhere.
-            try? await outcomeTransport.acknowledgeOutcome(
-                id: outcome.id,
-                accountID: accountID,
-                conversationID: outcome.conversationID
-            )
-            return false
-        }
-
-        // Cancelled request: late results must never reopen the request or post a reply.
-        if conversations[idx].cancelledRequestIDs.contains(outcome.requestID) {
-            try? await outcomeTransport.acknowledgeOutcome(
-                id: outcome.id,
-                accountID: accountID,
-                conversationID: outcome.conversationID
-            )
-            return false
-        }
-
-        // Replay after an interrupted acknowledgement: recognize the saved ID and only re-ack.
-        if conversations[idx].deliveredOutcomeIDs.contains(outcome.id)
-            || conversations[idx].messages.contains(where: { $0.id == outcome.id }) {
-            conversations[idx].deliveredOutcomeIDs.insert(outcome.id)
-            _ = persistThrowing()
-            try? await outcomeTransport.acknowledgeOutcome(
-                id: outcome.id,
-                accountID: accountID,
-                conversationID: outcome.conversationID
-            )
-            return true
-        }
-
-        let trimmedText = outcome.text.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Suppress repeated unchanged status updates for the same request.
-        if outcome.kind == .statusUpdate,
-           let reqIdx = conversations[idx].pendingRequests.firstIndex(where: { $0.id == outcome.requestID }),
-           let previous = conversations[idx].pendingRequests[reqIdx].lastStatusSummary,
-           previous.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedText {
-            conversations[idx].deliveredOutcomeIDs.insert(outcome.id)
-            _ = persistThrowing()
-            try? await outcomeTransport.acknowledgeOutcome(
-                id: outcome.id,
-                accountID: accountID,
-                conversationID: outcome.conversationID
-            )
-            return false
-        }
-
-        let finalText = Self.resolvedOutcomeText(text: outcome.text, toolCalls: outcome.toolCalls)
-        let message = FlowcyChatMessage(
-            id: outcome.id,
-            role: "assistant",
-            text: finalText,
-            toolCalls: outcome.toolCalls
-        )
-        conversations[idx].messages.append(message)
-        if !finalText.isEmpty {
-            conversations[idx].history.append(.object([
-                "role": .string("assistant"),
-                "content": .array([.object(["type": .string("text"), "text": .string(finalText)])]),
-            ]))
-        }
-        conversations[idx].deliveredOutcomeIDs.insert(outcome.id)
-        conversations[idx].updatedAt = .now
-
-        if let reqIdx = conversations[idx].pendingRequests.firstIndex(where: { $0.id == outcome.requestID }) {
-            if let jobID = outcome.jobID { conversations[idx].pendingRequests[reqIdx].jobID = jobID }
-            conversations[idx].pendingRequests[reqIdx].updatedAt = .now
-            switch outcome.kind {
-            case .statusUpdate:
-                conversations[idx].pendingRequests[reqIdx].lastStatusSummary = trimmedText
-            case .needsApproval:
-                conversations[idx].pendingRequests[reqIdx].state = .awaitingApproval
-            case .result:
-                conversations[idx].pendingRequests[reqIdx].state = .completed
-            case .failure:
-                conversations[idx].pendingRequests[reqIdx].state = .failed
-            }
-        }
-
-        if outcome.conversationID == activeConversationID {
-            syncActiveConversationSnapshot()
-        }
-
-        // Save to disk BEFORE acknowledging receipt so a crash before ack never loses the reply.
-        guard persistThrowing() else { return false }
-
-        do {
-            try await outcomeTransport.acknowledgeOutcome(
-                id: outcome.id,
-                accountID: accountID,
-                conversationID: outcome.conversationID
-            )
-        } catch {
-            // Keep the saved message and deliveredOutcomeID; a future replay will recognize it and ack.
-        }
-        return true
     }
 
     // MARK: - Live Streaming Turn
@@ -628,12 +551,12 @@ final class FlowcyAgentState {
         }
     }
 
-    private func setProgress(_ value: String?, for conversationID: UUID) {
+    func setProgress(_ value: String?, for conversationID: UUID) {
         progressByConversation[conversationID] = value
         if conversationID == activeConversationID { progress = value }
     }
 
-    private func markRequestState(_ state: FlowcyPendingRequest.State, requestID: UUID, in conversationID: UUID) {
+    func markRequestState(_ state: FlowcyPendingRequest.State, requestID: UUID, in conversationID: UUID) {
         guard let idx = conversationIndex(for: conversationID),
               let reqIdx = conversations[idx].pendingRequests.firstIndex(where: { $0.id == requestID }) else { return }
         if conversations[idx].cancelledRequestIDs.contains(requestID) { return }
@@ -641,203 +564,7 @@ final class FlowcyAgentState {
         conversations[idx].pendingRequests[reqIdx].updatedAt = .now
     }
 
-    private func turn(
-        conversationID: UUID,
-        requestID: UUID,
-        tools: FlowcyToolsState,
-        cloud: MobileCloudState,
-        current: UUID,
-        modelID: String?
-    ) async throws {
-        // Each model step is separated from tool execution so writes can require native consent.
-        for _ in 0..<8 {
-            try Task.checkCancellation()
-            guard generationByConversation[conversationID] == current else { throw CancellationError() }
-            setProgress(nil, for: conversationID)
-
-            guard let currentHistory = conversationIndex(for: conversationID).map({ conversations[$0].history }) else {
-                throw CancellationError()
-            }
-
-            func request(includingLocalTools: Bool, includeMetadata: Bool) async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
-                let available = tools.tools + (includingLocalTools ? Self.localTools : [])
-                let declared = try available.map { tool -> JSONValue in
-                    try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(tool))
-                }
-                var fields: [String: JSONValue] = ["messages": .array(currentHistory), "tools": .array(declared)]
-                if let modelID { fields["modelId"] = .string(modelID) }
-                if includeMetadata {
-                    fields["conversationId"] = .string(conversationID.uuidString)
-                    fields["requestId"] = .string(requestID.uuidString)
-                }
-                let body: JSONValue = .object(fields)
-                return try await api.request(path: "agent/chat", body: body)
-            }
-
-            let bytes: URLSession.AsyncBytes, response: HTTPURLResponse
-            do {
-                (bytes, response) = try await request(
-                    includingLocalTools: declaresLocalTools,
-                    includeMetadata: sendsConversationMetadata
-                )
-            } catch FlowcyError.transport(400) where sendsConversationMetadata {
-                // Retry without metadata first in case an older endpoint validates strict keys.
-                sendsConversationMetadata = false
-                do {
-                    (bytes, response) = try await request(
-                        includingLocalTools: declaresLocalTools,
-                        includeMetadata: false
-                    )
-                } catch FlowcyError.transport(400) where declaresLocalTools {
-                    (bytes, response) = try await request(includingLocalTools: false, includeMetadata: false)
-                    declaresLocalTools = false
-                }
-            } catch FlowcyError.transport(400) where declaresLocalTools {
-                // The request is validated before metering, so retrying without the local tools is free.
-                (bytes, response) = try await request(includingLocalTools: false, includeMetadata: false)
-                declaresLocalTools = false
-            }
-
-            guard response.value(forHTTPHeaderField: "Content-Type")?.contains("application/x-ndjson") == true else {
-                throw FlowcyError.protocolError
-            }
-
-            let messageID = UUID()
-            guard let convIdx = conversationIndex(for: conversationID) else { throw CancellationError() }
-            conversations[convIdx].messages.append(.init(id: messageID, role: "assistant", text: ""))
-            conversations[convIdx].updatedAt = .now
-            if conversationID == activeConversationID { syncActiveConversationSnapshot() }
-
-            var calls: [(String, FlowcyTool, JSONValue)] = []
-            var finished = false
-            var text = ""
-            for try await line in bytes.lines {
-                try Task.checkCancellation()
-                guard generationByConversation[conversationID] == current else { throw CancellationError() }
-                if line.isEmpty { continue }
-                guard line.utf8.count <= 1_000_000 else { throw FlowcyError.protocolError }
-                let event = try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
-                switch event["type"]?.stringValue {
-                case "text":
-                    let delta = event["text"]?.stringValue ?? ""
-                    text += delta
-                    guard text.utf8.count <= 1_000_000 else { throw FlowcyError.protocolError }
-                    mutateMessage(id: messageID, in: conversationID) { $0.text = text }
-                case "tool-call":
-                    guard let name = event["name"]?.stringValue, let id = event["id"]?.stringValue,
-                          let tool = (tools.tools + Self.localTools).first(where: { $0.name == name }),
-                          let arguments = event["arguments"] else { throw FlowcyError.protocolError }
-                    calls.append((id, tool, arguments))
-                    var input: [String: JSONValue] = ["arguments": arguments]
-                    if case .object(let object) = arguments { input = object }
-                    mutateMessage(id: messageID, in: conversationID) { message in
-                        if message.toolCalls == nil { message.toolCalls = [] }
-                        message.toolCalls?.append(ToolCall(id: id, name: name, input: input))
-                    }
-                case "finish": finished = true
-                case "error": throw FlowcyError.message("The agent could not complete its response. Try again.")
-                default: throw FlowcyError.protocolError
-                }
-            }
-            guard finished else { throw FlowcyError.message("The reply was interrupted. Retry to continue.") }
-
-            // Ensure replies that emit a `show_ui` card without prose also save an ordinary
-            // plain-text summary so older clients and reopens always show a readable answer.
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               let convIdx = conversationIndex(for: conversationID),
-               let msgIdx = conversations[convIdx].messages.firstIndex(where: { $0.id == messageID }),
-               let toolCalls = conversations[convIdx].messages[msgIdx].toolCalls {
-                let fallback = Self.resolvedOutcomeText(text: text, toolCalls: toolCalls)
-                if !fallback.isEmpty {
-                    text = fallback
-                    mutateMessage(id: messageID, in: conversationID) { $0.text = fallback }
-                }
-            }
-
-            var content: [JSONValue] = []
-            if !text.isEmpty { content.append(.object(["type": .string("text"), "text": .string(text)])) }
-            for (id, tool, arguments) in calls {
-                content.append(.object(["type": .string("tool-call"), "toolCallId": .string(id), "toolName": .string(tool.name), "input": arguments]))
-            }
-            let assistant: JSONValue = .object(["role": .string("assistant"), "content": .array(content)])
-            if calls.isEmpty {
-                if !content.isEmpty, let convIdx = conversationIndex(for: conversationID) {
-                    conversations[convIdx].history.append(assistant)
-                }
-                return
-            }
-
-            var results: [JSONValue] = []
-            for (id, tool, arguments) in calls {
-                try Task.checkCancellation()
-                let allowed: Bool
-                if tool.isReadOnly {
-                    allowed = true
-                } else {
-                    markRequestState(.awaitingApproval, requestID: requestID, in: conversationID)
-                    MobileHaptics.attentionNeeded()
-                    allowed = await withCheckedContinuation { continuation in
-                        approvalByConversation[conversationID] = continuation
-                        let pending = FlowcyPendingTool(
-                            id: id,
-                            conversationID: conversationID,
-                            requestID: requestID,
-                            tool: tool,
-                            arguments: arguments
-                        )
-                        pendingToolByConversation[conversationID] = pending
-                        if conversationID == activeConversationID { pendingTool = pending }
-                    }
-                }
-                try Task.checkCancellation()
-                setProgress("Running \(tool.name)…", for: conversationID)
-                let result: JSONValue
-                if JSONUITool.matches(tool.name) {
-                    // Drawn by the transcript from the call's arguments; only validation runs here.
-                    do {
-                        result = .object(["content": .array([.object(["type": .string("text"), "text": .string(try JSONUITool.result(for: arguments, supportsDialog: false))])])])
-                    } catch {
-                        result = .object(["isError": .bool(true), "content": .array([.object(["type": .string("text"), "text": .string(error.localizedDescription)])])])
-                    }
-                } else if allowed {
-                    do {
-                        if !tool.isReadOnly { performedWriteByConversation[conversationID] = true }
-                        result = try await tools.call(tool, arguments: arguments)
-                        if !tool.isReadOnly && result["isError"]?.boolValue != true {
-                            await cloud.refresh()
-                            for project in cloud.projects { try? await cloud.loadBoard(project.id) }
-                            NotificationCenter.default.post(name: .flowcyDashboardChanged, object: nil)
-                        }
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch {
-                        result = .object(["isError": .bool(true), "content": .array([.object(["type": .string("text"), "text": .string(error.localizedDescription)])])])
-                    }
-                } else {
-                    result = .object(["isError": .bool(true), "message": .string("The user denied this tool call.")])
-                }
-                guard generationByConversation[conversationID] == current else { throw CancellationError() }
-                let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                let output = String(decoding: try encoder.encode(result), as: UTF8.self)
-                mutateMessage(id: messageID, in: conversationID) { message in
-                    if let callIndex = message.toolCalls?.firstIndex(where: { $0.id == id }) {
-                        message.toolCalls?[callIndex].result = output
-                        message.toolCalls?[callIndex].isError = result["isError"]?.boolValue == true
-                    }
-                }
-                results.append(.object(["type": .string("tool-result"), "toolCallId": .string(id), "toolName": .string(tool.name), "output": .object(["type": .string("json"), "value": result])]))
-            }
-            if let convIdx = conversationIndex(for: conversationID) {
-                conversations[convIdx].history.append(assistant)
-                conversations[convIdx].history.append(.object(["role": .string("tool"), "content": .array(results)]))
-                conversations[convIdx].updatedAt = .now
-            }
-            persist()
-        }
-        throw FlowcyError.message("The agent reached its tool limit. Send another prompt to continue.")
-    }
-
-    private func mutateMessage(id: UUID, in conversationID: UUID, _ mutate: (inout FlowcyChatMessage) -> Void) {
+    func mutateMessage(id: UUID, in conversationID: UUID, _ mutate: (inout FlowcyChatMessage) -> Void) {
         guard let convIdx = conversationIndex(for: conversationID),
               let msgIdx = conversations[convIdx].messages.firstIndex(where: { $0.id == id }) else { return }
         mutate(&conversations[convIdx].messages[msgIdx])
@@ -847,25 +574,8 @@ final class FlowcyAgentState {
         }
     }
 
-    /// Derives a plain-text summary from `show_ui` tool calls when assistant text is empty.
-    static func resolvedOutcomeText(text: String, toolCalls: [ToolCall]?) -> String {
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
-        guard let toolCalls, !toolCalls.isEmpty else { return text }
-        var summaries: [String] = []
-        for call in toolCalls where JSONUITool.matches(call) {
-            let payload = JSONUITool.payload(from: call.input)
-            let explicit = payload.summary?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let summary = (explicit?.isEmpty == false ? explicit : nil)
-                ?? payload.spec?.plainTextSummary(title: payload.title)
-            if let summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                summaries.append(summary)
-            }
-        }
-        return summaries.joined(separator: "\n\n")
-    }
-
     @discardableResult
-    private func persistThrowing() -> Bool {
+    func persistThrowing() -> Bool {
         guard let file else { return false }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -887,9 +597,7 @@ final class FlowcyAgentState {
         }
     }
 
-    private func persist() {
+    func persist() {
         _ = persistThrowing()
     }
 }
-
-extension Notification.Name { static let flowcyDashboardChanged = Notification.Name("flowcyDashboardChanged") }

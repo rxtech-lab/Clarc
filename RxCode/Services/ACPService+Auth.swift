@@ -21,12 +21,26 @@ extension ACPService {
         ])
     ]
 
+    nonisolated static func isAntigravityClient(_ spec: ACPClientSpec) -> Bool {
+        if let registryId = spec.registryId?.lowercased(),
+           registryId == "antigravity" || registryId == "antigravity-acp" {
+            return true
+        }
+        switch spec.launch {
+        case .binary(let path, _, _), .custom(let path, _, _):
+            let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+            return ["agy", "antigravity", "agy_acp_server", "agy_acp_server.par", "antigravity-acp"].contains(name)
+        default:
+            return false
+        }
+    }
+
     static func initializeParams(for spec: ACPClientSpec) -> [String: JSONValue] {
         var params = initializeParams
-        // Antigravity 1.5.0 executes client_view_file successfully but can omit
-        // its terminal tool update. Its native view_file reports completion.
-        // Omit the optional callback capability so it uses that native tool.
-        if spec.registryId == "antigravity-acp",
+        // Both official Antigravity CLI (`agy acp`) and catalog `antigravity-acp`
+        // can omit terminal tool updates for client_view_file while their native
+        // view_file reports completion. Disable readTextFile so they use native reads.
+        if Self.isAntigravityClient(spec),
            var capabilities = params["clientCapabilities"]?.objectValue,
            var fileSystem = capabilities["fs"]?.objectValue {
             fileSystem["readTextFile"] = .bool(false)

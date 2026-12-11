@@ -3,6 +3,27 @@ import RxCodeCore
 @testable import RxCode
 
 extension CodingPlanTests {
+    func testOpenSavedPlanWithoutChatTranscript() throws {
+        var plan = CodingPlan(id: UUID(), goal: "Plan backups", source: "",
+                              configuration: .init(planner: planner, reviewers: []))
+        plan.finish(.draft, text: "Save a backup.")
+        plan.finish(.reconcile, text: "Save and verify a backup.")
+        let session = ChatSession(id: plan.id.uuidString, projectId: project.id, title: plan.goal, messages: [],
+                                  agentProvider: .codex, origin: .legacyRxCode, threadLabel: ChatSession.codingPlanLabel)
+        state.threadStore.upsert(session.summary)
+        try state.threadStore.saveCodingPlan(plan)
+        state.allSessionSummaries = [session.summary]
+        window.isInitialized = true
+
+        state.selectSession(id: session.id, inAgents: true, in: window)
+
+        XCTAssertEqual(window.currentSessionId, session.id)
+        XCTAssertTrue(window.showsWorkspaceConversation)
+        XCTAssertNil(window.conversationOpening)
+        let room = try XCTUnwrap(state.codingPlanRoom(for: session.id))
+        XCTAssertEqual(room.plan.versions.last?.markdown, "Save and verify a backup.")
+    }
+
     func testCodexMessageBoundariesKeepProgressOutOfTheFinalPlan() async throws {
         let writer = backend(.codex)
         await writer.enqueueScript([

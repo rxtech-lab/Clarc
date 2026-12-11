@@ -538,6 +538,43 @@ extension AppState {
                     recordACPSteeredMessage(message, confirmed: confirmed, sessionID: sessionKey)
                     await CodingAnalyticsRecorder.shared.update(turnID: streamId, prompt: message.content)
 
+                case .acpModeStateChanged(let modeEvent):
+                    updateState(sessionKey) { state in
+                        state.acpAvailablePermissionModes = modeEvent.availableModes.isEmpty ? nil : modeEvent.availableModes
+                        state.acpConfirmedPermissionMode = modeEvent.confirmedMode
+                        state.acpHasNativeAutoMode = modeEvent.hasNativeAuto
+                        state.acpNativeAutoName = modeEvent.nativeAutoName
+                        state.acpIsAntigravity = modeEvent.isAntigravity
+                        state.acpModeSwitchError = modeEvent.modeSwitchFailed ? modeEvent.failureMessage : nil
+                        state.acpHoldNextPromptForManualConfirmation = modeEvent.holdNextPromptForManualConfirmation
+                        if modeEvent.modeSwitchFailed, let confirmed = modeEvent.confirmedMode {
+                            state.permissionMode = confirmed
+                        }
+                    }
+                    if modeEvent.modeSwitchFailed, let confirmed = modeEvent.confirmedMode {
+                        for target in registeredWindows()
+                        where target.currentSessionId.map(resolveCurrentSessionId) == sessionKey {
+                            target.sessionPermissionMode = confirmed
+                        }
+                    }
+
+                case .acpRestoreFailed(let restoreEvent):
+                    reportedError = restoreEvent.message
+                    updateState(sessionKey) { state in
+                        if !promptAccepted, let msgID = state.inFlightUserMessageID,
+                           let idx = state.messages.lastIndex(where: { $0.id == msgID && $0.role == .user }) {
+                            state.messages.remove(at: idx)
+                        }
+                        state.acpRestoreFailure = ACPRestoreFailureState(
+                            sessionId: restoreEvent.sessionId,
+                            clientId: restoreEvent.clientId,
+                            message: restoreEvent.message,
+                            unsentPrompt: state.inFlightUserPrompt ?? prompt,
+                            unsentDisplayText: state.inFlightUserDisplayText ?? prompt,
+                            unsentAttachments: state.inFlightUserAttachments
+                        )
+                    }
+
                 // The four cases below are the decoded equivalents of the raw
                 // `content_block_*` frames that arrive as `.unknown`. Backends
                 // built on RxAgentSDK emit these directly; both paths converge

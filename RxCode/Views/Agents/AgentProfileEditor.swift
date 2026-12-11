@@ -257,3 +257,231 @@ struct AgentRemoteAccessView: View {
         .frame(minWidth: 470, minHeight: 440, maxHeight: .infinity)
     }
 }
+
+/// Edits a hosted profile using the signed-in Flowcy account.
+struct CloudAgentProfileEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var agent: CloudAgentContact?
+    @State private var name: String
+    @State private var bio: String
+    @State private var instructions: String
+    @State private var modelID: String
+    @State private var status: String
+    @State private var avatarPrompt: String
+    @State private var generateOnCreate = true
+    @State private var models: [CloudAgentModelOption] = []
+    @State private var modelLoadError: String?
+    @State private var section: ManagementSection?
+    @State private var confirmsDeletion = false
+    @State private var action = CloudProfileAction()
+
+    let api: CloudAgentClient
+    let onSaved: () async -> Void
+
+    private enum ManagementSection: String, Identifiable, CaseIterable {
+        case email = "Email"
+        case mcp = "MCP Connections"
+        case memory = "Memory"
+        case notebook = "Notebook"
+        case schedules = "Schedules"
+
+        var id: Self { self }
+
+        var icon: String {
+            switch self {
+            case .email: "envelope"
+            case .mcp: "powerplug"
+            case .memory: "brain"
+            case .notebook: "book.closed"
+            case .schedules: "calendar"
+            }
+        }
+    }
+
+    init(agent: CloudAgentContact?, api: CloudAgentClient, onSaved: @escaping () async -> Void) {
+        _agent = State(initialValue: agent)
+        _name = State(initialValue: agent?.name ?? "")
+        _bio = State(initialValue: agent?.bio ?? "")
+        _instructions = State(initialValue: agent?.instructions ?? "")
+        _modelID = State(initialValue: agent?.modelId ?? "")
+        _status = State(initialValue: agent?.status == "paused" ? "paused" : "active")
+        _avatarPrompt = State(initialValue: agent?.avatarPrompt ?? "")
+        self.api = api
+        self.onSaved = onSaved
+    }
+
+    var body: some View {
+        CloudProfileSheet(title: agent == nil ? "New Agent" : "Edit Cloud Agent", action: action) {
+            Form {
+                Section("Profile") {
+                    TextField("Name", text: $name)
+                    TextField("Bio", text: $bio, axis: .vertical)
+                        .lineLimit(2...4)
+                    TextField("Instructions", text: $instructions, axis: .vertical)
+                        .lineLimit(3...8)
+                    modelPicker
+                    if agent != nil {
+                        Picker("Status", selection: $status) {
+                            Text("Active").tag("active")
+                            Text("Paused").tag("paused")
+                        }
+                    }
+                }
+
+                Section("Portrait") {
+                    if let agent {
+                        HStack(spacing: 16) {
+                            DesktopCloudAgentAvatar(contact: agent, api: api, size: 74)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(agent.avatarStatus.replacingOccurrences(of: "_", with: " ").capitalized)
+                                if let error = agent.avatarError, agent.avatarStatus == "failed" {
+                                    Text(error).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        TextField("Portrait prompt", text: $avatarPrompt, axis: .vertical)
+                        Button(agent.avatarStatus == "failed" ? "Retry Portrait" : "Generate Portrait") {
+                            action.perform("Queuing portrait…") {
+                                self.agent = try await api.generateAvatar(agentId: agent.id, prompt: cloudOptional(avatarPrompt))
+                                await onSaved()
+                            }
+                        }
+                        .disabled(isGenerating)
+                    } else {
+                        Toggle("Generate a Live2D-style portrait", isOn: $generateOnCreate)
+                        if generateOnCreate {
+                            TextField("Portrait prompt", text: $avatarPrompt, axis: .vertical)
+                        }
+                    }
+                }
+
+                if agent != nil {
+                    Section("Manage") {
+                        ForEach(ManagementSection.allCases) { item in
+                            Button {
+                                section = item
+                            } label: {
+                                HStack {
+                                    Label(item.rawValue, systemImage: item.icon)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Section {
+                        Button("Delete Agent…", role: .destructive) { confirmsDeletion = true }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .disabled(cloudOptional(name) == nil)
+                }
+            }
+        }
+        .task { await loadModels() }
+        .task(id: isGenerating) {
+            guard let agentID = agent?.id, isGenerating else { return }
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(3))
+                    let updated = try await api.getAgent(agentId: agentID)
+                    try Task.checkCancellation()
+                    self.agent = updated
+                    if !isGenerating {
+                        await onSaved()
+                        return
+                    }
+                } catch {
+                    if !Task.isCancelled {
+                        action.error = error.localizedDescription
+                    }
+                    return
+                }
+            }
+        }
+        .sheet(item: $section) { section in
+            if let agent {
+                switch section {
+                case .email: CloudAgentMailboxView(agent: agent, api: api, onUpdated: onSaved)
+                case .mcp: CloudAgentMCPView(agent: agent, api: api)
+                case .memory: CloudAgentMemoryView(agent: agent, api: api)
+                case .notebook: CloudAgentNotebookView(agent: agent, api: api)
+                case .schedules: CloudAgentSchedulesView(agent: agent, api: api)
+                }
+            }
+        }
+        .confirmationDialog("Delete \(agent?.name ?? "agent")?", isPresented: $confirmsDeletion) {
+            Button("Delete Agent", role: .destructive) {
+                guard let agent else { return }
+                action.perform("Deleting agent…") {
+                    try await api.deleteAgent(agentId: agent.id)
+                    await onSaved()
+                    dismiss()
+                }
+            }
+        } message: {
+            Text("The agent will be removed from your contacts.")
+        }
+    }
+
+    private var isGenerating: Bool {
+        agent?.avatarStatus == "queued" || agent?.avatarStatus == "generating"
+    }
+
+    private var modelPicker: some View {
+        Group {
+            Picker("Model", selection: $modelID) {
+                Text("Flowcy Default").tag("")
+                if !modelID.isEmpty && !models.contains(where: { $0.id == modelID }) {
+                    Text(modelID).tag(modelID)
+                }
+                ForEach(models, id: \.id) { model in
+                    Text(model.provider.map { "\(model.name) (\($0))" } ?? model.name)
+                        .tag(model.id)
+                }
+            }
+            if let modelLoadError {
+                LabeledContent("Models", value: modelLoadError)
+                Button("Reload Models") { Task { await loadModels() } }
+            }
+        }
+    }
+
+    private func loadModels() async {
+        do {
+            models = try await api.models()
+            modelLoadError = nil
+        } catch {
+            if !Task.isCancelled { modelLoadError = error.localizedDescription }
+        }
+    }
+
+    private func save() {
+        guard let name = cloudOptional(name) else { return }
+        action.perform(agent == nil ? "Creating agent…" : "Saving agent…") {
+            if let agent {
+                _ = try await api.updateAgent(
+                    agentId: agent.id, name: name, bio: cloudOptional(bio),
+                    instructions: instructions, modelId: cloudOptional(modelID), status: status
+                )
+            } else {
+                _ = try await api.createAgent(
+                    name: name, bio: cloudOptional(bio), instructions: instructions,
+                    modelId: cloudOptional(modelID),
+                    avatarPrompt: generateOnCreate ? cloudOptional(avatarPrompt) : nil,
+                    generateAvatar: generateOnCreate
+                )
+            }
+            await onSaved()
+            dismiss()
+        }
+    }
+}

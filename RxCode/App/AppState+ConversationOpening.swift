@@ -66,7 +66,9 @@ extension AppState {
             revealConversation(project, inAgents: inAgents, in: window)
             return
         }
-        if hasLiveConversation(id) {
+        // The planning workspace loads its debate from the thread store. Its
+        // chat transcript only contains the original goal.
+        if summary.threadLabel == ChatSession.codingPlanLabel || hasLiveConversation(id) {
             applyConversation(summary.makeSession(), project: project, inAgents: inAgents, in: window)
             return
         }

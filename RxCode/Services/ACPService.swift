@@ -46,6 +46,11 @@ actor ACPService {
         var permissionMode: PermissionMode = .default
         var useThreadModelForAutoReview = false
         var applyingPermissionMode = false
+        /// Set after Stop (`session/cancel`) or session restore so the next turn
+        /// re-applies and re-verifies the saved permission mode before prompting.
+        var needsModeReapply = false
+        var lastConfirmedMode: PermissionMode?
+        var modeConfirmationFailed = false
         var nextId: Int = 1
         var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
         var stderr: String = ""
@@ -171,12 +176,16 @@ actor ACPService {
             if entry.agentSessionId == nil || entry.isEphemeral {
                 killSession(key: key)
             } else {
+                mutateSession(key) { $0.needsModeReapply = true }
                 releaseStream(streamId: streamId)
             }
             return
         }
         guard entry.acceptingUpdates else { return }
-        mutateSession(key) { $0.cancellationRequested = true }
+        mutateSession(key) {
+            $0.cancellationRequested = true
+            $0.needsModeReapply = true
+        }
         do {
             try writeFrame(key: key, frame: .object([
                 "jsonrpc": .string("2.0"),
@@ -360,6 +369,8 @@ enum ACPError: LocalizedError {
     case probeTimeout(seconds: Int)
     case authRequired(clientName: String)
     case previousTurnUnconfirmed
+    case manualModeUnconfirmed(clientName: String)
+    case sessionRestoreFailed(sessionId: String, clientId: String, detail: String)
 
     /// JSON-RPC error code ACP agents return when a request needs sign-in.
     static let authRequiredCode = -32000
@@ -374,6 +385,10 @@ enum ACPError: LocalizedError {
         case .probeTimeout(let s): return "ACP agent did not respond within \(s)s"
         case .authRequired(let name): return "\(name) requires sign-in. Open Settings → Agent and choose Manage → Sign In…"
         case .previousTurnUnconfirmed: return "The ACP client hasn’t confirmed that the previous response ended."
+        case .manualModeUnconfirmed(let name):
+            return "\(name) could not confirm Manual approval mode. Your prompt was held so actions cannot run without approval."
+        case let .sessionRestoreFailed(_, _, detail):
+            return detail
         }
     }
 }

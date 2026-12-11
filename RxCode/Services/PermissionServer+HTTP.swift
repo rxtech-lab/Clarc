@@ -2,6 +2,31 @@ import Foundation
 import Network
 
 extension PermissionServer {
+    /// Generate the hook settings JSON that should be passed to `claude --settings`.
+    static func generateHookSettings(url: String) -> String {
+        let settings: [String: Any] = [
+            "hooks": [
+                "PreToolUse": [
+                    [
+                        "matcher": "^(Bash|Edit|Write|MultiEdit|AskUserQuestion|ExitPlanMode|exit_plan_mode|mcp__.*)$",
+                        "hooks": [
+                            [
+                                "type": "http",
+                                "url": url,
+                                "timeout": 300
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return json
+    }
+
     // MARK: - TCP / HTTP Helpers
 
     /// Read raw bytes from the connection until we have a complete HTTP request.

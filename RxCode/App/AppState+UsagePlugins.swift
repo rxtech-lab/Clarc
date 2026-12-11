@@ -90,9 +90,20 @@ extension AppState {
 
     /// Only supported installed runtimes receive an automatic usage connection.
     func reconcileACPUsageIntegrations() {
+        let primaryAntigravityID = primaryAntigravityClient?.id
         for client in acpClients where client.enabled {
-            guard let provider = ACPUsageProvider.provider(for: client),
-                  !usageDashboard.integrations.contains(where: { $0.pluginID == provider.pluginID && $0.resource == client.id }) else { continue }
+            guard let provider = ACPUsageProvider.provider(for: client) else { continue }
+            if provider == .antigravity {
+                // Keep a single Antigravity account usage card even when both official
+                // and legacy catalog Antigravity clients are installed.
+                if let primaryAntigravityID, client.id != primaryAntigravityID {
+                    continue
+                }
+                if usageDashboard.integrations.contains(where: { $0.pluginID == provider.pluginID }) {
+                    continue
+                }
+            }
+            guard !usageDashboard.integrations.contains(where: { $0.pluginID == provider.pluginID && $0.resource == client.id }) else { continue }
             let integration = UsageIntegration(pluginID: provider.pluginID, title: "\(client.displayName) usage", resource: client.id)
             usageDashboard.integrations.append(integration)
             usageDashboard.cards.append(.init(integrationID: integration.id, style: "metrics"))
@@ -106,9 +117,7 @@ extension AppState {
         guard let resolvedID = resolvedACPUsageClientID(for: model, clientID: clientID),
               let client = acpClients.first(where: { $0.id == resolvedID && $0.enabled }),
               let provider = ACPUsageProvider.provider(for: client),
-              let integration = usageDashboard.integrations.first(where: {
-                  $0.resource == resolvedID && $0.pluginID == provider.pluginID
-              }) else { return }
+              let integration = acpUsageIntegration(for: resolvedID, provider: provider) else { return }
 
         if !forceRefresh,
            let existing = usageDashboard.snapshots.first(where: { $0.id == integration.id }),

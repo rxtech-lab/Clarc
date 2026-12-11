@@ -133,6 +133,10 @@ extension AppState {
             return "acpSteeringAvailable"
         case .acpSteeredMessage:
             return "acpSteeredMessage"
+        case .acpModeStateChanged:
+            return "acpModeStateChanged"
+        case .acpRestoreFailed:
+            return "acpRestoreFailed"
         case .textDelta:
             return "textDelta"
         case .thinkingDelta:

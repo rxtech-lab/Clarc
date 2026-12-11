@@ -1,0 +1,145 @@
+import Foundation
+
+public struct CloudAgentContact: Codable, Identifiable, Hashable, Sendable {
+    public struct Mailbox: Codable, Hashable, Sendable {
+        public let address: String
+        public let status: String
+        public let moderationReason: String?
+    }
+
+    public let id: String
+    public let userId: String?
+    public let name: String
+    public let slug: String
+    public let bio: String?
+    public let instructions: String
+    public let modelId: String?
+    public let status: String
+    public let tag: String
+    public let initials: String
+    public let avatarStatus: String
+    public let avatarUrl: String?
+    public let avatarPrompt: String?
+    public let avatarError: String?
+    public let avatarUpdatedAt: String?
+    public let mailbox: Mailbox?
+    public let directConversationId: String?
+    public let createdAt: String?
+    public let updatedAt: String?
+}
+
+public struct CloudAgentModelOption: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let provider: String?
+}
+
+public struct CloudConversationMember: Codable, Identifiable, Hashable, Sendable {
+    public var id: String { memberKey }
+    public let memberType: String
+    public let memberId: String
+    public let memberKey: String
+    public let role: String
+    public let name: String
+    public let slug: String?
+    public let status: String?
+}
+
+public struct CloudConversation: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let kind: String
+    public let title: String?
+    public let lastSeq: Int
+    public let lastReadSeq: Int
+    public let maxExchangeTurns: Int
+    public let stopRequestedAt: String?
+    public let lastMessageAt: String?
+    public let members: [CloudConversationMember]
+    public let createdAt: String
+    public let updatedAt: String
+}
+
+public struct CloudMessageAttachment: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let filename: String
+    public let contentType: String
+    public let sizeBytes: Int
+    public let downloadPath: String?
+
+    public init(id: String, filename: String, contentType: String, sizeBytes: Int, downloadPath: String? = nil) {
+        self.id = id
+        self.filename = filename
+        self.contentType = contentType
+        self.sizeBytes = sizeBytes
+        self.downloadPath = downloadPath
+    }
+}
+
+public struct CloudMessage: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let conversationId: String
+    public let seq: Int
+    public let senderType: String
+    public let senderId: String
+    public let senderKey: String?
+    public let senderName: String
+    public let clientMessageId: String?
+    public let text: String
+    public let replyToMessageId: String?
+    public let mentionedAgentIds: [String]
+    public let exchangeId: String?
+    public let exchangeTurn: Int?
+    public let metadata: [String: JSONValue]?
+    public let attachments: [CloudMessageAttachment]
+    public let createdAt: String
+
+    public init(
+        id: String,
+        conversationId: String,
+        seq: Int,
+        senderType: String,
+        senderId: String,
+        senderName: String,
+        clientMessageId: String? = nil,
+        text: String,
+        mentionedAgentIds: [String] = [],
+        attachments: [CloudMessageAttachment] = [],
+        createdAt: String,
+        senderKey: String? = nil,
+        replyToMessageId: String? = nil,
+        exchangeId: String? = nil,
+        exchangeTurn: Int? = nil,
+        metadata: [String: JSONValue]? = nil
+    ) {
+        self.id = id
+        self.conversationId = conversationId
+        self.seq = seq
+        self.senderType = senderType
+        self.senderId = senderId
+        self.senderName = senderName
+        self.clientMessageId = clientMessageId
+        self.text = text
+        self.mentionedAgentIds = mentionedAgentIds
+        self.attachments = attachments
+        self.createdAt = createdAt
+        self.senderKey = senderKey
+        self.replyToMessageId = replyToMessageId
+        self.exchangeId = exchangeId
+        self.exchangeTurn = exchangeTurn
+        self.metadata = metadata
+    }
+}
+
+public struct CloudContactsPayload: Codable, Sendable {
+    public let contacts: [CloudAgentContact]
+    public let groups: [CloudConversation]
+    public let directConversations: [CloudConversation]
+}
+
+public enum CloudConversationEvent: Equatable, Sendable {
+    case messages([CloudMessage], lastReceivedSeq: Int)
+    case connected
+    case reconnecting(String)
+    case stopped
+    case revoked
+}

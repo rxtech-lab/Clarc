@@ -71,11 +71,38 @@ extension AppState {
         return catalog.first?.id ?? AgentModel.flowcyDefaultID
     }
 
-    func availableAgentModelSections(includeFlowcy: Bool = false) -> [(id: String, title: String, provider: AgentProvider, iconURL: String?, models: [AgentModel])] {
+    func availableAgentModelSections(includeFlowcy: Bool = false, includeAntigravitySetup: Bool = false) -> [(id: String, title: String, provider: AgentProvider, iconURL: String?, models: [AgentModel])] {
         var sections: [(id: String, title: String, provider: AgentProvider, iconURL: String?, models: [AgentModel])] = [
             ("claudeCode", AgentProvider.claudeCode.displayNameText, .claudeCode, nil, claudeModels.isEmpty ? Self.availableClaudeModels : claudeModels),
             ("codex", AgentProvider.codex.displayNameText, .codex, nil, Self.availableCodexModels(codexModels)),
         ]
+
+        // Surface Google Antigravity right alongside Claude Code and Codex,
+        // consolidating official CLI and legacy catalog specs under one entry.
+        if let antigravity = primaryAntigravityClient, antigravity.enabled {
+            if includeAntigravitySetup && !antigravitySignedIn {
+                sections.append(("antigravity:setup", "Google Antigravity", .acp, antigravity.iconURL, [
+                    AgentModel(
+                        provider: .acp,
+                        id: Self.antigravitySetupSentinelID,
+                        displayName: "Sign in to Google Antigravity…",
+                        description: "Sign in with Google to use Antigravity models."
+                    ),
+                ]))
+            } else {
+                appendACPClientSections(antigravity, displayTitleOverride: "Google Antigravity", into: &sections)
+            }
+        } else if includeAntigravitySetup {
+            let registryIcon = acpRegistry?.agents.first(where: { $0.id == "antigravity-acp" })?.icon
+            sections.append(("antigravity:setup", "Google Antigravity", .acp, registryIcon, [
+                AgentModel(
+                    provider: .acp,
+                    id: Self.antigravitySetupSentinelID,
+                    displayName: "Set up Google Antigravity…",
+                    description: "Install Google Antigravity and sign in with Google."
+                ),
+            ]))
+        }
 
         if includeFlowcy {
             let serverDefault = AgentModel(provider: .flowcy, id: AgentModel.flowcyDefaultID,
@@ -102,38 +129,48 @@ extension AppState {
 
         // Preserve provider groups so subscription and separately billed models
         // remain distinguishable. Selection keys still identify the ACP client.
-        for client in acpClients where client.enabled {
-            let options = client.modelOptions.flatMap { $0.isEmpty ? nil : $0 }
-                ?? client.models.map { ACPModelOption(value: $0, name: $0) }
-            guard !options.isEmpty else {
-                sections.append(("acp:\(client.id)", client.displayName, .acp, client.iconURL, [
-                    AgentModel(provider: .acp, id: "\(client.id)::", displayName: "Default", description: "ACP client \(client.displayName)"),
-                ]))
-                continue
-            }
-
-            var groups: [(id: String?, title: String, models: [AgentModel])] = []
-            for option in options {
-                let group = Self.acpModelGroup(option)
-                let title = group.map { "\(client.displayName) · \($0.title)" } ?? client.displayName
-                let model = AgentModel(
-                    provider: .acp,
-                    id: "\(client.id)::\(option.value)",
-                    displayName: option.name.isEmpty ? option.value : Self.stripACPProviderPrefix(option.name),
-                    description: option.description ?? title
-                )
-                if let index = groups.firstIndex(where: { $0.id == group?.id }) {
-                    groups[index].models.append(model)
-                } else {
-                    groups.append((group?.id, title, [model]))
-                }
-            }
-            for group in groups {
-                let id = group.id.map { "acp:\(client.id):group:\($0)" } ?? "acp:\(client.id)"
-                sections.append((id, group.title, .acp, client.iconURL, group.models))
-            }
+        // Antigravity specs are consolidated above under the primary entry.
+        for client in acpClients where client.enabled && !Self.isAntigravityClient(client) {
+            appendACPClientSections(client, displayTitleOverride: nil, into: &sections)
         }
         return sections
+    }
+
+    private func appendACPClientSections(
+        _ client: ACPClientSpec,
+        displayTitleOverride: String?,
+        into sections: inout [(id: String, title: String, provider: AgentProvider, iconURL: String?, models: [AgentModel])]
+    ) {
+        let clientTitle = displayTitleOverride ?? client.displayName
+        let options = client.modelOptions.flatMap { $0.isEmpty ? nil : $0 }
+            ?? client.models.map { ACPModelOption(value: $0, name: $0) }
+        guard !options.isEmpty else {
+            sections.append(("acp:\(client.id)", clientTitle, .acp, client.iconURL, [
+                AgentModel(provider: .acp, id: "\(client.id)::", displayName: "Default", description: "ACP client \(clientTitle)"),
+            ]))
+            return
+        }
+
+        var groups: [(id: String?, title: String, models: [AgentModel])] = []
+        for option in options {
+            let group = Self.acpModelGroup(option)
+            let title = group.map { "\(clientTitle) · \($0.title)" } ?? clientTitle
+            let model = AgentModel(
+                provider: .acp,
+                id: "\(client.id)::\(option.value)",
+                displayName: option.name.isEmpty ? option.value : Self.stripACPProviderPrefix(option.name),
+                description: option.description ?? title
+            )
+            if let index = groups.firstIndex(where: { $0.id == group?.id }) {
+                groups[index].models.append(model)
+            } else {
+                groups.append((group?.id, title, [model]))
+            }
+        }
+        for group in groups {
+            let id = group.id.map { "acp:\(client.id):group:\($0)" } ?? "acp:\(client.id)"
+            sections.append((id, group.title, .acp, client.iconURL, group.models))
+        }
     }
 
     /// The studio a model id opens in: `.chat` for every model but a
@@ -166,7 +203,7 @@ extension AppState {
     /// The sections a window's model pickers offer: only models of the same
     /// studio once a studio thread has started, otherwise everything.
     func availableAgentModelSections(in window: WindowState) -> [(id: String, title: String, provider: AgentProvider, iconURL: String?, models: [AgentModel])] {
-        let sections = availableAgentModelSections(includeFlowcy: true)
+        let sections = availableAgentModelSections(includeFlowcy: true, includeAntigravitySetup: true)
         guard let kind = lockedStudioKind(in: window) else { return sections }
         return sections.compactMap { section in
             let models = section.models.filter { localStudioKind($0.id, provider: $0.provider) == kind }
@@ -268,6 +305,10 @@ extension AppState {
 
     /// Sets the model for the current session and persists it in the session state.
     func setSessionModel(_ model: String, provider: AgentProvider? = nil, in window: WindowState) {
+        if model == Self.antigravitySetupSentinelID {
+            window.showAntigravitySetup = true
+            return
+        }
         let previous = effectiveModelSelection(in: window)
         let resolvedProvider = provider ?? previous.provider
         guard canSelectModel(model, provider: resolvedProvider, in: window) else { return }

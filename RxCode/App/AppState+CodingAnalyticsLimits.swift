@@ -17,13 +17,24 @@ extension AppState {
         return ACPUsageProvider.provider(for: client) != nil
     }
 
+    func acpUsageIntegration(for clientID: String, provider: ACPUsageProvider) -> UsageIntegration? {
+        if let exact = usageDashboard.integrations.first(where: {
+            $0.resource == clientID && $0.pluginID == provider.pluginID
+        }) {
+            return exact
+        }
+        // Official and catalog Antigravity installations share the same Google account quota.
+        if provider == .antigravity {
+            return usageDashboard.integrations.first(where: { $0.pluginID == provider.pluginID })
+        }
+        return nil
+    }
+
     func acpUsageSnapshot(for model: String?, clientID: String? = nil) -> UsagePluginSnapshot? {
         guard let resolvedClientID = resolvedACPUsageClientID(for: model, clientID: clientID),
               let client = acpClients.first(where: { $0.id == resolvedClientID }),
               let provider = ACPUsageProvider.provider(for: client),
-              let integration = usageDashboard.integrations.first(where: {
-                  $0.resource == resolvedClientID && $0.pluginID == provider.pluginID
-              }) else { return nil }
+              let integration = acpUsageIntegration(for: resolvedClientID, provider: provider) else { return nil }
         return usageDashboard.snapshots.first { $0.id == integration.id && $0.pluginID == integration.pluginID }
     }
 

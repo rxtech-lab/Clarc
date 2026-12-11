@@ -257,7 +257,6 @@
       }
     },
     "@%@" : {
-      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -3650,6 +3649,12 @@
     "Adding worktree…" : {
 
     },
+    "Address" : {
+
+    },
+    "Address name" : {
+
+    },
     "Affects %lld agents following the default: %@" : {
       "localizations" : {
         "en" : {
@@ -3861,9 +3866,6 @@
 
     },
     "Agents" : {
-
-    },
-    "Agents are long-lived helpers with their own look, personality, memory and schedules. They can ask each other for help." : {
 
     },
     "Agents ask teammates for help on their own when the work fits a teammate better. You can also ask in chat, for example “Ask Researcher to compare these options.”" : {
@@ -4228,6 +4230,9 @@
     "Allow the agent to control your Mac for the rest of this session?" : {
 
     },
+    "Allow this agent to use the server" : {
+
+    },
     "Allow this conversation to call the selected phones." : {
 
     },
@@ -4326,6 +4331,9 @@
 
     },
     "Amend Commit…" : {
+
+    },
+    "America/Los_Angeles" : {
 
     },
     "An agent can't send a request to itself." : {
@@ -4472,6 +4480,9 @@
           }
         }
       }
+    },
+    "API key" : {
+
     },
     "API Key" : {
       "localizations" : {
@@ -5047,6 +5058,9 @@
     "At the due time, the pet delivers this reminder text as a caption and spoken notification according to Pet & Voice preferences. No project is checked and no agent is dispatched. Muting the microphone does not silence notifications." : {
 
     },
+    "Attach Files" : {
+
+    },
     "Attachments" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5619,6 +5633,9 @@
     "Back to run history" : {
 
     },
+    "Back to Team" : {
+
+    },
     "Back up this project's secrets to Flowcy" : {
       "localizations" : {
         "ko" : {
@@ -5700,6 +5717,9 @@
         }
       }
     },
+    "Bearer token" : {
+
+    },
     "Before Session Start" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5776,6 +5796,9 @@
           }
         }
       }
+    },
+    "Bio" : {
+
     },
     "Block or modify network requests" : {
 
@@ -7176,6 +7199,9 @@
         }
       }
     },
+    "Claim Address…" : {
+
+    },
     "Claimed" : {
 
     },
@@ -7653,6 +7679,15 @@
           }
         }
       }
+    },
+    "Cloud Agent" : {
+
+    },
+    "Cloud Agents" : {
+
+    },
+    "Cloud Conversation" : {
+
     },
     "Cloud filter sync needs attention" : {
 
@@ -8279,6 +8314,9 @@
         }
       }
     },
+    "Compose Email" : {
+
+    },
     "Compressing ZIP…" : {
 
     },
@@ -8462,6 +8500,9 @@
     "Confirmed" : {
 
     },
+    "Connect" : {
+
+    },
     "Connect any MCP server to give every agent extra tools. You can also skip this and add servers later in Settings → MCP." : {
       "localizations" : {
         "ko" : {
@@ -8563,6 +8604,9 @@
           }
         }
       }
+    },
+    "Connect Server" : {
+
     },
     "Connect the mobile companion" : {
       "localizations" : {
@@ -8688,6 +8732,9 @@
     "Connection failed" : {
 
     },
+    "Connection label" : {
+
+    },
     "connection lost" : {
       "comment" : "Fallback MCP disconnect detail when no error message is available.",
       "localizations" : {
@@ -8711,6 +8758,9 @@
     "Connection settings…" : {
 
     },
+    "Connection status" : {
+
+    },
     "Connections (%lld)" : {
 
     },
@@ -8723,6 +8773,9 @@
           }
         }
       }
+    },
+    "Content" : {
+
     },
     "Context" : {
 
@@ -9169,6 +9222,9 @@
     "Couldn’t Save Credentials" : {
 
     },
+    "Couldn’t Save Group" : {
+
+    },
     "Couldn’t select this element" : {
 
     },
@@ -9314,6 +9370,9 @@
     "Create an agent in the Agents tab, then choose it here." : {
 
     },
+    "Create an agent with its own appearance, instructions, memory, and schedules." : {
+
+    },
     "Create and checkout" : {
       "localizations" : {
         "ko" : {
@@ -9373,6 +9432,9 @@
 
     },
     "Create from Chat" : {
+
+    },
+    "Create Group" : {
 
     },
     "Create Mock UI" : {
@@ -9782,6 +9844,9 @@
       }
     },
     "Creating branch…" : {
+
+    },
+    "Creating group…" : {
 
     },
     "Creating pull request…" : {
@@ -10599,6 +10664,9 @@
     "Delete %@" : {
 
     },
+    "Delete %@?" : {
+
+    },
     "Delete %lld Branches…" : {
 
     },
@@ -10617,6 +10685,9 @@
           }
         }
       }
+    },
+    "Delete Agent" : {
+
     },
     "Delete agent and its schedules, memory, and jobs?" : {
 
@@ -10767,6 +10838,9 @@
         }
       }
     },
+    "Delete Document…" : {
+
+    },
     "Delete Download" : {
 
     },
@@ -10833,6 +10907,9 @@
         }
       }
     },
+    "Delete Memory" : {
+
+    },
     "Delete Memory?" : {
       "localizations" : {
         "ko" : {
@@ -10848,6 +10925,9 @@
           }
         }
       }
+    },
+    "Delete Memory…" : {
+
     },
     "Delete model?" : {
 
@@ -10913,6 +10993,12 @@
       }
     },
     "Delete Relationship…" : {
+
+    },
+    "Delete Schedule" : {
+
+    },
+    "Delete Schedule…" : {
 
     },
     "Delete Secret" : {
@@ -11022,6 +11108,12 @@
       }
     },
     "Delete this memory note?" : {
+
+    },
+    "Delete this memory?" : {
+
+    },
+    "Delete this schedule?" : {
 
     },
     "Delete this scheduled task?" : {
@@ -11693,6 +11785,9 @@
         }
       }
     },
+    "Document key" : {
+
+    },
     "Documentation" : {
       "localizations" : {
         "ko" : {
@@ -11769,6 +11864,9 @@
       }
     },
     "Documents saved by this agent will appear here." : {
+
+    },
+    "Domain" : {
 
     },
     "Don't notify" : {
@@ -11870,6 +11968,9 @@
           }
         }
       }
+    },
+    "Download %@" : {
+
     },
     "Download a large model?" : {
 
@@ -12016,6 +12117,9 @@
           }
         }
       }
+    },
+    "Downloading %@…" : {
+
     },
     "Downloading and installing Bun…" : {
 
@@ -12413,6 +12517,9 @@
         }
       }
     },
+    "Edit Address…" : {
+
+    },
     "Edit Agent" : {
 
     },
@@ -12460,10 +12567,16 @@
     "Edit File" : {
 
     },
+    "Edit Group Members" : {
+
+    },
     "Edit Host" : {
 
     },
     "Edit integration…" : {
+
+    },
+    "Edit Members" : {
 
     },
     "Edit memory" : {
@@ -13401,6 +13514,9 @@
         }
       }
     },
+    "Exchange stopped" : {
+
+    },
     "exit %d" : {
       "localizations" : {
         "ko" : {
@@ -14280,6 +14396,9 @@
     "Flowcy Catalog" : {
 
     },
+    "Flowcy Default" : {
+
+    },
     "Flowcy project" : {
       "localizations" : {
         "ko" : {
@@ -14749,6 +14868,9 @@
         }
       }
     },
+    "Generate a Live2D-style portrait" : {
+
+    },
     "Generate a workspace daily report summarizing completed tasks, active threads, briefings, scheduled runs, and CI health from the past 24 hours." : {
 
     },
@@ -14787,6 +14909,9 @@
         }
       }
     },
+    "Generate Portrait" : {
+
+    },
     "Generate Title" : {
       "localizations" : {
         "ko" : {
@@ -14816,6 +14941,12 @@
 
     },
     "Generating message…" : {
+
+    },
+    "Generating portrait" : {
+
+    },
+    "Generating portrait…" : {
 
     },
     "Generating…" : {
@@ -15162,6 +15293,12 @@
 
     },
     "Graph Memory" : {
+
+    },
+    "Group" : {
+
+    },
+    "Groups" : {
 
     },
     "Hang Up" : {
@@ -16042,6 +16179,9 @@
         }
       }
     },
+    "Inbox and Sent" : {
+
+    },
     "Include relevant memories in agent context" : {
       "localizations" : {
         "ko" : {
@@ -16818,6 +16958,9 @@
 
     },
     "Jobs" : {
+
+    },
+    "JSON object" : {
 
     },
     "Judged low risk (%lld%% confidence)." : {
@@ -17664,7 +17807,13 @@
     "Loading Categories…" : {
 
     },
+    "Loading Cloud Agents…" : {
+
+    },
     "Loading commit files…" : {
+
+    },
+    "Loading conversation…" : {
 
     },
     "Loading credentials…" : {
@@ -18021,6 +18170,9 @@
 
     },
     "macOS System Voice" : {
+
+    },
+    "Mailbox" : {
 
     },
     "main" : {
@@ -18645,6 +18797,9 @@
         }
       }
     },
+    "Maximum exchange turns: %lld" : {
+
+    },
     "Maximum tasks that run at once in this column. Later tasks wait in the queue." : {
       "localizations" : {
         "zh-Hans" : {
@@ -18772,6 +18927,9 @@
         }
       }
     },
+    "Members" : {
+
+    },
     "Memory" : {
       "localizations" : {
         "ko" : {
@@ -18817,6 +18975,9 @@
       }
     },
     "Memory Type" : {
+
+    },
+    "Mention" : {
 
     },
     "Menu bar" : {
@@ -18899,6 +19060,9 @@
       }
     },
     "Message %@…" : {
+
+    },
+    "Message sent. Waiting for sync…" : {
 
     },
     "Message the agent" : {
@@ -19569,6 +19733,9 @@
     "New Chat in New Window" : {
 
     },
+    "New Cloud Agent" : {
+
+    },
     "New cloud project…" : {
       "localizations" : {
         "ko" : {
@@ -19601,6 +19768,9 @@
         }
       }
     },
+    "New Document" : {
+
+    },
     "New Environment" : {
       "localizations" : {
         "ko" : {
@@ -19616,6 +19786,9 @@
           }
         }
       }
+    },
+    "New Group" : {
+
     },
     "New helper" : {
 
@@ -19654,6 +19827,9 @@
       }
     },
     "New Look…" : {
+
+    },
+    "New Memory" : {
 
     },
     "New Menu Item" : {
@@ -19722,6 +19898,9 @@
           }
         }
       }
+    },
+    "New Schedule" : {
+
     },
     "New Scheduled Task" : {
       "localizations" : {
@@ -20000,6 +20179,9 @@
         }
       }
     },
+    "New Workspace Agent" : {
+
+    },
     "New worktree" : {
       "localizations" : {
         "zh-Hans" : {
@@ -20044,6 +20226,9 @@
           }
         }
       }
+    },
+    "Next run %@" : {
+
     },
     "Next runs" : {
       "localizations" : {
@@ -20497,6 +20682,9 @@
         }
       }
     },
+    "No emails yet" : {
+
+    },
     "No Enabled Extensions" : {
 
     },
@@ -20721,6 +20909,9 @@
     "No Matching Voices" : {
 
     },
+    "No MCP connections" : {
+
+    },
     "No MCP Servers" : {
 
     },
@@ -20764,6 +20955,9 @@
       }
     },
     "No Memory Yet" : {
+
+    },
+    "No Messages" : {
 
     },
     "No milestones on this project yet." : {
@@ -20810,6 +21004,9 @@
 
     },
     "No neural local TTS models installed yet." : {
+
+    },
+    "No notebook collections" : {
 
     },
     "No notifications yet." : {
@@ -21261,6 +21458,9 @@
           }
         }
       }
+    },
+    "No schedules" : {
+
     },
     "No schema provided" : {
 
@@ -22133,6 +22333,9 @@
     "On This Mac" : {
 
     },
+    "Once" : {
+
+    },
     "One finished task: its chat, model, finish time and how long it ran." : {
       "localizations" : {
         "zh-Hans" : {
@@ -22815,6 +23018,9 @@
           }
         }
       }
+    },
+    "Opening conversation…" : {
+
     },
     "Opening Conversation…" : {
 
@@ -23697,6 +23903,9 @@
         }
       }
     },
+    "Plan Unavailable" : {
+
+    },
     "Plan versions" : {
 
     },
@@ -23793,6 +24002,12 @@
           }
         }
       }
+    },
+    "Portrait" : {
+
+    },
+    "Portrait prompt" : {
+
     },
     "Pose" : {
 
@@ -25004,10 +25219,16 @@
         }
       }
     },
+    "Reconnecting…" : {
+
+    },
     "Record Coding Behavior" : {
 
     },
     "Records prompts, model history, usage-limit snapshots, session timing, reported tokens and ratings. Nothing is uploaded automatically." : {
+
+    },
+    "Recurring (cron)" : {
 
     },
     "Redraw the affected screens" : {
@@ -25455,6 +25676,9 @@
 
     },
     "Reload graph from disk" : {
+
+    },
+    "Reload Models" : {
 
     },
     "Reload the repository" : {
@@ -26050,6 +26274,9 @@
     "Repair Download…" : {
 
     },
+    "Repeat" : {
+
+    },
     "Replace RELEASE_TOKEN secret" : {
       "localizations" : {
         "ko" : {
@@ -26469,6 +26696,12 @@
     "Retry photo download" : {
 
     },
+    "Retry Portrait" : {
+
+    },
+    "Retry portrait generation" : {
+
+    },
     "Retry Sync" : {
 
     },
@@ -26787,6 +27020,9 @@
           }
         }
       }
+    },
+    "Run at" : {
+
     },
     "Run commands automatically at session lifecycle points. Hooks are configured per project." : {
       "localizations" : {
@@ -27513,6 +27749,9 @@
 
     },
     "Saving Graph…" : {
+
+    },
+    "Saving group members…" : {
 
     },
     "Saving rating…" : {
@@ -28408,6 +28647,9 @@
         }
       }
     },
+    "Select a server" : {
+
+    },
     "Select a simulator, Mac window, SwiftUI view, or document." : {
 
     },
@@ -28719,6 +28961,12 @@
         }
       }
     },
+    "Send Email" : {
+
+    },
+    "Send email to %@?" : {
+
+    },
     "Send Link" : {
       "localizations" : {
         "zh-Hans" : {
@@ -28847,6 +29095,9 @@
     "Send to the next speaker" : {
 
     },
+    "Sending message…" : {
+
+    },
     "Sending queued instruction" : {
 
     },
@@ -28911,6 +29162,9 @@
           }
         }
       }
+    },
+    "Server" : {
+
     },
     "Server details" : {
 
@@ -29266,6 +29520,9 @@
 
     },
     "Share screen with paired phones" : {
+
+    },
+    "Shared" : {
 
     },
     "Shared Window" : {
@@ -30291,6 +30548,9 @@
         }
       }
     },
+    "Sign in with rxlab to use Cloud Agents." : {
+
+    },
     "Sign In with Token" : {
 
     },
@@ -31124,6 +31384,9 @@
     "Stop Speaking" : {
 
     },
+    "Stop the agent exchange" : {
+
+    },
     "Stop Voice" : {
 
     },
@@ -31150,6 +31413,9 @@
 
     },
     "Stopping current response…" : {
+
+    },
+    "Stopping exchange…" : {
 
     },
     "Storage and Cache" : {
@@ -31661,6 +31927,9 @@
           }
         }
       }
+    },
+    "Tags (comma separated)" : {
+
     },
     "Taking a photo" : {
 
@@ -32217,6 +32486,9 @@
           }
         }
       }
+    },
+    "The agent will be removed from your contacts." : {
+
     },
     "The agent's subagent couldn't start." : {
 
@@ -32789,6 +33061,9 @@
           }
         }
       }
+    },
+    "The saved plan could not be loaded." : {
+
     },
     "The saved setup for %@ is cleared. The setup agent looks it up on the next generation." : {
 
@@ -33770,6 +34045,9 @@
         }
       }
     },
+    "Time zone" : {
+
+    },
     "Times use your local time zone." : {
       "localizations" : {
         "zh-Hans" : {
@@ -34480,6 +34758,9 @@
           }
         }
       }
+    },
+    "Uploading attachments…" : {
+
     },
     "upstream" : {
 
@@ -36042,6 +36323,9 @@
     "Workspace & Project Scope" : {
 
     },
+    "Workspace Agent" : {
+
+    },
     "Workspace Default" : {
 
     },
@@ -36264,6 +36548,9 @@
           }
         }
       }
+    },
+    "You can attach up to 10 files per message." : {
+
     },
     "You can continue without installing either CLI." : {
 

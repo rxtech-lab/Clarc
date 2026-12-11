@@ -2,6 +2,7 @@ import Foundation
 import os
 import RxAuthSwift
 import RxCodeChatKit
+import RxAgentClients
 import RxCodeCore
 import RxCodeSync
 import SwiftUI
@@ -17,7 +18,6 @@ final class AppState: IDEToolHandling {
 
     /// Process-global services shared across all workspace windows.
     let core: AppCore
-    var workspaceRegistry: WorkspaceRegistry { core.workspaceRegistry }
 
     var workspaces: [AppWorkspace] = [.personal]
     var activeWorkspace: AppWorkspace = .personal
@@ -655,8 +655,6 @@ final class AppState: IDEToolHandling {
     // MARK: - Menu Bar Status
 
     @ObservationIgnored var usageLimitResumeTasks: [String: Task<Void, Never>] = [:]
-    var latestRateLimitUsage: RateLimitUsage? { cachedRateLimitUsage(for: .claudeCode) }
-    var latestCodexRateLimitUsage: RateLimitUsage? { cachedRateLimitUsage(for: .codex) }
     @ObservationIgnored var rateLimitUsageRefreshTasks: [AgentProvider: Task<RateLimitUsage?, Never>] = [:]
     @ObservationIgnored var rateLimitSamplingTask: Task<Void, Never>?
     /// Agent streams currently measuring their usage-limit cost, per provider.
@@ -674,13 +672,6 @@ final class AppState: IDEToolHandling {
 
     // MARK: - rxauth + autopilot
 
-    /// Single source of truth for sign-in status. Reads through to the
-    /// shared `OAuthManager`, so every UI surface (toolbar sheet, settings
-    /// tab, sidebar) stays in sync regardless of which one triggered the
-    /// state change. `OAuthManager` is `@Observable`, so SwiftUI tracks
-    /// these reads transitively.
-    var isSignedIn: Bool { rxAuth.manager.authState == .authenticated }
-    var rxUser: User? { rxAuth.manager.currentUser }
     var repos: [AutopilotRepo] = []
     var isLoadingRepos = false
     /// True while a `loadMoreRepos()` call is in flight. Separate from
@@ -731,6 +722,12 @@ final class AppState: IDEToolHandling {
     var codexInstalled = false
     var claudeSignedIn = false
     var codexSignedIn = false
+    var antigravityInstallation: AntigravityInstallation?
+    var antigravityOfficialInstallation: AntigravityInstallation?
+    var antigravityCatalogInstallation: AntigravityInstallation?
+    var antigravityAccountStatus = AntigravityAccountStatus(state: .signedOut)
+    var antigravityLatestVersion: String?
+    var antigravityUpdateInProgress = false
     var onboardingCompleted = false
 
     // MARK: - What's New
@@ -843,9 +840,6 @@ final class AppState: IDEToolHandling {
     /// Cached enrollment status for the secrets feature: `nil` = unknown.
     var secretsEnrolled: Bool?
     let permission = PermissionServer()
-    var metaStore: SessionMetaStore { core.metaStore }
-    var cliStore: CLISessionStore { core.cliStore }
-    var claude: ClaudeService { core.claude }
     let codex: CodexAppServer
     let acp: ACPService
 
@@ -950,8 +944,6 @@ final class AppState: IDEToolHandling {
     var desktopThreadNotification: ThreadNotificationLink?
     @ObservationIgnored var desktopWidgetUpdateTask: Task<Void, Never>?
     @ObservationIgnored var desktopWidgetsActive = false
-    var desktopClaudeUsageDate: Date? { core.accountRateLimits[.claudeCode]?.measuredAt }
-    var desktopCodexUsageDate: Date? { core.accountRateLimits[.codex]?.measuredAt }
     /// Quick-added tasks whose properties the default agent is still filling
     /// in, so their rows can show progress.
     var classifyingTaskIds: Set<UUID> = []
@@ -1054,19 +1046,6 @@ final class AppState: IDEToolHandling {
     /// in the (window-less) Settings sheet.
     var activeProjectPath: String?
 
-    /// Convenience init that creates a fresh, unshared `AppCore`. Used by the
-    /// menu-bar / tests / any call site that doesn't yet thread a shared core.
-    convenience init(
-        persistence injectedPersistence: (any AppStatePersistenceService)? = nil,
-        startBackgroundServices: Bool = true
-    ) {
-        self.init(
-            core: AppCore(),
-            persistence: injectedPersistence,
-            startBackgroundServices: startBackgroundServices
-        )
-    }
-
     init(
         core: AppCore,
         workspace: AppWorkspace? = nil,
@@ -1116,15 +1095,7 @@ final class AppState: IDEToolHandling {
         configureRuntimeServices(startBackgroundServices: startBackgroundServices)
 
         if startBackgroundServices {
-            permissionRequestTask = Task { [weak self, permission] in
-                for await change in await permission.subscribeToChanges() {
-                    guard let self else { break }
-                    switch change {
-                    case .queued(let request): queuePermissionRequest(request)
-                    case .withdrawn(let request): clearResolvedPermissionRequests([request])
-                    }
-                }
-            }
+            permissionRequestTask = observePermissionRequests()
         }
     }
 

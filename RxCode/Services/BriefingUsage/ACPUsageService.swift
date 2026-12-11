@@ -1,4 +1,5 @@
 import Foundation
+import RxAgentClients
 import RxCodeCore
 
 /// Credentials stay on this Mac. Only normalized usage snapshots leave this service.
@@ -85,6 +86,22 @@ actor ACPUsageService {
         }
     }
 
+    /// Clears cached in-memory tokens and RxCode's own Keychain copy for an Antigravity client.
+    func invalidateAntigravitySession(clientID: String) async {
+        cachedAntigravitySessions[clientID] = nil
+        await Self.deleteOwnCredential(account: Self.ownCredentialAccount(clientID: clientID, business: false))
+        await Self.deleteOwnCredential(account: Self.ownCredentialAccount(clientID: clientID, business: true))
+    }
+
+    func invalidateAllAntigravitySessions() async {
+        let clientIDs = Array(cachedAntigravitySessions.keys)
+        cachedAntigravitySessions.removeAll()
+        for clientID in clientIDs {
+            await Self.deleteOwnCredential(account: Self.ownCredentialAccount(clientID: clientID, business: false))
+            await Self.deleteOwnCredential(account: Self.ownCredentialAccount(clientID: clientID, business: true))
+        }
+    }
+
     private func environment(for client: ACPClientSpec) -> [String: String] {
         let launchEnvironment: [String: String]
         switch client.launch {
@@ -102,6 +119,29 @@ actor ACPUsageService {
         integration: UsageIntegration,
         environment: [String: String]
     ) async throws -> UsagePluginSnapshot {
+        // Prefer the official `agy usage --json` command when available so RxCode
+        // does not need to read Google's Keychain items directly.
+        if clientExecutableName(client) == "agy",
+           let binaryPath = clientBinaryPath(client),
+           let cliSnapshot = try? await AntigravityRuntime.shared.fetchCLIUsage(
+               executablePath: binaryPath,
+               environment: environment
+           ) {
+            let metrics = Self.antigravityCLIMetrics(from: cliSnapshot)
+            if !metrics.isEmpty {
+                return UsagePluginSnapshot(
+                    id: integration.id,
+                    pluginID: integration.pluginID,
+                    title: integration.title,
+                    projectID: integration.projectID,
+                    scope: ACPUsageProvider.antigravity.title,
+                    period: "Current account limits",
+                    fetchedAt: cliSnapshot.fetchedAt,
+                    metrics: metrics
+                )
+            }
+        }
+
         if let cached = cachedAntigravitySessions[client.id],
            cached.expiresAt > Date.now.addingTimeInterval(60) {
             do {
@@ -303,6 +343,12 @@ actor ACPUsageService {
         guard let data = try? JSONEncoder().encode(updated) else { return }
         await Task.detached(priority: .utility) {
             try? KeychainHelper.save(data, service: ownCredentialService, account: account)
+        }.value
+    }
+
+    private static func deleteOwnCredential(account: String) async {
+        await Task.detached(priority: .utility) {
+            try? KeychainHelper.delete(service: ownCredentialService, account: account)
         }.value
     }
 
@@ -604,12 +650,62 @@ actor ACPUsageService {
 
     // MARK: - Helpers
 
-    private func clientExecutableName(_ client: ACPClientSpec) -> String {
+    private func clientBinaryPath(_ client: ACPClientSpec) -> String? {
         switch client.launch {
         case .binary(let path, _, _), .custom(let path, _, _):
-            return URL(fileURLWithPath: path).lastPathComponent.lowercased()
+            return path
         case .npx, .uvx:
-            return ""
+            return nil
+        }
+    }
+
+    private func clientExecutableName(_ client: ACPClientSpec) -> String {
+        guard let path = clientBinaryPath(client) else { return "" }
+        return URL(fileURLWithPath: path).lastPathComponent.lowercased()
+    }
+
+    nonisolated static func antigravityCLIMetrics(from snapshot: AntigravityUsageSnapshot) -> [UsageMetric] {
+        snapshot.groups.enumerated().flatMap { groupIndex, group -> [UsageMetric] in
+            let sortedBuckets = group.buckets.enumerated().sorted { lhs, rhs in
+                let leftRank = cliBucketSortRank(lhs.element.window)
+                let rightRank = cliBucketSortRank(rhs.element.window)
+                return leftRank != rightRank ? leftRank < rightRank : lhs.offset < rhs.offset
+            }.map(\.element)
+
+            return sortedBuckets.map { bucket in
+                let windowLabel = normalizedCLIWindowLabel(bucket.window)
+                let detail = bucket.resetAt.map {
+                    "Resets \($0.formatted(date: .abbreviated, time: .shortened))"
+                }
+                return UsageMetric(
+                    "\(groupIndex):\(bucket.window)",
+                    "\(group.label) · \(windowLabel)",
+                    value: bucket.usedFraction * 100,
+                    unit: "%",
+                    detail: detail,
+                    resetsAt: bucket.resetAt
+                )
+            }
+        }
+    }
+
+    nonisolated private static func cliBucketSortRank(_ window: String) -> Int {
+        switch window.lowercased() {
+        case "5h": return 0
+        case "daily", "24h": return 1
+        case "weekly", "7d": return 2
+        case "monthly": return 3
+        default: return 4
+        }
+    }
+
+    nonisolated private static func normalizedCLIWindowLabel(_ window: String) -> String {
+        switch window.lowercased() {
+        case "5h": return "5-hour"
+        case "weekly", "7d": return "Weekly"
+        case "daily", "24h": return "Daily"
+        case "monthly": return "Monthly"
+        default: return window
         }
     }
 

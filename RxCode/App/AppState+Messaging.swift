@@ -62,6 +62,46 @@ extension AppState {
         await sendPrompt(trimmed, skipAppendingUserMessage: true, initialMessages: snapshot, referencedProjectIDs: reconciledIDs, in: window)
     }
 
+    // MARK: - ACP Session Restore Recovery
+
+    /// Retries restoring the exact same persisted ACP session ID with the
+    /// preserved unsent prompt and attachments.
+    func retryACPSessionRestore(in window: WindowState) async {
+        let key = window.currentSessionId.map(resolveCurrentSessionId) ?? window.newSessionKey
+        guard let failure = sessionStates[key]?.acpRestoreFailure else { return }
+        updateState(key) {
+            $0.acpRestoreFailure = nil
+            $0.acpForceFreshSessionOnNextSend = false
+        }
+        guard !failure.unsentPrompt.isEmpty || !failure.unsentAttachments.isEmpty else { return }
+        await sendPrompt(
+            failure.unsentPrompt,
+            displayText: failure.unsentDisplayText,
+            attachments: failure.unsentAttachments,
+            forceFreshSession: false,
+            in: window
+        )
+    }
+
+    /// Starts a brand-new ACP session while keeping the saved transcript
+    /// readable and preserving any unsent prompt.
+    func startFreshACPSession(in window: WindowState) async {
+        let key = window.currentSessionId.map(resolveCurrentSessionId) ?? window.newSessionKey
+        guard let failure = sessionStates[key]?.acpRestoreFailure else { return }
+        updateState(key) {
+            $0.acpRestoreFailure = nil
+            $0.acpForceFreshSessionOnNextSend = true
+        }
+        guard !failure.unsentPrompt.isEmpty || !failure.unsentAttachments.isEmpty else { return }
+        await sendPrompt(
+            failure.unsentPrompt,
+            displayText: failure.unsentDisplayText,
+            attachments: failure.unsentAttachments,
+            forceFreshSession: true,
+            in: window
+        )
+    }
+
     // MARK: - Send Message
 
     func send(in window: WindowState) async {
@@ -303,6 +343,7 @@ extension AppState {
         newThreadSkipsHooks: Bool = false,
         referencedProjectIDs: [UUID] = [],
         assistantMessageID: UUID? = nil,
+        forceFreshSession: Bool = false,
         in sourceWindow: WindowState
     ) async -> UUID? {
         let resumeKey = sourceWindow.currentSessionId ?? sourceWindow.newSessionKey
@@ -382,12 +423,13 @@ extension AppState {
         }
         let turnEffort = sessionEffort ?? (selectedEffort == "auto" ? nil : selectedEffort)
         let isPending = existingSessionId.map { window.pendingPlaceholderIds.contains($0) } ?? false
+        let shouldStartFresh = forceFreshSession || (existingState?.acpForceFreshSessionOnNextSend == true)
         // Resolve the resume id per provider: a thread that ran under Claude and
         // is now switched to Codex must NOT hand Codex the Claude session id.
         // The switched provider resumes its own recorded native id, or starts a
         // fresh native session when it has never run on this thread.
         let cliSessionId: String?
-        if let existingSessionId, !isPending {
+        if let existingSessionId, !isPending, !shouldStartFresh {
             cliSessionId = resumeSessionId(for: effectiveProvider, threadId: existingSessionId)
         } else {
             cliSessionId = nil
@@ -419,6 +461,13 @@ extension AppState {
         }
 
         let sessionKey = window.currentSessionId!
+        updateState(sessionKey) { state in
+            state.acpRestoreFailure = nil
+            state.acpForceFreshSessionOnNextSend = false
+            state.inFlightUserPrompt = prompt
+            state.inFlightUserDisplayText = displayText ?? prompt
+            state.inFlightUserMessageID = skipAppendingUserMessage ? nil : messageID
+        }
         if isStopHookReprompt { linkContinuation(streamId, of: sessionStates[sessionKey]?.lastTurnID) }
 
         // A real user turn clears the stop-hook auto-continue tally so a fresh
