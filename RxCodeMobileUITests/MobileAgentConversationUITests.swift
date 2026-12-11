@@ -52,7 +52,9 @@ final class MobileAgentConversationUITests: XCTestCase {
         agentTab.tap()
         let open = app.buttons["json-ui-implementation-result"]
         XCTAssertTrue(open.waitForExistence(timeout: 15))
-        XCTAssertTrue(app.descendants(matching: .any)["agent-image-loading"].firstMatch.exists)
+        let loadingImage = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Loading image…")).firstMatch
+        XCTAssertTrue(loadingImage.exists, app.debugDescription)
         keepScreenshot("Agent image loading and mini app card", in: app)
 
         let surface = app.navigationBars["Implementation Preview"]
