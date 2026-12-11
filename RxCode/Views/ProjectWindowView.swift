@@ -125,13 +125,6 @@ struct ProjectWindowView: View {
         .background(ClaudeTheme.sidebarBackground.ignoresSafeArea())
         .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 360)
         .toolbar(removing: .sidebarToggle)
-        .toolbar {
-            if columnVisibility != .detailOnly {
-                ToolbarItem(placement: .automatic) {
-                    SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
-                }
-            }
-        }
     }
 
     // MARK: - Chat Toolbar Area
@@ -213,10 +206,8 @@ struct ProjectWindowView: View {
         .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar(removing: .title)
         .toolbar {
-            if columnVisibility == .detailOnly {
-                ToolbarItem(placement: .navigation) {
-                    SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
-                }
+            ToolbarItem(placement: .navigation) {
+                SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
             }
             ToolbarItem(placement: .navigation) {
                 ThreadTitlePopoverButton(title: navigationTitleText)

@@ -223,11 +223,18 @@ struct MainView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        if columnVisibility == .detailOnly {
+        if columnVisibility != .detailOnly {
             ToolbarItem(placement: .navigation) {
-                SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
+                WorkspaceSwitcher(
+                    showingCreateSheet: $showCreateWorkspaceSheet,
+                    showingManageSheet: $showManageWorkspaceSheet
+                )
             }
-        } else {
+        }
+        ToolbarItem(placement: .navigation) {
+            SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
+        }
+        if columnVisibility != .detailOnly {
             ToolbarItemGroup(placement: .navigation) {
                 Menu {
                     Button {
@@ -305,19 +312,6 @@ struct MainView: View {
         .background(ClaudeTheme.sidebarBackground.ignoresSafeArea())
         .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 500)
         .toolbar(removing: .sidebarToggle)
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                WorkspaceSwitcher(
-                    showingCreateSheet: $showCreateWorkspaceSheet,
-                    showingManageSheet: $showManageWorkspaceSheet
-                )
-            }
-            if columnVisibility != .detailOnly {
-                ToolbarItem(placement: .automatic) {
-                    SidebarToggleToolbarButton(columnVisibility: $columnVisibility)
-                }
-            }
-        }
         .sheet(isPresented: $showCreateWorkspaceSheet) {
             CreateWorkspaceSheet()
                 .environment(appState)

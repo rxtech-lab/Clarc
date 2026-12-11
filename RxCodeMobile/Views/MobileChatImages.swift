@@ -521,13 +521,14 @@ private struct MobileChatPhotoViewer: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.black
             if let image = original ?? thumbnail {
                 MobileZoomableImage(image: image, label: title, allowsDoubleTapZoom: true)
             }
         }
+        .ignoresSafeArea(.container, edges: .vertical)
         .preferredColorScheme(.dark)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .overlay(alignment: .top) {
             HStack {
                 Text(verbatim: title)
                     .font(.headline)

@@ -1146,6 +1146,9 @@
         }
       }
     },
+    "Back" : {
+
+    },
     "Bash" : {
       "localizations" : {
         "ko" : {
@@ -4621,6 +4624,9 @@
 
     },
     "Opens the file" : {
+
+    },
+    "Opens the image" : {
 
     },
     "Optional longer description shown in command details" : {

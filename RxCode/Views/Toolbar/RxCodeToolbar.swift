@@ -2,6 +2,10 @@ import AppKit
 import RxCodeCore
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var usesCompactWorkspaceToolbar = false
+}
+
 extension View {
     /// Give the toolbar the label's ideal width, capped for long titles.
     func toolbarTitleWidth(maxWidth: CGFloat = 240) -> some View {

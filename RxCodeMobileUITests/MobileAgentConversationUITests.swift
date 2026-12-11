@@ -85,9 +85,11 @@ final class MobileAgentConversationUITests: XCTestCase {
         let agent = AgentProfile(name: "Photo Review Agent")
         let session = SessionSummary(id: UUID().uuidString, projectId: agent.id, title: agent.name, updatedAt: .now,
                                      isPinned: false, isArchived: false, isStreaming: false)
+        let photoSize = CGSize(width: 420, height: 1180)
         func photo(_ filename: String, endOfReply: Bool) -> ChatMessage {
             var message = ChatMessage(role: .assistant, isResponseComplete: endOfReply)
-            message.attachmentPaths = [.init(name: filename, path: "/tmp/\(filename)", type: "image", width: 420, height: 264)]
+            message.attachmentPaths = [.init(name: filename, path: "/tmp/\(filename)", type: "image",
+                                             width: Int(photoSize.width), height: Int(photoSize.height))]
             return message
         }
         let first = photo("First.png", endOfReply: false)
@@ -105,11 +107,13 @@ final class MobileAgentConversationUITests: XCTestCase {
         try server.start()
         defer { server.stop() }
 
-        let png = UIGraphicsImageRenderer(size: CGSize(width: 420, height: 264)).pngData { context in
+        let png = UIGraphicsImageRenderer(size: photoSize).pngData { context in
             UIColor.systemTeal.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 420, height: 264))
+            context.fill(CGRect(origin: .zero, size: photoSize))
             UIColor.systemYellow.setFill()
-            context.cgContext.fillEllipse(in: CGRect(x: 290, y: 42, width: 80, height: 80))
+            context.cgContext.fillEllipse(in: CGRect(x: 260, y: 180, width: 100, height: 100))
+            UIColor.systemIndigo.setFill()
+            context.fill(CGRect(x: 0, y: 980, width: photoSize.width, height: 200))
         }
         let app = XCUIApplication()
         app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
@@ -137,13 +141,30 @@ final class MobileAgentConversationUITests: XCTestCase {
         keepScreenshot("Photo stack after swiping", in: app)
 
         stack.tap()
-        XCTAssertTrue(app.navigationBars["2 of 2"].waitForExistence(timeout: 5))
+        let photoTitle = app.staticTexts["2 of 2"].firstMatch
+        let detailPhoto = app.images["Second.png"].firstMatch
+        XCTAssertTrue(photoTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(detailPhoto.waitForExistence(timeout: 5))
         keepScreenshot("Selected photo detail after tapping", in: app)
+        XCTAssertLessThan(detailPhoto.frame.minY, photoTitle.frame.minY)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertGreaterThanOrEqual(detailPhoto.frame.maxY, app.frame.maxY - 4)
+        }
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(app.staticTexts["1 of 2"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
         XCTAssertTrue(count.waitForExistence(timeout: 5))
         count.tap()
         XCTAssertTrue(app.navigationBars["2 Images"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.buttons.matching(identifier: "agent-image-gallery-cell").count, 2)
+        let galleryPhotos = app.buttons.matching(identifier: "agent-image-gallery-cell")
+        XCTAssertEqual(galleryPhotos.count, 2)
+        galleryPhotos.firstMatch.tap()
+        let back = app.buttons["agent-photo-gallery-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(app.navigationBars["2 Images"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -187,6 +208,12 @@ final class MobileAgentConversationUITests: XCTestCase {
         sentScreenshot.name = "rxcode-agent-sent-photo"
         sentScreenshot.lifetime = .keepAlways
         add(sentScreenshot)
+
+        bubble.tap()
+        XCTAssertTrue(app.staticTexts[reference.filename].firstMatch.waitForExistence(timeout: 5))
+        keepScreenshot("Single photo detail with glass title", in: app)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(bubble.waitForExistence(timeout: 5))
 
         server.sendMessageUpdate(expiredMessage, in: session.id, kind: .messageAppended)
         XCTAssertTrue(app.descendants(matching: .any)["agent-photo-expired"].firstMatch.waitForExistence(timeout: 10))

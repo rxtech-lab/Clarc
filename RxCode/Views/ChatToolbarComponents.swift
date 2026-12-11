@@ -71,25 +71,21 @@ struct ChatModelControls: View {
                 appState.setSessionModel(selected.id, provider: selected.provider, in: windowState)
             }
         } label: {
-            HStack(spacing: 6) {
-                ViewThatFits(in: .horizontal) {
-                    Text(verbatim: fullTitle).fixedSize()
-                    Text(verbatim: modelTitle).truncationMode(.tail)
-                }
-                .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: ClaudeTheme.size(8), weight: .semibold))
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: fullTitle).fixedSize()
+                Text(verbatim: modelTitle)
             }
+            .lineLimit(1)
             .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
             .foregroundStyle(ClaudeTheme.accent)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(ClaudeTheme.accent.opacity(0.12), in: Capsule())
-            .overlay { Capsule().strokeBorder(ClaudeTheme.accent.opacity(0.28), lineWidth: 1) }
-            .contentShape(Capsule())
         }
         .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .frame(minWidth: 54)
+        .padding(.horizontal, 7)
+        .frame(minHeight: 25)
+        .background(ClaudeTheme.accent.opacity(0.12), in: Capsule())
+        .overlay { Capsule().strokeBorder(ClaudeTheme.accent.opacity(0.28), lineWidth: 1).allowsHitTesting(false) }
+        .pointerCursorOnHover()
         .help("Model: \(provider.displayNameText) · \(modelTitle)")
         .accessibilityLabel("Model")
         .accessibilityValue("\(provider.displayNameText) · \(modelTitle)")

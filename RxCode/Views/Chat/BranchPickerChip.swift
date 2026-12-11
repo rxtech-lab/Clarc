@@ -67,7 +67,9 @@ struct BranchPickerChip: View {
     }
 
     private func branchMenu(tree: GitWorkingTree) -> some View {
-        Menu {
+        let branch = Self.branchLabel(tree)
+        let title = branch.count > 28 ? "\(branch.prefix(12))…\(branch.suffix(15))" : branch
+        return Menu {
             if !branches.isEmpty {
                 Section("Switch branch") {
                     branchChoices(tree: tree)
@@ -79,11 +81,9 @@ struct BranchPickerChip: View {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: ClaudeTheme.size(10)))
-                Text(Self.branchLabel(tree))
+                Text(verbatim: title)
                     .font(.system(size: ClaudeTheme.size(12), weight: .medium))
                     .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 140)
                 Image(systemName: "chevron.down")
                     .font(.system(size: ClaudeTheme.size(8), weight: .semibold))
             }
@@ -96,7 +96,7 @@ struct BranchPickerChip: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("Git branch")
-        .accessibilityValue(Self.branchLabel(tree))
+        .accessibilityValue(branch)
         .accessibilityIdentifier("thread-branch-menu")
     }
 

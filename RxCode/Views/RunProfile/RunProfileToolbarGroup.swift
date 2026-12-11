@@ -8,6 +8,7 @@ import SwiftUI
 struct RunProfileToolbarGroup: View {
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var windowState
+    @Environment(\.usesCompactWorkspaceToolbar) private var usesCompactToolbar
 
     /// Destinations cached per (container, scheme). Loaded on demand when
     /// the picker first appears or the refresh button is tapped.
@@ -85,7 +86,8 @@ struct RunProfileToolbarGroup: View {
     // MARK: - Profile picker
 
     private var profilePicker: some View {
-        Menu {
+        let profileName = selectedProfile.map { profileLabel($0) } ?? "Run"
+        return Menu {
             if profiles.isEmpty {
                 Text("No profiles for this project")
                     .foregroundStyle(.secondary)
@@ -112,9 +114,11 @@ struct RunProfileToolbarGroup: View {
             HStack(spacing: 4) {
                 Image(systemName: "play.rectangle")
                     .font(.system(size: 11))
-                Text(selectedProfile.map { profileLabel($0) } ?? "Run")
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
+                if !usesCompactToolbar {
+                    Text(profileName)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
@@ -130,7 +134,8 @@ struct RunProfileToolbarGroup: View {
         // items, which draw in the standard label color.
         .tint(.primary)
         .fixedSize()
-        .help("Select Run Profile")
+        .help("Select Run Profile (\(profileName))")
+        .accessibilityLabel("Run Profile: \(profileName)")
         .accessibilityIdentifier("run-profile-menu")
     }
 
@@ -227,7 +232,8 @@ struct RunProfileToolbarGroup: View {
     // MARK: - Destination picker
 
     private var destinationPicker: some View {
-        Menu {
+        let destinationName = currentDestination?.displayName ?? "Any Mac"
+        return Menu {
             if isLoadingDestinations && destinations.isEmpty {
                 Text("Loading destinations…").foregroundStyle(.secondary)
             } else if destinations.isEmpty {
@@ -273,9 +279,11 @@ struct RunProfileToolbarGroup: View {
             HStack(spacing: 4) {
                 Image(systemName: destinationIconName)
                     .font(.system(size: 11))
-                Text(currentDestination?.displayName ?? "Any Mac")
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
+                if !usesCompactToolbar {
+                    Text(destinationName)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
@@ -289,7 +297,8 @@ struct RunProfileToolbarGroup: View {
         .menuIndicator(.hidden)
         .tint(.primary)
         .fixedSize()
-        .help("Select Run Destination")
+        .help("Select Run Destination (\(destinationName))")
+        .accessibilityLabel("Run Destination: \(destinationName)")
         .accessibilityIdentifier("run-profile-destination-menu")
     }
 

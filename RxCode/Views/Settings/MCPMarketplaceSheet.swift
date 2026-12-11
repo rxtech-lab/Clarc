@@ -137,6 +137,7 @@ struct MCPMarketplaceSheet: View {
                             }
                         }
                         .padding(.vertical, 6)
+                        .listRowSeparator(.hidden)
                         .tag(item.slug)
                     }
                     if let nextCursor {
@@ -151,7 +152,7 @@ struct MCPMarketplaceSheet: View {
                         Text(verbatim: catalogError).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .listStyle(.sidebar)
+                .listStyle(.plain)
                 .scrollContentBackground(.hidden)
             }
         }
@@ -199,7 +200,7 @@ struct MCPMarketplaceSheet: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 214)
+            .fixedSize()
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 26)
             .padding(.bottom, 14)

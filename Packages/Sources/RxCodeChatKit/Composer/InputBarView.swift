@@ -339,7 +339,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     }
 
     private var composerActionRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: leadingAccessory == nil ? 10 : 6) {
             if !isAgentConversation {
                 leadingAccessory
             }

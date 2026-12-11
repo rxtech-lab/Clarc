@@ -244,14 +244,16 @@ struct AgentSinglePhoto: View {
                 .buttonStyle(.plain)
                 .sheet(isPresented: $showsDetail) {
                     NavigationStack {
-                        AgentImageDetail(images: [attachment], start: 0) { _, display in
+                        AgentImageDetail(images: [attachment], start: 0, onClose: { showsDetail = false }) { _, display in
                             AgentImageContent(attachment: attachment, display: display, imagePreview: nil)
                         }
+                            #if os(macOS)
                             .toolbar {
                                 ToolbarItem(placement: .confirmationAction) {
                                     Button(String(localized: "Done", bundle: .module)) { showsDetail = false }
                                 }
                             }
+                            #endif
                     }
                     #if os(macOS)
                     .frame(minWidth: 640, idealWidth: 760, maxWidth: .infinity, minHeight: 520, idealHeight: 640, maxHeight: .infinity)
@@ -644,10 +646,8 @@ struct AgentImageGallery: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .navigationDestination(for: Int.self) { index in
-                AgentImageDetail(images: images, start: index, imageContent: imageContent)
-                    #if os(iOS)
-                    .toolbar { closeToolbar }
-                    #endif
+                AgentImageDetail(images: images, start: index, showsGalleryBackButton: true,
+                                 onClose: { dismiss() }, imageContent: imageContent)
             }
             .toolbar { closeToolbar }
         }
@@ -674,41 +674,99 @@ struct AgentImageGallery: View {
 
 /// One photo at full size. Swipe (or use the arrows on the Mac) for the others.
 struct AgentImageDetail: View {
+    @Environment(\.dismiss) private var dismiss
     let images: [AttachmentInfo]
+    let showsGalleryBackButton: Bool
+    let onClose: () -> Void
     let imageContent: (Int, AgentImageDisplay) -> AgentImageContent
     @State private var index: Int
 
-    init(images: [AttachmentInfo], start: Int, imageContent: @escaping (Int, AgentImageDisplay) -> AgentImageContent) {
+    init(images: [AttachmentInfo], start: Int, showsGalleryBackButton: Bool = false, onClose: @escaping () -> Void,
+         imageContent: @escaping (Int, AgentImageDisplay) -> AgentImageContent) {
         self.images = images
+        self.showsGalleryBackButton = showsGalleryBackButton
+        self.onClose = onClose
         self.imageContent = imageContent
         _index = State(initialValue: start)
     }
 
     var body: some View {
-        pages
-            .navigationTitle(images.count == 1
-                             ? Text(verbatim: images[0].name)
-                             : Text("\(index + 1) of \(images.count)", bundle: .module))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.black, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            #endif
+        #if os(iOS)
+        // Overlay the controls so they reserve no space in the photo viewport.
+        ZStack {
+            Color.black
+            pages
+        }
+        .ignoresSafeArea(.container, edges: .vertical)
+        .overlay(alignment: .top) { photoControls }
+        .toolbar(.hidden, for: .navigationBar)
+        .environment(\.colorScheme, .dark)
+        .sensoryFeedback(.selection, trigger: index)
+        #else
+        pages.navigationTitle(detailTitle)
             .sensoryFeedback(.selection, trigger: index)
+        #endif
     }
+
+    private var detailTitle: Text {
+        images.count == 1 ? Text(verbatim: images[0].name) : Text("\(index + 1) of \(images.count)", bundle: .module)
+    }
+
+    #if os(iOS)
+    private var photoControls: some View {
+        HStack(spacing: 8) {
+            Group {
+                if showsGalleryBackButton {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Label(String(localized: "Back", bundle: .module), systemImage: "chevron.left")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.glass)
+                    .accessibilityIdentifier("agent-photo-gallery-back")
+                }
+            }
+            .frame(minWidth: 72, alignment: .leading)
+            Spacer(minLength: 0)
+            detailTitle
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .glassEffect(in: .capsule)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Button(String(localized: "Done", bundle: .module), action: onClose)
+                .buttonStyle(.glass)
+                .frame(minWidth: 72, alignment: .trailing)
+        }
+        .controlSize(.large)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+    #endif
 
     @ViewBuilder private var pages: some View {
         #if os(iOS)
-        TabView(selection: $index) {
-            ForEach(images.indices, id: \.self) { page in
-                imageContent(page, .detail)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .tag(page)
+        GeometryReader { viewport in
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(images.indices, id: \.self) { page in
+                        imageContent(page, .detail)
+                            .frame(width: viewport.size.width, height: viewport.size.height)
+                            .clipped()
+                    }
+                }
+                .scrollTargetLayout()
             }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: Binding<Int?>(get: { index }, set: { page in
+                if let page { index = page }
+            }), anchor: .leading)
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .background(Color.black.ignoresSafeArea())
         #else
         imageContent(index, .detail)
             .id(index)

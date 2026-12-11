@@ -35,9 +35,9 @@ final class InspectorSplitTests: XCTestCase {
             var projects: [[String: Any]] = [["id": UUID().uuidString, "name": "Branch Test", "path": project.path]]
                 + additionalProjects.map { ["id": UUID().uuidString, "name": $0.lastPathComponent, "path": $0.path] }
             if composerFixture {
-                projects[0]["lastAgentProvider"] = "codex"
-                projects[0]["lastModel"] = "gpt-6.2-sol"
-                projects[0]["effortsByModel"] = ["codex:gpt-6.2-sol": "high"]
+                projects[0]["lastAgentProvider"] = "claudeCode"
+                projects[0]["lastModel"] = "opus"
+                projects[0]["effortsByModel"] = ["claudeCode:opus": "high"]
             }
             try JSONSerialization.data(withJSONObject: projects).write(to: workspaceDirectory.appending(path: "projects.json"))
         }
@@ -53,7 +53,11 @@ final class InspectorSplitTests: XCTestCase {
         ]
         if composerFixture {
             // SDK thinking levels are available without an installed or signed-in CLI.
-            app.launchArguments += ["-UseAgentSDK", "YES"]
+            app.launchArguments += [
+                "-UseAgentSDK", "YES",
+                "-workspace.\(workspace).selectedAgentProvider", "claudeCode",
+                "-workspace.\(workspace).selectedModel", "opus",
+            ]
         }
         app.launch()
         app.activate()
@@ -86,13 +90,17 @@ final class InspectorSplitTests: XCTestCase {
         }
 
         let app = try launchInspector(project: project, composerFixture: true)
+        let window = app.windows.firstMatch
         let input = app.textViews["chat-input-text-view"]
         if !input.waitForExistence(timeout: 3) {
-            let sidebar = app.scrollViews.containing(.button, identifier: "Show all chats").firstMatch
-            let projectRow = sidebar.staticTexts["Branch Test"]
+            let projectRow = app.scrollViews.containing(.button, identifier: "Show all chats")
+                .firstMatch.staticTexts["Branch Test"]
+            if !projectRow.exists {
+                (app.buttons["Toggle Sidebar"].exists ? app.buttons["Toggle Sidebar"] : app.buttons["Show Sidebar"]).click()
+            }
             XCTAssertTrue(projectRow.waitForExistence(timeout: 10))
-            projectRow.hover()
-            let newChat = sidebar.buttons["square.and.pencil"]
+            projectRow.rightClick()
+            let newChat = window.menuItems["square.and.pencil"]
             XCTAssertTrue(newChat.waitForExistence(timeout: 5))
             newChat.click()
         }
@@ -108,11 +116,16 @@ final class InspectorSplitTests: XCTestCase {
         let permissions = control("permission-mode-menu")
         let model = control("provider-model-menu")
         let thinking = control("effort-menu")
-        let branchMenu = control("thread-branch-menu")
-        XCTAssertTrue(branchMenu.waitForExistence(timeout: 5))
 
         func verifyComposerAndCapture(_ name: String) {
             XCTAssertTrue(thinking.waitForExistence(timeout: 10))
+            if ProcessInfo.processInfo.environment["RXCODE_COMPOSER_SCREENSHOTS"] == "1" {
+                let screenshot = XCTAttachment(screenshot: window.screenshot())
+                screenshot.name = name
+                screenshot.lifetime = .keepAlways
+                add(screenshot)
+            }
+
             for element in [model, thinking, permissions, send] {
                 XCTAssertTrue(element.isHittable, "\(element)")
                 XCTAssertGreaterThanOrEqual(element.frame.minX, input.frame.minX - 2)
@@ -121,31 +134,28 @@ final class InspectorSplitTests: XCTestCase {
             XCTAssertLessThan(model.frame.maxX, thinking.frame.minX)
             XCTAssertLessThan(thinking.frame.maxX, permissions.frame.minX)
             XCTAssertLessThan(permissions.frame.maxX, send.frame.minX)
-            XCTAssertLessThan(branchMenu.frame.maxY, input.frame.minY)
             XCTAssertEqual(input.value as? String, "Draft message")
-
-            let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-            screenshot.name = name
-            screenshot.lifetime = .keepAlways
-            add(screenshot)
         }
 
         verifyComposerAndCapture("Compact Composer")
         let compactWidth = input.frame.width
 
-        branchMenu.click()
-        let createBranch = control("composer-create-branch")
-        XCTAssertTrue(createBranch.waitForExistence(timeout: 5))
-        createBranch.click()
-        let branchName = app.textFields["rxcode/feature-name"]
-        XCTAssertTrue(branchName.waitForExistence(timeout: 5))
-        app.buttons["Close"].click()
+        model.click()
+        let opusOption = window.menuItems
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", "Opus")).firstMatch
+        XCTAssertTrue(opusOption.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(opusOption.waitForNonExistence(timeout: 5))
 
         app.buttons["Hide inspector"].click()
-        let hideSidebar = app.buttons["Hide Sidebar"]
-        if hideSidebar.exists { hideSidebar.click() }
-        XCTAssertGreaterThan(input.frame.width, compactWidth)
+        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in input.frame.width > compactWidth },
+                                                 object: input)
+        wait(for: [expanded], timeout: 5)
         verifyComposerAndCapture("Expanded Composer")
+
+        let branchMenu = control("thread-branch-menu")
+        XCTAssertTrue(branchMenu.waitForExistence(timeout: 5))
+        XCTAssertLessThan(branchMenu.frame.maxY, input.frame.minY)
     }
 
     func testDeniedProjectRecoversToItsDetachedCheckoutWithoutOfferingInitialization() throws {

@@ -38,6 +38,7 @@ struct InspectorWorkspaceLayout<Content: View>: View {
                 // Keep the inspector at the window edge when the navigation split
                 // view needs more width than the space left beside it.
                 content
+                    .environment(\.usesCompactWorkspaceToolbar, proxy.size.width < 1000)
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.trailing, reservedWidth)
                     .frame(width: proxy.size.width, height: proxy.size.height)
