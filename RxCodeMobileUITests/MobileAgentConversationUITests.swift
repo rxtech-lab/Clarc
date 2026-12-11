@@ -651,19 +651,20 @@ final class MobileAgentConversationUITests: XCTestCase {
         let fullPhoto = app.images["photo.png"]
         XCTAssertTrue(fullPhoto.exists)
         XCTAssertTrue(app.staticTexts["photo.png"].exists)
-        XCTAssertGreaterThanOrEqual(fullPhoto.frame.height, app.frame.height - 1)
-        XCTAssertGreaterThanOrEqual(fullPhoto.frame.width, app.frame.width - 1)
+        let fit = min(app.frame.width / size.width, app.frame.height / size.height)
         let initialHeight = fullPhoto.frame.height
+        XCTAssertEqual(fullPhoto.frame.width, size.width * fit, accuracy: 2)
+        XCTAssertEqual(initialHeight, size.height * fit, accuracy: 2)
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.doubleTap()
         XCTAssertGreaterThan(fullPhoto.frame.height, initialHeight * 1.5)
         center.doubleTap()
         XCTAssertEqual(fullPhoto.frame.height, initialHeight, accuracy: 2)
-        app.pinch(withScale: 0.5, velocity: -1)
-        let reducedHeight = fullPhoto.frame.height
-        XCTAssertLessThan(reducedHeight, app.frame.height - 1)
         app.pinch(withScale: 2, velocity: 1)
-        XCTAssertGreaterThan(fullPhoto.frame.height, reducedHeight)
+        let enlargedHeight = fullPhoto.frame.height
+        XCTAssertGreaterThan(enlargedHeight, initialHeight)
+        app.pinch(withScale: 0.5, velocity: -1)
+        XCTAssertLessThan(fullPhoto.frame.height, enlargedHeight)
         done.tap()
         photo.press(forDuration: 0.8)
         XCTAssertTrue(love.waitForExistence(timeout: 5))
