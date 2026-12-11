@@ -71,9 +71,119 @@ extension CodingPlanTests {
         XCTAssertTrue(retry.contains("Draw a library") && retry.contains("Duplicate node favorites"))
     }
 
+    func testDesignFollowUpSteersAndPublishesInTheSameRun() async throws {
+        let room = try savedDesignRoom(designPlatform: .iOS)
+        try state.startDesignFromScratch(room: room)
+        let base = try XCTUnwrap(room.designVersions.last)
+        let mock = try XCTUnwrap(base.mock)
+        let writer = backend(.codex)
+        await writer.setAcceptsSteering(true)
+        let gate = await holdDesignOutline(mock, in: room, using: writer)
+        defer { gate.finish(); state.stopDesign(room) }
+        try await waitForDesignSteering(in: room)
+
+        let screen = try XCTUnwrap(mock.screens.first)
+        let note = DesignComment(planID: room.plan.id, versionID: base.id, screenID: screen.id,
+                                 nodeID: screen.root.id, nodeLabel: "Screen", text: "Keep the header centered.")
+        try state.addDesignComment(note, room: room)
+        await answer(fenced(DesignReply.json(screen)), using: writer)
+        state.reworkDesign(room: room, baseVersionID: base.id, commentIDs: [note.id], message: "Use a smaller title.", cwd: repo.path)
+        await room.designSteerTask?.value
+        let steered = await writer.steeredPrompts
+        XCTAssertEqual(steered.count, 1)
+        XCTAssertTrue(steered.first?.contains(note.text) == true)
+        XCTAssertEqual(room.plan.designChat?.last?.text, "Use a smaller title.")
+        XCTAssertTrue(room.designQueue.isEmpty)
+
+        gate.finish()
+        await room.designTask?.value
+        XCTAssertEqual(room.designVersions.count, 2)
+        XCTAssertEqual(room.designComments.first?.status, .sent)
+        let prompts = await writer.receivedRequests.map(\.prompt)
+        XCTAssertEqual(prompts.count, 2)
+        XCTAssertTrue(prompts.last?.contains("Use a smaller title.") == true)
+    }
+
+    func testDesignDeclinedSteerQueuesAndSendsAfterPublication() async throws {
+        let room = try savedDesignRoom(designPlatform: .iOS)
+        try state.startDesignFromScratch(room: room)
+        let base = try XCTUnwrap(room.designVersions.last)
+        let mock = try XCTUnwrap(base.mock)
+        let writer = backend(.codex)
+        let gate = await holdDesignOutline(mock, in: room, using: writer)
+        defer { gate.finish(); state.stopDesign(room) }
+        try await waitForDesignSteering(in: room)
+        await answer(fenced(DesignOutline(mock).json), using: writer)
+        state.reworkDesign(room: room, baseVersionID: base.id, commentIDs: [], message: "Tighten the spacing.", cwd: repo.path)
+        await room.designSteerTask?.value
+
+        let declines = await writer.declinedSteerCount
+        XCTAssertEqual(declines, 1)
+        XCTAssertEqual(room.designQueue.map(\.message.text), ["Tighten the spacing."])
+        XCTAssertEqual(state.threadStore.codingPlan(for: room.plan.id.uuidString)?.queuedDesignSubmissions?.first?.id, room.designQueue.first?.id)
+        XCTAssertEqual(room.plan.designChat?.filter(\.isUser).map(\.text), ["Refine the design."])
+        gate.finish()
+        await room.designTask?.value
+        await room.designTask?.value
+        XCTAssertEqual(room.designVersions.count, 3)
+        XCTAssertTrue(room.designQueue.isEmpty)
+        XCTAssertEqual(room.plan.designChat?.filter(\.isUser).map(\.text), ["Refine the design.", "Tighten the spacing."])
+    }
+
+    func testDesignInterruptSendsTheSelectedQueuedMessage() async throws {
+        let room = try savedDesignRoom(designPlatform: .iOS)
+        try state.startDesignFromScratch(room: room)
+        let base = try XCTUnwrap(room.designVersions.last)
+        let mock = try XCTUnwrap(base.mock)
+        let writer = backend(.codex)
+        let gate = await holdDesignOutline(mock, in: room, using: writer)
+        defer { gate.finish(); state.stopDesign(room) }
+        try await waitForDesignSteering(in: room)
+
+        state.reworkDesign(room: room, commentIDs: [], message: "Change the label.", cwd: repo.path)
+        state.reworkDesign(room: room, commentIDs: [], message: "Send this first.", cwd: repo.path)
+        await room.designSteerTask?.value
+        let second = try XCTUnwrap(room.designQueue.last?.id)
+        let oldTask = try XCTUnwrap(room.designTask)
+        await answer(fenced(DesignOutline(mock).json), using: writer)
+        await answer(fenced(DesignOutline(mock).json), using: writer)
+        state.interruptAndSendDesign(second, room: room)
+        gate.finish()
+        await oldTask.value
+        XCTAssertNotEqual(room.designRunID, nil)
+        XCTAssertEqual(room.designVersions.map(\.id), [base.id])
+        XCTAssertEqual(room.plan.designChat?.filter(\.isUser).last?.text, "Send this first.")
+        XCTAssertEqual(room.designQueue.map(\.message.text), ["Change the label."])
+        await room.designTask?.value
+        await room.designTask?.value
+        XCTAssertEqual(room.plan.designChat?.filter(\.isUser).map(\.text), ["Refine the design.", "Send this first.", "Change the label."])
+    }
+
+    private func holdDesignOutline(_ mock: DesignMock, in room: CodingPlanRoom,
+                                   using writer: MockAgentBackend) async -> AsyncStream<Void>.Continuation {
+        let (stream, gate) = AsyncStream<Void>.makeStream()
+        await writer.enqueueScript([
+            .assistantText(fenced(DesignOutline(mock).json)),
+            .result(sessionId: "design", sideEffect: { for await _ in stream { break } })
+        ], forCwd: repo.path)
+        state.reworkDesign(room: room, commentIDs: [], message: "Refine the design.", cwd: repo.path)
+        return gate
+    }
+
+    private func waitForDesignSteering(in room: CodingPlanRoom) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while room.designSteeringStreamID == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(room.designSteeringStreamID)
+    }
+
     func testDesignGenerationRetryFailureAndSelectiveRework() async throws {
         let room = try savedDesignRoom(designPlatform: .iOS), mock = try designFixture()
         let backend = backend(.codex)
+        XCTAssertNil(room.plan.designEffort)
+        state.reasoningLevelsByProvider[.codex] = .levels(["high"])
+        try state.setDesignEffort("high", room: room)
         await answer(fenced(DesignOutline(mock).json), using: backend)
         for s in mock.screens { await answer(fenced(DesignReply.json(s)), using: backend) }
         state.generateDesign(room: room, cwd: repo.path)
@@ -87,15 +197,21 @@ extension CodingPlanTests {
         XCTAssertEqual(room.plan.approvedDesignVersionID, first.id)
         XCTAssertTrue(room.designError?.contains("one fenced") == true)
         let requests = await backend.receivedRequests
+        XCTAssertTrue(requests.allSatisfy { $0.effort == "high" })
         XCTAssertTrue(requests.last?.prompt.contains("Return exactly one fenced") == true)
         let c = DesignComment(planID: room.plan.id, versionID: first.id, screenID: "home", nodeID: "favorites", nodeLabel: "", text: "Rename the toggle")
         try state.addDesignComment(c, room: room)
         let designerBackend = self.backend(.acp)
         let revision = room.revision
         try state.setDesignModel(reviewer, room: room)
+        XCTAssertNil(room.plan.designEffort)
+        state.recordACPThinkingLevels(.levels(["deep"]), clientId: "test", model: "review")
+        XCTAssertThrowsError(try state.setDesignEffort("high", room: room))
+        try state.setDesignEffort("deep", room: room)
         XCTAssertEqual(room.revision, revision)
         let stored = try XCTUnwrap(state.threadStore.codingPlan(for: room.plan.id.uuidString))
         XCTAssertEqual(stored.designModel, reviewer)
+        XCTAssertEqual(stored.designEffort, "deep")
         XCTAssertEqual(stored.configuration.host, planner)
         var home = mock.screens[0]
         home.root.children[0].props["label"] = "Favorite books"
@@ -113,8 +229,12 @@ extension CodingPlanTests {
         XCTAssertEqual(after.count, requests.count)
         let refinementRequests = await designerBackend.receivedRequests
         XCTAssertEqual(refinementRequests.map(\.model), ["review", "review"])
+        XCTAssertEqual(refinementRequests.map(\.effort), ["deep", "deep"])
         try state.setDesignModel(nil, room: room)
         XCTAssertEqual(state.threadStore.codingPlan(for: room.plan.id.uuidString)?.designModel, planner)
+        XCTAssertEqual(room.plan.designEffort, "high")
+        try state.setDesignEffort(nil, room: room)
+        XCTAssertNil(state.threadStore.codingPlan(for: room.plan.id.uuidString)?.designEffort)
     }
 
     func testDesignApprovalHandoffAndLegacyPlan() async throws {

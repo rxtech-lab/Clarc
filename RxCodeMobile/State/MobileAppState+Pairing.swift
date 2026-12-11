@@ -140,6 +140,11 @@ extension MobileAppState {
             relayURL: relayURL.absoluteString
         )
         pairedDesktops = [desktop]
+        if let secondKey = UITestSupport.value(for: "-uitest-second-desktop-pubkey"),
+           let secondRelay = UITestSupport.value(for: "-uitest-second-desktop-relay") {
+            pairedDesktops.append(PairedDesktop(pubkeyHex: secondKey, displayName: "Studio Mac",
+                                                pairedAt: .now, lastSeen: .now, relayURL: secondRelay))
+        }
         setActiveDesktop(pubkeyHex: desktopHex)
         savePairedDesktops()
         logger.info("[UITest] injected mock pairing desktopKey=\(String(desktopHex.prefix(12)), privacy: .public) relay=\(self.relayURL.absoluteString, privacy: .public)")

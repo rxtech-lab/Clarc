@@ -32,8 +32,15 @@ public extension JSONUISpec {
     var interactionIssues: [String] {
         var issues: [String] = []
         var names: Set<String> = []
+        let inputs = initialValues
         for (id, element) in elements.sorted(by: { $0.key < $1.key }) {
             let path = "elements.\(id)"
+            if let condition = element.props["visibleWhen"] {
+                let name = condition["name"]?.stringValue ?? ""
+                if inputs[name] == nil || condition["equals"] == nil {
+                    issues.append("\(path).visibleWhen: provide an input name and an equals value.")
+                }
+            }
             if JSONUICatalog.inputTypes.contains(element.type) {
                 if !names.insert(element.string("name") ?? id).inserted {
                     issues.append("\(path): input names must be unique.")
@@ -117,6 +124,7 @@ public extension JSONUISpec {
                     changed.props["value"] = value
                     changed.props.removeValue(forKey: "action")
                     changed.props.removeValue(forKey: "confirmAction")
+                    changed.props.removeValue(forKey: "visibleWhen")
                     if !JSONUISpec(root: field.key, elements: [field.key: changed]).interactionIssues.isEmpty {
                         issues.append("\(path).\(key): value is invalid for input \"\(name)\".")
                     }
@@ -124,5 +132,13 @@ public extension JSONUISpec {
             }
         }
         return issues
+    }
+}
+
+public extension JSONUIElement {
+    func isVisible(with values: [String: JSONValue]) -> Bool {
+        guard let condition = props["visibleWhen"] else { return true }
+        guard let name = condition["name"]?.stringValue, let expected = condition["equals"] else { return false }
+        return values[name] == expected
     }
 }

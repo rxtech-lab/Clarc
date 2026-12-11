@@ -4176,6 +4176,9 @@
         }
       }
     },
+    "Mini App" : {
+
+    },
     "Mobile app QR code" : {
       "localizations" : {
         "en" : {
@@ -4587,6 +4590,9 @@
           }
         }
       }
+    },
+    "Opens a mini app" : {
+
     },
     "Opens the file" : {
 

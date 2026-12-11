@@ -8,63 +8,44 @@ struct MobilePairedComputersView: View {
     @State private var name = ""
     @State private var busy = false
     @State private var status: String?
+    var onSelect: ((PairedDesktop) async -> Void)? = nil
+    var onPair: (() -> Void)? = nil
 
     var body: some View {
         NavigationStack {
-            List(state.pairedDesktops) { desktop in
-                HStack {
-                    Image(systemName: "desktopcomputer")
-                    VStack(alignment: .leading) {
-                        Text(desktop.displayName.isEmpty ? "Mac" : desktop.displayName)
-                        if desktop.id == state.activePairedDesktop?.id {
-                            let route = state.activeConnectionRoute
-                            Label(route.title, systemImage: route.systemImage)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(MobileConnectionPathBadge.tint(for: route))
-                                .accessibilityIdentifier("paired-computer-connection-route")
-                        }
-                        if let relay = desktop.relayDisplayName {
-                            Text(relay).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    if desktop.id == state.activePairedDesktop?.id {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .accessibilityLabel("Active computer")
-                    }
-                    Menu {
-                        if desktop.id != state.activePairedDesktop?.id {
-                            Button("Use This Computer", systemImage: "desktopcomputer") {
-                                MobileHaptics.buttonTap()
-                                busy = true
-                                status = "Switching computer…"
-                                Task {
-                                    await state.switchPairedDesktop(desktop)
-                                    busy = false
-                                    status = "Active computer updated"
-                                    MobileHaptics.buttonTap()
-                                }
+            List {
+                ForEach(state.pairedDesktops) { desktop in
+                    if let onSelect {
+                        Button {
+                            MobileHaptics.buttonTap()
+                            busy = true
+                            status = "Switching computer…"
+                            Task {
+                                await onSelect(desktop)
+                                busy = false
                             }
+                        } label: {
+                            desktopRow(desktop)
+                                .contentShape(Rectangle())
                         }
-                        Button("Rename", systemImage: "pencil") {
-                            MobileHaptics.buttonTap()
-                            name = desktop.displayName
-                            renaming = desktop
-                        }
-                        Button("Remove Pairing", systemImage: "trash", role: .destructive) {
-                            MobileHaptics.buttonTap()
-                            removing = desktop
-                        }
-                    } label: {
-                        Label("Manage Computer", systemImage: "ellipsis.circle")
-                            .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("select-paired-mac-\(desktop.displayName)")
+                        .accessibilityAddTraits(desktop.id == state.activePairedDesktop?.id ? .isSelected : [])
+                        .disabled(busy)
+                    } else {
+                        managedRow(desktop)
                     }
                 }
-                .disabled(busy)
+                if let onPair {
+                    Button("Connect New Remote", systemImage: "plus") {
+                        MobileHaptics.buttonTap()
+                        onPair()
+                    }
+                    .disabled(busy)
+                }
             }
             .overlay {
-                if state.pairedDesktops.isEmpty {
+                if state.pairedDesktops.isEmpty && onPair == nil {
                     ContentUnavailableView("No Paired Computers", systemImage: "desktopcomputer",
                                            description: Text("Use Connect New Remote to pair a Mac."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -129,5 +110,64 @@ struct MobilePairedComputersView: View {
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             status = nil
         }
+    }
+
+    private func desktopRow(_ desktop: PairedDesktop) -> some View {
+        HStack {
+            Image(systemName: "desktopcomputer")
+            VStack(alignment: .leading) {
+                Text(desktop.displayName.isEmpty ? "Mac" : desktop.displayName)
+                if desktop.id == state.activePairedDesktop?.id {
+                    let route = state.activeConnectionRoute
+                    Label(route.title, systemImage: route.systemImage)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(MobileConnectionPathBadge.tint(for: route))
+                        .accessibilityIdentifier("paired-computer-connection-route")
+                }
+                if let relay = desktop.relayDisplayName {
+                    Text(relay).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if desktop.id == state.activePairedDesktop?.id {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("Active computer")
+            }
+        }
+    }
+
+    private func managedRow(_ desktop: PairedDesktop) -> some View {
+        HStack {
+            desktopRow(desktop)
+            Menu {
+                if desktop.id != state.activePairedDesktop?.id {
+                    Button("Use This Computer", systemImage: "desktopcomputer") {
+                        MobileHaptics.buttonTap()
+                        busy = true
+                        status = "Switching computer…"
+                        Task {
+                            await state.switchPairedDesktop(desktop)
+                            busy = false
+                            status = "Active computer updated"
+                            MobileHaptics.buttonTap()
+                        }
+                    }
+                }
+                Button("Rename", systemImage: "pencil") {
+                    MobileHaptics.buttonTap()
+                    name = desktop.displayName
+                    renaming = desktop
+                }
+                Button("Remove Pairing", systemImage: "trash", role: .destructive) {
+                    MobileHaptics.buttonTap()
+                    removing = desktop
+                }
+            } label: {
+                Label("Manage Computer", systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
+            }
+        }
+        .disabled(busy)
     }
 }

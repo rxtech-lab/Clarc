@@ -15,6 +15,7 @@ struct MobileDebateImplementSheet: View {
     @State private var model: AgentModel?
     @State private var effort: String?
     @State private var sections: [AgentModelSection] = []
+    @State private var modelPicker: MobileModelPickerSnapshot?
     @State private var loading = true
     @State private var starting = false
     @State private var error: String?
@@ -40,7 +41,7 @@ struct MobileDebateImplementSheet: View {
                     .accessibilityIdentifier("debate-implement-version")
                 }
                 Section {
-                    modelMenu
+                    modelPickerButton
                     if let model {
                         MobileTaskThinkingLevelRow(provider: model.provider, model: model.id, effort: effort) { effort = $0 }
                     }
@@ -73,38 +74,45 @@ struct MobileDebateImplementSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .interactiveDismissDisabled(starting)
+        .sheet(item: $modelPicker) { snapshot in
+            MobileModelPicker(snapshot: snapshot, onSelect: selectModel)
+                .mobileSheetPresentation([.large])
+        }
         .task { await loadModels() }
     }
 
-    private var modelMenu: some View {
-        Menu {
-            ForEach(sections) { section in
-                Section(section.title) {
-                    ForEach(section.models, id: \.key) { choice in
-                        Button {
-                            MobileHaptics.buttonTap()
-                            if choice.key != model?.key {
-                                let levels = state.desktopSettings?.reasoningLevels(for: choice.provider, model: choice.id) ?? []
-                                effort = levels.first { $0.id == effort }?.id
-                            }
-                            model = choice
-                        } label: {
-                            if choice.key == model?.key {
-                                Label(choice.displayName, systemImage: "checkmark")
-                            } else {
-                                Text(choice.displayName)
-                            }
-                        }
-                    }
-                }
-            }
+    private var modelPickerButton: some View {
+        Button {
+            MobileHaptics.buttonTap()
+            modelPicker = MobileModelPickerSnapshot(
+                sections: sections,
+                selectedProvider: model?.provider,
+                selectedModelID: model?.id
+            )
         } label: {
             LabeledContent("Model") {
-                Text(model?.displayName ?? String(localized: "Choose a model"))
-                    .foregroundStyle(model == nil ? .secondary : .primary)
+                HStack(spacing: 8) {
+                    Text(model?.displayName ?? String(localized: "Choose a model"))
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(loading || sections.allSatisfy { $0.models.isEmpty })
         .accessibilityIdentifier("debate-implement-model")
+    }
+
+    private func selectModel(_ choice: AgentModel) {
+        if choice.key != model?.key {
+            let levels = state.desktopSettings?.reasoningLevels(for: choice.provider, model: choice.id) ?? []
+            effort = levels.first { $0.id == effort }?.id
+        }
+        model = choice
     }
 
     private func loadModels() async {

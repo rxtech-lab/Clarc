@@ -25,9 +25,8 @@ struct CodingPlanUserMessage: View {
     }
 }
 
-struct CodingPlanImplementationSheet: View {
+struct CodingPlanImplementationPopover: View {
     @Environment(AppState.self) private var appState
-    @Environment(\.dismiss) private var dismiss
     @State var model: AgentModel
     @State private var effort: String?
     let versionNumber: Int
@@ -43,30 +42,27 @@ struct CodingPlanImplementationSheet: View {
 
     var body: some View {
         let levels = appState.reasoningLevels(for: model.provider, model: model.id)
-        NavigationStack {
-            Form {
-                if let designNumber { LabeledContent("Approved design", value: "v\(designNumber)") }
-                PlanModelPicker(title: "Model", model: $model)
-                    .accessibilityIdentifier("coding-plan-implementation-model")
-                if !levels.isEmpty {
-                    TaskThinkingLevelPicker(levels: levels, defaultTitle: appState.defaultEffortTitle(for: model.provider, model: model.id),
-                                            effort: $effort)
-                        .accessibilityIdentifier("coding-plan-implementation-effort")
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Implement version \(versionNumber)").font(.headline)
+            Text("A fresh chat starts with this plan.").font(.callout).foregroundStyle(.secondary)
+            if let designNumber {
+                LabeledContent("Approved design", value: "v\(designNumber)")
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("Implement version \(versionNumber)")
-            .navigationSubtitle("Start a fresh chat with this plan.")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Start Implementation") { implement(model, levels.first { $0.id == effort }?.id) }
-                        .accessibilityIdentifier("coding-plan-confirm-implementation")
-                }
+            CodingPlanImplementationModelPicker(model: $model)
+            if !levels.isEmpty {
+                TaskThinkingLevelPicker(levels: levels, defaultTitle: appState.defaultEffortTitle(for: model.provider, model: model.id),
+                                        effort: $effort)
+                    .accessibilityIdentifier("coding-plan-implementation-effort")
+            }
+            HStack {
+                Spacer()
+                Button("Start Implementation") { implement(model, levels.first { $0.id == effort }?.id) }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("coding-plan-confirm-implementation")
             }
         }
-        .frame(minWidth: 420, idealWidth: 480, minHeight: 240, idealHeight: 280, maxHeight: .infinity)
+        .padding(16)
+        .frame(width: 310)
         .task(id: model.key) {
             await appState.loadReasoningLevels(for: model.provider, model: model.id)
             guard !Task.isCancelled, let effort,

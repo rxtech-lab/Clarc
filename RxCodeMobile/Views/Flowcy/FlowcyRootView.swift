@@ -18,6 +18,7 @@ struct RootView: View {
     @State private var showingRemote = false
     @State private var showingPairing = false
     @State private var pairingCompleted = false
+    @State private var pairingReturnsToAgent = false
 
     var body: some View {
         Group {
@@ -98,7 +99,10 @@ struct RootView: View {
             .mobileSheetPresentation()
         }
         .onChange(of: showingPairing) { wasShowing, showing in
-            if wasShowing && !showing && pairingCompleted { pairingCompleted = false; openRemote() }
+            guard wasShowing, !showing else { return }
+            if pairingCompleted && !pairingReturnsToAgent { openRemote() }
+            pairingCompleted = false
+            pairingReturnsToAgent = false
         }
         .fullScreenCover(isPresented: $showingRemote, onDismiss: {
             state.usesCloudTasks = true
@@ -148,7 +152,10 @@ struct RootView: View {
     /// the navigation-bar dropdown switches between them.
     private var agentContent: some View {
         NavigationStack(path: $agentChatPath) {
-            MobileAssistantView(onPair: { showingPairing = true })
+            MobileAssistantView(onPair: { showingPairing = true }, onPairFromComputerPicker: {
+                pairingReturnsToAgent = true
+                showingPairing = true
+            })
                 .navigationDestination(for: String.self) { MobileChatView(sessionID: $0) }
         }
         .environment(\.showsTranscriptMessageSlider, false)

@@ -131,7 +131,7 @@ extension CodexAppServer {
                     case "3":
                         _ = try result(for: "turn/start")
                     default:
-                        break
+                        await resolveSteerReply(streamId: streamId, id: id, response: object)
                     }
                     continue
                 }

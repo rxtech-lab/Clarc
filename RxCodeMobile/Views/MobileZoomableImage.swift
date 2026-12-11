@@ -4,11 +4,11 @@ import UIKit
 struct MobileZoomableImage: UIViewRepresentable {
     let image: UIImage
     let label: String
-    var startsFilled = false
+    var allowsDoubleTapZoom = false
     var onTap: ((CGPoint) -> Void)?
 
     func makeUIView(context: Context) -> ZoomScrollView {
-        ZoomScrollView(label: label, startsFilled: startsFilled)
+        ZoomScrollView(label: label, allowsDoubleTapZoom: allowsDoubleTapZoom)
     }
 
     func updateUIView(_ view: ZoomScrollView, context: Context) {
@@ -21,10 +21,7 @@ struct MobileZoomableImage: UIViewRepresentable {
         private var fittedSize = CGSize.zero
         private var onTap: ((CGPoint) -> Void)?
 
-        private let startsFilled: Bool
-
-        init(label: String, startsFilled: Bool) {
-            self.startsFilled = startsFilled
+        init(label: String, allowsDoubleTapZoom: Bool) {
             super.init(frame: .zero)
             delegate = self
             minimumZoomScale = 1
@@ -37,13 +34,14 @@ struct MobileZoomableImage: UIViewRepresentable {
             imageView.accessibilityTraits = .image
             imageView.accessibilityLabel = label
             addSubview(imageView)
-            if startsFilled {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+            if allowsDoubleTapZoom {
                 let doubleTap = UITapGestureRecognizer(target: self, action: #selector(togglePhotoZoom(_:)))
                 doubleTap.numberOfTapsRequired = 2
                 addGestureRecognizer(doubleTap)
-            } else {
-                addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+                tap.require(toFail: doubleTap)
             }
+            addGestureRecognizer(tap)
             pinchGestureRecognizer?.addTarget(self, action: #selector(pinched(_:)))
         }
 
@@ -67,9 +65,7 @@ struct MobileZoomableImage: UIViewRepresentable {
             guard bounds.size != viewportSize || size != fittedSize else { return }
 
             // Keep the same part of the screen in view when rotating or showing the keyboard.
-            let fillScale = max(bounds.width / size.width, bounds.height / size.height)
-            let previousZoom = startsFilled && viewportSize == .zero ? fillScale : zoomScale
-            maximumZoomScale = startsFilled ? max(4, fillScale * 4) : 4
+            let previousZoom = zoomScale
             let focus = CGPoint(
                 x: contentSize.width > 0 ? (contentOffset.x + viewportSize.width / 2) / contentSize.width : 0.5,
                 y: contentSize.height > 0 ? (contentOffset.y + viewportSize.height / 2) / contentSize.height : 0.5
@@ -109,15 +105,14 @@ struct MobileZoomableImage: UIViewRepresentable {
 
         @objc private func togglePhotoZoom(_ gesture: UITapGestureRecognizer) {
             guard fittedSize.width > 0, fittedSize.height > 0 else { return }
-            let fillScale = max(bounds.width / fittedSize.width, bounds.height / fittedSize.height)
             let point = gesture.location(in: imageView)
             guard imageView.bounds.contains(point) else { return }
             MobileHaptics.buttonTap()
             let animated = !UIAccessibility.isReduceMotionEnabled
-            if zoomScale > fillScale * 1.01 {
-                setZoomScale(fillScale, animated: animated)
+            if zoomScale > minimumZoomScale * 1.01 {
+                setZoomScale(minimumZoomScale, animated: animated)
             } else {
-                let scale = min(fillScale * 2, maximumZoomScale)
+                let scale = min(2, maximumZoomScale)
                 let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
                 zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
                                 width: size.width, height: size.height), animated: animated)

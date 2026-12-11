@@ -25,7 +25,7 @@ struct NewThreadConfigStrip: View {
     let onPickModelSettings: () -> Void
     var onPresentSettings: () -> Void = {}
     @State private var showingCreateBranch = false
-    @State private var modelPicker: NewThreadModelPickerSnapshot?
+    @State private var modelPicker: MobileModelPickerSnapshot?
     @State private var showingThinkingLevels = false
     @State private var didApplyPreferredBranch = false
     /// Optimistically tracks the branch the user picked in this sheet so the
@@ -67,7 +67,7 @@ struct NewThreadConfigStrip: View {
             .environmentObject(state)
         }
         .sheet(item: $modelPicker) { snapshot in
-            NewThreadModelPicker(snapshot: snapshot) { model in
+            MobileModelPicker(snapshot: snapshot) { model in
                 applyModel(model)
             }
             .mobileSheetPresentation([.large])
@@ -211,7 +211,7 @@ struct NewThreadConfigStrip: View {
         Button {
             MobileHaptics.buttonTap()
             onPresentSettings()
-            modelPicker = NewThreadModelPickerSnapshot(
+            modelPicker = MobileModelPickerSnapshot(
                 sections: modelSections,
                 selectedProvider: selectedProvider,
                 selectedModelID: selectedModelID

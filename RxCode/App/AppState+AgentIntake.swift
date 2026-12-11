@@ -260,7 +260,7 @@ extension AppState {
         let prompt = agentBatchPrompt(batch)
         let steerPrompt = projectNote.isEmpty ? prompt : prompt + "\n\n" + projectNote
         let pending = SessionStreamState.PendingSteer(id: batch.id, prompt: steerPrompt, messageIDs: batch.messages.map(\.id))
-        if provider == .claudeCode || provider == .codex {
+        if provider == .claudeCode {
             updateState(sessionID) { $0.pendingSteers.append(pending) }
         }
         guard await backend(for: provider, streamID: turnID).steer(streamId: turnID, prompt: steerPrompt) else {
@@ -269,6 +269,19 @@ extension AppState {
         }
         // The user is part of this turn now, so its reply is theirs.
         agentReportTurns.remove(turnID)
+        if provider == .codex {
+            // Codex confirms the exact request before steer returns success.
+            let key = resolveCurrentSessionId(sessionID)
+            let ids = Set(pending.messageIDs)
+            updateState(key) { state in
+                for index in state.messages.indices where ids.contains(state.messages[index].id) {
+                    state.messages[index].markAgentRead()
+                }
+            }
+            if stateForSession(key).activeStreamId != turnID {
+                await saveSession(sessionId: key, projectId: agent.id, messages: stateForSession(key).messages)
+            }
+        }
         return true
     }
 

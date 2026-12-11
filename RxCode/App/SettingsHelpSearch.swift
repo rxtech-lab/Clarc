@@ -75,9 +75,9 @@ final class SettingsNavigation {
     var request: Request?
     var openSettings: OpenSettingsAction?
 
-    func open(_ pane: SettingsPane, section: SettingsSection?) {
+    func open(_ pane: SettingsPane, section: SettingsSection?, using action: OpenSettingsAction? = nil) {
         request = Request(pane: pane, section: section)
-        openSettings?()
+        (action ?? openSettings)?()
     }
 }
 

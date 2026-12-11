@@ -131,12 +131,12 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
     /// WebSocket URL the app should connect to. Valid only after `start()`.
     var relayURL: String { "ws://127.0.0.1:\(port)/ws" }
 
-    init(fixtures: MockFixtures, settings: MobileSettingsSnapshot? = nil) {
+    init(fixtures: MockFixtures, settings: MobileSettingsSnapshot? = nil, desktopKeyByte: UInt8? = nil) {
         self.settings = settings
         self.baseFixtures = fixtures
         // Fixed 32 bytes — guaranteed a valid private key, so `try!` is safe.
         let key = try! Curve25519.KeyAgreement.PrivateKey(
-            rawRepresentation: Data(Self.desktopPrivateKeyBytes)
+            rawRepresentation: Data(desktopKeyByte.map { [UInt8](repeating: $0, count: 32) } ?? Self.desktopPrivateKeyBytes)
         )
         self.desktopIdentity = DeviceIdentity(privateKey: key)
     }

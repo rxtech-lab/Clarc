@@ -241,6 +241,7 @@ struct MobileChatView: View {
                     .environmentObject(state)
                     .mobileSheetPresentation([.large])
             }
+            .jsonUIMiniAppPresentation()
             .environment(\.onJSONUIAction) { action in
                 MobileHaptics.buttonTap()
                 presentedCardDetail = MobileCardDetailTarget(
@@ -617,6 +618,7 @@ struct MobileChatView: View {
                 composerMinY = newValue
             }
         }
+        .mobileProjectMentionOverlay()
         .overlay(alignment: .bottom) {
             if !pendingMessages.isEmpty {
                 // Neither placeholder may cover a message that is still sending.

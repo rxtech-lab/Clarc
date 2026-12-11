@@ -8,6 +8,7 @@ final class CodingPlanUITests: XCTestCase {
     private var support: URL { root.appendingPathComponent("Support") }
     private var repo: URL { root.appendingPathComponent("Repository") }
     private var finishDraft: URL { root.appendingPathComponent("finish-draft") }
+    var implementationProbeGate: URL { root.appendingPathComponent("implementation-probe.release") }
 
     func control(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
@@ -48,17 +49,23 @@ final class CodingPlanUITests: XCTestCase {
         paste(text as NSString, in: field, matching: NSPredicate(format: "value == %@", text))
     }
 
-    func launchFixture() throws {
+    func launchFixture(holdImplementationProbe: Bool = false) throws {
         continueAfterFailure = false
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
         let projectID = UUID().uuidString
-        let config: [[String: Any]] = [[
+        var clientArguments = ["-u", "-c", Self.acpClient, finishDraft.path]
+        if holdImplementationProbe {
+            clientArguments.append(implementationProbeGate.path)
+            try Data().write(to: finishDraft)
+        }
+        var config: [String: Any] = [
             "id": "plan-fixture", "displayName": "Fixture Client", "enabled": true,
-            "launch": ["binary": ["path": "/usr/bin/python3", "args": ["-u", "-c", Self.acpClient, finishDraft.path], "env": [:]]],
+            "launch": ["binary": ["path": "/usr/bin/python3", "args": clientArguments, "env": [:]]],
             "models": ["fixture-model", "alternate-model"], "extraArgs": [], "extraEnv": [:]
-        ]]
-        try JSONSerialization.data(withJSONObject: config).write(to: support.appendingPathComponent("acp_clients.json"))
+        ]
+        if holdImplementationProbe { config["modelEnvVar"] = "RXCODE_PLAN_FIXTURE_MODEL" }
+        try JSONSerialization.data(withJSONObject: [config]).write(to: support.appendingPathComponent("acp_clients.json"))
         try JSONSerialization.data(withJSONObject: [["id": projectID, "name": "Test Repository", "path": repo.path]])
             .write(to: support.appendingPathComponent("projects.json"))
         let model = "plan-fixture::fixture-model"

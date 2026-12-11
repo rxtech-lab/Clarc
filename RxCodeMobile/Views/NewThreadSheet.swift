@@ -325,23 +325,8 @@ private struct NewThreadComposer: View {
     }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            if !voiceSession.isPresented {
-                Button("Attach Photos", systemImage: "plus") {
-                    MobileHaptics.buttonTap()
-                    isFocused = false
-                    pickingPhotos = true
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .disabled(isSubmitting || attachments.isPreparing)
-                .accessibilityIdentifier("new-thread-attach-photos")
-                .modifier(MobileDraftPhotoPicker(isPresented: $pickingPhotos, draft: attachments))
-            }
-            composer
-        }
+        composer
+        .modifier(MobileDraftPhotoPicker(isPresented: $pickingPhotos, draft: attachments))
         .mobileAttachmentFeedback(attachments)
         .mobileVoiceInput(session: voiceSession, text: $text)
         .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
@@ -359,7 +344,7 @@ private struct NewThreadComposer: View {
         }
     }
 
-    // MARK: - Composer (multiline input with embedded send)
+    // MARK: - Composer
 
     private var composer: some View {
         ZStack(alignment: .topLeading) {
@@ -380,7 +365,15 @@ private struct NewThreadComposer: View {
                 }
                 .disabled(isSubmitting)
 
-                HStack {
+                HStack(spacing: 8) {
+                    MobileComposerButton("Attach Photos", systemImage: "plus") {
+                        MobileHaptics.buttonTap()
+                        isFocused = false
+                        pickingPhotos = true
+                    }
+                    .disabled(isSubmitting || attachments.isPreparing)
+                    .accessibilityIdentifier("new-thread-attach-photos")
+
                     MobileVoiceMicButton(text: $text, session: voiceSession)
                         .disabled(isSubmitting)
                         .accessibilityIdentifier("new-thread-voice-input")

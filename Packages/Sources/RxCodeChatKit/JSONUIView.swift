@@ -36,6 +36,7 @@ public struct JSONUIToolCard: View {
     let toolCall: ToolCall
     let isStreaming: Bool
     @Environment(\.openJSONUIDialog) private var openDialog
+    @Environment(\.openJSONUIMiniApp) private var openMiniApp
     @Environment(\.isAgentConversation) private var isAgentConversation
     @State private var showsDetails = false
 
@@ -46,6 +47,18 @@ public struct JSONUIToolCard: View {
 
     public var body: some View {
         let payload = JSONUITool.payload(from: toolCall.input)
+        if payload.presentation == .miniApp, let openMiniApp, let spec = payload.spec,
+           spec.issues.isEmpty, !toolCall.isError {
+            JSONUIMiniAppCard(title: payload.title, summary: payload.summary) {
+                openMiniApp(payload.title, spec)
+            }
+            .accessibilityIdentifier("json-ui-\(toolCall.id)")
+        } else {
+            regularCard(payload)
+        }
+    }
+
+    private func regularCard(_ payload: JSONUITool.Payload) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Label(payload.title ?? String(localized: "Interactive View", bundle: .module), systemImage: "rectangle.3.group")
@@ -87,7 +100,7 @@ public struct JSONUIToolCard: View {
 
     @ViewBuilder
     private func content(_ payload: JSONUITool.Payload) -> some View {
-        if let spec = payload.spec, spec.issues.isEmpty {
+        if let spec = payload.spec, spec.issues.isEmpty, !(toolCall.isError && payload.presentation == .miniApp) {
             if payload.presentation == .dialog, let openDialog {
                 JSONUIDialogOpenRow(payload: payload, open: openDialog)
             } else {
@@ -128,7 +141,8 @@ private struct JSONUINode: View {
     @Environment(\.jsonUIInteraction) private var interaction
 
     var body: some View {
-        if depth < JSONUICatalog.maxDepth, let element = spec.elements[id] {
+        if depth < JSONUICatalog.maxDepth, let element = spec.elements[id],
+           element.isVisible(with: interaction?.values ?? [:]) {
             content(element)
         }
     }

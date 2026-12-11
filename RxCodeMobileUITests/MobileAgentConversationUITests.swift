@@ -4,6 +4,78 @@ import XCTest
 
 final class MobileAgentConversationUITests: XCTestCase {
     @MainActor
+    func testOpensMiniAppAndUpdatesItsLocalPreview() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Nova")
+        let sessionID = UUID().uuidString
+        let session = SessionSummary(id: sessionID, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                     isPinned: false, isArchived: false, isStreaming: false)
+        let appCall = ToolCall(id: "implementation-result", name: JSONUITool.ideName, input: [
+            "title": "Implementation Preview",
+            "summary": "Review the updated photo experience.",
+            "presentation": "mini_app",
+            "spec": [
+                "root": "root",
+                "elements": [
+                    "root": ["type": "Stack", "children": ["heading", "toggle", "button", "details"]],
+                    "heading": ["type": "Heading", "props": ["text": "Photo viewer"]],
+                    "toggle": ["type": "Toggle", "props": ["label": "Show details", "name": "details"]],
+                    "button": ["type": "Button", "props": [
+                        "label": "View changes", "action": ["type": "set", "name": "details", "value": true],
+                    ]],
+                    "details": ["type": "Text", "props": [
+                        "text": "Photos now fit the available space.",
+                        "visibleWhen": ["name": "details", "equals": true],
+                    ]],
+                ],
+            ],
+        ], result: "Added to the chat.")
+        var photo = ChatMessage(role: .assistant, content: "Here’s the updated view.")
+        photo.attachmentPaths = [.init(name: "Preview.png", path: "/tmp/Preview.png", type: "image")]
+        let card = ChatMessage(role: .assistant, blocks: [.toolCall(appCall)], isResponseComplete: true)
+        let fixtures = MockFixtures(projects: [], sessions: [session], branchBriefings: [],
+                                    briefingPlans: [], briefingDocuments: [], threadSummaries: [],
+                                    messagesBySession: [sessionID: [photo, card]],
+                                    agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: sessionID)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+        app.launch()
+        let agentTab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        agentTab.tap()
+        let open = app.buttons["json-ui-implementation-result"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any)["agent-image-loading"].firstMatch.exists)
+        keepScreenshot("Agent image loading and mini app card", in: app)
+
+        let surface = app.navigationBars["Implementation Preview"]
+        XCTAssertFalse(surface.exists)
+        open.tap()
+        XCTAssertTrue(surface.waitForExistence(timeout: 5))
+        let details = app.staticTexts["Photos now fit the available space."]
+        XCTAssertFalse(details.exists)
+        app.buttons["View changes"].tap()
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        app.buttons["Dismiss status"].tap()
+        keepScreenshot("Agent mini app full screen", in: app)
+        surface.buttons["Done"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func keepScreenshot(_ name: String, in app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
     func testAssistantMenuKeepsScrollPositionDuringAgentUpdates() throws {
         continueAfterFailure = false
         let agents = (1...32).map { index in

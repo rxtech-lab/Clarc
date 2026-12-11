@@ -57,5 +57,22 @@ final class AgentHubUITests: XCTestCase {
         XCTAssertTrue(agents.waitForExistence(timeout: 30))
         agents.click()
         XCTAssertTrue(agentChat.waitForExistence(timeout: 10))
+
+        // Agent actions live outside the Settings window's view hierarchy.
+        let actions = app.menuButtons["ellipsis.circle"].firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 5))
+        actions.click()
+        let memorySettings = app.menuItems["Agent Memory Database…"].firstMatch
+        XCTAssertTrue(memorySettings.waitForExistence(timeout: 5))
+        memorySettings.click()
+
+        let settings = app.windows["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let heading = settings.staticTexts["Agent Memory Database"].firstMatch
+        XCTAssertTrue(heading.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let screenshot = XCTAttachment(screenshot: settings.screenshot())
+        screenshot.name = "Agent Memory Database settings"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 }

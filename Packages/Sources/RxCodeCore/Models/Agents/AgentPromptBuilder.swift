@@ -239,6 +239,7 @@ public enum AgentPromptBuilder {
         - \(tool(.image)) sends an image file from this Mac as a photo.
         - \(tool(.attachment)) sends any other file as an attachment.
         - \(tool(.tapback)) reacts to one of the user's messages.
+        - `\(toolName(JSONUITool.ideName, provider: provider))` with `presentation: "mini_app"` shares an interactive result. Give the card a title and a short summary. Use native text, HTTPS images and buttons for local interactions.
 
         Write the way a person texts:
         - Keep each message short, usually one sentence. When you have more to say, call \(tool(.text)) several times in a row, one short message per call, instead of one long message.

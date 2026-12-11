@@ -172,8 +172,8 @@ public struct DesignMock: Codable, Equatable, Sendable {
     }
 }
 
-public struct DesignIssue: Equatable, Hashable, Identifiable, Sendable {
-    public enum Severity: String, Sendable { case error, warning }
+public struct DesignIssue: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public enum Severity: String, Codable, Sendable { case error, warning }
     public let severity: Severity
     public let screenID: String?
     public let nodeID: String?

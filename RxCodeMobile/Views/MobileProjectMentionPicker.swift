@@ -43,93 +43,107 @@ enum MobileProjectMentionHelper {
 /// Capped, scrollable floating project suggestion list displayed above mobile composers.
 struct MobileProjectMentionList: View {
     let candidates: [ProjectMentionCandidate]
-    let allCandidates: [ProjectMentionCandidate]
+    let detailsByID: [String: String?]
+    let rowHeight: CGFloat
+    let headerHeight: CGFloat
+    let usesSingleLine: Bool
     let onSelect: (ProjectMentionCandidate) -> Void
 
-    private var detailsByID: [String: String?] {
-        ProjectMentionCandidate.displayDetails(for: allCandidates)
-    }
-
     var body: some View {
-        let details = detailsByID
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "folder")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text("Projects")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(candidates.count)")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
-
-            Divider()
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(candidates) { candidate in
-                        Button {
-                            MobileHaptics.buttonTap()
-                            onSelect(candidate)
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: candidate.scope == .flowcyAccount ? "cloud" : "folder.fill")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.tint)
-                                    .frame(width: 20)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(candidate.name)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    if let detail = details[candidate.id] ?? candidate.detail, !detail.isEmpty {
-                                        Text(detail)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                    }
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
+        Group {
+            if usesSingleLine {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(candidates) { candidate in
+                            suggestionButton(candidate)
+                                .frame(maxWidth: 220)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("project-mention-row-\(candidate.id)")
-
-                        if candidate.id != candidates.last?.id {
-                            Divider().padding(.leading, 44)
+                    }
+                }
+                .scrollIndicators(.hidden)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    if headerHeight > 0 {
+                        Text("Projects")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 14)
+                            .frame(height: headerHeight)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(candidates) { suggestionButton($0) }
                         }
                     }
                 }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: 220)
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 18))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(.separator.opacity(0.4), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: 18)
+                .strokeBorder(.separator.opacity(0.5), lineWidth: 0.5)
+                .allowsHitTesting(false)
         )
-        .shadow(color: .black.opacity(0.14), radius: 12, y: -2)
+        .shadow(color: .black.opacity(0.14), radius: 14, y: 4)
         .accessibilityIdentifier("project-mention-picker")
+    }
+
+    private func suggestionButton(_ candidate: ProjectMentionCandidate) -> some View {
+        let iconSize: CGFloat = usesSingleLine ? 22 : 32
+        return Button {
+            MobileHaptics.buttonTap()
+            onSelect(candidate)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: candidate.scope == .flowcyAccount ? "cloud" : "folder.fill")
+                    .font(usesSingleLine ? .caption : .subheadline)
+                    .foregroundStyle(.tint)
+                    .frame(width: iconSize, height: iconSize)
+                    .background(.tint.opacity(0.1), in: .rect(cornerRadius: 9))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(candidate.name)
+                        .font((usesSingleLine ? Font.caption : .subheadline).weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if !usesSingleLine, let detail = detailsByID[candidate.id] ?? candidate.detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: usesSingleLine ? nil : .infinity, alignment: .leading)
+            .frame(height: rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("project-mention-row-\(candidate.id)")
+        .overlay(alignment: usesSingleLine ? .trailing : .bottom) {
+            if candidate.id != candidates.last?.id {
+                if usesSingleLine {
+                    Rectangle()
+                        .fill(.separator)
+                        .frame(width: 1)
+                        .padding(.vertical, 7)
+                        .allowsHitTesting(false)
+                } else {
+                    Divider().padding(.leading, 56).allowsHitTesting(false)
+                }
+            }
+        }
     }
 }
 
 extension View {
-    /// Floats project suggestions directly above a composer without changing its height.
-    func floatingProjectMentions(
+    /// Publishes suggestions and the input capsule's bounds to the conversation overlay.
+    func projectMentionSuggestions(
         text: Binding<String>,
         selection: Binding<TextSelection?>,
         selectedMentions: Binding<[ProjectMentionSelection]>,
@@ -141,6 +155,66 @@ extension View {
             text: text, selection: selection, selectedMentions: selectedMentions,
             candidates: candidates, cloudAccountID: cloudAccountID, isEnabled: isEnabled
         ))
+    }
+
+    /// Hosts the popup in the conversation viewport so the rows stay tappable
+    /// outside the composer, even when the keyboard shrinks the safe area.
+    func mobileProjectMentionOverlay() -> some View {
+        overlayPreferenceValue(MobileProjectMentionAnchor.self) { suggestion in
+            if let suggestion {
+                MobileProjectMentionOverlay(suggestion: suggestion)
+            }
+        }
+    }
+}
+
+private struct MobileProjectMentionAnchor: PreferenceKey {
+    struct Suggestion {
+        let bounds: Anchor<CGRect>
+        let candidates: [ProjectMentionCandidate]
+        let detailsByID: [String: String?]
+        let onSelect: (ProjectMentionCandidate) -> Void
+    }
+
+    static var defaultValue: Suggestion? { nil }
+
+    static func reduce(value: inout Suggestion?, nextValue: () -> Suggestion?) {
+        value = nextValue() ?? value
+    }
+}
+
+private struct MobileProjectMentionOverlay: View {
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 50
+    @ScaledMetric(relativeTo: .caption) private var headerHeight: CGFloat = 28
+    let suggestion: MobileProjectMentionAnchor.Suggestion
+
+    var body: some View {
+        GeometryReader { proxy in
+            let composer = proxy[suggestion.bounds]
+            let bottom = composer.minY - 8
+            // The overlay's origin is already inside the conversation viewport.
+            let availableHeight = bottom - 4
+            let width = min(composer.width, 480)
+            let rowLimit = verticalSizeClass == .compact ? 2 : 4
+            let singleLine = availableHeight < rowHeight
+            let heading = availableHeight >= rowHeight + headerHeight ? headerHeight : 0
+            let visibleRows = min(CGFloat(min(suggestion.candidates.count, rowLimit)), floor((availableHeight - heading) / rowHeight))
+            let height = singleLine ? availableHeight : heading + visibleRows * rowHeight
+
+            if width > 0, height > 0 {
+                MobileProjectMentionList(
+                    candidates: suggestion.candidates,
+                    detailsByID: suggestion.detailsByID,
+                    rowHeight: singleLine ? height : rowHeight,
+                    headerHeight: heading,
+                    usesSingleLine: singleLine,
+                    onSelect: suggestion.onSelect
+                )
+                .frame(width: width, height: height)
+                .position(x: composer.minX + width / 2, y: bottom - height / 2)
+            }
+        }
     }
 }
 
@@ -166,18 +240,15 @@ private struct MobileProjectMentionPicker: ViewModifier {
         let matches = matches(for: active, search: search)
 
         content
-            .overlay(alignment: .top) {
-                if active != nil, !matches.isEmpty {
-                    MobileProjectMentionList(
-                        candidates: matches,
-                        allCandidates: cloudAccountID == nil ? candidates : matches
-                    ) { chosen in
-                        guard active == activeMention else { return }
-                        apply(chosen)
-                    }
-                    .padding(.horizontal, 12)
-                    .alignmentGuide(.top) { $0[.bottom] + 8 }
-                    .transition(.opacity.combined(with: .offset(y: 6)))
+            .anchorPreference(key: MobileProjectMentionAnchor.self, value: .bounds) { bounds in
+                guard active != nil, !matches.isEmpty else { return nil }
+                return MobileProjectMentionAnchor.Suggestion(
+                    bounds: bounds,
+                    candidates: matches,
+                    detailsByID: ProjectMentionCandidate.displayDetails(for: cloudAccountID == nil ? candidates : matches)
+                ) { chosen in
+                    guard active == activeMention else { return }
+                    apply(chosen)
                 }
             }
             .task(id: search) {

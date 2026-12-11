@@ -51,6 +51,7 @@ struct MobileAgentFirstMessageView: View {
         .contentShape(Rectangle())
         .onTapGesture { focused = false }
         .safeAreaBar(edge: .bottom) { composer }
+        .mobileProjectMentionOverlay()
         .mobileAttachmentFeedback(attachment)
     }
 
@@ -86,7 +87,8 @@ struct MobileAgentFirstMessageView: View {
                         selection: $textSelection,
                         mentions: selectedProjectMentions,
                         isFocused: $focused,
-                        accessibilityIdentifier: "agent-first-message-composer"
+                        accessibilityIdentifier: "agent-first-message-composer",
+                        photoAttachments: attachment
                     )
                     .padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,18 +106,18 @@ struct MobileAgentFirstMessageView: View {
             .frame(minHeight: 48)
             .fixedSize(horizontal: false, vertical: true)
             .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            .projectMentionSuggestions(
+                text: $text,
+                selection: $textSelection,
+                selectedMentions: $selectedProjectMentions,
+                candidates: projectCandidates,
+                cloudAccountID: cloud.projectSearchAccountID,
+                isEnabled: focused && !sending
+            )
         }
         .frame(maxWidth: 820)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .floatingProjectMentions(
-            text: $text,
-            selection: $textSelection,
-            selectedMentions: $selectedProjectMentions,
-            candidates: projectCandidates,
-            cloudAccountID: cloud.projectSearchAccountID,
-            isEnabled: !sending
-        )
         .mobileKeyboardAvoidanceFallback(isActive: focused)
     }
 

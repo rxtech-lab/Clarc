@@ -88,6 +88,50 @@ final class CodexTokenUsageTests: XCTestCase {
         }
     }
 
+    func testSteerWaitsForCodexToAcceptOrRejectTheInput() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appending(path: "server")
+        let script = #"""
+        #!/bin/zsh
+        IFS= read -r request || exit 1
+        echo '{"id":1,"result":{}}'
+        IFS= read -r notification || exit 1
+        IFS= read -r request || exit 1
+        echo '{"id":2,"result":{"thread":{"id":"test-thread"}}}'
+        IFS= read -r request || exit 1
+        echo '{"id":3,"result":{}}'
+        echo '{"method":"turn/started","params":{"turn":{"id":"test-turn"}}}'
+        echo '{"method":"item/agentMessage/delta","params":{"delta":"Ready"}}'
+        IFS= read -r -t 5 request || exit 1
+        first_id=$(printf '%s' "$request" | /usr/bin/sed -E 's/.*"id":([0-9]+).*/\1/')
+        printf '{"id":%s,"error":{"code":-32000,"message":"Turn no longer accepts input"}}\n' "$first_id"
+        IFS= read -r -t 5 request || exit 1
+        second_id=$(printf '%s' "$request" | /usr/bin/sed -E 's/.*"id":([0-9]+).*/\1/')
+        [[ "$first_id" != "$second_id" ]] || exit 1
+        printf '{"id":%s,"result":{"turnId":"test-turn"}}\n' "$second_id"
+        echo '{"method":"turn/completed","params":{"turn":{"id":"test-turn"}}}'
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let server = CodexAppServer(executableURL: executable)
+        let streamID = UUID()
+        let events = await server.send(streamId: streamID, prompt: "Start", cwd: directory.path,
+                                       threadId: nil, model: nil, permissionMode: .default,
+                                       planMode: false, permissionServer: PermissionServer())
+        var receivedReady = false
+        for await event in events {
+            guard case .unknown(let raw) = event, raw.contains("Ready") else { continue }
+            receivedReady = true
+            let rejected = await server.steer(streamId: streamID, prompt: "First follow-up")
+            let accepted = await server.steer(streamId: streamID, prompt: "Second follow-up")
+            XCTAssertFalse(rejected)
+            XCTAssertTrue(accepted)
+        }
+        XCTAssertTrue(receivedReady)
+    }
+
     func testRateLimitReadWaitsForTheAccountResponse() async throws {
         let usage = try await readRateLimits(replies: [
             #"{"id":1,"result":{}}"#,

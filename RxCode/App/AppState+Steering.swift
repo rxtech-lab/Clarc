@@ -54,13 +54,14 @@ extension AppState {
 
         // The stream consumer may receive the replay before steer() returns.
         let pending = SessionStreamState.PendingSteer(id: message.id, prompt: prompt)
-        if provider == .claudeCode || provider == .codex {
+        if provider == .claudeCode {
             updateState(sessionID) { $0.pendingSteers.append(pending) }
         }
         guard await backend.steer(streamId: streamId, prompt: prompt) else {
             updateState(resolveCurrentSessionId(sessionID)) { $0.pendingSteers.removeAll { $0 === pending } }
             return false
         }
+        if provider == .codex { message.markAgentRead() }
         if let acknowledgedAt = pending.acknowledgedAt { message.markAgentRead(at: acknowledgedAt) }
         let key = resolveCurrentSessionId(sessionID)
         flushPendingUpdates(for: key, forceText: true)

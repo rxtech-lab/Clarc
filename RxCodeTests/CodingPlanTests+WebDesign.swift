@@ -89,12 +89,15 @@ extension CodingPlanTests {
         XCTAssertEqual(try state.threadStore.designComments(planID: room.plan.id).first?.status, .open)
 
         if let path = ProcessInfo.processInfo.environment["RXCODE_STUDIO_REVIEW_PNG"] {
-            let content = NSHostingView(rootView: studio.sidePanel
+            state.reworkDesign(room: room, commentIDs: [], message: "Keep the call to action visible.", cwd: repo.path)
+            let queued = try XCTUnwrap(room.designQueue.first)
+            defer { state.removeQueuedDesign(queued.id, room: room) }
+            let content = NSHostingView(rootView: studio
                 .environment(state).environment(ChatBridge())
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, .dark))
             content.appearance = NSAppearance(named: .darkAqua)
-            content.frame.size = .init(width: 425, height: 480)
+            content.frame.size = .init(width: 1150, height: 650)
             content.layoutSubtreeIfNeeded()
             let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
             content.cacheDisplay(in: content.bounds, to: bitmap)
@@ -260,6 +263,8 @@ extension CodingPlanTests {
 
         let designer = backend(.claudeCode)
         try state.setDesignModel(host, room: agentRoom)
+        state.reasoningLevelsByProvider[.claudeCode] = .levels(["high"])
+        try state.setDesignEffort("high", room: agentRoom)
         WebDesignToolchain.testOverridePath = nil
         let website = repo.appending(path: "website")
         try FileManager.default.createDirectory(at: website, withIntermediateDirectories: true)
@@ -294,6 +299,7 @@ extension CodingPlanTests {
         XCTAssertEqual(agentRoom.designVersions.first?.web?.title, "Retry Site")
         let requestsAfterAgent = await designer.receivedRequests
         XCTAssertEqual(requestsAfterAgent.map(\.model), [host.id, host.id])
+        XCTAssertEqual(requestsAfterAgent.map(\.effort), ["high", "high"])
         let hostRequests = await speaker.receivedRequests
         XCTAssertTrue(hostRequests.isEmpty)
         XCTAssertTrue(try XCTUnwrap(requestsAfterAgent.first).prompt.contains("Local project heading"))

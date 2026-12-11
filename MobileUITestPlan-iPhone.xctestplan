@@ -16,6 +16,10 @@
     {
       "selectedTests" : [
         "MobileAgentComposerUITests/testPhotosAndMultilineCaptionStayAboveSoftwareKeyboard()",
+        "MobileAgentComposerUITests/testFirstAgentMessageSupportsProjectSuggestionsAndPhotoPaste()",
+        "MobileAgentComposerUITests/testNativePhotoAndTextPasteUseTheAgentComposer()",
+        "MobileAgentComposerUITests/testProjectSuggestionsStayAboveComposerAndKeyboard()",
+        "MobileAgentComposerUITests/testProjectSuggestionsStayAboveComposerInCompactLandscape()",
         "MobileAgentConversationUITests/testAssistantMenuKeepsScrollPositionDuringAgentUpdates()",
         "MobileAgentConversationUITests/testRemovingImagePreviewPreservesCaption()",
         "MobileAgentConversationUITests/testAttachButtonSharesComposerDraftBeforeAndAfterFirstMessage()",

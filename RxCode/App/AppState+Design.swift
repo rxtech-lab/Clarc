@@ -20,6 +20,21 @@ extension AppState {
         room.replacePlanKeepingRevision(updated)
     }
 
+    func setDesignEffort(_ effort: String?, room: CodingPlanRoom) throws {
+        guard room.canRunDesign else { throw DesignFormatError("Wait for the current turn to finish.") }
+        guard effort != room.plan.designEffort else { return }
+        let model = room.plan.designModel
+        if let effort, !reasoningLevels(for: model.provider, model: model.id).contains(where: { $0.id == effort }) {
+            throw DesignFormatError("The selected model no longer offers this thinking level.")
+        }
+        var updated = room.plan
+        var efforts = updated.designEffortsByModel ?? [:]
+        efforts[model.key] = effort
+        updated.designEffortsByModel = efforts.isEmpty ? nil : efforts
+        try threadStore.saveCodingPlan(updated, notifying: false)
+        room.replacePlanKeepingRevision(updated)
+    }
+
     func approveDesign(_ id: UUID, room: CodingPlanRoom) throws {
         guard room.canRunDesign, let saved = try threadStore.designVersion(id: id), saved.planID == room.plan.id else {
             throw DesignFormatError("Wait for the current turn and select a published design.")
@@ -117,16 +132,22 @@ extension AppState {
     /// The user stopped the current design turn.
     func stopDesign(_ room: CodingPlanRoom) {
         if room.isDraftingDesign { room.skipsDesignDraft = true }
+        room.designInterruptID = nil
         room.designTask?.cancel()
         finishDesignRun(room)
     }
 
-    private func finishDesignRun(_ room: CodingPlanRoom) {
+    private func finishDesignRun(_ room: CodingPlanRoom, advanceQueue: Bool = false) {
         room.designRunID = nil
         room.designTask = nil
         room.designProgress = nil
         room.designToolCalls = []
         room.isDraftingDesign = false
+        room.designSteeringStreamID = nil
+        room.designSteeredSubmissions = []
+        let nextID = room.designInterruptID
+        room.designInterruptID = nil
+        if advanceQueue || nextID != nil { startQueuedDesign(room, id: nextID) }
     }
 
     /// Publishes a blank starter for the saved platform as the next version. Earlier versions stay in the version menu.
@@ -179,17 +200,18 @@ extension AppState {
         guard room.canRunDesign else { return }
         loadDesigns(room)
         guard room.loadedDesigns else { return }
-        if let failedRework = room.lastDesignReworkRequest, !room.designVersions.isEmpty {
+        if let failedRework = room.lastDesignReworkRequest {
             let platform = room.resolvedDesignPlatform ?? .iOS
             let run = UUID()
             room.designRunID = run
+            let reworking = failedRework.baseVersionID != nil
             if platform == .web {
                 launchWebAgentRun(
                     run: run,
                     room: room,
                     cwd: cwd,
                     baseVersionID: failedRework.baseVersionID,
-                    reworking: true,
+                    reworking: reworking,
                     commentIDs: failedRework.commentIDs,
                     issues: failedRework.issues,
                     message: failedRework.message,
@@ -201,7 +223,7 @@ extension AppState {
                     room: room,
                     cwd: cwd,
                     baseVersionID: failedRework.baseVersionID,
-                    reworking: true,
+                    reworking: reworking,
                     commentIDs: failedRework.commentIDs,
                     issues: failedRework.issues,
                     message: failedRework.message,
@@ -220,6 +242,7 @@ extension AppState {
         }
     }
 
+    @discardableResult
     func reworkDesign(
         room: CodingPlanRoom,
         baseVersionID: UUID? = nil,
@@ -227,52 +250,150 @@ extension AppState {
         issues: [DesignIssue] = [],
         message: String = "",
         cwd: String
-    ) {
+    ) -> Bool {
         let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !commentIDs.isEmpty || !issues.isEmpty || !message.isEmpty, room.canRunDesign, !room.designVersions.isEmpty else { return }
-        let targetBaseID = baseVersionID ?? room.designVersions.last?.id
-        let history = PlanStudioMessage.history(room.plan.designChat)
+        guard room.canSubmitDesign, !commentIDs.isEmpty || !issues.isEmpty || !message.isEmpty else { return false }
+        // A follow-up to the latest version should use the result of the preceding turn.
+        let pinnedBaseID = baseVersionID == room.designVersions.last?.id ? nil : baseVersionID
         let items = room.designComments.filter { commentIDs.contains($0.id) }
             .map { PlanStudioMessage.Item(id: $0.id, title: $0.nodeLabel, note: $0.text) }
             + issues.map { PlanStudioMessage.Item(id: UUID(), title: $0.message, note: "") }
-        do { try appendStudioMessage(.init(isUser: true, text: message, items: items), to: \.designChat, room: room) }
+        var updated = room.plan
+        let submission = DesignSubmission(baseVersionID: pinnedBaseID, message: .init(isUser: true, text: message, items: items),
+                                          commentIDs: commentIDs, issues: issues, cwd: cwd)
+        updated.queuedDesignSubmissions = room.designQueue + [submission]
+        do { try saveDesignConversation(updated, room: room) }
+        catch { room.designError = error.localizedDescription; return false }
+        if room.designRunID != nil {
+            steerQueuedDesign(room)
+        } else {
+            startQueuedDesign(room)
+        }
+        return true
+    }
+
+    func removeQueuedDesign(_ id: UUID, room: CodingPlanRoom) {
+        guard !room.designIsSteering, room.designInterruptID == nil else { return }
+        var updated = room.plan
+        updated.queuedDesignSubmissions?.removeAll { $0.id == id }
+        do { try saveDesignConversation(updated, room: room) }
+        catch { room.designError = error.localizedDescription }
+    }
+
+    private func saveDesignConversation(_ plan: CodingPlan, room: CodingPlanRoom) throws {
+        try threadStore.saveCodingPlan(plan, notifying: false)
+        room.replacePlanKeepingRevision(plan)
+    }
+
+    func interruptAndSendDesign(_ id: UUID, room: CodingPlanRoom) {
+        guard room.canSubmitDesign, !room.designIsSteering, room.designInterruptID == nil,
+              room.designQueue.contains(where: { $0.id == id }) else { return }
+        guard let task = room.designTask else { startQueuedDesign(room, id: id); return }
+        room.designInterruptID = id
+        room.designSteeringStreamID = nil
+        room.designProgress = String(localized: "Stopping current response…")
+        task.cancel()
+    }
+
+    private func startQueuedDesign(_ room: CodingPlanRoom, id: UUID? = nil) {
+        guard room.canRunDesign, !room.designIsSteering,
+              let submission = (id == nil ? room.designQueue.first : room.designQueue.first { $0.id == id }) else { return }
+        let targetBaseID = submission.baseVersionID ?? room.designVersions.last?.id
+        let history = PlanStudioMessage.history(room.plan.designChat)
+        let updated = designPlanAfterDelivery(submission, in: room)
+        do { try saveDesignConversation(updated, room: room) }
         catch { room.designError = error.localizedDescription; return }
 
         room.lastDesignReworkRequest = .init(
             baseVersionID: targetBaseID,
-            commentIDs: commentIDs,
-            issues: issues,
-            message: message,
+            commentIDs: submission.commentIDs,
+            issues: submission.issues,
+            message: submission.message.text,
             history: history
         )
         let platform = room.resolvedDesignPlatform ?? .iOS
         let run = UUID()
         room.designRunID = run
+        let reworking = targetBaseID != nil
         if platform == .web {
             launchWebAgentRun(
                 run: run,
                 room: room,
-                cwd: cwd,
+                cwd: submission.cwd,
                 baseVersionID: targetBaseID,
-                reworking: true,
-                commentIDs: commentIDs,
-                issues: issues,
-                message: message,
+                reworking: reworking,
+                commentIDs: submission.commentIDs,
+                issues: submission.issues,
+                message: submission.message.text,
                 history: history
             )
         } else {
             launchNativeDesignRun(
                 run: run,
                 room: room,
-                cwd: cwd,
+                cwd: submission.cwd,
                 baseVersionID: targetBaseID,
-                reworking: true,
-                commentIDs: commentIDs,
-                issues: issues,
-                message: message,
+                reworking: reworking,
+                commentIDs: submission.commentIDs,
+                issues: submission.issues,
+                message: submission.message.text,
                 history: history
             )
         }
+    }
+
+    private func steerQueuedDesign(_ room: CodingPlanRoom) {
+        guard let run = room.designRunID, let streamID = room.designSteeringStreamID,
+              !room.designIsSteering, room.designInterruptID == nil,
+              let submission = room.designQueue.first else { return }
+        let latest = room.designVersions.last?.id
+        let activeBase = room.lastDesignReworkRequest?.baseVersionID ?? latest
+        guard (submission.baseVersionID ?? latest) == activeBase else { return }
+        let backend = backend(for: room.plan.designModel.provider)
+        let prompt = "Apply this follow-up to the current design request. Keep the requested JSON response format.\n\n"
+            + submission.feedback(in: room)
+        room.designIsSteering = true
+        room.designSteerTask = Task {
+            let outcome: ACPService.SteeringOutcome
+            if let acp = backend as? ACPService {
+                outcome = await acp.steer(streamId: streamID, prompt: prompt,
+                    message: ChatMessage(id: submission.id, role: .user, content: submission.message.text))
+            } else {
+                outcome = await backend.steer(streamId: streamID, prompt: prompt) ? .injected : .declined
+            }
+            room.designIsSteering = false
+            room.designSteerTask = nil
+            guard outcome != .declined else { return }
+
+            if outcome == .injected, room.designRunID == run {
+                room.designSteeredSubmissions.append(submission)
+                let current = room.lastDesignReworkRequest
+                room.lastDesignReworkRequest = .init(
+                    baseVersionID: current?.baseVersionID,
+                    commentIDs: (current?.commentIDs ?? []).union(submission.commentIDs),
+                    issues: (current?.issues ?? []) + submission.issues,
+                    message: [current?.message ?? "", submission.message.text].filter { !$0.isEmpty }.joined(separator: "\n\n"),
+                    history: current?.history ?? ""
+                )
+            }
+            var updated = designPlanAfterDelivery(submission, in: room)
+            if outcome == .unconfirmed {
+                updated.designChat?.append(.init(isUser: false, text: String(localized: "The ACP client didn’t confirm delivery. Check the response before sending this instruction again.")))
+            }
+            do { try saveDesignConversation(updated, room: room) }
+            catch {
+                room.replacePlanKeepingRevision(updated)
+                room.designError = error.localizedDescription
+            }
+            if room.designRunID == run { steerQueuedDesign(room) }
+        }
+    }
+
+    private func designPlanAfterDelivery(_ submission: DesignSubmission, in room: CodingPlanRoom) -> CodingPlan {
+        var updated = room.plan
+        updated.queuedDesignSubmissions?.removeAll { $0.id == submission.id }
+        updated.designChat = (updated.designChat ?? []) + [submission.message]
+        return updated
     }
 
     // MARK: - Native Design Pipeline
@@ -299,65 +420,26 @@ extension AppState {
         room.designProgress = String(localized: "Writing screen outline…")
         room.designError = nil
         room.designTask = Task {
-            defer { if room.designRunID == run { finishDesignRun(room) } }
+            defer { if room.designRunID == run { finishDesignRun(room, advanceQueue: !Task.isCancelled) } }
             do {
                 let comments = room.designComments.filter { commentIDs.contains($0.id) }
                 let carried = old.map { DesignMock.carryForward(comments: comments, to: $0) } ?? comments
-                var redraw = Set(carried.map(\.screenID) + issues.compactMap(\.screenID))
                 var feedback = carried.map { "Screen \($0.screenID), element \($0.nodeID) (\($0.nodeLabel)): \($0.text)" }
                 feedback += issues.map { "Screen \($0.screenID ?? ""): \($0.message)" }
                 if !message.isEmpty { feedback.append("Request: " + message) }
-                let notes = feedback.joined(separator: "\n")
-                let affected = old?.screens.filter { redraw.contains($0.id) } ?? []
-                let prompt = old.map { plan.designReworkPrompt(outline: .init($0), feedback: history + notes + "\n" + DesignReply.json(affected)) }
-                    ?? plan.designOutlinePrompt
-                var outline: DesignOutline = try await designReply(prompt, model: plan.designModel, cwd: cwd, room: room, run: run) { text in
-                    let outline = try DesignReply.decode(DesignOutline.self, from: text)
-                    try outline.check()
-                    return outline
-                }
-                let reply = outline.reply?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                outline.reply = nil
-                redraw.formUnion(outline.redrawScreenIDs ?? [])
-                var screens: [String: DesignMock.Screen] = [:]
-                var used = Set<String>()
-                let keys = Set(outline.initialState.keys)
-                let unchangedKeys = keys.filter { old?.initialState[$0] == outline.initialState[$0] }
-                let unchangedDestinations = Set(outline.screens.filter { old?.screen($0.id)?.name == $0.name }.map(\.id))
-                for entry in outline.screens where !redraw.contains(entry.id) {
-                    guard let prior = old?.screen(entry.id), prior.name == entry.name else { continue }
-                    var ids = used
-                    let problems = DesignMock.issues(in: prior, screenIDs: unchangedDestinations, stateKeys: unchangedKeys, visited: &ids)
-                    if !problems.contains(where: { $0.severity == .error }) { used = ids; screens[entry.id] = prior }
-                }
-                let pending = outline.screens.filter { screens[$0.id] == nil }
-                for (index, entry) in pending.enumerated() {
-                    try Task.checkCancellation()
-                    room.designProgress = String(localized: "Drawing screen \(index + 1) of \(pending.count)")
-                    let prior = old?.screen(entry.id).map(DesignReply.json) ?? ""
-                    let prompt = plan.designScreenPrompt(entry, outline: outline, feedback: notes + "\n" + prior)
-                    let existingIDs = used
-                    let screen: DesignMock.Screen = try await designReply(prompt, model: plan.designModel, cwd: cwd, room: room, run: run) { text in
-                        let screen = try DesignReply.decode(DesignMock.Screen.self, from: text)
-                        guard screen.id == entry.id, screen.name == entry.name else { throw DesignFormatError("Expected screen \(entry.id) named \(entry.name).") }
-                        var ids = existingIDs
-                        if let error = DesignMock.issues(in: screen, screenIDs: outline.screenIDs, stateKeys: keys, visited: &ids).first(where: { $0.severity == .error }) {
-                            throw DesignFormatError(error.message)
-                        }
-                        return screen
-                    }
-                    _ = DesignMock.issues(in: screen, screenIDs: outline.screenIDs, stateKeys: keys, visited: &used)
-                    screens[entry.id] = screen
-                }
+                let (mock, reply) = try await drawNativeDesign(
+                    plan: plan, cwd: cwd, room: room, run: run, old: old, history: history,
+                    feedback: feedback.joined(separator: "\n"), redraw: Set(carried.map(\.screenID) + issues.compactMap(\.screenID))
+                )
                 try Task.checkCancellation()
                 guard room.designRunID == run else { return }
-                let mock = DesignMock(title: outline.title, startScreenID: outline.startScreenID,
-                                      screens: outline.screens.compactMap { screens[$0.id] }, initialState: outline.initialState)
-                let version = try threadStore.saveDesignVersion(mock, planID: plan.id, platform: platform, sending: commentIDs)
+                let sent = commentIDs.union(room.designSteeredSubmissions.flatMap(\.commentIDs))
+                let version = try threadStore.saveDesignVersion(mock, planID: plan.id, platform: platform, sending: sent)
+                let hasConversation = room.lastDesignReworkRequest != nil
                 room.lastDesignReworkRequest = nil
                 room.didPublishDesign(version)
                 room.designComments = try threadStore.designComments(planID: plan.id)
-                if reworking || !room.designToolCalls.isEmpty {
+                if hasConversation || reworking || !room.designToolCalls.isEmpty {
                     let published = String(localized: "Published v\(version.number).")
                     let text = [reply, published].filter { !$0.isEmpty }.joined(separator: "\n\n")
                     try appendStudioMessage(.init(isUser: false, text: text, toolCalls: room.designToolCalls), to: \.designChat, room: room)
@@ -365,6 +447,64 @@ extension AppState {
             } catch {
                 if room.designRunID == run && !Task.isCancelled { room.designError = error.localizedDescription }
             }
+        }
+    }
+
+    private func drawNativeDesign(plan: CodingPlan, cwd: String, room: CodingPlanRoom, run: UUID, old: DesignMock?,
+                                  history: String, feedback: String, redraw requested: Set<String>) async throws -> (DesignMock, String) {
+        // Screen turns return a single screen. Revisit the outline if new feedback arrived during drawing.
+        drawing: while true {
+            try Task.checkCancellation()
+            room.designProgress = String(localized: "Writing screen outline…")
+            var redraw = requested.union(room.designSteeredSubmissions.flatMap { $0.screenIDs(in: room) })
+            let notes = feedback + room.designFollowUpFeedback
+            let affected = old?.screens.filter { redraw.contains($0.id) } ?? []
+            let prompt = old.map { plan.designReworkPrompt(outline: .init($0), feedback: history + notes + "\n" + DesignReply.json(affected)) }
+                ?? (plan.designOutlinePrompt + "\n" + history + notes)
+            var outline: DesignOutline = try await designReply(prompt, plan: plan, cwd: cwd, room: room, run: run) { text in
+                let outline = try DesignReply.decode(DesignOutline.self, from: text)
+                try outline.check()
+                return outline
+            }
+            let reply = outline.reply?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            outline.reply = nil
+            let followUpCount = room.designSteeredSubmissions.count
+            redraw.formUnion(room.designSteeredSubmissions.flatMap { $0.screenIDs(in: room) })
+            redraw.formUnion(outline.redrawScreenIDs ?? [])
+            var screens: [String: DesignMock.Screen] = [:]
+            var used = Set<String>()
+            let keys = Set(outline.initialState.keys)
+            let unchangedKeys = keys.filter { old?.initialState[$0] == outline.initialState[$0] }
+            let unchangedDestinations = Set(outline.screens.filter { old?.screen($0.id)?.name == $0.name }.map(\.id))
+            for entry in outline.screens where !redraw.contains(entry.id) {
+                guard let prior = old?.screen(entry.id), prior.name == entry.name else { continue }
+                var ids = used
+                let problems = DesignMock.issues(in: prior, screenIDs: unchangedDestinations, stateKeys: unchangedKeys, visited: &ids)
+                if !problems.contains(where: { $0.severity == .error }) { used = ids; screens[entry.id] = prior }
+            }
+            let pending = outline.screens.filter { screens[$0.id] == nil }
+            for (index, entry) in pending.enumerated() {
+                try Task.checkCancellation()
+                room.designProgress = String(localized: "Drawing screen \(index + 1) of \(pending.count)")
+                let prior = old?.screen(entry.id).map(DesignReply.json) ?? ""
+                let prompt = plan.designScreenPrompt(entry, outline: outline, feedback: feedback + room.designFollowUpFeedback + "\n" + prior)
+                let existingIDs = used
+                let screen: DesignMock.Screen = try await designReply(prompt, plan: plan, cwd: cwd, room: room, run: run) { text in
+                    let screen = try DesignReply.decode(DesignMock.Screen.self, from: text)
+                    guard screen.id == entry.id, screen.name == entry.name else { throw DesignFormatError("Expected screen \(entry.id) named \(entry.name).") }
+                    var ids = existingIDs
+                    if let error = DesignMock.issues(in: screen, screenIDs: outline.screenIDs, stateKeys: keys, visited: &ids).first(where: { $0.severity == .error }) {
+                        throw DesignFormatError(error.message)
+                    }
+                    return screen
+                }
+                if room.designSteeredSubmissions.count != followUpCount { continue drawing }
+                _ = DesignMock.issues(in: screen, screenIDs: outline.screenIDs, stateKeys: keys, visited: &used)
+                screens[entry.id] = screen
+            }
+            let mock = DesignMock(title: outline.title, startScreenID: outline.startScreenID,
+                                  screens: outline.screens.compactMap { screens[$0.id] }, initialState: outline.initialState)
+            return (mock, reply)
         }
     }
 
@@ -376,7 +516,7 @@ extension AppState {
         room.designProgress = String(localized: "Preparing Web starter…")
         room.designError = nil
         room.designTask = Task {
-            defer { if room.designRunID == run { finishDesignRun(room) } }
+            defer { if room.designRunID == run { finishDesignRun(room, advanceQueue: !Task.isCancelled) } }
             var candidateServer: WebDesignPreviewServer?
             var verifiedPreview: WebDesignVerifiedPreview?
             do {
@@ -416,8 +556,7 @@ extension AppState {
                         elementLabels: verified.elementLabels
                     )
                 }.value
-                try Task.checkCancellation()
-                guard room.designRunID == run else {
+                guard !Task.isCancelled, room.designRunID == run else {
                     verified.release()
                     WebDesignStorage.deleteVersionArtifacts(sourceFolderPath: metadata.sourceFolderPath)
                     return
@@ -465,7 +604,7 @@ extension AppState {
         room.designProgress = String(localized: "Checking Bun…")
         room.designError = nil
         room.designTask = Task {
-            defer { if room.designRunID == run { finishDesignRun(room) } }
+            defer { if room.designRunID == run { finishDesignRun(room, advanceQueue: !Task.isCancelled) } }
             var candidateServer: WebDesignPreviewServer?
             var verifiedPreview: WebDesignVerifiedPreview?
             do {
@@ -507,7 +646,7 @@ extension AppState {
                     )
                 } else {
                     baseSourceURL = nil
-                    prompt = plan.webDesignDraftPrompt
+                    prompt = plan.webDesignDraftPrompt + "\n" + history + message
                 }
 
                 let site = await Task.detached(priority: .userInitiated) {
@@ -520,7 +659,7 @@ extension AppState {
                 }
                 let context = site.isEmpty ? prompt : prompt + "\n\nLocal website source excerpts:\n" + site
                 let (payload, importedImages) = try await designReply(
-                    context, model: plan.designModel, cwd: cwd, room: room, run: run,
+                    context, plan: plan, cwd: cwd, room: room, run: run,
                     validateText: WebDesignCandidatePayload.checkStreamingSize
                 ) { text in
                     let payload = try WebDesignCandidatePayload.decode(from: text)
@@ -574,21 +713,22 @@ extension AppState {
                         elementLabels: verified.elementLabels
                     )
                 }.value
-                try Task.checkCancellation()
-                guard room.designRunID == run else {
+                guard !Task.isCancelled, room.designRunID == run else {
                     verified.release()
                     WebDesignStorage.deleteVersionArtifacts(sourceFolderPath: metadata.sourceFolderPath)
                     return
                 }
 
-                let saved = try threadStore.saveWebDesignVersion(id: versionID, metadata: metadata, planID: plan.id, sending: commentIDs)
+                let sent = commentIDs.union(room.designSteeredSubmissions.flatMap(\.commentIDs))
+                let saved = try threadStore.saveWebDesignVersion(id: versionID, metadata: metadata, planID: plan.id, sending: sent)
                 WebDesignPreparedRegistry.shared.store(verified, for: saved.id, planID: plan.id)
                 verifiedPreview = nil
                 room.designError = nil
+                let hasConversation = room.lastDesignReworkRequest != nil
                 room.lastDesignReworkRequest = nil
                 room.didPublishDesign(saved)
                 room.designComments = try threadStore.designComments(planID: plan.id)
-                if reworking || !room.designToolCalls.isEmpty {
+                if hasConversation || reworking || !room.designToolCalls.isEmpty {
                     let reply = payload.reply?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     let published = String(localized: "Published v\(saved.number).")
                     let text = [reply, published].filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -643,28 +783,65 @@ extension AppState {
         return resolved
     }
 
-    private func designReply<T>(_ original: String, model: AgentModel, cwd: String, room: CodingPlanRoom, run: UUID,
+    private func designReply<T>(_ original: String, plan: CodingPlan, cwd: String, room: CodingPlanRoom, run: UUID,
                                 validateText: @escaping @Sendable (String) throws -> Void = DesignReply.checkStreamingSize,
                                 parse: @MainActor (String) async throws -> T) async throws -> T {
         var prompt = original
+        let initialSteerCount = room.designSteeredSubmissions.count
         for attempt in 0...1 {
             try Task.checkCancellation()
+            let streamID = UUID()
             do {
                 let earlier = room.designToolCalls
-                let reply = try await planningTurn(model: model, prompt: prompt, cwd: cwd,
-                                                   validateText: validateText) { turn in
+                let reply = try await planningTurn(model: plan.designModel, prompt: prompt, cwd: cwd, effort: plan.designEffort,
+                                                   validateText: validateText, streamID: streamID, onSteeringAvailable: { available in
+                    guard room.designRunID == run, room.designInterruptID == nil else { return }
+                    room.designSteeringStreamID = available ? streamID : nil
+                    if available { self.steerQueuedDesign(room) }
+                }) { turn in
                     guard room.designRunID == run else { return }
                     room.designToolCalls = earlier + turn.toolCalls
                 }
+                await finishDesignStream(room, run: run)
                 try Task.checkCancellation()
                 room.designToolCalls = earlier + reply.toolCalls
                 return try await parse(reply.text)
             } catch {
+                await finishDesignStream(room, run: run)
                 try Task.checkCancellation()
                 guard attempt == 0 else { throw error }
-                prompt = CodingPlan.designRetryPrompt(original, error: error)
+                let followUps = room.designSteeredSubmissions.dropFirst(initialSteerCount).map { $0.feedback(in: room) }
+                prompt = CodingPlan.designRetryPrompt(([original] + followUps).joined(separator: "\n\n"), error: error)
             }
         }
         throw CancellationError()
+    }
+
+    private func finishDesignStream(_ room: CodingPlanRoom, run: UUID) async {
+        guard room.designRunID == run else { return }
+        room.designSteeringStreamID = nil
+        await room.designSteerTask?.value
+    }
+}
+
+private extension CodingPlanRoom {
+    var designFollowUpFeedback: String {
+        designSteeredSubmissions.map { "\n\nFollow-up: " + $0.feedback(in: self) }.joined()
+    }
+}
+
+private extension DesignSubmission {
+    func feedback(in room: CodingPlanRoom) -> String {
+        let comments = room.designComments.filter { commentIDs.contains($0.id) }
+        let notes = comments.map { note in
+            let origin = note.webOriginSummary.map { " [\($0)]" } ?? ""
+            return "Location \(note.screenID), element \(note.nodeID) (\(note.nodeLabel))\(origin): \(note.text)"
+        }
+        let findings = issues.map { "Location \($0.screenID ?? ""): \($0.message)" }
+        return ([message.text] + notes + findings).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    func screenIDs(in room: CodingPlanRoom) -> [String] {
+        room.designComments.filter { commentIDs.contains($0.id) }.map(\.screenID) + issues.compactMap(\.screenID)
     }
 }

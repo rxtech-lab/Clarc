@@ -28,7 +28,7 @@ extension AppState {
             throw MemoryDatabaseError(.projectRequired, "Open a chat in a project to use the agent memory database.")
         }
         if let context = agentContext(forSession: sessionKey) {
-            return .init(project: projectID, agent: "profile:\(context.agent.id.uuidString.lowercased())")
+            return .profile(context.agent.id, project: projectID)
         }
         let summary = allSessionSummaries.first { $0.id == resolved || $0.id == sessionKey }
         guard let provider = state?.agentProvider ?? summary?.agentProvider else {
@@ -52,6 +52,32 @@ extension AppState {
             }
             let router = agentMemoryDatabase
             switch name {
+            case "ide__memory_graph_find":
+                try checkMemoryArguments(arguments, keys: ["query"])
+                let query = try memoryString("query", in: arguments) ?? ""
+                let graph = try await AgentGraphMemoryStore.shared.read(scope: scope, in: activeWorkspace.storageURL)
+                let matches = graph.entities.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+                let entities = Array(matches.prefix(20))
+                let ids = Set(entities.map(\.id))
+                let links = graph.relationships.filter { ids.contains($0.source) || ids.contains($0.target) }
+                let relationships = Array(links.prefix(40))
+                let endpoints = Set(relationships.flatMap { [$0.source, $0.target] })
+                return try memoryResult(GraphSearchResult(entities: entities, relationships: relationships,
+                    relatedEntities: graph.entities.filter { endpoints.contains($0.id) && !ids.contains($0.id) },
+                    truncated: matches.count > entities.count || links.count > relationships.count))
+            case "ide__memory_graph_save_entity":
+                try checkMemoryArguments(arguments, keys: ["id", "name"])
+                let id = try graphID("id", arguments)
+                let entity = AgentMemoryGraph.Entity(id: id, name: try requiredMemoryString("name", arguments))
+                let graph = try await AgentGraphMemoryStore.shared.apply(.saveEntity(entity), scope: scope, in: activeWorkspace.storageURL)
+                return try memoryResult(graph.entities.first { $0.id == id })
+            case "ide__memory_graph_save_relationship":
+                try checkMemoryArguments(arguments, keys: ["id", "source", "target", "label"])
+                let id = try graphID("id", arguments)
+                let link = AgentMemoryGraph.Relationship(id: id, source: try graphID("source", arguments),
+                    target: try graphID("target", arguments), label: try requiredMemoryString("label", arguments))
+                let graph = try await AgentGraphMemoryStore.shared.apply(.saveRelationship(link), scope: scope, in: activeWorkspace.storageURL)
+                return try memoryResult(graph.relationships.first { $0.id == id })
             case "ide__memory_list_collections":
                 try checkMemoryArguments(arguments, keys: [])
                 return try memoryResult(await router.collections(scope))
@@ -115,6 +141,19 @@ extension AppState {
         }
         let data = try (value is MemoryDatabaseError ? encoder : JSONEncoder()).encode(value)
         return jsonTextResult(try JSONDecoder().decode(JSONValue.self, from: data))
+    }
+
+    private struct GraphSearchResult: Encodable {
+        let entities: [AgentMemoryGraph.Entity]
+        let relationships: [AgentMemoryGraph.Relationship]
+        let relatedEntities: [AgentMemoryGraph.Entity]
+        let truncated: Bool
+    }
+
+    private func graphID(_ key: String, _ arguments: JSONValue) throws -> UUID {
+        let value = try requiredMemoryString(key, arguments)
+        guard let id = UUID(uuidString: value) else { throw MemoryValidation.invalid("\(key) must be a UUID.") }
+        return id
     }
 
     private func checkMemoryArguments(_ arguments: JSONValue, keys: Set<String>) throws {

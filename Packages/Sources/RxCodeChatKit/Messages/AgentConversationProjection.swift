@@ -32,7 +32,7 @@ public nonisolated enum AgentConversationProjection {
                 if messages[end - 1].isResponseComplete { break }
             }
             let turn = messages[start..<end]
-            if turn.contains(where: \.usesAgentMessagingTools) { usedTools = true }
+            if turn.contains(where: { $0.usesAgentMessagingTools || containsMiniApp($0) }) { usedTools = true }
             if usedTools || turn.contains(where: \.isStreaming) {
                 result += turn.map(visibleMessage)
             } else {
@@ -41,6 +41,12 @@ public nonisolated enum AgentConversationProjection {
             start = end
         }
         return result
+    }
+
+    private static func containsMiniApp(_ message: ChatMessage) -> Bool {
+        message.toolCalls.contains { tool in
+            JSONUITool.matches(tool) && JSONUITool.payload(from: tool.input).presentation == .miniApp
+        }
     }
 
     /// One assistant message with its plain text removed and its messaging

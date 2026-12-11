@@ -7,6 +7,26 @@ import XCTest
 
 @MainActor
 final class MobileAgentPhotoBubbleTests: XCTestCase {
+    func testPhotoViewerStartsFittedInPortraitAndLandscape() {
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 300)).image { renderer in
+            UIColor.systemBlue.setFill()
+            renderer.fill(CGRect(x: 0, y: 0, width: 600, height: 300))
+        }
+        let viewer = MobileZoomableImage.ZoomScrollView(label: "Preview", allowsDoubleTapZoom: true)
+        viewer.update(image: photo, onTap: nil)
+        viewer.frame.size = CGSize(width: 390, height: 700)
+        viewer.layoutIfNeeded()
+        XCTAssertEqual(viewer.zoomScale, 1)
+        XCTAssertEqual(viewer.contentSize, CGSize(width: 390, height: 195))
+        XCTAssertEqual(viewer.contentInset.top, 252.5)
+
+        viewer.frame.size = CGSize(width: 730, height: 300)
+        viewer.layoutIfNeeded()
+        XCTAssertEqual(viewer.zoomScale, 1)
+        XCTAssertEqual(viewer.contentSize, CGSize(width: 600, height: 300))
+        XCTAssertEqual(viewer.contentInset.left, 65)
+    }
+
     private func collection(in view: UIView) -> UICollectionView? {
         if let list = view as? UICollectionView { return list }
         return view.subviews.lazy.compactMap { self.collection(in: $0) }.first

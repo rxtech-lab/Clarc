@@ -16,6 +16,7 @@ struct MobileAssistantView: View {
     /// The selected agent's id, or empty for Flowcy.
     @AppStorage(Self.selectionKey) private var selection = ""
     var onPair: () -> Void
+    var onPairFromComputerPicker: () -> Void
     @State private var editing: MobileAgentEditorDraft?
     @State private var deleting: AgentHubAgent?
     @State private var status: String?
@@ -25,6 +26,8 @@ struct MobileAssistantView: View {
     /// (agent editor or pairing) isn't presented on top of it.
     @State private var afterPickerDismiss: (() -> Void)?
     @State private var showingAgentActions = false
+    @State private var showingPairedComputers = false
+    @State private var pairingAfterComputerPicker = false
     /// Picked in the actions sheet; delivered once the sheet finishes dismissing.
     @State private var pendingAgentAction: MobileAgentAction?
     /// Delivered to the conversation view, which performs it.
@@ -113,7 +116,11 @@ struct MobileAssistantView: View {
         // streamed message re-renders the conversation and its toolbar, which
         // kept rebuilding a toolbar menu so it couldn't be scrolled.
         .sheet(isPresented: $showingAgentActions, onDismiss: {
-            agentAction = pendingAgentAction
+            if pendingAgentAction == .pairedComputers {
+                showingPairedComputers = true
+            } else {
+                agentAction = pendingAgentAction
+            }
             pendingAgentAction = nil
         }) {
             if let agent = selectedAgent {
@@ -132,6 +139,20 @@ struct MobileAssistantView: View {
                 .equatable()
                 .environmentObject(state)
             }
+        }
+        .sheet(isPresented: $showingPairedComputers, onDismiss: {
+            guard pairingAfterComputerPicker else { return }
+            pairingAfterComputerPicker = false
+            onPairFromComputerPicker()
+        }) {
+            MobilePairedComputersView(onSelect: { desktop in
+                await state.switchPairedDesktop(desktop)
+                showingPairedComputers = false
+            }, onPair: {
+                pairingAfterComputerPicker = true
+                showingPairedComputers = false
+            })
+            .mobileSheetPresentation()
         }
         .sheet(item: $editing) { draft in
             MobileAgentEditorSheet(draft: draft) { saved in
@@ -456,13 +477,14 @@ private struct MobileAgentConversationView: View {
         case .viewScreen: state.showingAgentScreen = true
         case .clearMessages: confirmsClear = true
         case .delete: onDelete()
+        case .pairedComputers: break // Presented by the Agent tab after the actions sheet closes.
         }
     }
 }
 
 /// Actions from the agent actions sheet that leave it; pages push inside it.
 private enum MobileAgentAction: Equatable {
-    case edit, viewScreen, clearMessages, delete
+    case edit, viewScreen, pairedComputers, clearMessages, delete
 }
 
 /// The agent's actions, presented as a sheet. Pages (Subagents, Memory, …)
@@ -494,6 +516,8 @@ private struct MobileAgentActionsSheet: View, Equatable {
                 Section {
                     actionRow("Edit Agent…", systemImage: "slider.horizontal.3", .edit)
                     actionRow("View Mac Screen", systemImage: "display", enabled: allowsViewingScreen, .viewScreen)
+                    actionRow("Paired Macs", systemImage: "desktopcomputer", .pairedComputers)
+                        .accessibilityIdentifier("agent-paired-macs")
                 }
                 Section {
                     pageRow("Subagents", systemImage: "person.2", .subagents)

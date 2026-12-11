@@ -370,10 +370,11 @@ private struct AgentMemoryMigrationSheet: View {
 
 struct AgentMemorySettingsLink: View {
     @Environment(SettingsNavigation.self) private var navigation
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Button("Agent Memory Database…", systemImage: "externaldrive") {
-            navigation.open(.general, section: .memory)
+            navigation.open(.general, section: .memory, using: openSettings)
         }
     }
 }

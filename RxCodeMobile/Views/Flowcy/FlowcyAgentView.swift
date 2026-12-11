@@ -49,6 +49,7 @@ struct FlowcyAgentView: View {
                 transcript
             }
         }
+        .jsonUIMiniAppPresentation()
         .environment(\.onJSONUIAction) { action in
             MobileHaptics.buttonTap()
             presentedCardDetail = MobileCardDetailTarget(
@@ -191,6 +192,13 @@ struct FlowcyAgentView: View {
                 }
                 composer
                     .frame(maxWidth: .infinity)
+                    .projectMentionSuggestions(
+                        text: $prompt,
+                        selection: $promptSelection,
+                        selectedMentions: $selectedProjectMentions,
+                        cloudAccountID: cloud.projectSearchAccountID,
+                        isEnabled: composerFocused && voiceSession.mode == .idle
+                    )
                 if agent.isStreaming {
                     MobileComposerSideButton(title: "Cancel", systemImage: "stop.fill", tint: .red) {
                         agent.cancel()
@@ -209,15 +217,9 @@ struct FlowcyAgentView: View {
             .frame(maxWidth: 820)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            .floatingProjectMentions(
-                text: $prompt,
-                selection: $promptSelection,
-                selectedMentions: $selectedProjectMentions,
-                cloudAccountID: cloud.projectSearchAccountID,
-                isEnabled: voiceSession.mode == .idle
-            )
             .mobileKeyboardAvoidanceFallback(isActive: composerFocused)
         }
+        .mobileProjectMentionOverlay()
         .alert("Could Not Complete Chat", isPresented: Binding(get: { agent.error != nil }, set: { if !$0 { agent.error = nil } })) {
             Button("OK", role: .cancel) { agent.error = nil }
         } message: { Text(agent.error ?? "") }

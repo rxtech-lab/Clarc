@@ -16,6 +16,9 @@
     {
       "selectedTests" : [
         "MobileAgentComposerUITests/testPhotosAndMultilineCaptionStayAboveSoftwareKeyboard()",
+        "MobileAgentComposerUITests/testFirstAgentMessageSupportsProjectSuggestionsAndPhotoPaste()",
+        "MobileAgentComposerUITests/testNativePhotoAndTextPasteUseTheAgentComposer()",
+        "MobileAgentComposerUITests/testProjectSuggestionsStayAboveComposerAndKeyboard()",
         "MobileAgentScreenUITests/testFullScreenViewerForwardsKeyboardAndPointerInput()",
         "MobileNativeReorderingUITests/testOnlyDeliberateHoldLiftsTaskCard()",
         "TaskDetailSheetUITests/testTaskAndStoryCardsOpenDismissibleDetailSheets()",

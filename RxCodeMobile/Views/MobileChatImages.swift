@@ -186,20 +186,18 @@ struct MobileChatImage: View {
                 Group {
                     if usesBubbleStyle {
                         let size = MobileAgentPhoto.size(ofPixels: pixels)
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(.quaternary)
+                        MobileChatImagePlaceholder(cornerRadius: 20)
                             .frame(width: size.width, height: size.height)
                     } else {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(.quaternary)
+                        MobileChatImagePlaceholder(cornerRadius: 12)
                             .aspectRatio(pixels.width / pixels.height, contentMode: .fit)
                             .frame(maxWidth: 260, maxHeight: 240)
                     }
                 }
-                .accessibilityLabel("Loading image…")
             } else {
                 // The size is unknown until the download finishes.
-                ProgressView("Loading image…")
+                MobileChatImagePlaceholder(cornerRadius: usesBubbleStyle ? 20 : 12)
+                    .frame(width: 240, height: 150)
                     .background { MobileRowResizerAnchor(resizer: resizer).accessibilityHidden(true) }
             }
         }
@@ -285,6 +283,45 @@ final class MobileChatPhotoWarmer {
     }
 }
 
+private struct MobileChatImagePlaceholder: View {
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius)
+            .fill(Color.accentColor.opacity(0.06).gradient)
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .strokeBorder(.tint.opacity(0.16))
+            }
+            .overlay {
+                ViewThatFits {
+                    VStack(spacing: 12) {
+                        Image(systemName: "photo")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(.tint)
+                            .frame(width: 50, height: 50)
+                            .background(.tint.opacity(0.10), in: .rect(cornerRadius: 15))
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading image…")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .padding(8)
+                    ProgressView().controlSize(.small).padding(4)
+                    Color.clear
+                }
+                .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading image…")
+            .accessibilityIdentifier("agent-image-loading")
+    }
+}
+
 private struct MobileChatPhotoViewer: View {
     let file: URL
     let title: String
@@ -294,13 +331,13 @@ private struct MobileChatPhotoViewer: View {
 
     var body: some View {
         ZStack {
-            Color.black
+            Color.black.ignoresSafeArea()
             if let image = original ?? thumbnail {
-                MobileZoomableImage(image: image, label: title, startsFilled: true)
+                MobileZoomableImage(image: image, label: title, allowsDoubleTapZoom: true)
             }
         }
-        .ignoresSafeArea()
-        .overlay(alignment: .top) {
+        .preferredColorScheme(.dark)
+        .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
                 Text(verbatim: title)
                     .font(.headline)
@@ -319,7 +356,7 @@ private struct MobileChatPhotoViewer: View {
                 .controlSize(.large)
             }
             .padding(.horizontal)
-            .padding(.top, 12)
+            .padding(.vertical, 8)
         }
         .task(id: file) {
             let url = file

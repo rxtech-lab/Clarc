@@ -549,6 +549,16 @@
         }
       }
     },
+    "%@ (%lld)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ (%2$lld)"
+          }
+        }
+      }
+    },
     "%@ (current branch)" : {
 
     },
@@ -2338,6 +2348,9 @@
     "A forecast needs two completed days of activity and at least three isolated cost measurements for each active model. Partial days and overlapping task costs are excluded." : {
 
     },
+    "A fresh chat starts with this plan." : {
+
+    },
     "A local decision model that rates how risky an agent's action is." : {
       "localizations" : {
         "ko" : {
@@ -2908,6 +2921,9 @@
         }
       }
     },
+    "Add an entity, then connect it to others with relationships." : {
+
+    },
     "Add another view…" : {
 
     },
@@ -2980,6 +2996,9 @@
           }
         }
       }
+    },
+    "Add Entity" : {
+
     },
     "Add Extension" : {
 
@@ -3248,6 +3267,9 @@
           }
         }
       }
+    },
+    "Add Relationship" : {
+
     },
     "Add Relay Server" : {
       "localizations" : {
@@ -3717,6 +3739,9 @@
         }
       }
     },
+    "Agent default" : {
+
+    },
     "Agent deleted" : {
 
     },
@@ -3724,6 +3749,9 @@
 
     },
     "Agent Media Tools" : {
+
+    },
+    "Agent Memory" : {
 
     },
     "Agent Memory Database" : {
@@ -7853,6 +7881,9 @@
     "Collapsed" : {
 
     },
+    "Collection" : {
+
+    },
     "Color" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8955,6 +8986,9 @@
     "Could Not Link Project" : {
 
     },
+    "Could Not Load Documents" : {
+
+    },
     "Could not load published versions." : {
       "localizations" : {
         "zh-Hans" : {
@@ -8990,6 +9024,9 @@
           }
         }
       }
+    },
+    "Could Not Read Memory Scopes" : {
+
     },
     "Could not read the selected file." : {
       "localizations" : {
@@ -10693,6 +10730,9 @@
     "Delete Download…" : {
 
     },
+    "Delete Entity…" : {
+
+    },
     "Delete Environment" : {
       "localizations" : {
         "ko" : {
@@ -10710,6 +10750,9 @@
       }
     },
     "Delete from %@…" : {
+
+    },
+    "Delete from Graph Memory?" : {
 
     },
     "Delete Hook" : {
@@ -10825,6 +10868,9 @@
           }
         }
       }
+    },
+    "Delete Relationship…" : {
+
     },
     "Delete Secret" : {
       "localizations" : {
@@ -11676,6 +11722,9 @@
         }
       }
     },
+    "Documents saved by this agent in this scope will appear here." : {
+
+    },
     "Don't notify" : {
       "localizations" : {
         "zh-Hans" : {
@@ -12428,6 +12477,9 @@
     "Edit Plan" : {
 
     },
+    "Edit Relationship…" : {
+
+    },
     "Edit Relay Server" : {
       "localizations" : {
         "ko" : {
@@ -13025,6 +13077,12 @@
 
     },
     "Enter the repositories whose workflow queue times you want to monitor." : {
+
+    },
+    "Entities" : {
+
+    },
+    "Entity" : {
 
     },
     "Env File" : {
@@ -13992,6 +14050,9 @@
 
     },
     "Find Again on Next Run…" : {
+
+    },
+    "Find Entities" : {
 
     },
     "Find stories" : {
@@ -15043,6 +15104,12 @@
 
     },
     "Grant Screen Recording Access…" : {
+
+    },
+    "Graph DB" : {
+
+    },
+    "Graph Memory" : {
 
     },
     "Hang Up" : {
@@ -16560,6 +16627,9 @@
     "Interrupt" : {
 
     },
+    "Interrupt and send now" : {
+
+    },
     "Interrupt and Send Now" : {
 
     },
@@ -17595,6 +17665,9 @@
       }
     },
     "Loading Flowcy voices…" : {
+
+    },
+    "Loading Graph…" : {
 
     },
     "Loading history…" : {
@@ -18681,6 +18754,9 @@
           }
         }
       }
+    },
+    "Memory Type" : {
+
     },
     "Menu bar" : {
 
@@ -20328,6 +20404,9 @@
         }
       }
     },
+    "No Documents Yet" : {
+
+    },
     "No Downloads" : {
 
     },
@@ -20358,6 +20437,9 @@
       }
     },
     "No Enabled Extensions" : {
+
+    },
+    "No Entities Yet" : {
 
     },
     "No environment variables defined" : {
@@ -20516,6 +20598,9 @@
       }
     },
     "No matching branches" : {
+
+    },
+    "No Matching Entities" : {
 
     },
     "No matching memories" : {
@@ -20837,6 +20922,9 @@
 
     },
     "No Recorded Session" : {
+
+    },
+    "No relationships yet" : {
 
     },
     "No relay server configured" : {
@@ -21570,6 +21658,9 @@
           }
         }
       }
+    },
+    "NoSQL" : {
+
     },
     "Not a Git repository" : {
       "extractionState" : "stale",
@@ -23830,6 +23921,9 @@
     "Previews and speech use your Flowcy account allowance." : {
 
     },
+    "Previous Project" : {
+
+    },
     "Previously assigned Mac" : {
       "localizations" : {
         "zh-Hans" : {
@@ -25110,6 +25204,12 @@
     "Rejected" : {
 
     },
+    "Relationship" : {
+
+    },
+    "Relationships for %@" : {
+
+    },
     "Relay" : {
       "localizations" : {
         "ko" : {
@@ -25747,6 +25847,9 @@
           }
         }
       }
+    },
+    "Rename Entity…" : {
+
     },
     "Rename or delete types, labels, versions and milestones" : {
       "localizations" : {
@@ -27309,6 +27412,9 @@
     "Saving credentials…" : {
 
     },
+    "Saving Graph…" : {
+
+    },
     "Saving rating…" : {
 
     },
@@ -28270,6 +28376,9 @@
     "Select an element, then right-click to comment or refine" : {
 
     },
+    "Select an Entity" : {
+
+    },
     "Select an MCP server" : {
 
     },
@@ -28546,6 +28655,9 @@
           }
         }
       }
+    },
+    "Send now" : {
+
     },
     "Send Now" : {
 
@@ -30612,9 +30724,6 @@
         }
       }
     },
-    "Start a fresh chat with this plan." : {
-
-    },
     "Start a run of this task now" : {
 
     },
@@ -30924,6 +31033,9 @@
       }
     },
     "Stop Window Preview" : {
+
+    },
+    "Stopping current response…" : {
 
     },
     "Storage and Cache" : {
@@ -31863,6 +31975,9 @@
     "That display is not connected." : {
 
     },
+    "The ACP client didn’t confirm delivery. Check the response before sending this instruction again." : {
+
+    },
     "The agent didn't return a valid branch name. Try again or enter a name manually." : {
 
     },
@@ -32179,6 +32294,9 @@
 
     },
     "The downloaded Chrome archive did not contain the Chrome executable." : {
+
+    },
+    "The entity and its connected relationships will be deleted." : {
 
     },
     "The extension archive couldn’t be extracted: %@" : {
@@ -34435,6 +34553,12 @@
 
     },
     "Use Manage Extensions to enable an installed contributor, or ask an agent to create one in a project chat." : {
+
+    },
+    "Use plan host (%@)" : {
+
+    },
+    "Use plan host (%@) ✓" : {
 
     },
     "Use planner as host" : {

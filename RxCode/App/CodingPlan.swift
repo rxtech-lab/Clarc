@@ -79,12 +79,15 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
     var approvedDesignVersionID: UUID?
     var designPlatform: DesignPlatform?
     var designModelOverride: AgentModel?
+    var designEffortsByModel: [String: String]?
     var lastError: String?
     var updatedAt: Date?
     var storyboardChat: [PlanStudioMessage]?
     var designChat: [PlanStudioMessage]?
+    var queuedDesignSubmissions: [DesignSubmission]?
 
     var designModel: AgentModel { designModelOverride ?? configuration.host }
+    var designEffort: String? { designEffortsByModel?[designModel.key] }
 
     var planningStatus: String {
         if approvedVersionID != nil { return "approved" }

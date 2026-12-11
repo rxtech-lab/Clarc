@@ -122,6 +122,7 @@ final class TranscriptScrollSurface: NSObject {
         guard let table, let clip = table.enclosingScrollView?.contentView else { return }
         let offset = clip.bounds.minY
         guard offset != lastOffsetY else { return }
+        let movedDown = offset > lastOffsetY
         lastOffsetY = offset
         let visible = clip.documentVisibleRect
         // AppKit normally invalidates only the newly exposed strip. Redraw the
@@ -129,8 +130,15 @@ final class TranscriptScrollSurface: NSObject {
         table.setNeedsDisplay(visible)
         guard table.bounds.height > clip.bounds.height,
               liveScrolling || hasWheelInput(in: clip) else { return }
+        // Only a move toward the end returns the reader to the live edge, and
+        // only a viewport above the end leaves it. A move up that still ends at
+        // the end is AppKit's rubber band springing back, or a clamp after the
+        // document shrank: neither is the reader choosing a place, so it must
+        // not release or re-pin the live turn.
+        let reachedEnd = visible.maxY >= table.bounds.maxY - 1
+        guard movedDown || !reachedEnd else { return }
         liveFollow.cancel()
-        reportScroll(in: table, visible: visible, atBottom: visible.maxY >= table.bounds.maxY - 1)
+        reportScroll(in: table, visible: visible, atBottom: reachedEnd)
     }
 
     private func reportScroll(in table: NSTableView, visible: CGRect, atBottom: Bool) {
@@ -171,8 +179,10 @@ final class TranscriptScrollSurface: NSObject {
         }
         scroll.scrollWheel(with: event)
         let after = clip.documentVisibleRect
-        if after.minY != before.minY {
-            reportScroll(in: table, visible: after, atBottom: after.maxY >= table.bounds.maxY - 1)
+        // Apply the same rule as a scroll over the transcript itself.
+        let reachedEnd = after.maxY >= table.bounds.maxY - 1
+        if after.minY != before.minY, after.minY > before.minY || !reachedEnd {
+            reportScroll(in: table, visible: after, atBottom: reachedEnd)
         }
     }
 }

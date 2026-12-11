@@ -585,7 +585,7 @@ struct AgentJobDetailSheet: View {
 
 // MARK: - Memory
 
-private struct AgentMemoryView: View {
+struct AgentDefaultMemoryView: View {
     @Environment(AppState.self) private var state
     let agent: AgentProfile
     @State private var deleting: AgentMemoryNote?

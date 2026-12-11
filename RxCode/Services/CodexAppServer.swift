@@ -60,6 +60,8 @@ actor CodexAppServer {
     /// its absence is what makes `steer` decline rather than write into a
     /// turn the app server has already closed.
     var activeTurns: [UUID: ActiveTurn] = [:]
+    private var nextSteerRequestID = 100
+    private var pendingSteerReplies: [UUID: [String: CheckedContinuation<Bool, Never>]] = [:]
     var stderrBuffers: [UUID: String] = [:]
     var notificationMethodCounts: [String: Int] = [:]
     /// Reference to the permission server for in-band permission requests.
@@ -99,11 +101,9 @@ actor CodexAppServer {
     /// and the write, it rejects the request rather than misapplying it to
     /// whatever turn came next.
     ///
-    /// Returns `false` when this stream has no live turn, which is the caller's
-    /// cue to deliver the message as its own turn instead. The write itself is
-    /// fire-and-forget — the turn's own event loop owns the response channel,
-    /// and a rejection surfaces there as an `error` notification.
-    func steer(streamId: UUID, prompt: String) -> Bool {
+    /// Waits for the server's reply. The caller can send the message in a new
+    /// turn if the server rejects it or the stream closes before confirmation.
+    func steer(streamId: UUID, prompt: String) async -> Bool {
         guard let turn = activeTurns[streamId], let stdin = running[streamId]?.stdin else {
             logger.info("[CodexAppServer] steer declined, no live turn stream=\(streamId)")
             return false
@@ -116,17 +116,28 @@ actor CodexAppServer {
                 "text": .string(prompt),
             ])]),
         ])
-        do {
-            try Self.writeJSONLine(
-                Self.request(id: Self.steerRequestId, method: "turn/steer", params: params),
-                to: stdin
-            )
-            logger.info("[CodexAppServer] steered stream=\(streamId) turn=\(turn.turnId, privacy: .public) promptLen=\(prompt.count)")
-            return true
-        } catch {
-            logger.warning("[CodexAppServer] steer failed stream=\(streamId): \(error.localizedDescription)")
-            return false
+        let requestID = nextSteerRequestID
+        nextSteerRequestID += 1
+        return await withCheckedContinuation { reply in
+            do {
+                try Self.writeJSONLine(Self.request(id: requestID, method: "turn/steer", params: params), to: stdin)
+                pendingSteerReplies[streamId, default: [:]][String(requestID)] = reply
+            } catch {
+                logger.warning("[CodexAppServer] steer failed stream=\(streamId): \(error.localizedDescription)")
+                reply.resume(returning: false)
+            }
         }
+    }
+
+    func resolveSteerReply(streamId: UUID, id: String, response: [String: JSONValue]) {
+        guard let reply = pendingSteerReplies[streamId]?.removeValue(forKey: id) else { return }
+        let turnID = response["result"]?["turnId"]?.stringValue
+        let accepted = (response["error"] == nil || response["error"] == .null)
+            && turnID != nil && turnID == activeTurns[streamId]?.turnId
+        if !accepted {
+            logger.info("[CodexAppServer] steer declined by the app server stream=\(streamId)")
+        }
+        reply.resume(returning: accepted)
     }
 
     static var candidatePaths: [String] {
@@ -228,6 +239,9 @@ actor CodexAppServer {
 
     func finalize(streamId: UUID) {
         clearActiveTurn(streamId: streamId)
+        if let pending = pendingSteerReplies.removeValue(forKey: streamId) {
+            for reply in pending.values { reply.resume(returning: false) }
+        }
         guard let entry = running.removeValue(forKey: streamId) else { return }
         try? entry.stdin.close()
         if entry.process.isRunning {
