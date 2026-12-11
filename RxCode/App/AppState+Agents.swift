@@ -415,7 +415,7 @@ extension AppState {
     // MARK: - MCP Actions
 
     func refreshMCPServers() async {
-        await ideMCPServer.notifyToolsChanged()
+        await managedMCPToolsDidChange()
         let revision = mcpStateRevision
         let mcp = mcp
         mcpIsLoading = true

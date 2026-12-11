@@ -425,6 +425,16 @@ private struct MobileAgentConversationView: View {
         Group {
             if let sessionID {
                 MobileChatView(sessionID: sessionID, showsThreadToolbar: false, attachmentAgent: agent)
+                    .agentMessageDeletion(enabled: state.isPaired) { deletion in
+                        let peer = state.pairedDesktopPubkey
+                        let result = try await state.performAgentRequest(.init(
+                            operation: .deleteMessage, messageDeletion: deletion,
+                            messageSessionID: state.resolveSessionID(sessionID)
+                        ))
+                        if state.pairedDesktopPubkey == peer {
+                            state.applyAgentMessageDeletion(deletion, session: result.sessionID ?? sessionID)
+                        }
+                    }
                     .id(sessionID)
             } else {
                 MobileAgentFirstMessageView(agent: agent) { startedSessionID = $0 }

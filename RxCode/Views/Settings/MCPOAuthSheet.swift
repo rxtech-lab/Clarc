@@ -120,7 +120,7 @@ struct MCPOAuthSheet: View {
                     do {
                         let account = try await serverAccount()
                         try await appState.mcp.oauth.signOut(account)
-                        await appState.ideMCPServer.notifyToolsChanged()
+                        await appState.managedMCPToolsDidChange()
                         await onComplete()
                         dismiss()
                     } catch { self.error = error.localizedDescription }
@@ -148,7 +148,7 @@ struct MCPOAuthSheet: View {
                 NSApp.activate(ignoringOtherApps: true)
                 status = "Finishing sign-in…"
                 try await appState.mcp.oauth.complete(authorization, callback: callback)
-                await appState.ideMCPServer.notifyToolsChanged()
+                await appState.managedMCPToolsDidChange()
                 await onComplete()
                 dismiss()
             } catch is CancellationError {

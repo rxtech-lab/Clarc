@@ -50,7 +50,12 @@ extension CodexAppServer {
             var rawLineCount = 0
             var inventoryCheck = BridgedMCPInventory(requiresBridge: hasIDEBridge)
 
+            var threadConfig: [String: JSONValue]?
+            var resumingThread = false
+
             func openThread(config: [String: JSONValue]? = nil) throws {
+                threadConfig = config
+                resumingThread = activeThreadId != nil
                 let method = activeThreadId == nil ? "thread/start" : "thread/resume"
                 var params = activeThreadId == nil
                     ? threadStartParams(threadId: nil, cwd: cwd, permissionMode: permissionMode, planMode: planMode,
@@ -100,7 +105,15 @@ extension CodexAppServer {
                         }
                         try openThread(config: config)
                     case "2":
-                        let method = threadId == nil ? "thread/start" : "thread/resume"
+                        let method = resumingThread ? "thread/resume" : "thread/start"
+                        if resumingThread, Self.isMissingRollout(object["error"]) {
+                            // A thread whose first turn never started has no rollout
+                            // on disk, so there is no history to resume. Start fresh.
+                            logger.warning("[CodexAppServer] thread \(activeThreadId ?? "", privacy: .public) has no rollout; starting a new thread")
+                            activeThreadId = nil
+                            try openThread(config: threadConfig)
+                            continue
+                        }
                         let reply = try result(for: method)
                         guard let resolvedID = Self.threadId(from: reply) ?? activeThreadId, !resolvedID.isEmpty else {
                             throw CodexError.startupFailed(method: method, directory: cwd, detail: "The app server returned no thread ID.")
@@ -119,11 +132,20 @@ extension CodexAppServer {
                         guard let resolvedID = activeThreadId else { throw Self.mcpStartupError(cwd, "Missing thread ID.") }
                         if id == "5" {
                             let inventory = try result(for: "mcpServerStatus/list")
-                            if let cursor = try inventoryCheck.nextCursor(after: inventory, cwd: cwd) {
-                                let params: [String: JSONValue] = ["threadId": .string(resolvedID), "cursor": .string(cursor),
-                                                                   "detail": .string("toolsAndAuthOnly")]
+                            var params: [String: JSONValue] = ["threadId": .string(resolvedID), "detail": .string("toolsAndAuthOnly")]
+                            switch try inventoryCheck.advance(after: inventory, cwd: cwd) {
+                            case .nextPage(let cursor):
+                                params["cursor"] = .string(cursor)
                                 try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: params), to: handles.stdin)
                                 continue
+                            case .retry:
+                                // Codex connects MCP servers asynchronously after
+                                // thread/start; poll until the bridge settles.
+                                try await Task.sleep(for: BridgedMCPInventory.retryDelay)
+                                try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: params), to: handles.stdin)
+                                continue
+                            case .ready:
+                                break
                             }
                         }
                         if !turnStarted {

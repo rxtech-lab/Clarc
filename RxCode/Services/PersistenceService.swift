@@ -199,6 +199,17 @@ actor PersistenceService: AppStatePersistenceService {
     /// - `.cliBacked` → CLI jsonl
     /// - `.legacyRxCode` / `.codexAppServer` / `.acpAgent` → RxCode's global json
     func loadFullSession(summary: ChatSession.Summary, cwd: String) async -> ChatSession? {
+        guard var session = await loadSessionAndPhotos(summary: summary, cwd: cwd) else { return nil }
+        let deletions = await threadReader?.agentMessageDeletions(sessionID: summary.id) ?? [:]
+        if !deletions.isEmpty {
+            for index in session.messages.indices {
+                session.messages[index].mergeAgentBubbleDeletions(deletions[session.messages[index].id])
+            }
+        }
+        return session
+    }
+
+    private func loadSessionAndPhotos(summary: ChatSession.Summary, cwd: String) async -> ChatSession? {
         let photos = await threadReader?.agentPhotoMessages(sessionID: summary.id) ?? []
         if summary.hasUnfinishedTurn == true, let messages = await threadReader?.unfinishedMessages(sessionID: summary.id) {
             var session = summary.makeSession()

@@ -408,6 +408,8 @@ public struct SnapshotPayload: Codable, Sendable {
     public let activeSessionHasMore: Bool?
     /// The transcript revision at the start of an Agent history read.
     public let agentRelayRevision: UInt64?
+    /// Deletions outside the latest page still apply to the phone's cached history.
+    public let activeSessionAgentMessageDeletions: [UUID: Set<String>]?
     /// Current git branch resolved per project on the desktop. Mobile uses this
     /// to surface "you're about to create a thread on branch X" when starting
     /// a new thread. Missing entries mean the project isn't a git repo or the
@@ -456,7 +458,8 @@ public struct SnapshotPayload: Codable, Sendable {
         webProxy: MobileWebProxyInfo? = nil,
         seq: UInt64? = nil,
         voiceCalls: VoiceCallCapabilities? = nil,
-        agentRelayRevision: UInt64? = nil
+        agentRelayRevision: UInt64? = nil,
+        activeSessionAgentMessageDeletions: [UUID: Set<String>]? = nil
     ) {
         self.voiceCalls = voiceCalls
         self.projects = projects
@@ -472,6 +475,7 @@ public struct SnapshotPayload: Codable, Sendable {
         self.activeSessionMessages = activeSessionMessages
         self.activeSessionHasMore = activeSessionHasMore
         self.agentRelayRevision = agentRelayRevision
+        self.activeSessionAgentMessageDeletions = activeSessionAgentMessageDeletions
         self.projectBranches = projectBranches
         self.usage = usage
         self.hostMetrics = hostMetrics
@@ -483,7 +487,7 @@ public struct SnapshotPayload: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case projects, sessions, branchBriefings, briefingPlans, briefingDocuments, usageDashboard, threadSummaries, ciStatuses, settings
-        case activeSessionID, activeSessionMessages, activeSessionHasMore, agentRelayRevision, projectBranches
+        case activeSessionID, activeSessionMessages, activeSessionHasMore, agentRelayRevision, activeSessionAgentMessageDeletions, projectBranches
         case usage, hostMetrics, runProfiles, runTasks, webProxy, seq, voiceCalls
     }
 
@@ -502,6 +506,7 @@ public struct SnapshotPayload: Codable, Sendable {
         activeSessionMessages = try c.decodeIfPresent([ChatMessage].self, forKey: .activeSessionMessages)
         activeSessionHasMore = try c.decodeIfPresent(Bool.self, forKey: .activeSessionHasMore)
         agentRelayRevision = try c.decodeIfPresent(UInt64.self, forKey: .agentRelayRevision)
+        activeSessionAgentMessageDeletions = try c.decodeIfPresent([UUID: Set<String>].self, forKey: .activeSessionAgentMessageDeletions)
         projectBranches = try c.decodeIfPresent([ProjectBranchInfo].self, forKey: .projectBranches)
         usage = try c.decodeIfPresent(MobileUsageSnapshot.self, forKey: .usage)
         hostMetrics = try c.decodeIfPresent(HostMetricsSnapshot.self, forKey: .hostMetrics)

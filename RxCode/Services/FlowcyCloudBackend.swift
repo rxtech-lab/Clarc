@@ -131,7 +131,10 @@ actor FlowcyCloudBackend: AgentBackend {
         var tools = terminalEnabled ? [FlowcyToolCall.terminalDefinition] : []
         if storyboardEnabled { tools.append(FlowcyToolCall.storyboardDefinition) }
         if questionEnabled { tools.append(FlowcyToolCall.questionDefinition) }
-        tools += managedTools.map { .object(["name": .string($0.name), "description": .string($0.description), "inputSchema": $0.inputSchema]) }
+        tools += managedTools.map {
+            .object(["name": .string($0.name), "description": .string(String($0.description.prefix(10_000))),
+                     "inputSchema": $0.inputSchema])
+        }
         let managedNames = Set(managedTools.map(\.name))
         var fields: [String: JSONValue] = ["messages": .array(messages), "tools": .array(tools)]
         if let model, model != AgentModel.flowcyDefaultID { fields["modelId"] = .string(model) }
@@ -184,8 +187,11 @@ actor FlowcyCloudBackend: AgentBackend {
             $0.name.hasPrefix("mcp_route_") && $0.inputSchema["type"]?.stringValue == "object"
         }
         let slots = 32 - (terminalEnabled ? 1 : 0) - (questionEnabled ? 1 : 0)
-        let managedTools = Array(availableMCPTools.prefix(slots))
+        let offersMCPSearch = availableMCPTools.count > slots
+        let toolLimit = slots - (offersMCPSearch ? 1 : 0)
+        var matchingTools = Array(availableMCPTools.prefix(toolLimit))
         while true {
+            let managedTools = matchingTools + (offersMCPSearch ? [FlowcyToolCall.searchMCPTools] : [])
             let step: ModelStep
             do {
                 step = try await modelStep(model: request.model, messages: messages, terminalEnabled: terminalEnabled,
@@ -214,7 +220,21 @@ actor FlowcyCloudBackend: AgentBackend {
                 continuation.yield(.assistant(AssistantMessage(role: "assistant", content: [
                     .toolUse(id: call.localID(streamID: request.streamId), name: call.displayName, input: call.input),
                 ])))
-                let result = try await call.execute(request: request, sessionID: permissionSessionID, permission: permission)
+                let result: UserMessage
+                if let query = call.mcpSearchQuery {
+                    let matches = FlowcyToolCall.matchingMCPTools(availableMCPTools, query: query)
+                    matchingTools = Array(matches.prefix(toolLimit))
+                    let output: JSONValue = .object([
+                        "matched": .number(Double(matches.count)),
+                        "available_next": .array(matchingTools.map { .object([
+                            "name": .string($0.name), "description": .string($0.description)
+                        ]) })
+                    ])
+                    result = UserMessage(toolUseId: call.localID(streamID: request.streamId),
+                                         content: output.prettyJSONString, isError: false)
+                } else {
+                    result = try await call.execute(request: request, sessionID: permissionSessionID, permission: permission)
+                }
                 continuation.yield(.user(result))
                 results.append(call.resultPart(result.content, isError: result.isError))
             }

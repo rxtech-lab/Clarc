@@ -14,7 +14,8 @@ struct AgentWorkspaceConversationView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let sessionID = window.currentSessionId
+        return VStack(spacing: 0) {
             AgentPageHeader(sidebarVisible: $sidebarVisible) {
                 if let project, !project.isGlobalChat {
                     Label(project.name, systemImage: "folder")
@@ -49,6 +50,10 @@ struct AgentWorkspaceConversationView: View {
             .environment(\.showsTranscriptMessageSlider, false)
             .modifier(DesktopAgentPhotoRendering())
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .agentMessageDeletion(enabled: namedConversation && sessionID != nil) { deletion in
+                guard let sessionID else { return }
+                try await appState.deleteAgentConversationMessage(deletion, in: sessionID)
+            }
             .modifier(ChatDetailModifiers())
         }
         .accessibilityElement(children: .contain)

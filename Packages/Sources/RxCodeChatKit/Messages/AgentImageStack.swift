@@ -337,9 +337,15 @@ struct AgentImageStack: View {
 
     @ViewBuilder
     private func interactiveDeck(_ orientations: [ImageOrientation]) -> some View {
-        if images.indices.contains(index), let quote = images[index].quote, actions != nil {
-            AgentBubbleInteraction(text: quote, isImage: true, ownMessageID: isOutgoing ? images[index].message.id : nil,
-                                   reactions: reactions[quote] ?? .init(), actions: actions) {
+        if images.indices.contains(index) {
+            let photo = images[index]
+            let quote = photo.quote
+            let deletion = photo.message.isStreaming ? nil : AgentMessageDeletion(
+                messageID: photo.message.id, bubbleID: agentAttachmentBubbleID(photo.attachment.path)
+            )
+            AgentBubbleInteraction(text: quote ?? "", isImage: true, ownMessageID: isOutgoing ? photo.message.id : nil,
+                                   reactions: quote.flatMap { reactions[$0] } ?? .init(),
+                                   actions: quote == nil ? nil : actions, deletion: deletion) {
                 photos(orientations)
             }
             .accessibilityIdentifier("agent-image-stack")

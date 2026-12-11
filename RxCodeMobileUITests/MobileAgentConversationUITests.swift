@@ -6,6 +6,51 @@ import XCTest
 
 final class MobileAgentConversationUITests: XCTestCase {
     @MainActor
+    func testLongPressDeletesOnlyTheSelectedAgentBubble() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Nova")
+        let sessionID = UUID().uuidString
+        let session = SessionSummary(id: sessionID, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                     isPinned: false, isArchived: false, isStreaming: false)
+        let reply = ChatMessage(role: .assistant, content: "Delete this bubble.\n\nKeep this bubble.", isResponseComplete: true)
+        let fixtures = MockFixtures(projects: [], sessions: [session], branchBriefings: [], briefingPlans: [],
+                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [sessionID: [reply]],
+                                    agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: sessionID)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString]
+        app.launch()
+        let agentTab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        agentTab.tap()
+        let bubbles = app.descendants(matching: .any).matching(identifier: "agent-bubble-incoming")
+        let selected = bubbles.matching(NSPredicate(format: "label CONTAINS %@", "Delete this bubble.")).firstMatch
+        let retained = bubbles.matching(NSPredicate(format: "label CONTAINS %@", "Keep this bubble.")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(retained.exists)
+        selected.press(forDuration: 0.6)
+        let delete = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        keepScreenshot("iPhone Agent message context menu", in: app)
+        delete.tap()
+        let confirmation = app.alerts["Delete Message?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["Delete"].tap()
+        XCTAssertTrue(selected.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(retained.exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        agentTab.tap()
+        XCTAssertTrue(retained.waitForExistence(timeout: 15))
+        XCTAssertFalse(selected.exists)
+    }
+
+    @MainActor
     func testOpensMiniAppAndUpdatesItsLocalPreview() throws {
         continueAfterFailure = false
         let agent = AgentProfile(name: "Nova")

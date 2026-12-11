@@ -58,7 +58,7 @@ extension CodexAppServer {
     /// act on the Mac. Servers besides RxCode's own are already disabled.
     static func toolRoleOverrides(_ role: AgentToolRole) -> [String] {
         guard role == .mainAgent else { return [] }
-        let features = ["shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "apps", "plugins", "browser_use", "browser_use_external", "in_app_browser",
+        let features = ["shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "in_app_browser",
                         "computer_use", "image_generation", "code_mode", "hooks"]
         return features.flatMap { ["-c", "features.\($0)=false"] }
     }
@@ -185,6 +185,14 @@ extension CodexAppServer {
     Do not store completed work, build results, files changed, available \
     tools, routine requests, or other transient task details.
     """
+
+    /// True when `thread/resume` failed because Codex never persisted the thread,
+    /// which happens when the thread's first turn never started.
+    static func isMissingRollout(_ error: JSONValue?) -> Bool {
+        guard let error, !error.isNull else { return false }
+        let message = error["message"]?.stringValue ?? error.stringValue ?? ""
+        return message.localizedCaseInsensitiveContains("no rollout found")
+    }
 
     /// True when the `rxcode-ide` MCP bridge is present in the `-c` overrides.
     static func includesIDEServer(_ overrides: [String]) -> Bool {

@@ -122,7 +122,7 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
     @MainActor private static func agentItems(for messages: [ChatMessage], groupPhotos: Bool = false) -> [ChatTranscriptListItem] {
         let folded = foldingTapbacks(messages)
         let rows: [ChatTranscriptListItem] = folded.messages.compactMap { message in
-            guard !message.isLegacyAgentNotice, !message.isCompactBoundary else { return nil }
+            guard !message.hidesAgentBubble(), !message.isLegacyAgentNotice, !message.isCompactBoundary else { return nil }
             var visible = message
             // show_ui is a message to the user. Its rendered content, like
             // text and attachments, remains part of the conversation.
@@ -200,7 +200,7 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
                 continue
             }
             if let index = rowIndices["message-\(message.id.uuidString)"], case .message(let source) = rows[index].kind {
-                let images = source.attachmentPaths.filter(\.isImage)
+                let images = source.attachmentPaths.filter { $0.isImage && !source.hidesAgentBubble(agentAttachmentBubbleID($0.path)) }
                 if !images.isEmpty {
                     sources.append(index)
                     photos += images.map { AgentConversationPhoto(message: source, attachment: $0) }
@@ -551,6 +551,7 @@ struct ChatTranscriptMessageRow: View, Equatable {
                         }
                     }
                 }
+                .modifier(AgentMessageDeleteMenu(deletion: message.isStreaming ? nil : AgentMessageDeletion(messageID: message.id)))
             }
         case .transientGroup(let messages):
             ChatTransientGroupSummaryView(messages: messages)

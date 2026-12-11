@@ -116,6 +116,10 @@ struct MessageListView: View {
                 guard isSessionReady, !isAgentConversation else { return }
                 requestScrollToBottomIfAtBottom()
             }
+            .onChange(of: isAgentConversation && chatBridge.isStreaming
+                      ? chatBridge.messages.reduce(0) { $0 + ($1.deletedAgentBubbles?.count ?? 0) } : nil) { _, deletionCount in
+                if deletionCount != nil { rebuildSettledItems() }
+            }
             .onChange(of: chatBridge.isStreaming ? nil : chatBridge.messages) { _, messages in
                 if let messages, settled.source != messages { rebuildSettledItems() }
             }

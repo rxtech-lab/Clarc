@@ -215,6 +215,23 @@ final class FlowcyAgentState {
         persist()
     }
 
+    func deleteMessage(_ id: UUID, in conversationID: UUID) throws {
+        guard let index = conversationIndex(for: conversationID),
+              let position = conversations[index].messages.firstIndex(where: { $0.id == id }) else { return }
+        if runsByConversation[conversationID] != nil,
+           conversations[index].messages[position].role == "assistant",
+           position == conversations[index].messages.indices.last {
+            throw FlowcyError.message(String(localized: "Wait for the agent to finish this message."))
+        }
+        let previous = conversations[index]
+        conversations[index].messages.remove(at: position)
+        guard persistThrowing() else {
+            conversations[index] = previous
+            throw FlowcyError.message(String(localized: "Could not save this conversation on the device."))
+        }
+        syncActiveConversationSnapshot()
+    }
+
     /// Deletes a conversation and cancels any work belonging specifically to it.
     func deleteConversation(_ id: UUID) {
         cancelConversation(id)

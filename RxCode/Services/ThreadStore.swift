@@ -468,6 +468,11 @@ final class ThreadStore {
                     existingAtNew.agentPhotoMessagesData = photos
                 }
             }
+            if let data = row.agentMessageDeletionsData {
+                let merged = Self.decodeAgentMessageDeletions(data)
+                    .merging(Self.decodeAgentMessageDeletions(existingAtNew.agentMessageDeletionsData)) { $0.union($1) }
+                existingAtNew.agentMessageDeletionsData = (try? JSONEncoder().encode(merged)) ?? data
+            }
             context.delete(row)
         } else {
             row.id = newId

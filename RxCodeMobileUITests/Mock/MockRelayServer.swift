@@ -386,6 +386,16 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
             } catch {
                 send(.agentResult(.init(clientRequestID: request.clientRequestID, ok: false, error: error.localizedDescription)), on: connection)
             }
+        case .agentRequest(let request) where request.operation == .deleteMessage:
+            guard let session = request.messageSessionID, let deletion = request.messageDeletion,
+                  var messages = dynamicMessagesBySession[session] ?? baseFixtures.messagesBySession[session],
+                  let index = messages.firstIndex(where: { $0.id == deletion.messageID }) else {
+                send(.agentResult(.init(clientRequestID: request.clientRequestID, ok: false, error: "Message unavailable.")), on: connection)
+                return
+            }
+            messages[index].mergeAgentBubbleDeletions([deletion.key])
+            dynamicMessagesBySession[session] = messages
+            send(.agentResult(.init(clientRequestID: request.clientRequestID, ok: true, sessionID: session)), on: connection)
         case .agentRequest(let request) where request.operation == .setHookEnabled:
             if let name = request.hookName, let index = baseFixtures.agentHub?.agents.firstIndex(where: { $0.id == request.agentID }) {
                 baseFixtures.agentHub?.agents[index].profile.hookSubscriptions.removeAll { $0 == name }

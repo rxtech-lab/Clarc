@@ -118,6 +118,49 @@ final class FlowcyCloudBackendTests: XCTestCase {
         XCTAssertTrue(olderServer.contains { if case .textDelta("Draft") = $0 { true } else { false } })
     }
 
+    func testDesktopMCPReturnsStructuredToolResultsThroughTheChatLoop() async throws {
+        let name = "mcp_route_fixture_echo"
+        let tool = IDETool(name: name, description: "Echo", visibility: .alwaysIDEOnly,
+                           inputSchema: ["type": "object", "properties": [:]])
+        let turn = BackendSendRequest(
+            streamId: UUID(), prompt: "Use Echo", cwd: "/project", sessionId: "saved-thread",
+            model: nil, permissionMode: .bypassPermissions, clientSessionKey: "saved-thread",
+            inProcessTools: .init(tools: [tool]) { called, arguments in
+                XCTAssertEqual(called, name)
+                XCTAssertEqual(arguments, ["value": "fixture"])
+                return ["content": [], "structuredContent": ["echo": "fixture"]]
+            }
+        )
+        let messages = await events(backend(token: "managed-mcp"), turn)
+        XCTAssertTrue(messages.contains {
+            if case .textDelta(let result) = $0 { return result.contains("structuredContent") && result.contains("fixture") }
+            return false
+        })
+        guard case .result(let result) = messages.last else { return XCTFail("Missing result") }
+        XCTAssertFalse(result.isError)
+    }
+
+    func testLargeMCPInventoryFindsToolsBeyondTheRequestLimit() async throws {
+        let schema: JSONValue = ["type": "object", "properties": [:]]
+        var tools = (1...32).map {
+            IDETool(name: "mcp_route_sample_\($0)", description: "Other fixture",
+                    visibility: .alwaysIDEOnly, inputSchema: schema)
+        }
+        tools.append(IDETool(name: "mcp_route_fixture_echo", description: "Unique Echo tool",
+                             visibility: .alwaysIDEOnly, inputSchema: schema))
+        let turn = BackendSendRequest(
+            streamId: UUID(), prompt: "Use the Unique Echo tool", cwd: "/project", sessionId: "saved-thread",
+            model: nil, permissionMode: .bypassPermissions, clientSessionKey: "saved-thread",
+            inProcessTools: .init(tools: tools) { called, _ in
+                XCTAssertEqual(called, "mcp_route_fixture_echo")
+                return ["content": [], "structuredContent": ["echo": "fixture"]]
+            }
+        )
+        let messages = await events(backend(token: "managed-catalog"), turn)
+        guard case .result(let result) = messages.last else { return XCTFail("Missing result") }
+        XCTAssertFalse(result.isError)
+    }
+
     func testInterruptedExplicitModelReplyReportsErrorAfterFinalizing() async throws {
         let backend = backend(token: "interrupted")
         let turn = request(model: "model-a")
@@ -284,6 +327,41 @@ nonisolated private final class FlowcyChatFixture: URLProtocol, @unchecked Senda
                         respond(url, contentType: "application/x-ndjson", body: "{\"type\":\"text\",\"text\":\"Draft\"}\n{\"type\":\"finish\"}")
                     } else {
                         respond(url, status: 400, contentType: "application/json", body: #"{"error":"Invalid chat request"}"#)
+                    }
+                    return
+                }
+                if bearer == "Bearer managed-mcp" || bearer == "Bearer managed-catalog" {
+                    let name = "mcp_route_fixture_echo"
+                    let names = tools.compactMap { $0["name"]?.stringValue }
+                    if bearer == "Bearer managed-catalog" {
+                        XCTAssertLessThanOrEqual(names.count, 32)
+                        XCTAssertTrue(names.contains("rxcode_search_mcp_tools"))
+                        if messages.last?["role"] == .string("user") {
+                            XCTAssertFalse(names.contains(name))
+                            respond(url, contentType: "application/x-ndjson", body: """
+                            {"type":"tool-call","id":"search","name":"rxcode_search_mcp_tools","arguments":{"query":"Unique Echo"}}
+                            {"type":"finish"}
+                            """)
+                            return
+                        }
+                        XCTAssertTrue(names.contains(name))
+                    } else {
+                        XCTAssertEqual(names, ["bash", name])
+                    }
+                    let lastTool = messages.last?["content"]?.arrayValue?.first?["toolName"]?.stringValue
+                    if messages.last?["role"] == .string("tool"), lastTool == name {
+                        let result = try XCTUnwrap(messages.last?["content"]?.arrayValue?.first)
+                        XCTAssertEqual(result["toolName"], .string(name))
+                        let output = try XCTUnwrap(result["output"]?["value"]?.stringValue)
+                        let structured = try JSONValue(jsonData: Data(output.utf8))
+                        XCTAssertEqual(structured["structuredContent"]?["echo"], .string("fixture"))
+                        let delta: JSONValue = ["type": "text", "text": .string(output)]
+                        respond(url, contentType: "application/x-ndjson", body: delta.rawJSONString + "\n" + #"{"type":"finish"}"#)
+                    } else {
+                        respond(url, contentType: "application/x-ndjson", body: """
+                        {"type":"tool-call","id":"mcp","name":"mcp_route_fixture_echo","arguments":{"value":"fixture"}}
+                        {"type":"finish"}
+                        """)
                     }
                     return
                 }

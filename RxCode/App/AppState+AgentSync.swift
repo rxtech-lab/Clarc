@@ -59,6 +59,7 @@ extension AppState {
             await MobileSyncService.shared.send(.agentResult(result), toHex: peer)
             let skipsHubBroadcast: Set<AgentRequestPayload.Operation> = [
                 .fetchChatImage,
+                .deleteMessage,
                 .attachmentService,
                 .memoryListScopes,
                 .memoryListCollections,
@@ -103,6 +104,12 @@ extension AppState {
             guard let id = request.agentID else { throw AgentHubError.unknownAgent }
             try await clearAgentMessages(id, requestID: request.clientRequestID, previousClearID: request.previousMessageClearID)
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: id)
+        case .deleteMessage:
+            guard let deletion = request.messageDeletion, let sessionID = request.messageSessionID else {
+                throw AgentHubError.sendFailed(String(localized: "This message is unavailable."))
+            }
+            let resolvedID = try await deleteAgentConversationMessage(deletion, in: sessionID)
+            return .init(clientRequestID: request.clientRequestID, ok: true, sessionID: resolvedID)
         case .deleteAgent:
             guard let id = request.agentID, agentProfile(id: id) != nil else { throw AgentHubError.unknownAgent }
             await deleteAgent(id: id)

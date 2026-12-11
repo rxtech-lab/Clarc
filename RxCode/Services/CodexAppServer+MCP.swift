@@ -2,6 +2,11 @@ import Foundation
 import RxCodeCore
 
 extension CodexAppServer {
+    private nonisolated static let remoteFeatureDisables = [
+        "-c", "features.apps=false",
+        "-c", "features.remote_plugin=false"
+    ]
+
     /// Thread overrides replace the MCP table, so even disabled servers need their transport.
     static func bridgedThreadConfig(from config: JSONValue?, requireBridge: Bool = true) -> [String: JSONValue]? {
         guard config?.objectValue != nil else { return nil }
@@ -24,11 +29,28 @@ extension CodexAppServer {
     }
 
     struct BridgedMCPInventory {
+        enum Step: Equatable {
+            /// Request the next inventory page with this cursor.
+            case nextPage(String)
+            /// The bridge is still starting; re-request the inventory from the first page.
+            case retry
+            /// The inventory is isolated and the bridge is connected.
+            case ready
+        }
+
+        /// Interval between inventory polls while the bridge starts.
+        static let retryDelay: Duration = .milliseconds(250)
+        /// Codex starts MCP servers asynchronously after `thread/start`; allow
+        /// the bridge about 20 seconds to connect before failing the turn.
+        static let maxRetries = 80
+
         var requiresBridge = true
         private var hasConnectedIDEBridge = false
+        private var hasPendingIDEBridge = false
         private var cursors = Set<String>()
+        private(set) var retries = 0
 
-        mutating func nextCursor(after page: JSONValue, cwd: String) throws -> String? {
+        mutating func advance(after page: JSONValue, cwd: String) throws -> Step {
             func failure(_ detail: String) -> CodexError {
                 .startupFailed(method: "mcpServerStatus/list", directory: cwd, detail: detail + " Update Codex in Settings → Agent and retry.")
             }
@@ -37,8 +59,11 @@ extension CodexAppServer {
             for server in servers {
                 let name = server["name"]?.stringValue ?? "(unknown)"
                 let status = server["runtimeStatus"]?.stringValue ?? "unknown"
-                if requiresBridge, name == "rxcode-ide", server["pluginId"]?.stringValue == nil, status == "connected" {
+                let isBridge = requiresBridge && name == "rxcode-ide" && server["pluginId"]?.stringValue == nil
+                if isBridge, status == "connected" {
                     hasConnectedIDEBridge = true
+                } else if isBridge, status == "starting" || status == "notStarted" {
+                    hasPendingIDEBridge = true
                 } else if status != "disabled" {
                     throw failure("Unexpected MCP connection state for \(name): \(status).")
                 }
@@ -47,10 +72,19 @@ extension CodexAppServer {
                 guard let value = cursor.stringValue, !value.isEmpty, cursors.insert(value).inserted else {
                     throw failure("Invalid MCP inventory cursor.")
                 }
-                return value
+                return .nextPage(value)
+            }
+            if requiresBridge, !hasConnectedIDEBridge, hasPendingIDEBridge {
+                guard retries < Self.maxRetries else {
+                    throw failure("Timed out waiting for the RxCode tool connection to start.")
+                }
+                retries += 1
+                hasPendingIDEBridge = false
+                cursors.removeAll()
+                return .retry
             }
             guard !requiresBridge || hasConnectedIDEBridge else { throw failure("The RxCode tool connection is unavailable.") }
-            return nil
+            return .ready
         }
     }
 
@@ -58,7 +92,12 @@ extension CodexAppServer {
     /// opening a thread. These metadata RPCs do not initialize MCP transports.
     func mcpLaunchOverrides(binary: String, cwd: String, overrides: [String]) async throws -> [String] {
         let discoveryID = UUID()
-        let handles = try await spawnAppServer(binary: binary, streamId: discoveryID, cwd: cwd, configOverrides: overrides)
+        let handles = try await spawnAppServer(
+            binary: binary,
+            streamId: discoveryID,
+            cwd: cwd,
+            configOverrides: overrides + Self.remoteFeatureDisables
+        )
         defer {
             finalize(streamId: discoveryID)
             _ = consumeStderr(for: discoveryID)
@@ -114,8 +153,10 @@ extension CodexAppServer {
         }
         // Codex's dotted CLI keys split on literal periods, including inside
         // quoted identifiers. Inline TOML preserves server and plugin IDs.
-        // Codex Apps contributes its own MCP registration independently of plugin servers.
-        var pairs = ["-c", "mcp_servers=\(Self.inlineTOML(.object(launchServers)))", "-c", "features.apps=false"]
+        // Codex Apps and remote plugins contribute catalog-backed MCP registrations
+        // independently of local plugin manifests, and reading remote plugin details
+        // makes per-plugin network calls that can time out or 404.
+        var pairs = ["-c", "mcp_servers=\(Self.inlineTOML(.object(launchServers)))"] + Self.remoteFeatureDisables
         if config["features"]?["plugins"]?.boolValue == false { return pairs }
         var plugins: [String: JSONValue] = [:]
         let installed = try await request("plugin/installed", params: ["cwds": .array([.string(cwd)])])
@@ -123,6 +164,7 @@ extension CodexAppServer {
               installed["marketplaceLoadErrors"]?.arrayValue?.isEmpty != false else {
             throw Self.mcpStartupError(cwd, "Codex could not enumerate its installed plugins.")
         }
+        var pendingReads: [String: String] = [:]
         for marketplace in marketplaces {
             for plugin in marketplace["plugins"]?.arrayValue ?? [] where plugin["enabled"]?.boolValue == true {
                 guard let pluginID = plugin["id"]?.stringValue, let name = plugin["name"]?.stringValue else {
@@ -134,19 +176,34 @@ extension CodexAppServer {
                 } else {
                     params["remoteMarketplaceName"] = marketplace["name"]
                 }
-                let detail = try await request("plugin/read", params: params)
-                guard let servers = detail["plugin"]?["mcpServers"]?.arrayValue else {
-                    throw Self.mcpStartupError(cwd, "Could not read MCP server declarations for \(pluginID).")
-                }
-                var policy: [String: JSONValue] = [:]
-                for server in servers {
-                    guard let name = server.stringValue else {
-                        throw Self.mcpStartupError(cwd, "Invalid MCP declaration in \(pluginID).")
-                    }
-                    policy[name] = .object(["enabled": false])
-                }
-                if !policy.isEmpty { plugins[pluginID] = .object(["mcp_servers": .object(policy)]) }
+                id += 1
+                try Self.writeJSONLine(Self.request(id: id, method: "plugin/read", params: params), to: stdin)
+                pendingReads[String(id)] = pluginID
             }
+        }
+        while !pendingReads.isEmpty {
+            guard let line = await lines.next() else {
+                try Task.checkCancellation()
+                throw Self.mcpStartupError(cwd, "Codex closed while reading plugin/read.")
+            }
+            guard let reply = Self.decodeObject(line),
+                  let replyID = Self.idString(reply["id"]),
+                  reply["method"] == nil,
+                  let pluginID = pendingReads.removeValue(forKey: replyID) else { continue }
+            guard let detail = reply["result"], !detail.isNull else {
+                throw Self.mcpStartupError(cwd, "Codex could not read plugin/read.")
+            }
+            guard let servers = detail["plugin"]?["mcpServers"]?.arrayValue else {
+                throw Self.mcpStartupError(cwd, "Could not read MCP server declarations for \(pluginID).")
+            }
+            var policy: [String: JSONValue] = [:]
+            for server in servers {
+                guard let name = server.stringValue else {
+                    throw Self.mcpStartupError(cwd, "Invalid MCP declaration in \(pluginID).")
+                }
+                policy[name] = .object(["enabled": false])
+            }
+            if !policy.isEmpty { plugins[pluginID] = .object(["mcp_servers": .object(policy)]) }
         }
         if !plugins.isEmpty { pairs += ["-c", "plugins=\(Self.inlineTOML(.object(plugins)))"] }
         return pairs

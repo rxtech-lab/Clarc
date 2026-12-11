@@ -21,15 +21,18 @@ extension AppState {
         )
     }
 
+    func managedMCPToolsDidChange() async {
+        await acp.managedMCPToolsDidChange()
+        await ideMCPServer.notifyToolsChanged()
+    }
+
     func managedMCPScope(sessionKey: String) -> MCPService.ToolScope? {
         let resolved = resolveCurrentSessionId(sessionKey)
         guard let binding = managedMCPBindings[sessionKey] ?? managedMCPBindings[resolved] else { return nil }
         let projectID = projectID(forPromptSession: sessionKey) ?? binding.projectID
         let projectPath = projectID.flatMap { id in sessionProjects.first { $0.id == id }?.path }
         if projectID != nil, projectPath == nil { return nil }
-        let assigned = activeAssignment(forSession: sessionKey)?.job.agentId
-        let agentID = assigned.map { Self.mcpAgentID(provider: .localAgent, profileID: $0) } ?? binding.agentID
-        return .init(agentID: agentID, projectPath: projectPath)
+        return .init(agentID: binding.agentID, projectPath: projectPath)
     }
 
     func managedMCPTools(sessionKey: String) async -> [IDETool] {

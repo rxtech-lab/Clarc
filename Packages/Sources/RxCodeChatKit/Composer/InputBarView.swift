@@ -370,9 +370,6 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
 
     private var composerActionRow: some View {
         HStack(spacing: leadingAccessory == nil ? 10 : 6) {
-            if !isAgentConversation {
-                leadingAccessory
-            }
             attachButton
 
             if chatBridge.studioKind.isStudio {
@@ -392,6 +389,8 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
             } else if leadingAccessory != nil {
                 Spacer(minLength: 0)
                 accessory
+                // Model and thinking-level pickers sit just left of the send button.
+                leadingAccessory
             } else {
                 accessory
                     .frame(maxWidth: .infinity, alignment: .leading)

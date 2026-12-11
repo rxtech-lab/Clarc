@@ -146,6 +146,52 @@ extension AppState {
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// The app owns the visible conversation. Provider transcripts may still be
+    /// used to resume the agent, so record deletions alongside the chat history.
+    @discardableResult
+    func deleteAgentConversationMessage(_ deletion: AgentMessageDeletion, in requestedID: String) async throws -> String {
+        let sessionID = resolveCurrentSessionId(requestedID)
+        let unavailable = AgentHubError.sendFailed(String(localized: "This message is unavailable."))
+        guard let summary = allSessionSummaries.first(where: { $0.id == sessionID }),
+              let owner = agentOwning(projectId: summary.projectId), owner.role == .conversation,
+              summary.threadLabel != AgentJob.subagentThreadLabel else { throw unavailable }
+        var message = sessionStates[sessionID]?.messages.first { $0.id == deletion.messageID }
+        if message == nil || summary.origin == .cliBacked {
+            let project = agentConversationProject(owner.agent)
+            let saved = await persistence.loadFullSession(summary: summary, cwd: summary.worktreePath ?? project.path)
+            guard resolveCurrentSessionId(sessionID) == sessionID else { throw unavailable }
+            let live = sessionStates[sessionID]
+            message = live?.messages.first { $0.id == deletion.messageID }
+                ?? saved?.messages.first { $0.id == deletion.messageID }
+            // Older Claude conversations must keep the IDs currently in the
+            // transcript. The CLI parser recreates IDs on every load.
+            if summary.origin == .cliBacked {
+                guard var saved, let message, !message.isStreaming, live?.isStreaming != true else { throw unavailable }
+                if let live, !live.messages.isEmpty { saved.messages = live.messages }
+                saved.origin = .legacyRxCode
+                try await persistence.saveSession(saved)
+                guard let index = allSessionSummaries.firstIndex(where: { $0.id == sessionID }) else { throw unavailable }
+                allSessionSummaries[index].origin = .legacyRxCode
+                threadStore.upsert(allSessionSummaries[index])
+            }
+        }
+        guard let message, !message.isStreaming, message.role == .user || message.role == .assistant else { throw unavailable }
+        try threadStore.deleteAgentBubble(deletion, sessionID: sessionID)
+        if mobileFullMessageCache?.sessionID == sessionID { mobileFullMessageCache = nil }
+        if sessionStates[sessionID]?.messages.contains(where: { $0.id == deletion.messageID }) == true {
+            updateState(sessionID) { state in
+                if let index = state.messages.firstIndex(where: { $0.id == deletion.messageID }) {
+                    state.messages[index].mergeAgentBubbleDeletions([deletion.key])
+                }
+            }
+        } else {
+            var updated = message
+            updated.mergeAgentBubbleDeletions([deletion.key])
+            broadcastMobileMessageDiff(sessionKey: sessionID, prev: [message], next: [updated], isStreaming: false)
+        }
+        return sessionID
+    }
+
     /// The agent's one ongoing conversation, which the Agents tab, the phone,
     /// job reports and teammates all continue: the most recent thread. Agents
     /// made before conversations became continuous may have older threads too.

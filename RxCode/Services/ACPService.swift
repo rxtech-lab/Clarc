@@ -72,6 +72,8 @@ actor ACPService {
         /// across turns.
         let isEphemeral: Bool
         var hasIDEBridge = false
+        var supportsMCPReload = false
+        var managedMCPRevision = 0
     }
 
     struct PendingPermission {
@@ -248,6 +250,12 @@ actor ACPService {
         streamToKey.removeAll()
         aliasToCanonical.removeAll()
         completedErrors.removeAll()
+    }
+
+    private(set) var managedMCPRevision = 0
+
+    func managedMCPToolsDidChange() {
+        managedMCPRevision += 1
     }
 
     /// Tear down a pooled session — terminate the process and forget all

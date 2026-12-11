@@ -2015,6 +2015,9 @@
     "Couldn't Delete Generation" : {
 
     },
+    "Couldn’t Delete Message" : {
+
+    },
     "Couldn't Delete Video" : {
 
     },
@@ -2248,7 +2251,13 @@
     "Delete Generation…" : {
 
     },
+    "Delete Message?" : {
+
+    },
     "Delete Video from Disk?" : {
+
+    },
+    "Deleting Message…" : {
 
     },
     "Deleting…" : {
@@ -6695,6 +6704,9 @@
       }
     },
     "This instruction is still queued." : {
+
+    },
+    "This message will be removed from the conversation." : {
 
     },
     "This message will be sent when the button is clicked" : {

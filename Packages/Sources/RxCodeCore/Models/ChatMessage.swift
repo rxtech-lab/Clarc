@@ -19,6 +19,19 @@ public struct MessageBlock: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
+/// Identifies one visible bubble, or the entire message when it renders as one row.
+public nonisolated struct AgentMessageDeletion: Codable, Sendable {
+    public let messageID: UUID
+    public let bubbleID: String?
+
+    public init(messageID: UUID, bubbleID: String? = nil) {
+        self.messageID = messageID
+        self.bubbleID = bubbleID
+    }
+
+    public var key: String { bubbleID ?? "" }
+}
+
 // MARK: - Chat Message
 
 public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
@@ -36,6 +49,17 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
     /// Set for outgoing agent conversation messages with delivery tracking.
     public var agentHasRead: Bool?
     public var agentReadAt: Date?
+    /// Display deletions retain provider history and stable pagination anchors.
+    public var deletedAgentBubbles: Set<String>?
+
+    public func hidesAgentBubble(_ id: String = "") -> Bool {
+        deletedAgentBubbles?.contains("") == true || deletedAgentBubbles?.contains(id) == true
+    }
+
+    public mutating func mergeAgentBubbleDeletions(_ other: Set<String>?) {
+        guard let other, !other.isEmpty else { return }
+        deletedAgentBubbles = (deletedAgentBubbles ?? []).union(other)
+    }
 
     public mutating func markAgentRead(at date: Date = .now) {
         guard agentHasRead == false else { return }
@@ -88,12 +112,13 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, role, blocks, isStreaming, isResponseComplete, timestamp, attachmentPaths, duration, isError, isCompactBoundary
-        case agentHasRead, agentReadAt, referencedProjectIDs, agentPhoto
+        case agentHasRead, agentReadAt, referencedProjectIDs, agentPhoto, deletedAgentBubbles
         case content, toolCalls
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        deletedAgentBubbles = try container.decodeIfPresent(Set<String>.self, forKey: .deletedAgentBubbles)
         agentHasRead = try container.decodeIfPresent(Bool.self, forKey: .agentHasRead)
         agentReadAt = try container.decodeIfPresent(Date.self, forKey: .agentReadAt)
         referencedProjectIDs = try container.decodeIfPresent([UUID].self, forKey: .referencedProjectIDs)
@@ -127,6 +152,7 @@ public struct ChatMessage: Identifiable, Codable, Sendable, Equatable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(deletedAgentBubbles, forKey: .deletedAgentBubbles)
         try container.encodeIfPresent(agentHasRead, forKey: .agentHasRead)
         try container.encodeIfPresent(agentReadAt, forKey: .agentReadAt)
         try container.encodeIfPresent(referencedProjectIDs, forKey: .referencedProjectIDs)

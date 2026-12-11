@@ -74,6 +74,54 @@ final class MCPAppConnectionTests: XCTestCase {
         XCTAssertEqual(result["structuredContent"]?["server"]?.stringValue, "first")
     }
 
+    func testDelegatedTurnUsesTheReceivingAgentsServerSwitch() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let script = root.appending(path: "provider.py")
+        try fixture.write(to: script, atomically: true, encoding: .utf8)
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        state.mcp = MCPService(baseURL: root, claudeService: state.claude)
+        let project = Project(name: "Fixture", path: root.path)
+        state.projects = [project]
+        let senderID = UUID()
+        let recipientID = UUID()
+        let streamID = UUID()
+        let sessionKey = UUID().uuidString
+        var job = AgentJob(agentId: senderID, kind: .collaboration, title: "Fixture",
+                           prompt: "Check the dashboard", targetAgentId: recipientID)
+        var delivery = AgentJob.Delivery(kind: .assignment, text: job.prompt)
+        delivery.turnIDs = [streamID]
+        job.record(delivery)
+        state.agentJobs = [job]
+        try await state.mcp.add(spec: .init(name: "fixture", command: "/usr/bin/python3", args: [script.path]),
+                                scope: .user, projectPath: nil)
+        let records = try await state.mcp.globalRecords()
+        let serverID = try XCTUnwrap(records.first?.stableID)
+        let recipient = AppState.mcpAgentID(provider: .flowcy, profileID: recipientID)
+        let sender = AppState.mcpAgentID(provider: .flowcy, profileID: senderID)
+
+        func preflight() async -> AppState.StreamPreflight {
+            await state.resolveStreamPreflight(
+                streamId: streamID, prompt: job.prompt, cwd: root.path, cliSessionId: nil,
+                sessionKey: sessionKey, agentProvider: .flowcy, model: nil, effort: nil,
+                permissionMode: .default, registerMode: .default, projectId: project.id,
+                includeIDEMCP: true, includePriorContext: false, streamStart: .now
+            )
+        }
+
+        try await state.mcp.setAgentEnabled(serverID: serverID, agentID: recipient, enabled: false)
+        let blocked = await preflight()
+        XCTAssertNil(blocked.inProcessTools)
+        try await state.mcp.setAgentEnabled(serverID: serverID, agentID: recipient, enabled: true)
+        try await state.mcp.setAgentEnabled(serverID: serverID, agentID: sender, enabled: false)
+        let allowed = await preflight()
+        let tools = try XCTUnwrap(allowed.inProcessTools)
+        let dashboard = try XCTUnwrap(tools.tools.first { $0.description.contains("dashboard") })
+        let result = try await tools.call(dashboard.name, .object([:]))
+        XCTAssertEqual(result["structuredContent"]?["calls"], .number(1))
+    }
+
     private var fixture: String {
         #"""
         import sys, json

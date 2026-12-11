@@ -265,45 +265,7 @@ actor MemoryService {
     }
 
     private func embed(_ text: String) -> [Float]? {
-        if let embedder, let vec = embedder.vector(for: text) {
-            return normalise(vec.map { Float($0) })
-        }
-        guard let wordEmbedder else { return nil }
-        let tokens = tokenize(text)
-        var sum: [Float] = Array(repeating: 0, count: wordEmbedder.dimension)
-        var count = 0
-        for token in tokens {
-            guard let v = wordEmbedder.vector(for: token) else { continue }
-            for (i, x) in v.enumerated() where i < sum.count {
-                sum[i] += Float(x)
-            }
-            count += 1
-        }
-        guard count > 0 else { return nil }
-        let inv = 1.0 / Float(count)
-        for i in 0..<sum.count { sum[i] *= inv }
-        return normalise(sum)
-    }
-
-    private func tokenize(_ text: String) -> [String] {
-        let lower = text.lowercased()
-        let tokenizer = NLTokenizer(unit: .word)
-        tokenizer.string = lower
-        var tokens: [String] = []
-        tokenizer.enumerateTokens(in: lower.startIndex..<lower.endIndex) { range, _ in
-            tokens.append(String(lower[range]))
-            return true
-        }
-        return tokens
-    }
-
-    private func normalise(_ vec: [Float]) -> [Float] {
-        var sum: Float = 0
-        for x in vec { sum += x * x }
-        let n = sum.squareRoot()
-        guard n > 0 else { return vec }
-        let inv = 1.0 / n
-        return vec.map { $0 * inv }
+        SearchTextEmbedding.vector(for: text, sentence: embedder, word: wordEmbedder)
     }
 
     private func dot(_ a: [Float], _ b: [Float]) -> Float {

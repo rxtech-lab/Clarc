@@ -84,7 +84,7 @@ struct AgentMCPServersSection: View {
         do {
             try await appState.mcp.setAgentEnabled(serverID: serverID, agentID: agentID, enabled: enabled)
             await reload()
-            await appState.ideMCPServer.notifyToolsChanged()
+            await appState.managedMCPToolsDidChange()
         } catch {
             self.error = error.localizedDescription
         }

@@ -28,6 +28,26 @@ nonisolated struct FlowcyToolCall {
         "inputSchema": IDEToolRegistry.createPlanStoryboard.inputSchema,
     ])
 
+    static let searchMCPTools = IDETool(
+        name: "rxcode_search_mcp_tools",
+        description: "Find additional MCP tools by server name or purpose. Matching tools are available in the next model step.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: ["type": "object", "properties": ["query": ["type": "string"]], "required": ["query"]]
+    )
+
+    var mcpSearchQuery: String? {
+        guard name == Self.searchMCPTools.name else { return nil }
+        return input["query"]?.stringValue ?? ""
+    }
+
+    static func matchingMCPTools(_ tools: [IDETool], query: String) -> [IDETool] {
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return tools }
+        return tools.filter { tool in
+            words.allSatisfy { tool.description.localizedCaseInsensitiveContains($0) || tool.name.localizedCaseInsensitiveContains($0) }
+        }
+    }
+
     private enum Action {
         case storyboard([String: JSONValue])
         case terminal(String)

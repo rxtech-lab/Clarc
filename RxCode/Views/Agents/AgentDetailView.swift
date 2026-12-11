@@ -186,7 +186,8 @@ struct AgentDetailView: View {
     // MARK: Chat
 
     private var chat: some View {
-        VStack(spacing: 0) {
+        let sessionID = window.currentSessionId
+        return VStack(spacing: 0) {
             AgentThreadContextBanner(agent: agent, openConversation: {
                 state.openAgentConversation(agent.id, in: window)
             })
@@ -210,6 +211,10 @@ struct AgentDetailView: View {
             // threads keep the full transcript of their tool work.
             .environment(\.isAgentConversation, !isSubagentThread)
             .environment(\.agentConversationActions, isSubagentThread ? nil : conversationActions)
+            .agentMessageDeletion(enabled: !isSubagentThread && sessionID != nil) { deletion in
+                guard let sessionID else { return }
+                try await state.deleteAgentConversationMessage(deletion, in: sessionID)
+            }
             .modifier(ChatDetailModifiers())
             .onChange(of: window.currentSessionId) { _, _ in window.agentReplyQuote = nil }
         }

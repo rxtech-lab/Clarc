@@ -43,6 +43,7 @@ struct ThreadTitlePopoverButton: View {
                         .foregroundStyle(ClaudeTheme.textTertiary)
                 }
                 .toolbarTitleWidth(maxWidth: titleWidth)
+                .padding(.trailing, 16)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -55,6 +56,7 @@ struct ThreadTitlePopoverButton: View {
             Text(title)
                 .foregroundStyle(ClaudeTheme.textPrimary)
                 .toolbarTitleWidth(maxWidth: titleWidth)
+                .padding(.trailing, 16)
                 .help(title)
         }
     }

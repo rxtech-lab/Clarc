@@ -228,7 +228,9 @@ extension MobileAppState {
                var list = messagesBySession[update.sessionID],
                let idx = list.firstIndex(where: { $0.id == m.id }),
                list[idx] != m {
-                list[idx] = m
+                var merged = m
+                merged.mergeAgentBubbleDeletions(list[idx].deletedAgentBubbles)
+                list[idx] = merged
                 messagesBySession[update.sessionID] = list
                 saveThreadHistoryAfterMessageUpdate(session: update.sessionID, isStreaming: m.isStreaming)
             }

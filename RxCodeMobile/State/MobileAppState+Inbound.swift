@@ -209,6 +209,9 @@ extension MobileAppState {
                         logger.warning("[MobileSync] refused to overwrite \(existing) messages with empty page for session=\(active, privacy: .public)")
                     }
                 }
+                if let deletions = snap.activeSessionAgentMessageDeletions {
+                    applyAgentMessageDeletions(deletions, session: active)
+                }
                 // A nil page acknowledges an unavailable transcript. Only a
                 // successful page (including []) establishes a history cache.
                 finishLoadingThreadMessages(for: active)

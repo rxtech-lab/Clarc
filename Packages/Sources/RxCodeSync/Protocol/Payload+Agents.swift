@@ -203,6 +203,7 @@ public struct AgentRequestPayload: Codable, Sendable {
         case createAgent
         case updateAgent
         case clearMessages
+        case deleteMessage
         case deleteAgent
         /// Returns the agent's conversation thread, creating none.
         case openConversation
@@ -265,6 +266,8 @@ public struct AgentRequestPayload: Codable, Sendable {
     }
     public var attachmentService: AttachmentServiceRequest?
     public var chatImage: ChatImage?
+    public var messageDeletion: AgentMessageDeletion?
+    public var messageSessionID: String?
     public var attachments: [AgentAttachmentReference]?
     public var attachment: AgentAttachmentReference?
     public var newSession: NewSessionRequestPayload?
@@ -291,6 +294,8 @@ public struct AgentRequestPayload: Codable, Sendable {
         attachment: AgentAttachmentReference? = nil,
         attachments: [AgentAttachmentReference]? = nil,
         chatImage: ChatImage? = nil,
+        messageDeletion: AgentMessageDeletion? = nil,
+        messageSessionID: String? = nil,
         attachmentService: AttachmentServiceRequest? = nil,
         memory: AgentMemoryNote? = nil,
         memoryID: UUID? = nil,
@@ -312,6 +317,8 @@ public struct AgentRequestPayload: Codable, Sendable {
         self.agentID = agentID
         self.attachmentService = attachmentService
         self.chatImage = chatImage
+        self.messageDeletion = messageDeletion
+        self.messageSessionID = messageSessionID
         self.attachments = attachments
         self.attachment = attachment
         self.text = text

@@ -335,6 +335,7 @@ struct FlowcyAgentView: View {
     }
 
     private var transcript: some View {
+        let conversationID = agent.activeConversationID
         let items = [.accessory(.init(id: "flowcy-top-padding", kind: .topPadding))]
             + visibleMessages.map(transcriptMessage)
             + (waitingForVisibleOutput ? [.accessory(.init(id: "flowcy-thinking", kind: .streamingIndicator))] : [])
@@ -355,6 +356,9 @@ struct FlowcyAgentView: View {
                     .background(ClaudeTheme.surfacePrimary, in: Capsule())
                     .accessibilityIdentifier("flowcy-agent-streaming-indicator")
             }
+        }
+        .agentMessageDeletion { deletion in
+            try agent.deleteMessage(deletion.messageID, in: conversationID)
         }
         .environment(\.showsTranscriptMessageSlider, false)
         .mobileDismissesKeyboardOnScroll(.interactively)

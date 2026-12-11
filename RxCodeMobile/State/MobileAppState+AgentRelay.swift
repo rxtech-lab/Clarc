@@ -105,8 +105,9 @@ nonisolated struct MobileAgentRelayHistory: Codable, Equatable, Sendable {
             messageRevisions[message.id] = revision
             if let index {
                 let previous = messages[index]
-                if previous.isResponseComplete, !message.isResponseComplete { continue }
-                var merged = message
+                var merged = previous.isResponseComplete && !message.isResponseComplete ? previous : message
+                merged.mergeAgentBubbleDeletions(previous.deletedAgentBubbles)
+                merged.mergeAgentBubbleDeletions(message.deletedAgentBubbles)
                 if previous.agentHasRead == true {
                     merged.agentHasRead = true
                     merged.agentReadAt = previous.agentReadAt ?? message.agentReadAt

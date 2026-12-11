@@ -226,7 +226,12 @@ extension ACPService {
             }
             try Task.checkCancellation()
             startingTurns[resolvedKey] = streamId
+            let reloadSessionID = sessions[resolvedKey].flatMap { entry in
+                entry.supportsMCPReload && entry.managedMCPRevision != managedMCPRevision
+                    && entry.spec.id == spec.id && entry.cwd == cwd ? entry.agentSessionId : nil
+            }
             let canReuse: Bool = {
+                guard reloadSessionID == nil else { return false }
                 guard let existing = sessions[resolvedKey] else { return false }
                 guard !existing.isEphemeral else { return false }
                 guard existing.spec.id == spec.id else { return false }
@@ -262,6 +267,7 @@ extension ACPService {
                 prompt: prompt,
                 cwd: cwd,
                 incomingSessionId: incomingSessionId,
+                reloadSessionID: reloadSessionID,
                 model: model,
                 effort: effort,
                 spec: spec,
@@ -324,6 +330,7 @@ extension ACPService {
         prompt: String,
         cwd: String,
         incomingSessionId: String?,
+        reloadSessionID: String? = nil,
         model: String?,
         effort: String? = nil,
         spec: ACPClientSpec,
@@ -397,6 +404,8 @@ extension ACPService {
         let filteredMCPServers = supportedMCPServers(mcpServers, initResult: initResult)
         mutateSession(bootstrapKey) { entry in
             entry.hasIDEBridge = filteredMCPServers.contains { $0["name"]?.stringValue == "rxcode-ide" }
+            entry.supportsMCPReload = !isEphemeral && entry.hasIDEBridge && agentSupportsLoadSession(initResult)
+            entry.managedMCPRevision = managedMCPRevision
         }
 
         continuation.yield(.system(SystemEvent(
@@ -407,17 +416,24 @@ extension ACPService {
             claudeCodeVersion: nil
         )))
 
-        // 2. session/new — fresh ACP session backed by the new process. The
-        // agent's history will accumulate within this process across pooled
-        // turns; we don't use `session/load` because that re-emits the
-        // persisted conversation as updates and would duplicate messages.
-        let newParams: [String: JSONValue] = [
+        // Reload on a fresh process so the client must reconnect and list tools.
+        // Keep acceptingUpdates false while the client replays saved history.
+        var newParams: [String: JSONValue] = [
             "cwd": .string(cwd),
             "mcpServers": .array(filteredMCPServers)
         ]
-        let newResult = try await createSession(key: bootstrapKey, spec: spec, initialized: initResult, params: newParams)
-        guard let agentSessionId = newResult.objectValue?["sessionId"]?.stringValue else {
-            throw ACPError.protocolMismatch("session/new returned no sessionId")
+        let newResult: JSONValue
+        let agentSessionId: String
+        if let reloadSessionID, agentSupportsLoadSession(initResult) {
+            newParams["sessionId"] = .string(reloadSessionID)
+            newResult = try await sendRequest(key: bootstrapKey, method: "session/load", params: newParams)
+            agentSessionId = reloadSessionID
+        } else {
+            newResult = try await createSession(key: bootstrapKey, spec: spec, initialized: initResult, params: newParams)
+            guard let newID = newResult["sessionId"]?.stringValue else {
+                throw ACPError.protocolMismatch("session/new returned no sessionId")
+            }
+            agentSessionId = newID
         }
         let modelConfig = Self.parseModelConfig(from: newResult)
         let modeSelector = Self.parseModeSelector(from: newResult)
@@ -505,7 +521,6 @@ extension ACPService {
         let modelConfigId = sessions[poolKey]?.modelConfigId
         let spec = sessions[poolKey]!.spec
         logger.info("[ACP] reusing pooled session key=\(poolKey, privacy: .public) agentSid=\(agentSessionId, privacy: .public) client=\(spec.displayName, privacy: .public)")
-        logger.info("[ACP-MCP] reused turn — NOT re-sending mcpServers; agent already has whatever was registered at initial session/new")
 
         // Reset per-turn state and adopt the new streamId/continuation.
         mutateSession(poolKey) { e in

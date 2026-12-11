@@ -21,6 +21,7 @@ public final class ChatThread {
 
     /// Assistant photo messages added by RxCode, including in provider-owned transcripts.
     @Attribute(.externalStorage) public var agentPhotoMessagesData: Data? = nil
+    @Attribute(.externalStorage) public var agentMessageDeletionsData: Data? = nil
 
     /// Per-provider native session/resume ids for this thread, keyed by
     /// `AgentProvider.rawValue` and JSON-encoded. Lets a single thread carry a

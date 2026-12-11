@@ -2846,6 +2846,9 @@
     "Add a reviewer to this plan" : {
 
     },
+    "Add a server in Settings → MCP." : {
+
+    },
     "Add a skill catalog from a GitHub repository" : {
       "localizations" : {
         "ko" : {
@@ -3732,9 +3735,6 @@
         }
       }
     },
-    "Agent Access: %@" : {
-
-    },
     "Agent actions" : {
 
     },
@@ -3843,9 +3843,6 @@
           }
         }
       }
-    },
-    "Agent Tool Access…" : {
-
     },
     "Agent Usage" : {
 
@@ -8669,9 +8666,6 @@
         }
       }
     },
-    "Connecting to %@…" : {
-
-    },
     "Connecting…" : {
       "localizations" : {
         "ko" : {
@@ -9003,9 +8997,6 @@
     "Could not check for updates. Retry from Manage." : {
 
     },
-    "Could Not Connect" : {
-
-    },
     "Could Not Create Task" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9080,9 +9071,6 @@
           }
         }
       }
-    },
-    "Could Not Save" : {
-
     },
     "Could not save card" : {
 
@@ -12966,6 +12954,9 @@
     "Enable RxCode in System Settings → Privacy & Security → Microphone, then try Start Voice again. If access is already enabled, quit and reopen RxCode." : {
 
     },
+    "Enable this server in Settings → MCP." : {
+
+    },
     "Enable…" : {
 
     },
@@ -15199,9 +15190,6 @@
       }
     },
     "Hearing you" : {
-
-    },
-    "Helpers do the work, so tools start there. Mark a tool that messages or calls you so that only an agent itself can use it. Before a call, RxCode checks your calendar and sends a message instead if you’re busy. This doesn’t change threads you run yourself." : {
 
     },
     "hf_…" : {
@@ -18755,6 +18743,9 @@
         }
       }
     },
+    "MCP Servers…" : {
+
+    },
     "median %@ tokens" : {
       "localizations" : {
         "zh-Hans" : {
@@ -20730,6 +20721,9 @@
     "No Matching Voices" : {
 
     },
+    "No MCP Servers" : {
+
+    },
     "No measured tasks in this window yet." : {
       "localizations" : {
         "zh-Hans" : {
@@ -21553,9 +21547,6 @@
       }
     },
     "No Tool Tabs" : {
-
-    },
-    "No Tools" : {
 
     },
     "No tools advertised" : {
@@ -24968,6 +24959,9 @@
           }
         }
       }
+    },
+    "Recent threads" : {
+
     },
     "Recheck Accessibility Access" : {
 
@@ -33123,6 +33117,9 @@
     "This action is too large for Apple Intelligence to review. Review the input before allowing it." : {
 
     },
+    "This Agent conversation is unavailable." : {
+
+    },
     "This agent didn't advertise a model selector. The model picker shows a single \"Default\" entry — the agent picks its own model at runtime. Click Fetch to retry." : {
       "localizations" : {
         "ko" : {
@@ -33331,6 +33328,9 @@
         }
       }
     },
+    "This message is unavailable." : {
+
+    },
     "This model is %@ and may use a large share of unified GPU memory on this Mac." : {
 
     },
@@ -33494,9 +33494,6 @@
 
     },
     "This server has not advertised any tools." : {
-
-    },
-    "This server offers no tools." : {
 
     },
     "This session will be deleted. This action cannot be undone." : {

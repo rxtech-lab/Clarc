@@ -53,6 +53,24 @@ struct PetContinuityAndMemoryTests {
         #expect(await afterForget.allMemories().isEmpty)
     }
 
+    @Test("Long prompts and saved memories remain searchable")
+    @MainActor
+    func longMemorySearch() async throws {
+        let service = MemoryService()
+        await service.start(threadStore: ThreadStore.inMemory())
+        let marker = "Unique runbook identifier RX-418."
+        let content = String(repeating: "Continue the interrupted task from where you stopped. ", count: 8_000) + marker
+        let memory = try #require(await service.addMemory(
+            content: content, projectId: nil, sessionId: nil, sourceMessageId: nil
+        ))
+        #expect(memory.content == content)
+
+        let fullQuery = await service.search(content, projectId: nil, minScore: 0.99)
+        #expect(fullQuery.map(\.item.id) == [memory.id])
+        let suffixQuery = await service.search(marker, projectId: nil, minScore: 0.99)
+        #expect(suffixQuery.map(\.item.id) == [memory.id])
+    }
+
     @Test("Old constraints remain in a bounded summary while recent requests take priority")
     func boundedSummaryAnchors() {
         let segment = UUID()

@@ -7,6 +7,9 @@ import AppKit
 import UIKit
 #endif
 
+/// Source path stays stable when neighboring photos are removed from a stack.
+nonisolated func agentAttachmentBubbleID(_ path: String) -> String { "attachment:" + path }
+
 // MARK: - Message
 
 /// One message of an agent conversation, drawn as messaging-app bubbles: the
@@ -17,6 +20,12 @@ public struct AgentConversationBubble: View {
     @Environment(\.agentConversationActions) private var actions
     let message: ChatMessage
     let layout: AgentBubbleLayout
+
+    private func deletion(for id: String? = nil) -> AgentMessageDeletion? {
+        guard !message.isStreaming else { return nil }
+        let plainUserMessage = isOutgoing && message.localChatImagePaths.isEmpty && message.attachmentPaths.isEmpty
+        return AgentMessageDeletion(messageID: message.id, bubbleID: plainUserMessage ? nil : id)
+    }
 
     private let groupedPhotos: [AgentConversationPhoto]?
     private let agentPhotoPreview: ((AgentPhotoReference) -> AnyView)?
@@ -72,33 +81,35 @@ public struct AgentConversationBubble: View {
     }
 
     public var body: some View {
-        VStack(spacing: AgentBubbleMetrics.runSpacing) {
-            if let timestamp = layout.timestamp {
-                AgentConversationTimestamp(date: timestamp)
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
-            }
-            let pieces = self.pieces
-            let tailIndex = layout.endsRun ? pieces.lastIndex(where: \.isBubble) : nil
-            ForEach(Array(pieces.enumerated()), id: \.element.id) { index, piece in
-                row(piece, hasTail: index == tailIndex)
-            }
-            if isOutgoing, layout.showsReceipt, let read = message.agentHasRead {
-                Group {
-                    if read, let time = message.agentReadAt {
-                        Text("Read \(time, format: .dateTime.hour().minute())", bundle: .module)
-                    } else {
-                        Text(read ? "Read" : "Delivered", bundle: .module)
-                    }
+        let pieces = self.pieces
+        if !pieces.isEmpty {
+            VStack(spacing: AgentBubbleMetrics.runSpacing) {
+                if let timestamp = layout.timestamp {
+                    AgentConversationTimestamp(date: timestamp)
+                        .padding(.top, 10)
+                        .padding(.bottom, 6)
                 }
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.trailing, AgentBubbleMetrics.tailWidth)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                let tailIndex = layout.endsRun ? pieces.lastIndex(where: \.isBubble) : nil
+                ForEach(Array(pieces.enumerated()), id: \.element.id) { index, piece in
+                    row(piece, hasTail: index == tailIndex)
+                }
+                if isOutgoing, layout.showsReceipt, let read = message.agentHasRead {
+                    Group {
+                        if read, let time = message.agentReadAt {
+                            Text("Read \(time, format: .dateTime.hour().minute())", bundle: .module)
+                        } else {
+                            Text(read ? "Read" : "Delivered", bundle: .module)
+                        }
+                    }
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, AgentBubbleMetrics.tailWidth)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
+            .padding(.top, layout.startsRun && layout.timestamp == nil ? AgentBubbleMetrics.senderSpacing : 0)
+            .frame(maxWidth: .infinity, alignment: isOutgoing ? .trailing : .leading)
         }
-        .padding(.top, layout.startsRun && layout.timestamp == nil ? AgentBubbleMetrics.senderSpacing : 0)
-        .frame(maxWidth: .infinity, alignment: isOutgoing ? .trailing : .leading)
     }
 
     @ViewBuilder
@@ -109,24 +120,27 @@ public struct AgentConversationBubble: View {
                 switch piece {
                 case .replyQuote(_, let quote):
                     AgentReplyQuoteView(quote: quote, isOutgoing: isOutgoing)
-                case .text(_, let text):
+                case .text(let id, let text):
                     AgentTextBubble(
                         text: text, isOutgoing: isOutgoing, isError: message.isError, hasTail: hasTail,
                         ownMessageID: isOutgoing ? message.id : nil,
                         reactions: layout.reactions[AgentMessageMarkup.key(text)] ?? .init(),
                         // The agent can't react to its own error notices.
-                        actions: message.isError ? nil : actions
+                        actions: message.isError ? nil : actions,
+                        deletion: deletion(for: message.isError ? nil : id)
                     )
                 case .attachment(_, let attachment):
                     if attachment.isImage, let index = message.localChatImagePaths.firstIndex(of: attachment.path) {
                         let quote = message.imageQuote(at: index)
                         AgentBubbleInteraction(text: quote, isImage: true, ownMessageID: isOutgoing ? message.id : nil,
-                                               reactions: layout.reactions[quote] ?? .init(), actions: actions) {
+                                               reactions: layout.reactions[quote] ?? .init(), actions: actions,
+                                               deletion: deletion(for: agentAttachmentBubbleID(attachment.path))) {
                             attachmentView(attachment, hasTail: hasTail)
                         }
                         .accessibilityIdentifier("agent-bubble-image")
                     } else {
                         attachmentView(attachment, hasTail: hasTail)
+                            .modifier(AgentMessageDeleteMenu(deletion: deletion(for: agentAttachmentBubbleID(attachment.path))))
                     }
                 case .imageStack(_, let images):
                     AgentImageStack(images: images, isOutgoing: isOutgoing, reactions: layout.reactions,
@@ -135,12 +149,15 @@ public struct AgentConversationBubble: View {
                     if let agentPhotoPreview {
                         agentPhotoPreview(photo)
                             .padding(isOutgoing ? .trailing : .leading, AgentBubbleMetrics.tailWidth)
+                            .modifier(AgentMessageDeleteMenu(deletion: deletion()))
                     }
                 case .completion(_, let directive):
                     ActivityCompletionRow(directive: directive)
+                        .modifier(AgentMessageDeleteMenu(deletion: deletion(for: piece.id)))
                 case .card(let tool):
                     JSONUIToolCard(toolCall: tool, isStreaming: message.isStreaming)
                         .frame(maxWidth: AgentBubbleMetrics.maxWidth, alignment: .leading)
+                        .modifier(AgentMessageDeleteMenu(deletion: deletion(for: piece.id)))
                 }
             }
             if !isOutgoing { Spacer(minLength: AgentBubbleMetrics.oppositeInset) }
@@ -175,6 +192,7 @@ public struct AgentConversationBubble: View {
         var photos: [AttachmentInfo] = []
         var files: [Piece] = []
         for (index, attachment) in message.attachmentPaths.enumerated() {
+            if message.hidesAgentBubble(agentAttachmentBubbleID(attachment.path)) { continue }
             if attachment.isImage, groupedPhotos != nil { continue }
             if attachment.isImage, showsPhoto(attachment) {
                 photos.append(attachment)
@@ -185,7 +203,7 @@ public struct AgentConversationBubble: View {
         if isOutgoing {
             let displayed = ChatSession.extractDisplayedContent(from: message.content)
             if message.attachmentPaths.isEmpty {
-                for path in displayed.imagePaths {
+                for path in displayed.imagePaths where !message.hidesAgentBubble(agentAttachmentBubbleID(path)) {
                     let name = (path as NSString).lastPathComponent
                     let image = AttachmentInfo(name: name, path: path, type: "image")
                     if showsPhoto(image) {
@@ -197,9 +215,11 @@ public struct AgentConversationBubble: View {
             }
             var result = photoPieces(photos, id: "photos") + files
             let reply = AgentMessageMarkup.parseReply(displayed.text)
-            if let quote = reply.quote { result.insert(.replyQuote(id: "user-quote", quote), at: 0) }
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { result.append(.text(id: "user-text", text)) }
+            if !text.isEmpty, !message.hidesAgentBubble("user-text") {
+                if let quote = reply.quote { result.insert(.replyQuote(id: "user-quote", quote), at: 0) }
+                result.append(.text(id: "user-text", text))
+            }
             return result
         }
         var result = photoPieces(photos, id: "photos") + files
@@ -212,28 +232,37 @@ public struct AgentConversationBubble: View {
             if !text.isEmpty { result.append(.text(id: "error", text)) }
             return result
         }
-        for block in message.blocks {
+        for (blockIndex, block) in message.blocks.enumerated() {
             if let tool = block.toolCall {
-                if JSONUITool.matches(tool) { result.append(.card(tool)) }
+                if JSONUITool.matches(tool), !message.hidesAgentBubble(tool.id) { result.append(.card(tool)) }
                 continue
             }
             guard let text = block.text else { continue }
             let reply = AgentMessageMarkup.parseReply(text)
-            if let quote = reply.quote { result.append(.replyQuote(id: "\(block.id)-quote", quote)) }
+            var quote = reply.quote
             for (pieceIndex, piece) in chatTextPieces(reply.text).enumerated() {
                 switch piece {
                 case .completion(let directive):
-                    result.append(.completion(id: "\(block.id)-completion-\(pieceIndex)", directive))
+                    let id = "\(blockIndex)-completion-\(pieceIndex)"
+                    if !message.hidesAgentBubble(id) { result.append(.completion(id: id, directive)) }
                 case .markdown(let markdown):
                     for (index, paragraph) in agentMessageParagraphs(markdown).enumerated() {
-                        result.append(.text(id: "\(block.id)-\(pieceIndex)-\(index)", paragraph))
+                        let id = "\(blockIndex)-\(pieceIndex)-\(index)"
+                        guard !message.hidesAgentBubble(id) else { continue }
+                        if let body = quote {
+                            result.append(.replyQuote(id: "\(blockIndex)-quote", body))
+                            quote = nil
+                        }
+                        result.append(.text(id: id, paragraph))
                     }
                 }
             }
         }
         if imagePreview != nil {
             let attachedPaths = Set(message.attachmentPaths.map(\.path))
-            let inline = message.localChatImagePaths.filter { !attachedPaths.contains($0) }.map {
+            let inline = message.localChatImagePaths.filter {
+                !attachedPaths.contains($0) && !message.hidesAgentBubble(agentAttachmentBubbleID($0))
+            }.map {
                 AttachmentInfo(name: ($0 as NSString).lastPathComponent, path: $0, type: "image")
             }
             result += photoPieces(inline, id: "inline")

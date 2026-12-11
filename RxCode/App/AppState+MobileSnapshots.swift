@@ -166,6 +166,8 @@ extension AppState {
         let sessions = await mobileSessionSummaries()
         guard !Task.isCancelled else { return }
         let knownProjectIDs = Set(projects.map(\.id))
+        let deletions = active.id.flatMap { threadStore.fetch(id: $0)?.agentMessageDeletionsData }
+            .map(ThreadStore.decodeAgentMessageDeletions)
         let payload = SnapshotPayload(
             projects: projects,
             sessions: sessions,
@@ -190,7 +192,8 @@ extension AppState {
             webProxy: webProxy,
             seq: nextMobileSnapshotSeq(),
             voiceCalls: MobileSyncService.shared.voiceCalls.capabilities,
-            agentRelayRevision: agentRelayFloor
+            agentRelayRevision: agentRelayFloor,
+            activeSessionAgentMessageDeletions: deletions
         )
         await MobileSyncService.shared.send(.snapshot(payload), toHex: hex)
         // The snapshot doesn't carry the question queue; send it alongside so a

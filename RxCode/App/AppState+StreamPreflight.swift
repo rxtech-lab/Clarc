@@ -157,7 +157,8 @@ extension AppState {
         if includeIDEMCP {
             let acpID = acpSelectionParts(for: model)?.clientId
                 ?? sessionStates[sessionKey]?.acpClientId ?? selectedACPClientId
-            let profile = assignment(forTurn: streamId)?.job.agentId ?? agentContext(forSession: sessionKey)?.agent.id
+            let job = assignment(forTurn: streamId)?.job
+            let profile = job?.targetAgentId ?? job?.agentId ?? agentContext(forSession: sessionKey)?.agent.id
             bindManagedMCP(sessionKey: sessionKey, projectID: projectId, provider: agentProvider,
                            acpClientID: acpID, profileID: profile)
         } else {
