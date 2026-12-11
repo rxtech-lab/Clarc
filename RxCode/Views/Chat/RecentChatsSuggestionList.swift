@@ -15,18 +15,35 @@ struct RecentChatsSuggestionList: View {
 
     var body: some View {
         if shouldShow {
-            VStack(spacing: 0) {
-                ForEach(suggestions, id: \.id) { summary in
-                    suggestionRow(summary)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Recent threads")
+                    .font(.system(size: ClaudeTheme.size(11), weight: .semibold))
+                    .foregroundStyle(ClaudeTheme.textTertiary)
+                    .textCase(.uppercase)
+                    .padding(.horizontal, 14)
+                    .accessibilityAddTraits(.isHeader)
 
-                    if summary.id != suggestions.last?.id {
-                        ClaudeThemeDivider()
+                VStack(spacing: 0) {
+                    ForEach(suggestions, id: \.id) { summary in
+                        suggestionRow(summary)
+
+                        if summary.id != suggestions.last?.id {
+                            ClaudeThemeDivider()
+                                .padding(.leading, 38)
+                        }
                     }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusMedium))
+                .overlay {
+                    RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusMedium)
+                        .strokeBorder(ClaudeTheme.borderSubtle, lineWidth: 1)
+                }
             }
-            .background(ClaudeTheme.background)
             .padding(.horizontal, 8)
+            .padding(.top, 6)
             .padding(.bottom, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("recent-threads-list")
             .alert("Delete Session", isPresented: isDeletingSessionBinding) {
                 Button("Delete", role: .destructive) {
                     if let session = sessionToDelete {
@@ -80,27 +97,30 @@ struct RecentChatsSuggestionList: View {
         Button {
             appState.selectSession(id: summary.id, in: windowState)
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "bubble.left")
+            HStack(spacing: 10) {
+                Image(systemName: summary.isPinned ? "pin.fill" : "bubble.left")
                     .font(.system(size: ClaudeTheme.size(11)))
-                    .foregroundStyle(ClaudeTheme.textTertiary)
+                    .foregroundStyle(summary.isPinned ? ClaudeTheme.accent : ClaudeTheme.textTertiary)
+                    .frame(width: 16)
+                    .help(summary.isPinned ? String(localized: "Pinned") : "")
 
                 Text(summary.title)
                     .font(.system(size: ClaudeTheme.size(13)))
-                    .foregroundStyle(ClaudeTheme.textSecondary)
+                    .foregroundStyle(ClaudeTheme.textPrimary.opacity(0.88))
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                Spacer()
+                Spacer(minLength: 12)
 
-                if summary.isPinned {
-                    Image(systemName: "pin.fill")
-                        .font(.system(size: ClaudeTheme.size(9)))
-                        .foregroundStyle(ClaudeTheme.textTertiary)
-                }
+                Text(summary.updatedAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                    .font(.system(size: ClaudeTheme.size(11)))
+                    .foregroundStyle(ClaudeTheme.textTertiary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, 9)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

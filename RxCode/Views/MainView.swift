@@ -293,14 +293,6 @@ struct MainView: View {
                     .accessibilityIdentifier("toolbar-navigation-title")
             }
         }
-
-        if windowState.selectedProject != nil, windowState.conversationOpening == nil,
-           !windowState.showingTasks, !windowState.showingBriefing,
-           windowState.generalRoute != .agents, windowState.generalRoute != .scheduled {
-            ToolbarItem(placement: .automatic) {
-                BranchPickerChip()
-            }
-        }
     }
 
     // MARK: - Sidebar
@@ -361,7 +353,7 @@ struct MainView: View {
                     ChatView(leadingInputAccessory: {
                         ChatModelControls()
                     }, inputAccessory: {
-                        ChatPermissionMenu()
+                        EmptyView()
                     }, bottomAccessory: {
                         RecentChatsSuggestionList()
                     }, aboveInputAccessory: {
@@ -372,6 +364,8 @@ struct MainView: View {
                             ThreadDiffBanner()
                             HookBannerHost(surface: .newProject, position: .aboveInputBox)
                         }
+                    }, composerFooter: {
+                        ComposerContextFooter()
                     }, statusAccessory: {
                         ThreadUsageStatusAccessory()
                     })

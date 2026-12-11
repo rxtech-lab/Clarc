@@ -204,20 +204,6 @@ extension IDEToolRegistry {
         ], required: ["message"])
     )
 
-    public static let agentSuppliedToolsTool = IDETool(
-        name: "ide__agent_supplied_tools",
-        description: "Use tools from the user's own MCP servers that they allowed for you. action=list returns each tool with its server, what it is for and its input schema; call runs one. Calling tools go through the same calendar check as ide__call_user: when the user is busy, message is sent instead and the tool does not run.",
-        visibility: .alwaysIDEOnly,
-        inputSchema: object([
-            "action": string("list or call.", enum: ["list", "call"]),
-            "server": string("For call: the server name."),
-            "tool": string("For call: the tool name."),
-            "arguments": .object(["type": .string("object"), "description": .string("For call: the tool's arguments.")]),
-            "message": string("For call, required for tools that call the user: what to send if they can't be called now."),
-            "approval_id": string("The approval this contact is about, when a helper's report named one."),
-        ], required: ["action"])
-    )
-
     public static let helperReportTool = IDETool(
         name: "ide__assignment_report",
         description: "Tell the main agent you work for something before you finish: an update worth passing on, a question, or a failure that blocks you. It decides whether to involve the user. Your final message is reported automatically, so don't repeat it here.",
@@ -294,7 +280,6 @@ extension IDEToolRegistry {
             if chatsWithUser { tools += agentMessagingTools }
             tools += [agentRenameTool, agentSpawnSubagentTool, agentJobsTool, agentScheduleTool, agentHooksTool]
             if hasTeammates { tools.append(agentContactTool) }
-            tools.append(agentSuppliedToolsTool)
             if canSendAttachments { tools.append(sendAttachmentTool) }
         }
         tools.append(agentRunBackgroundTaskTool)
@@ -320,6 +305,6 @@ extension IDEToolRegistry {
     public static let agentHubToolNames: Set<String> = Set([
         agentMemoryTool.name, agentRenameTool.name, agentSpawnSubagentTool.name, agentRunBackgroundTaskTool.name, agentJobsTool.name,
         agentScheduleTool.name, agentHooksTool.name, agentContactTool.name, agentNotifyUserTool.name, computerScreenshotTool.name, computerActionTool.name,
-        computerDelegateTool.name, agentSuppliedToolsTool.name, sendAttachmentTool.name,
+        computerDelegateTool.name, sendAttachmentTool.name,
     ]).union(AgentMessagingTool.names)
 }

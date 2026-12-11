@@ -17,6 +17,7 @@ extension AppState {
     /// Release the per-session IDE-MCP listener allocated for ACP turns.
     /// Safe to call for non-ACP providers (no-op).
     func releaseIDESession(sessionKey: String) async {
+        managedMCPBindings[sessionKey] = nil
         await ideMCPServer.release(sessionKey: sessionKey)
     }
 

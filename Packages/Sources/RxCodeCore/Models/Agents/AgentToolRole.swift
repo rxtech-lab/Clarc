@@ -57,7 +57,7 @@ public enum AgentToolRoles {
     /// Ways to reach the user directly. A helper reports to its main agent instead.
     public static let contactTools: Set<String> = Set([
         IDEToolRegistry.agentNotifyUserTool.name, IDEToolRegistry.callUserTool.name,
-        IDEToolRegistry.agentSuppliedToolsTool.name, IDEToolRegistry.sendAttachmentTool.name, "ide__send_notification",
+        IDEToolRegistry.sendAttachmentTool.name, "ide__send_notification",
     ]).union(AgentMessagingTool.names)
 
     /// Tools only a turn doing assigned work can use.
@@ -74,7 +74,7 @@ public enum AgentToolRoles {
 
     private static let conversationTools = mainAgentTools.union(AgentMessagingTool.names).union([
         IDEToolRegistry.agentMemoryTool.name, IDEToolRegistry.agentNotifyUserTool.name,
-        IDEToolRegistry.callUserTool.name, IDEToolRegistry.agentSuppliedToolsTool.name, IDEToolRegistry.sendAttachmentTool.name,
+        IDEToolRegistry.callUserTool.name, IDEToolRegistry.sendAttachmentTool.name,
         "ide__ask_user", "ide__show_ui", "ide__set_todos", "ide__get_projects", "ide__get_stories",
         "ide__get_threads", "ide__get_thread_messages", "ide__get_thread_detail", "ide__get_tasks",
         "ide__get_task_status", "ide__get_running_jobs", "ide__get_job_output", "ide__get_usage",

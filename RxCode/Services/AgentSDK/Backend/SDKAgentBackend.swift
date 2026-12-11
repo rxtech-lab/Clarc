@@ -217,6 +217,9 @@ actor SDKAgentBackend: AgentBackend {
                              annotations: IDEToolRegistry.memoryDatabaseReadTools.contains(tool.name) ? .readOnly : .init()) { arguments, _ in
                     let result = try await inProcess.call(tool.name, AppJSON(arguments))
                     if let text = result.stringValue { return .text(text) }
+                    if tool.name.hasPrefix("mcp_route_") {
+                        return result["isError"]?.boolValue == true ? .error(result.prettyJSONString) : .text(result.prettyJSONString)
+                    }
                     let blocks = result["content"]?.arrayValue ?? []
                     let text = blocks.compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
                     return result["isError"]?.boolValue == true ? .error(text) : .text(text)

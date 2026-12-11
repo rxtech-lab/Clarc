@@ -238,7 +238,7 @@ final class MCPOAuthTests: XCTestCase {
     }
 
     /// Run the repository's Postman simulation on port 49491 to enable this check.
-    func testRelayRefreshesOverHTTPAndPreservesSSEAndProviderRouting() async throws {
+    func testRelayRefreshesOverHTTPAndPreservesSSE() async throws {
         let origin = ProcessInfo.processInfo.environment["MCP_OAUTH_SIMULATION_URL"] ?? "http://127.0.0.1:49491/oauth"
         let base = try XCTUnwrap(URL(string: origin))
         var reset = URLRequest(url: base.appendingPathComponent("reset"), timeoutInterval: 2)
@@ -273,24 +273,9 @@ final class MCPOAuthTests: XCTestCase {
         try await mcp.add(spec: spec, scope: .user, projectPath: nil)
         spec.name = team.serverName
         try await mcp.add(spec: spec, scope: .user, projectPath: nil)
-        let records = await mcp.enabledServerRecords(projectPath: nil)
-        let record = try XCTUnwrap(records.first { $0.name == personal.serverName })
-        let local = try XCTUnwrap(record.url.flatMap(URL.init(string:)))
-        let teamLocal = try XCTUnwrap(records.first { $0.name == team.serverName }?.url.flatMap(URL.init(string:)))
-        XCTAssertNotEqual(teamLocal, local)
-        XCTAssertEqual(local.host, "127.0.0.1")
-        XCTAssertNotEqual(local, resource)
-        XCTAssertTrue(record.headers.isEmpty)
-        let acp = await mcp.acpMCPServers(projectPath: nil)
-        guard case .string(let acpURL) = acp.first?["url"] else { return XCTFail("Missing ACP relay URL") }
-        XCTAssertEqual(acpURL, local.absoluteString)
-        let codex = await mcp.codexConfigOverrides(projectPath: nil)
-        XCTAssertTrue(codex.contains { $0.contains(local.absoluteString) })
-        let generatedPath = await mcp.writeClaudeConfig(projectPath: nil)
-        let claudePath = try XCTUnwrap(generatedPath)
-        let claude = try String(contentsOfFile: claudePath, encoding: .utf8)
-        XCTAssertTrue(claude.contains(String(local.port!)))
-        XCTAssertFalse(claude.contains("fixture-access"))
+        let relay = MCPOAuthRelay(account: personal, headers: ["X-Fixture-Header": "preserved"], oauth: oauth, endpoint: resource)
+        let local = try await relay.start()
+        defer { Task { await relay.stop() } }
         var request = URLRequest(url: local)
         request.httpMethod = "POST"
         request.httpBody = Data(#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#.utf8)
@@ -323,8 +308,6 @@ final class MCPOAuthTests: XCTestCase {
         let personalProbe = await mcp.probe(name: personal.serverName, projectPath: nil)
         XCTAssertEqual(personalProbe.tools.map(\.name), ["personal"])
         try await oauth.signOut(personal)
-        let afterSignOut = await mcp.enabledServerRecords(projectPath: nil)
-        XCTAssertEqual(afterSignOut.first { $0.name == personal.serverName }?.url, local.absoluteString)
         request.url = local
         let (_, rejected) = try await session.data(for: request)
         XCTAssertEqual((rejected as? HTTPURLResponse)?.statusCode, 401)
@@ -332,7 +315,9 @@ final class MCPOAuthTests: XCTestCase {
         XCTAssertTrue(signedOut.requiresAuthentication)
         let teamProbe = await mcp.probe(name: team.serverName, projectPath: nil)
         XCTAssertEqual(teamProbe.tools.map(\.name), ["team"])
-        request.url = teamLocal
+        let teamRelay = MCPOAuthRelay(account: team, headers: ["X-Fixture-Header": "preserved"], oauth: oauth, endpoint: resource)
+        request.url = try await teamRelay.start()
+        defer { Task { await teamRelay.stop() } }
         let (teamBody, teamResponse) = try await session.data(for: request)
         XCTAssertEqual((teamResponse as? HTTPURLResponse)?.statusCode, 200)
         XCTAssertTrue(String(decoding: teamBody, as: UTF8.self).contains("team"))

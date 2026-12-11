@@ -25,7 +25,7 @@ extension IDEMCPServer {
         await send(json: body, on: connection)
     }
 
-    private func send(json: [String: Any], on connection: NWConnection) async {
+    func send(json: [String: Any], on connection: NWConnection) async {
         guard
             JSONSerialization.isValidJSONObject(json),
             var bytes = try? JSONSerialization.data(withJSONObject: json, options: [])

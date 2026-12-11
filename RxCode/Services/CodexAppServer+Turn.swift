@@ -21,12 +21,16 @@ extension CodexAppServer {
         var activeThreadId = threadId
         do {
             guard let binary = await findCodexBinary() else { throw CodexError.binaryNotFound }
-            let handles = try await spawnAppServer(binary: binary, streamId: streamId, cwd: cwd, configOverrides: mcpConfigOverrides)
+            let hasIDEBridge = Self.includesIDEServer(mcpConfigOverrides)
+            let isolateMCP = hasIDEBridge || isEphemeral || mcpConfigOverrides.contains("plugins") || toolRole == .mainAgent
+            let isolation = isolateMCP ? try await mcpLaunchOverrides(binary: binary, cwd: cwd, overrides: mcpConfigOverrides) : []
+            try Task.checkCancellation()
+            let handles = try await spawnAppServer(binary: binary, streamId: streamId, cwd: cwd,
+                                                   configOverrides: mcpConfigOverrides + isolation)
             try Self.writeJSONLine(Self.request(id: 1, method: "initialize", params: initializeParams()), to: handles.stdin)
 
             // Surface the IDE tools blurb as developer instructions only when
             // the `rxcode-ide` MCP bridge is wired into this turn's overrides.
-            let hasIDEBridge = Self.includesIDEServer(mcpConfigOverrides)
             let ideInstructions = !isEphemeral && hasIDEBridge ? Self.ideToolsDeveloperInstructions : nil
             var turnStarted = false
             var turnCompleted = false
@@ -44,18 +48,16 @@ extension CodexAppServer {
             var planItems: [TodoItem] = []
             var assistantTextBuffer = ""
             var rawLineCount = 0
-            var mainAgentInventory = MainAgentMCPInventory()
+            var inventoryCheck = BridgedMCPInventory(requiresBridge: hasIDEBridge)
 
-            func openThread(config: [String: JSONValue] = [:]) throws {
+            func openThread(config: [String: JSONValue]? = nil) throws {
                 let method = activeThreadId == nil ? "thread/start" : "thread/resume"
                 var params = activeThreadId == nil
                     ? threadStartParams(threadId: nil, cwd: cwd, permissionMode: permissionMode, planMode: planMode,
                                         ideInstructions: ideInstructions, isEphemeral: isEphemeral)
                     : threadParams(threadId: activeThreadId, cwd: cwd)
-                if toolRole == .mainAgent {
-                    params["sandbox"] = .string("read-only")
-                    params["config"] = .object(config)
-                }
+                if toolRole == .mainAgent { params["sandbox"] = .string("read-only") }
+                if let config { params["config"] = .object(config) }
                 try Self.writeJSONLine(Self.request(id: 2, method: method, params: params), to: handles.stdin)
             }
 
@@ -83,18 +85,18 @@ extension CodexAppServer {
                     case "1":
                         _ = try result(for: "initialize")
                         try Self.writeJSONLine(Self.notification(method: "initialized", params: [:]), to: handles.stdin)
-                        if toolRole == .mainAgent {
+                        if isolateMCP {
                             try Self.writeJSONLine(Self.request(id: 4, method: "config/read", params: ["cwd": .string(cwd)]), to: handles.stdin)
                         } else {
                             try openThread()
                         }
                     case "4":
-                        // Codex merges its own user and project MCP configuration
-                        // with our launch options. Disable inherited servers too.
                         let effective = try result(for: "config/read")
-                        guard Self.includesIDEServer(mcpConfigOverrides),
-                              let config = Self.mainAgentThreadConfig(from: effective["config"]) else {
-                            throw CodexError.startupFailed(method: "config/read", directory: cwd, detail: "The main agent needs its RxCode tool connection.")
+                        let servers = effective["config"]?["mcp_servers"]?.objectValue ?? [:]
+                        guard servers.allSatisfy({ (name, entry) in
+                            (hasIDEBridge && name == "rxcode-ide") || entry["enabled"]?.boolValue == false
+                        }), let config = Self.bridgedThreadConfig(from: effective["config"], requireBridge: hasIDEBridge) else {
+                            throw Self.mcpStartupError(cwd, "The RxCode tool configuration is unavailable.")
                         }
                         try openThread(config: config)
                     case "2":
@@ -106,17 +108,20 @@ extension CodexAppServer {
                         activeThreadId = resolvedID
                         continuation.yield(.system(SystemEvent(subtype: "init", sessionId: resolvedID, tools: nil,
                                                                model: model, claudeCodeVersion: nil)))
-                        if toolRole == .mainAgent {
-                            try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: ["threadId": .string(resolvedID)]), to: handles.stdin)
+                        if isolateMCP {
+                            try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: [
+                                "threadId": .string(resolvedID), "detail": .string("toolsAndAuthOnly")
+                            ]), to: handles.stdin)
                             continue
                         }
                         fallthrough
                     case "5":
-                        guard let resolvedID = activeThreadId else { throw CodexError.startupFailed(method: "turn/start", directory: cwd, detail: "Missing thread ID.") }
+                        guard let resolvedID = activeThreadId else { throw Self.mcpStartupError(cwd, "Missing thread ID.") }
                         if id == "5" {
                             let inventory = try result(for: "mcpServerStatus/list")
-                            if let cursor = try mainAgentInventory.nextCursor(after: inventory, cwd: cwd) {
-                                let params: [String: JSONValue] = ["threadId": .string(resolvedID), "cursor": .string(cursor)]
+                            if let cursor = try inventoryCheck.nextCursor(after: inventory, cwd: cwd) {
+                                let params: [String: JSONValue] = ["threadId": .string(resolvedID), "cursor": .string(cursor),
+                                                                   "detail": .string("toolsAndAuthOnly")]
                                 try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: params), to: handles.stdin)
                                 continue
                             }

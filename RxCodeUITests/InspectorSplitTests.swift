@@ -132,8 +132,9 @@ final class InspectorSplitTests: XCTestCase {
                 XCTAssertLessThanOrEqual(element.frame.maxX, input.frame.maxX + 2)
             }
             XCTAssertLessThan(model.frame.maxX, thinking.frame.minX)
-            XCTAssertLessThan(thinking.frame.maxX, permissions.frame.minX)
-            XCTAssertLessThan(permissions.frame.maxX, send.frame.minX)
+            XCTAssertLessThan(thinking.frame.maxX, send.frame.minX)
+            // The permission menu lives in the context footer docked under the input.
+            XCTAssertGreaterThan(permissions.frame.minY, input.frame.maxY)
             XCTAssertEqual(input.value as? String, "Draft message")
         }
 
@@ -155,7 +156,8 @@ final class InspectorSplitTests: XCTestCase {
 
         let branchMenu = control("thread-branch-menu")
         XCTAssertTrue(branchMenu.waitForExistence(timeout: 5))
-        XCTAssertLessThan(branchMenu.frame.maxY, input.frame.minY)
+        XCTAssertGreaterThan(branchMenu.frame.minY, input.frame.maxY)
+        XCTAssertLessThan(branchMenu.frame.maxX, permissions.frame.minX)
     }
 
     func testDeniedProjectRecoversToItsDetachedCheckoutWithoutOfferingInitialization() throws {

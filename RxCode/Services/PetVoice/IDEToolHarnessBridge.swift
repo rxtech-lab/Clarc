@@ -48,7 +48,10 @@ nonisolated struct IDEToolHarnessBridge: HarnessTool {
                       let bytes = Data(base64Encoded: encoded) else { return nil }
                 return HarnessImage(mimeType: mime, data: bytes)
             }
-            let text = blocks.compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
+            var text = blocks.compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
+            if let structured = result["structuredContent"] {
+                text += (text.isEmpty ? "" : "\n\n") + structured.prettyJSONString
+            }
             return HarnessToolOutput(text: text, isError: isError,
                                      title: title, images: images)
         }

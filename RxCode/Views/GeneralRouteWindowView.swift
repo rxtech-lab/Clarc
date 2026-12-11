@@ -180,9 +180,6 @@ private struct GeneralRouteWindowView: View {
                 }
 
                 Spacer()
-                if windowState.selectedProject?.isGlobalChat == false {
-                    BranchPickerChip()
-                }
             }
             .buttonStyle(.borderless)
             .padding(12)
@@ -192,7 +189,7 @@ private struct GeneralRouteWindowView: View {
             ChatView(leadingInputAccessory: {
                 ChatModelControls()
             }, inputAccessory: {
-                ChatPermissionMenu()
+                EmptyView()
             }, aboveInputAccessory: {
                 VStack(spacing: 8) {
                     AgentConfirmationBanner()
@@ -200,6 +197,8 @@ private struct GeneralRouteWindowView: View {
                     ComputerUsePreviewBanner()
                     ThreadDiffBanner()
                 }
+            }, composerFooter: {
+                ComposerContextFooter()
             }, statusAccessory: {
                 ThreadUsageStatusAccessory()
             })

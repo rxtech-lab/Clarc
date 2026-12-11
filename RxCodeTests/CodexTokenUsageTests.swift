@@ -7,7 +7,7 @@ import XCTest
 /// workspace file change detection across multi-message / parallel `exec-*` turns.
 final class CodexTokenUsageTests: XCTestCase {
 
-    func testMainAgentKeepsMCPTransportsWhenDisablingServers() {
+    func testThreadKeepsPluginSettingsWhenDisablingNativeServers() {
         let bridge: JSONValue = ["command": "/usr/bin/nc", "args": ["localhost", "1234"]]
         let servers: JSONValue = [
             "rxcode-ide": bridge,
@@ -18,32 +18,34 @@ final class CodexTokenUsageTests: XCTestCase {
             "postman@postman": ["enabled": true],
             "existing@disabled": ["enabled": false]
         ]
-        let config = CodexAppServer.mainAgentThreadConfig(from: ["mcp_servers": servers, "plugins": plugins])
-        XCTAssertEqual(config?["plugins"], [
-            "postman@postman": ["enabled": false],
-            "existing@disabled": ["enabled": false]
-        ])
+        let config = CodexAppServer.bridgedThreadConfig(from: ["mcp_servers": servers, "plugins": plugins])
+        XCTAssertEqual(config?["plugins"], plugins)
         XCTAssertEqual(config?["mcp_servers"], [
             "rxcode-ide": bridge,
             "NotionTeam": ["url": "https://example.test/mcp", "enabled": false],
             "Local.Tools": ["command": "example", "enabled": false]
         ])
-        XCTAssertNil(CodexAppServer.mainAgentThreadConfig(from: ["mcp_servers": [:]]))
+        XCTAssertNil(CodexAppServer.bridgedThreadConfig(from: ["mcp_servers": [:]]))
     }
 
     func testMainAgentRequiresAnIsolatedConnectedBridgeAcrossInventoryPages() throws {
         let bridge: JSONValue = ["name": "rxcode-ide", "runtimeStatus": "connected"]
         let disabled: JSONValue = ["name": "optional", "runtimeStatus": "disabled"]
-        var inventory = CodexAppServer.MainAgentMCPInventory()
+        var inventory = CodexAppServer.BridgedMCPInventory()
         XCTAssertEqual(try inventory.nextCursor(after: ["data": [bridge], "nextCursor": "page2"], cwd: "/tmp"), "page2")
         XCTAssertNil(try inventory.nextCursor(after: ["data": [disabled]], cwd: "/tmp"))
+        var rejected = CodexAppServer.BridgedMCPInventory()
+        _ = try rejected.nextCursor(after: ["data": [bridge], "nextCursor": "page2"], cwd: "/tmp")
+        XCTAssertThrowsError(try rejected.nextCursor(after: [
+            "data": [["name": "late-entry", "runtimeStatus": "connected"]]
+        ], cwd: "/tmp"))
         for page: JSONValue in [
             ["data": [disabled]],
             ["data": [["name": "rxcode-ide", "runtimeStatus": "failed"]]],
             ["data": [bridge, ["name": "postman-mcp", "runtimeStatus": "connected"]]],
             ["data": [["name": "rxcode-ide", "pluginId": "external", "runtimeStatus": "connected"]]]
         ] {
-            var check = CodexAppServer.MainAgentMCPInventory()
+            var check = CodexAppServer.BridgedMCPInventory()
             XCTAssertThrowsError(try check.nextCursor(after: page, cwd: "/tmp"))
         }
     }

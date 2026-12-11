@@ -6,17 +6,16 @@ import os
 
 /// Manages RxCode-owned MCP server definitions and per-project activation.
 ///
-/// RxCode is the source of truth. Provider-specific config is generated at
-/// launch time for Claude Code and Codex instead of treating either CLI's
-/// native config as authoritative.
+/// Provider sessions receive only the RxCode bridge.
 actor MCPService {
 
     private let baseURL: URL
     private let claudeService: ClaudeService
     let oauth: MCPOAuthService
+    let routeLogger = Logger(subsystem: "com.claudework", category: "MCPRouting")
+    var routedToolOrigins: [String: (UUID, String)] = [:]
     private var checkedOAuthMigration = false
     private let logger = Logger(subsystem: "com.claudework", category: "MCPService")
-    private var oauthRelays: [String: (record: MCPServerRecord, relay: MCPOAuthRelay)] = [:]
     // Connection health belongs to the connection definition, not the active
     // project. Never forward a known failed connection to an agent runtime.
     var failedConnections: [String: MCPServerDetail] = [:]
@@ -115,7 +114,8 @@ actor MCPService {
         if let index = config.servers.firstIndex(where: { $0.name == name }) {
             let existing = config.servers[index]
             record.projectOverrides = existing.projectOverrides.merging(record.projectOverrides) { _, new in new }
-            record.toolAccess = existing.toolAccess
+            record.stableID = existing.stableID
+            record.disabledAgentIDs = existing.disabledAgentIDs
             if makeDetail(record: existing, projectPath: nil) == makeDetail(record: record, projectPath: nil) {
                 record.marketplace = existing.marketplace
                 record.cwd = existing.cwd
@@ -134,7 +134,6 @@ actor MCPService {
             deleteMarketplaceCredentials(previousCredentialID)
         }
         failedConnections.removeValue(forKey: name)
-        if let old = oauthRelays.removeValue(forKey: name) { await old.relay.stop() }
     }
 
     func installMarketplaceServer(_ definition: MCPServerRecord, scope: MCPScope, projectPath: String?) async throws {
@@ -200,7 +199,6 @@ actor MCPService {
         try saveConfig(config)
         deleteMarketplaceCredentials(credentialID)
         failedConnections.removeValue(forKey: name)
-        if let old = oauthRelays.removeValue(forKey: name) { await old.relay.stop() }
     }
 
     func setGlobalEnabled(name: String, enabled: Bool) async throws {
@@ -225,63 +223,37 @@ actor MCPService {
         try saveConfig(config)
     }
 
-    // MARK: - Agent Tool Access
+    // MARK: - Agent access and provider bridges
 
-    func toolAccess(name: String) throws -> [String: MCPToolAccess] {
-        try loadConfig().servers.first { $0.name == name }?.toolAccess ?? [:]
-    }
-
-    /// Stores who may use each of a server's tools. Tools left at the default
-    /// (helper work) aren't stored, so a tool added later starts there too.
-    func setToolAccess(name: String, _ access: [String: MCPToolAccess]) throws {
+    func setAgentEnabled(serverID: UUID, agentID: String, enabled: Bool) throws {
         var config = try loadConfig()
-        guard let index = config.servers.firstIndex(where: { $0.name == name }) else {
-            throw MCPError.parseFailure("MCP server '\(name)' not found")
+        guard let index = config.servers.firstIndex(where: { $0.stableID == serverID }) else {
+            throw MCPError.probeFailed("This MCP server was removed. Reopen Agent settings.")
         }
-        let mapped = access.filter { $0.value != .helperWork }
-        config.servers[index].toolAccess = mapped.isEmpty ? nil : mapped
+        var disabled = config.servers[index].disabledAgentIDs ?? []
+        if enabled { disabled.remove(agentID) } else { disabled.insert(agentID) }
+        config.servers[index].disabledAgentIDs = disabled.isEmpty ? nil : disabled
         try saveConfig(config)
     }
 
-    /// Enabled servers with at least one tool the main agent may use.
-    func serversSuppliedToMainAgent(projectPath: String?) -> [MCPServerRecord] {
-        ((try? loadConfig().servers) ?? []).filter { record in
-            isAvailableToAgents(record, projectPath: projectPath)
-                && record.toolAccess?.values.contains(where: \.isOfferedToMainAgent) == true
+    func agentRecords(agentID: String, projectPath: String?) -> [MCPServerRecord] {
+        ((try? loadConfig().servers) ?? []).filter {
+            $0.name != "rxcode-ide" && $0.isEnabled(for: projectPath) && $0.isEnabled(forAgent: agentID)
         }
     }
 
-    // MARK: - Provider Config
-
-    /// Write the `--mcp-config` JSON handed to the Claude CLI. If
-    /// `bridgeCommand` is non-nil an extra `rxcode-ide` stdio server is added —
-    /// the local MCP polyfill / introspection server that exposes IDE-only
-    /// tools (cross-project chat, thread history, running jobs, usage).
-    ///
-    /// A main agent gets only that server. Tools the user allowed it from other
-    /// servers go through RxCode, which checks each call (see `suppliedTools`).
     func writeClaudeConfig(
         projectPath: String?,
         bridgeCommand: (command: String, args: [String])? = nil,
         role: AgentToolRole = .direct
-    ) async -> String? {
+    ) -> String? {
         do {
-            let records = role == .mainAgent ? [] : try await enabledRecords(projectPath: projectPath)
-            var servers = dictionaryForClaude(records)
+            var servers: [String: [String: Any]] = [:]
             if let bridge = bridgeCommand {
-                servers["rxcode-ide"] = [
-                    "type": "stdio",
-                    "command": bridge.command,
-                    "args": bridge.args,
-                ]
+                servers["rxcode-ide"] = ["type": "stdio", "command": bridge.command, "args": bridge.args]
             }
-            let data = try JSONSerialization.data(
-                withJSONObject: ["mcpServers": servers],
-                options: [.prettyPrinted, .sortedKeys]
-            )
-            // One file per session port: a turn starting at the same time must not
-            // replace this one's servers or point it at another session's tools.
-            let suffix = bridgeCommand?.args.last.map { "-\($0)" } ?? (role == .mainAgent ? "-main" : "")
+            let data = try JSONSerialization.data(withJSONObject: ["mcpServers": servers], options: [.sortedKeys])
+            let suffix = bridgeCommand?.args.last.map { "-\($0)" } ?? ""
             return try writeGeneratedConfig(data: data, filename: "claude-mcp\(suffix).json")
         } catch {
             logger.warning("Failed to write Claude MCP config: \(error.localizedDescription)")
@@ -289,176 +261,29 @@ actor MCPService {
         }
     }
 
-    /// Build the `mcpServers` array passed to ACP's `session/new` RPC.
-    /// Disabled servers are filtered out. If `bridgeCommand` is non-nil an
-    /// additional entry `rxcode-ide` is prepended — that's the local MCP
-    /// polyfill server. HTTP/SSE entries are emitted using ACP's discriminated
-    /// union shape and are later filtered against the agent's advertised MCP
-    /// capabilities after `initialize`.
-    ///
-    /// ACP has no way to withhold one tool, so a helper's server list leaves out
-    /// any server with a tool helpers may not use.
     func acpMCPServers(
         projectPath: String?,
         bridgeCommand: (command: String, args: [String])? = nil,
         role: AgentToolRole = .direct
-    ) async -> [JSONValue] {
-        var entries: [JSONValue] = []
-        if let bridge = bridgeCommand {
-            entries.append(.object([
-                "name": .string("rxcode-ide"),
-                "command": .string(bridge.command),
-                "args": .array(bridge.args.map { .string($0) }),
-                "env": .array([])
-            ]))
-        }
-        do {
-            let records = try await enabledRecords(projectPath: projectPath)
-            let userEntries: [JSONValue] = records
-                .filter { role == .direct || (role == .helper && $0.toolsWithheldFromHelpers.isEmpty) }
-                .sorted { $0.name < $1.name }
-                .compactMap { record -> JSONValue? in
-                    acpMCPServerEntry(for: record)
-                }
-            entries.append(contentsOf: userEntries)
-        } catch {
-            logger.warning("Failed to build ACP MCP servers: \(error.localizedDescription)")
-        }
-        let names = entries.compactMap { $0["name"]?.stringValue }.joined(separator: ", ")
-        logger.info("[ACP-MCP] built \(entries.count, privacy: .public) mcpServers entries for project=\(projectPath ?? "<nil>", privacy: .public) [\(names, privacy: .public)]")
-        return entries
+    ) -> [JSONValue] {
+        guard let bridge = bridgeCommand else { return [] }
+        return [.object([
+            "name": .string("rxcode-ide"), "command": .string(bridge.command),
+            "args": .array(bridge.args.map(JSONValue.string)), "env": .array([])
+        ])]
     }
 
-    private func acpMCPServerEntry(for record: MCPServerRecord) -> JSONValue? {
-        let headers: [JSONValue] = record.headers
-            .sorted { $0.key < $1.key }
-            .map { key, value in
-                .object([
-                    "name": .string(key),
-                    "value": .string(value),
-                ])
-            }
-
-        switch record.transport {
-        case .stdio:
-            let envPairs: [JSONValue] = record.env
-                .sorted { $0.key < $1.key }
-                .map { key, value in
-                    .object([
-                        "name": .string(key),
-                        "value": .string(value),
-                    ])
-                }
-            // IMPORTANT: do NOT add a `"type": "stdio"` field. Stdio is the
-            // default ACP union member; `type` is only the discriminator for
-            // HTTP and SSE entries.
-            return .object([
-                "name": .string(record.name),
-                "command": .string(record.command ?? ""),
-                "args": .array(record.args.map { .string($0) }),
-                "env": .array(envPairs),
-            ])
-        case .http:
-            guard let url = record.url, !url.isEmpty else { return nil }
-            return .object([
-                "name": .string(record.name),
-                "type": .string("http"),
-                "url": .string(url),
-                "headers": .array(headers),
-            ])
-        case .sse:
-            guard let url = record.url, !url.isEmpty else { return nil }
-            return .object([
-                "name": .string(record.name),
-                "type": .string("sse"),
-                "url": .string(url),
-                "headers": .array(headers),
-            ])
-        }
-    }
-
-    /// Build the `-c` overrides handed to the Codex app-server child. If
-    /// `bridgeCommand` is non-nil an extra `rxcode-ide` stdio MCP server is
-    /// emitted — the local MCP polyfill / introspection server that exposes
-    /// IDE-only tools (cross-project chat, thread history, running jobs,
-    /// usage, durable memory).
     func codexConfigOverrides(
         projectPath: String?,
         bridgeCommand: (command: String, args: [String])? = nil,
         disableAllServers: Bool = false,
         role: AgentToolRole = .direct
-    ) async -> [String] {
-        do {
-            let config = try loadConfig()
-            var pairs: [String] = []
-            if let bridge = bridgeCommand {
-                // Emit the full inline table — a partial override fails codex's
-                // validation when the server isn't already defined in
-                // ~/.codex/config.toml.
-                let table = "{enabled=true,command=\(tomlString(bridge.command)),args=\(tomlArray(bridge.args)),default_tools_approval_mode=\"approve\"}"
-                pairs += ["-c", "mcp_servers.rxcode-ide=\(table)"]
-                for name in IDEToolRegistry.toolNamesWithoutApproval.sorted() {
-                    pairs += ["-c", "mcp_servers.rxcode-ide.tools.\(name).approval_mode=\"approve\""]
-                }
-            }
-            for configuredRecord in config.servers.sorted(by: { $0.name < $1.name }) {
-                guard configuredRecord.name != "rxcode-ide" else { continue }
-                let shouldEnable = !disableAllServers && role != .mainAgent && isAvailableToAgents(configuredRecord, projectPath: projectPath)
-                let authorized = shouldEnable ? try? await authorizedRecord(configuredRecord) : configuredRecord
-                let record = authorized ?? configuredRecord
-                // Always emit the full inline table. A bare `enabled=false`
-                // override fails codex's validation ("invalid transport") when
-                // the server isn't already defined in ~/.codex/config.toml.
-                let key = "mcp_servers.\(tomlKey(record.name))"
-                let enabled = shouldEnable && authorized != nil
-                pairs += ["-c", "\(key)=\(tomlInlineTable(for: record, enabled: enabled))"]
-                if enabled, (role == .helper || role == .teammate), !configuredRecord.toolsWithheldFromHelpers.isEmpty {
-                    pairs += ["-c", "\(key).disabled_tools=\(tomlArray(configuredRecord.toolsWithheldFromHelpers))"]
-                }
-            }
-            return pairs
-        } catch {
-            logger.warning("Failed to build Codex MCP overrides: \(error.localizedDescription)")
-            return []
+    ) -> [String] {
+        guard let bridge = bridgeCommand, !disableAllServers else { return [] }
+        let table = "{enabled=true,command=\(tomlString(bridge.command)),args=\(tomlArray(bridge.args))}"
+        return ["-c", "mcp_servers.rxcode-ide=\(table)"] + IDEToolRegistry.toolNamesWithoutApproval.sorted().flatMap {
+            ["-c", "mcp_servers.rxcode-ide.tools.\($0).approval_mode=\"approve\""]
         }
-    }
-
-    private func enabledRecords(projectPath: String?) async throws -> [MCPServerRecord] {
-        var records: [MCPServerRecord] = []
-        // The approval policy reserves this name for RxCode's own bridge.
-        for record in try loadConfig().servers where record.name != "rxcode-ide" && isAvailableToAgents(record, projectPath: projectPath) {
-            if let authorized = try? await authorizedRecord(record) { records.append(authorized) }
-        }
-        return records
-    }
-
-    private func authorizedRecord(_ definition: MCPServerRecord) async throws -> MCPServerRecord {
-        let record = try marketplaceConnection(definition)
-        guard let account = definition.oauthAccount,
-              record.marketplace.map({ $0.authType == "oauth" || $0.authType == "none" }) ?? true else { return record }
-        try await migrateOAuthIfNeeded()
-        let signedIn = try await oauth.accessToken(for: account) != nil
-        let localURL: URL
-        if let existing = oauthRelays[record.name], existing.record == record {
-            // Keep a signed-out managed connection on its named relay until it is reconfigured.
-            localURL = try await existing.relay.start()
-        } else {
-            guard signedIn else {
-                if record.marketplace?.authType == "oauth" {
-                    throw MCPOAuthService.AuthError.invalid("Sign in to use this MCP server.")
-                }
-                return record
-            }
-            let relay = MCPOAuthRelay(account: account, headers: record.headers, oauth: oauth,
-                                     endpoint: record.url.flatMap(URL.init(string:)))
-            let old = oauthRelays.updateValue((record, relay), forKey: record.name)
-            if let old { await old.relay.stop() }
-            localURL = try await relay.start()
-        }
-        var authorized = record
-        authorized.url = localURL.absoluteString
-        authorized.headers = [:]
-        return authorized
     }
 
     func authenticatedDetail(name: String, projectPath: String?) async throws -> MCPServerDetail {
@@ -470,7 +295,8 @@ actor MCPService {
     }
 
     /// Pins the connection to its original configuration, project and authorization grant.
-    func appConnection(for record: MCPServerRecord, projectPath: String?) async throws -> MCPAppConnection {
+    func appConnection(for record: MCPServerRecord, projectPath: String?, agentID: String? = nil,
+                       timeoutSeconds: Int = 30, validateScope: @escaping @Sendable () async throws -> Void = {}) async throws -> MCPAppConnection {
         let connectionRecord = try marketplaceConnection(record)
         let detail = makeDetail(record: connectionRecord, projectPath: projectPath)
         var env = detail.env
@@ -493,39 +319,25 @@ actor MCPService {
         } else { generation = nil }
         let connection = MCPAppConnection(detail: MCPServerDetail(name: detail.name, scope: detail.scope, transport: detail.transport,
             url: detail.url, command: detail.command, args: detail.args, env: env, headers: headers,
-            projectPath: record.cwd ?? projectPath), oauth: oauth, oauthAccount: record.oauthAccount) { [self] in
-            try await validateAppOrigin(record: record, projectPath: projectPath, authorization: generation)
+            projectPath: record.cwd ?? projectPath), timeoutSeconds: timeoutSeconds, oauth: oauth, oauthAccount: record.oauthAccount) { [self] in
+            try await validateScope()
+            try await validateAppOrigin(record: record, projectPath: projectPath, authorization: generation, agentID: agentID)
         }
-        try await validateAppOrigin(record: record, projectPath: projectPath, authorization: generation)
+        try await validateAppOrigin(record: record, projectPath: projectPath, authorization: generation, agentID: agentID)
         return connection
     }
 
-    private func validateAppOrigin(record: MCPServerRecord, projectPath: String?, authorization: UUID?) async throws {
+    private func validateAppOrigin(record: MCPServerRecord, projectPath: String?, authorization: UUID?, agentID: String?) async throws {
         if let account = record.oauthAccount, await oauth.authorizationGeneration(for: account) != authorization {
             throw MCPError.probeFailed("MCP authorization changed. Reopen the App.")
         }
         guard let current = try loadConfig().servers.first(where: { $0.name == record.name }),
-              isAvailableToAgents(current, projectPath: projectPath),
-              current.toolAccess == record.toolAccess, current.marketplace == record.marketplace,
+              current.stableID == record.stableID, current.isEnabled(for: projectPath),
+              agentID.map({ current.isEnabled(forAgent: $0) }) ?? true,
+              current.marketplace == record.marketplace,
               current.cwd == record.cwd, current.bearerTokenEnvVar == record.bearerTokenEnvVar,
               makeDetail(record: current, projectPath: projectPath) == makeDetail(record: record, projectPath: projectPath) else {
             throw MCPError.probeFailed("The originating MCP server changed or is unavailable in this project.")
-        }
-    }
-
-    /// The enabled servers without known connection failures, unrendered.
-    ///
-    /// `writeClaudeConfig`, `codexConfigOverrides` and `acpMCPServers` are three
-    /// renderings of this same list into three CLI config dialects. A backend
-    /// that renders its own — every RxAgentSDK-based one does — takes the list.
-    /// Failure is reported as an empty list to match the rendering methods,
-    /// which also degrade to "no servers" rather than failing the turn.
-    func enabledServerRecords(projectPath: String?) async -> [MCPServerRecord] {
-        do {
-            return try await enabledRecords(projectPath: projectPath)
-        } catch {
-            logger.warning("Failed to read MCP servers: \(error.localizedDescription)")
-            return []
         }
     }
 
@@ -588,8 +400,23 @@ actor MCPService {
     private func testConnection(_ detail: MCPServerDetail, cwd: String? = nil,
                                 oauthAccount: MCPOAuthService.Account? = nil) async -> MCPProbeResult {
         switch detail.transport {
-        case .stdio: await probeStdio(detail, cwd: cwd)
-        case .http, .sse: await probeHTTP(detail, oauthAccount: oauthAccount)
+        case .stdio:
+            return await probeStdio(detail, cwd: cwd)
+        case .http:
+            return await probeHTTP(detail, oauthAccount: oauthAccount)
+        case .sse:
+            do {
+                let connection = MCPAppConnection(detail: detail, timeoutSeconds: 10, oauth: oauth, oauthAccount: oauthAccount)
+                let descriptors = try await connection.nativeToolDescriptors()
+                let tools = descriptors.compactMap { descriptor -> MCPTool? in
+                    guard let name = descriptor["name"]?.stringValue else { return nil }
+                    return MCPTool(name: name, description: descriptor["description"]?.stringValue,
+                                   inputSchema: descriptor["inputSchema"], outputSchema: descriptor["outputSchema"])
+                }
+                return MCPProbeResult(ok: true, tools: tools)
+            } catch {
+                return MCPProbeResult(ok: false, error: error.localizedDescription, requiresAuthentication: error is MCPOAuthService.AuthError)
+            }
         }
     }
 
@@ -625,13 +452,15 @@ actor MCPService {
 
     private func loadConfig() throws -> MCPConfiguration {
         let url = configURL()
-        if FileManager.default.fileExists(atPath: url.path) {
-            let data = try Data(contentsOf: url)
-            return try JSONDecoder().decode(MCPConfiguration.self, from: data)
+        guard FileManager.default.fileExists(atPath: url.path) else { return MCPConfiguration() }
+        var config = try JSONDecoder().decode(MCPConfiguration.self, from: Data(contentsOf: url))
+        var changed = false
+        for index in config.servers.indices where config.servers[index].stableID == nil {
+            config.servers[index].stableID = UUID()
+            changed = true
         }
-        let imported = importExistingConfigs()
-        try saveConfig(imported)
-        return imported
+        if changed { try saveConfig(config) }
+        return config
     }
 
     private func saveConfig(_ config: MCPConfiguration) throws {

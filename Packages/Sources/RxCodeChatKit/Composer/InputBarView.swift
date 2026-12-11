@@ -70,6 +70,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
 
     private let accessory: Accessory
     private let leadingAccessory: AnyView?
+    private let footerAccessory: AnyView?
     private let topAccessory: TopAccessory
     private let injectedChatBridge: ChatBridge?
     private let injectedWindowState: WindowState?
@@ -104,8 +105,14 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     /// plus a small rounding margin so `ViewThatFits` reliably expands at the threshold.
     private static var composerHorizontalChrome: CGFloat { 48 }
 
-    init(leadingAccessory: AnyView? = nil, accessory: Accessory, @ViewBuilder topAccessory: () -> TopAccessory) {
+    init(
+        leadingAccessory: AnyView? = nil,
+        footerAccessory: AnyView? = nil,
+        accessory: Accessory,
+        @ViewBuilder topAccessory: () -> TopAccessory
+    ) {
         self.leadingAccessory = leadingAccessory
+        self.footerAccessory = footerAccessory
         self.accessory = accessory
         self.topAccessory = topAccessory()
         self.injectedChatBridge = nil
@@ -119,6 +126,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
         @ViewBuilder topAccessory: () -> TopAccessory
     ) {
         self.leadingAccessory = nil
+        self.footerAccessory = nil
         self.accessory = accessory
         self.topAccessory = topAccessory()
         self.injectedChatBridge = chatBridge
@@ -162,10 +170,15 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            inputComposer
-            .padding(.horizontal, 14)
-            .padding(.top, 16)
-            .padding(.bottom, 10)
+            VStack(spacing: 0) {
+                inputComposer
+                    .padding(.horizontal, 14)
+                    .padding(.top, 16)
+                    .padding(.bottom, 10)
+                if let footerAccessory, !isAgentConversation {
+                    composerFooter(footerAccessory)
+                }
+            }
             .background(ClaudeTheme.inputBackground)
             .clipShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusPill))
             .overlay(
@@ -336,6 +349,23 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
         .disabled(awaitingPlanDecision)
         .opacity(awaitingPlanDecision ? 0.55 : 1.0)
         .animation(.easeInOut(duration: 0.15), value: awaitingPlanDecision)
+    }
+
+    /// Context strip docked to the bottom of the composer card — where and how
+    /// the next turn runs (project, branch, permission mode), kept apart from
+    /// the send-side controls in the action row.
+    private func composerFooter(_ content: AnyView) -> some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(ClaudeTheme.inputBorder.opacity(0.7))
+                .frame(height: 1)
+            content
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .background(ClaudeTheme.surfaceSecondary.opacity(0.35))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composer-context-footer")
     }
 
     private var composerActionRow: some View {

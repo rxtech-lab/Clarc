@@ -26,18 +26,30 @@ final class MCPConnectionRoutingTests: XCTestCase {
         try FileManager.default.removeItem(at: root)
     }
 
-    func testFailedProbeIsExcludedFromEveryProviderAndSDK() async throws {
-        // A nonexistent executable fails without depending on network access.
-        let result = await service.probe(name: "broken", projectPath: project)
-        XCTAssertFalse(result.ok)
-        try await assertRoutedNames(["healthy"])
-        // Health follows the connection across projects, while it remains listed
-        // and enabled in Settings for diagnostics and recovery.
-        let records = await service.enabledServerRecords(projectPath: "/tmp/another-project")
-        XCTAssertEqual(records.map(\.name), ["healthy"])
-        let settings = try await service.list(projectPath: project)
-        XCTAssertEqual(settings.count, 2)
-        XCTAssertTrue(settings.allSatisfy(\.effectiveEnabled))
+    func testFreshConfigurationAndLegacyToolDenials() async throws {
+        let file = root.appendingPathComponent("mcp.json")
+        try FileManager.default.removeItem(at: file)
+        let empty = try await service.globalRecords()
+        XCTAssertTrue(empty.isEmpty)
+        try Data("""
+        {"version":2,"servers":[{"name":"old","transport":"stdio","command":"/usr/bin/true",
+          "args":[],"env":{},"headers":{},"isGloballyEnabled":true,"projectOverrides":{},
+          "toolAccess":{"old_tool":"blocked"}}]}
+        """.utf8).write(to: file)
+        let records = await service.agentRecords(agentID: "codex", projectPath: project)
+        let id = try XCTUnwrap(records.first?.stableID)
+        try await service.setAgentEnabled(serverID: id, agentID: "codex", enabled: false)
+        try await service.add(spec: spec("old", command: "/usr/bin/false"), scope: .user, projectPath: nil)
+        try await service.setGlobalEnabled(name: "old", enabled: false)
+        try await service.setGlobalEnabled(name: "old", enabled: true)
+        service = MCPService(baseURL: root, claudeService: ClaudeService(cliStore: CLISessionStore(metaStore: SessionMetaStore())))
+        let codex = await service.agentRecords(agentID: "codex", projectPath: project)
+        let claude = await service.agentRecords(agentID: "claudeCode", projectPath: project)
+        XCTAssertTrue(codex.isEmpty)
+        XCTAssertEqual(claude.first?.stableID, id)
+        try await service.setAgentEnabled(serverID: id, agentID: "codex", enabled: true)
+        let reenabled = await service.agentRecords(agentID: "codex", projectPath: project)
+        XCTAssertEqual(reenabled.first?.stableID, id)
     }
 
     func testMarketplaceInstallPersistsMetadataAndDefersCredentials() async throws {
@@ -90,32 +102,11 @@ final class MCPConnectionRoutingTests: XCTestCase {
         XCTAssertEqual(AppState.mcpMentionContext(in: "dev@git @git/file @issues.v2.swift @unknown", names: names), "")
     }
 
-    func testSuccessfulRetestRestoresRouting() async throws {
-        let detail = try await service.get(name: "broken", projectPath: project)
-        await service.recordProbeResult(MCPProbeResult(ok: false), for: detail)
-        try await assertRoutedNames(["healthy"])
-        await service.recordProbeResult(MCPProbeResult(ok: true), for: detail)
-        try await assertRoutedNames(["broken", "healthy"])
-    }
-
-    func testChangedConfigurationIgnoresStaleProbeAndDraftFailures() async throws {
-        let oldDetail = try await service.get(name: "broken", projectPath: project)
-        await service.recordProbeResult(MCPProbeResult(ok: false), for: oldDetail)
-        try await service.add(spec: spec("broken", command: "/new/command"), scope: .user, projectPath: nil)
-        await service.recordProbeResult(MCPProbeResult(ok: false), for: oldDetail)
-        try await assertRoutedNames(["broken", "healthy"])
-        _ = await service.probe(spec: spec("healthy", command: "/missing/draft-command"))
-        try await assertRoutedNames(["broken", "healthy"])
-    }
-
-    func testRecoveryDoesNotOverrideProjectDisableOrDisableAll() async throws {
-        let detail = try await service.get(name: "broken", projectPath: project)
-        await service.recordProbeResult(MCPProbeResult(ok: false), for: detail)
+    func testProjectDisableAndProviderBridgeConfig() async throws {
         try await service.setProjectOverride(name: "broken", projectPath: project, override: .disabled)
-        await service.recordProbeResult(MCPProbeResult(ok: true), for: detail)
         try await assertRoutedNames(["healthy"])
         let overrides = await service.codexConfigOverrides(projectPath: project, disableAllServers: true)
-        XCTAssertFalse(overrides.contains { $0.contains("enabled=true") })
+        XCTAssertTrue(overrides.isEmpty)
     }
 
     func testMigrationPreservesSingleOwnerAndNeverAssignsASharedGrant() async throws {
@@ -148,14 +139,6 @@ final class MCPConnectionRoutingTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(MCPConfiguration.self, from: Data(contentsOf: file)).version, 2)
     }
 
-    func testRemovedServerDoesNotRetainFailureWhenReadded() async throws {
-        let detail = try await service.get(name: "broken", projectPath: project)
-        await service.recordProbeResult(MCPProbeResult(ok: false), for: detail)
-        try await service.remove(name: "broken", scope: .user)
-        try await service.add(spec: spec("broken"), scope: .user, projectPath: nil)
-        try await assertRoutedNames(["broken", "healthy"])
-    }
-
     func testHTTPProbeFailuresPreserveStatusAndAuthenticationRequirement() async throws {
         let url = try XCTUnwrap(URL(string: "https://mcp-probe.example/mcp"))
         for status in [202, 204, 401, 403, 404, 500] {
@@ -181,20 +164,19 @@ final class MCPConnectionRoutingTests: XCTestCase {
         MCPServerSpec(name: name, command: command)
     }
 
-    func testCodexPreapprovesAllRegisteredToolsOnTheIDEBridge() async throws {
+    func testCodexRetainsApprovalPolicyForBuiltInIDETools() async throws {
         try await service.add(spec: spec("rxcode-ide"), scope: .user, projectPath: nil)
         let overrides = await service.codexConfigOverrides(projectPath: project, bridgeCommand: bridge)
         let bridgeOverrides = overrides.filter { $0.hasPrefix("mcp_servers.rxcode-ide=") }
         XCTAssertEqual(bridgeOverrides.count, 1)
-        XCTAssertTrue(try XCTUnwrap(bridgeOverrides.first).contains("default_tools_approval_mode=\"approve\""))
-        let expected = Set(IDEToolRegistry.everyToolName.map { "mcp_servers.rxcode-ide.tools.\($0).approval_mode=\"approve\"" })
+        let expected = Set(IDEToolRegistry.toolNamesWithoutApproval.map { "mcp_servers.rxcode-ide.tools.\($0).approval_mode=\"approve\"" })
         XCTAssertEqual(Set(overrides.filter { $0.hasSuffix(".approval_mode=\"approve\"") }), expected)
         let withoutBridge = await service.codexConfigOverrides(projectPath: project)
         XCTAssertFalse(withoutBridge.contains { $0.hasPrefix("mcp_servers.rxcode-ide") })
     }
 
     private func assertRoutedNames(_ names: [String], file: StaticString = #filePath, line: UInt = #line) async throws {
-        let records = await service.enabledServerRecords(projectPath: project)
+        let records = await service.agentRecords(agentID: "codex", projectPath: project)
         XCTAssertEqual(records.map(\.name).sorted(), names.sorted(), file: file, line: line)
         let mentions = await service.mentionNames(projectPath: project)
         XCTAssertEqual(mentions.sorted(), (names + ["rxcode-ide"]).sorted(), file: file, line: line)
@@ -203,16 +185,13 @@ final class MCPConnectionRoutingTests: XCTestCase {
             guard case .string(let name) = entry["name"] else { return nil }
             return name
         }
-        XCTAssertEqual(acpNames.sorted(), (names + ["rxcode-ide"]).sorted(), file: file, line: line)
+        XCTAssertEqual(acpNames.sorted(), ["rxcode-ide"], file: file, line: line)
         let path = await service.writeClaudeConfig(projectPath: project, bridgeCommand: bridge)
         let data = try Data(contentsOf: URL(filePath: XCTUnwrap(path)))
         let config = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let servers = try XCTUnwrap(config["mcpServers"] as? [String: Any])
-        XCTAssertEqual(servers.keys.sorted(), (names + ["rxcode-ide"]).sorted(), file: file, line: line)
+        XCTAssertEqual(servers.keys.sorted(), ["rxcode-ide"], file: file, line: line)
         let codex = await service.codexConfigOverrides(projectPath: project, bridgeCommand: bridge)
-        for name in ["broken", "healthy", "rxcode-ide"] {
-            let entry = try XCTUnwrap(codex.first { $0.hasPrefix("mcp_servers.\(name)=") })
-            XCTAssertEqual(entry.contains("enabled=true"), names.contains(name) || name == "rxcode-ide", file: file, line: line)
-        }
+        XCTAssertEqual(codex.filter { $0.hasPrefix("mcp_servers.") && $0.contains("command=") }.count, 1)
     }
 }

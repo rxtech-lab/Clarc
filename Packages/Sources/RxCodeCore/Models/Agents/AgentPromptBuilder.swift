@@ -399,9 +399,6 @@ public enum AgentPromptBuilder {
         if AgentToolRoles.denial(of: IDEToolRegistry.agentRunBackgroundTaskTool.name, role: toolRole) == nil {
             lines.append("- \(tool("ide__agent_run_background_task")) — run a shell command in the background (builds, downloads, long scripts). You are told in this thread when it exits, with its output tail.")
         }
-        if role == .conversation, toolRole == .mainAgent {
-            lines.append("- \(tool(IDEToolRegistry.agentSuppliedToolsTool.name)) — list or use tools from the user's own MCP servers that they allowed for you.")
-        }
         if agent.notifiesPhone && hasPairedPhone && AgentToolRoles.denial(of: "ide__agent_notify_user", role: toolRole) == nil {
             lines.append("- \(tool("ide__agent_notify_user")) — send the user a short notification on their Mac and/or phone. Use it when a result, failure or question needs their attention while they may be away, for example after a scheduled run or a long job. Don't use it for every reply.")
         }

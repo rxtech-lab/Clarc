@@ -146,7 +146,6 @@ struct ProjectWindowView: View {
             }
 
             Spacer()
-            BranchPickerChip()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -172,7 +171,7 @@ struct ProjectWindowView: View {
                     ChatView(leadingInputAccessory: {
                         ChatModelControls()
                     }, inputAccessory: {
-                        ChatPermissionMenu()
+                        EmptyView()
                     }, bottomAccessory: {
                         RecentChatsSuggestionList()
                     }, aboveInputAccessory: {
@@ -183,6 +182,8 @@ struct ProjectWindowView: View {
                             ThreadDiffBanner()
                             HookBannerHost(surface: .newProject, position: .aboveInputBox)
                         }
+                    }, composerFooter: {
+                        ComposerContextFooter()
                     }, statusAccessory: {
                         ThreadUsageStatusAccessory()
                     })

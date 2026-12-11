@@ -5,6 +5,15 @@ import RxCodeCore
 
 /// Shows the chat checkout and lets the user switch branches or create a worktree.
 struct BranchPickerChip: View {
+    enum Style {
+        /// Filled chip for headers and toolbars.
+        case chip
+        /// Borderless label for the composer's context footer.
+        case inline
+    }
+
+    var style: Style = .chip
+
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var windowState
     @Environment(RepositoryStatus.self) private var repository
@@ -88,9 +97,13 @@ struct BranchPickerChip: View {
                     .font(.system(size: ClaudeTheme.size(8), weight: .semibold))
             }
             .foregroundStyle(ClaudeTheme.textSecondary)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, style == .inline ? 6 : 8)
             .padding(.vertical, 4)
-            .background(ClaudeTheme.surfaceSecondary, in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall))
+            .background(
+                style == .chip ? ClaudeTheme.surfaceSecondary : Color.clear,
+                in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)

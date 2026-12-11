@@ -23,9 +23,6 @@ extension AppState {
         var resolvedEffort: String?
         var resolvedSendMode: PermissionMode
         var earlyStream: AsyncStream<StreamEvent>?
-        /// The same MCP servers as the three rendered fields above, unrendered.
-        /// Backends that render their own config read these instead.
-        var mcpRecords: [MCPServerRecord] = []
         var ideBridgeCommand: MCPBridgeCommand?
         /// What the turn's provider must withhold.
         var toolPolicy: BackendToolPolicy = .unrestricted
@@ -157,11 +154,24 @@ extension AppState {
                 earlyStream: Self.failedStream(message, sessionId: cliSessionId)
             )
         }
-        // Flowcy declares its desktop terminal directly in the HTTPS chat request.
+        if includeIDEMCP {
+            let acpID = acpSelectionParts(for: model)?.clientId
+                ?? sessionStates[sessionKey]?.acpClientId ?? selectedACPClientId
+            let profile = assignment(forTurn: streamId)?.job.agentId ?? agentContext(forSession: sessionKey)?.agent.id
+            bindManagedMCP(sessionKey: sessionKey, projectID: projectId, provider: agentProvider,
+                           acpClientID: acpID, profileID: profile)
+        } else {
+            managedMCPBindings[sessionKey] = nil
+        }
         if agentProvider == .flowcy {
+            let tools = includeIDEMCP ? await managedMCPTools(sessionKey: sessionKey) : []
+            let bridge: BackendSendRequest.InProcessTools? = tools.isEmpty ? nil : .init(tools: tools) { [weak self] name, arguments in
+                guard let self else { throw CancellationError() }
+                return try await self.dispatchManagedMCP(name: name, arguments: arguments, sessionKey: sessionKey)
+            }
             return StreamPreflight(
                 mcpCodexOverrides: [], acpMCPServers: [], resolvedPrompt: prompt, resolvedModel: model,
-                resolvedEffort: nil, resolvedSendMode: permissionMode
+                resolvedEffort: nil, resolvedSendMode: permissionMode, inProcessTools: bridge
             )
         }
 
@@ -225,7 +235,7 @@ extension AppState {
                 minScore: memoryMinScore
             )
             : []
-        async let idePortAsync: UInt16? = shouldIncludeIDEMCP
+        async let idePortAsync: UInt16? = shouldIncludeIDEMCP && agentProvider != .localAgent
             ? ideMCPServer.allocate(
                 sessionKey: ideAllocationKey ?? capturedSessionKey,
                 capabilities: agentProvider.staticCapabilities,
@@ -275,6 +285,13 @@ extension AppState {
             "ideMCP",
             detail: "enabled=\(shouldIncludeIDEMCP) port=\(idePort.map(String.init) ?? "<nil>")"
         )
+        if shouldIncludeIDEMCP, agentProvider == .codex, bridge == nil {
+            return StreamPreflight(
+                mcpCodexOverrides: [], acpMCPServers: [], resolvedPrompt: prompt, resolvedModel: model,
+                resolvedSendMode: permissionMode,
+                earlyStream: Self.failedStream("Could not start the RxCode MCP bridge. Restart RxCode and retry.", sessionId: cliSessionId)
+            )
+        }
         let briefingContext = includePriorContext ? projectBriefingSystemPrompt(projectId: projectId, canFetchDetails: bridge != nil) : ""
         logPreflight("projectBriefing", detail: "contextChars=\(briefingContext.count)")
         let skillContext = bridge != nil ? await skillContextAsync : ""
@@ -306,8 +323,9 @@ extension AppState {
         let extensionContext = bridge != nil && extensionDevelopmentWorkspaces[streamId] != nil
             ? "For a native RxCode workspace service extension, use ide__create_extension, edit the generated Swift source, then use ide__reload_extension and ide__test_extension to check its response. Repeat reload and test after each source change."
             : ""
-        let records = toolRole == .mainAgent ? [] : await mcp.enabledServerRecords(projectPath: cwd)
-        let toolPolicy = backendToolPolicy(role: toolRole, provider: agentProvider, records: records)
+        let scope = managedMCPScope(sessionKey: sessionKey)
+        let records = if let scope { await mcp.agentRecords(agentID: scope.agentID, projectPath: scope.projectPath) } else { [MCPServerRecord]() }
+        let toolPolicy = BackendToolPolicy(role: toolRole)
         let assignmentContext = assignmentPromptContext(turnID: streamId, provider: agentProvider)
         let mentionNames = records.map(\.name) + (bridge == nil ? [] : ["rxcode-ide"])
         let mentionContext = agentProvider == .codex && !shouldIncludeIDEMCP
@@ -436,14 +454,10 @@ extension AppState {
             ),
             resolvedSendMode: resolvedSendMode,
             earlyStream: earlyStream,
-            // Unrendered, for backends that build their own config. The
-            // provider switch above writes the same servers into the three
-            // rendered fields; these are the source those were rendered from.
-            mcpRecords: records,
             ideBridgeCommand: bridge.map { MCPBridgeCommand(command: $0.command, args: $0.args) },
             toolPolicy: toolPolicy,
             inProcessTools: agentProvider == .localAgent && shouldIncludeIDEMCP
-                ? inProcessAgentTools(sessionKey: sessionKey, role: toolRole) : nil
+                ? await inProcessAgentTools(sessionKey: sessionKey, role: toolRole) : nil
         )
     }
 }

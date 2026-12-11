@@ -127,10 +127,12 @@ actor FlowcyCloudBackend: AgentBackend {
     }
 
     private func modelStep(model: String?, messages: [JSONValue], terminalEnabled: Bool, questionEnabled: Bool = false, storyboardEnabled: Bool = false,
-                           onText: @Sendable (String) -> Void) async throws -> ModelStep {
+                           managedTools: [IDETool] = [], onText: @Sendable (String) -> Void) async throws -> ModelStep {
         var tools = terminalEnabled ? [FlowcyToolCall.terminalDefinition] : []
         if storyboardEnabled { tools.append(FlowcyToolCall.storyboardDefinition) }
         if questionEnabled { tools.append(FlowcyToolCall.questionDefinition) }
+        tools += managedTools.map { .object(["name": .string($0.name), "description": .string($0.description), "inputSchema": $0.inputSchema]) }
+        let managedNames = Set(managedTools.map(\.name))
         var fields: [String: JSONValue] = ["messages": .array(messages), "tools": .array(tools)]
         if let model, model != AgentModel.flowcyDefaultID { fields["modelId"] = .string(model) }
         let body = try JSONEncoder().encode(fields)
@@ -158,7 +160,7 @@ actor FlowcyCloudBackend: AgentBackend {
                 step.text += text
                 onText(text)
             case "tool-call":
-                guard let call = FlowcyToolCall(event: event, terminalEnabled: terminalEnabled, questionEnabled: questionEnabled, storyboardEnabled: storyboardEnabled) else {
+                guard let call = FlowcyToolCall(event: event, terminalEnabled: terminalEnabled, questionEnabled: questionEnabled, storyboardEnabled: storyboardEnabled, managedNames: managedNames) else {
                     throw IDEToolError.handlerFailed("Flowcy requested an unavailable or invalid tool.")
                 }
                 try countPayload(line.utf8.count)
@@ -178,11 +180,17 @@ actor FlowcyCloudBackend: AgentBackend {
         var seen = Set<String>()
         var round = 1
         var questionEnabled = request.askUser != nil
+        let availableMCPTools = request.isEphemeral || request.planMode ? [] : (request.inProcessTools?.tools ?? []).filter {
+            $0.name.hasPrefix("mcp_route_") && $0.inputSchema["type"]?.stringValue == "object"
+        }
+        let slots = 32 - (terminalEnabled ? 1 : 0) - (questionEnabled ? 1 : 0)
+        let managedTools = Array(availableMCPTools.prefix(slots))
         while true {
             let step: ModelStep
             do {
                 step = try await modelStep(model: request.model, messages: messages, terminalEnabled: terminalEnabled,
-                                           questionEnabled: questionEnabled, storyboardEnabled: Self.offersStoryboard(request)) { continuation.yield(.textDelta($0)) }
+                                           questionEnabled: questionEnabled, storyboardEnabled: Self.offersStoryboard(request),
+                                           managedTools: managedTools) { continuation.yield(.textDelta($0)) }
             } catch RequestError.invalidChatRequest where questionEnabled && round == 1 {
                 // Older deployments reject new tool declarations before starting inference.
                 questionEnabled = false

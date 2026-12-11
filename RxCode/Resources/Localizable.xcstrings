@@ -5606,9 +5606,6 @@
     "Back to %@" : {
 
     },
-    "Back to Chat Settings" : {
-
-    },
     "Back to Conversation" : {
 
     },
@@ -6526,12 +6523,6 @@
         }
       }
     },
-    "Chat settings" : {
-
-    },
-    "Chat Settings" : {
-
-    },
     "Chat Unavailable" : {
 
     },
@@ -6684,9 +6675,6 @@
           }
         }
       }
-    },
-    "Checking…" : {
-
     },
     "Checkout" : {
 
@@ -9856,6 +9844,9 @@
           }
         }
       }
+    },
+    "Credentials required" : {
+
     },
     "Credentials saved." : {
       "localizations" : {
@@ -14909,6 +14900,9 @@
     "Git action failed" : {
 
     },
+    "Git branch" : {
+
+    },
     "Git checks the remote branch against your local remote-tracking ref before rewriting it." : {
 
     },
@@ -17767,6 +17761,9 @@
           }
         }
       }
+    },
+    "Loading photo…" : {
+
     },
     "Loading preview…" : {
 
@@ -22066,6 +22063,9 @@
         }
       }
     },
+    "OAuth" : {
+
+    },
     "OAuth client ID (optional)" : {
 
     },
@@ -23390,6 +23390,9 @@
     "Permission is requested" : {
 
     },
+    "Permission mode" : {
+
+    },
     "Permission Mode" : {
       "localizations" : {
         "en" : {
@@ -23531,6 +23534,12 @@
 
     },
     "Pet Size" : {
+
+    },
+    "Photo expired" : {
+
+    },
+    "Photo from Agent" : {
 
     },
     "Pick" : {
@@ -26463,6 +26472,9 @@
     "Retry Loading Categories" : {
 
     },
+    "Retry photo download" : {
+
+    },
     "Retry Sync" : {
 
     },
@@ -26798,6 +26810,9 @@
         }
       }
     },
+    "Run Destination: %@" : {
+
+    },
     "Run every action without asking." : {
       "localizations" : {
         "ko" : {
@@ -26867,6 +26882,9 @@
 
     },
     "Run order shown on cards" : {
+
+    },
+    "Run Profile: %@" : {
 
     },
     "Run Queue" : {
@@ -27815,6 +27833,9 @@
     "Screenshot unavailable" : {
 
     },
+    "Screenshots" : {
+
+    },
     "Script" : {
       "localizations" : {
         "ko" : {
@@ -28566,6 +28587,7 @@
       }
     },
     "Select Run Destination" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -28581,7 +28603,11 @@
         }
       }
     },
+    "Select Run Destination (%@)" : {
+
+    },
     "Select Run Profile" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -28596,6 +28622,9 @@
           }
         }
       }
+    },
+    "Select Run Profile (%@)" : {
+
     },
     "Select text and choose Refine from its context menu, or describe a change here." : {
 
@@ -28888,6 +28917,9 @@
           }
         }
       }
+    },
+    "Server details" : {
+
     },
     "Server stopped" : {
       "localizations" : {
@@ -33060,6 +33092,9 @@
         }
       }
     },
+    "Thinking level" : {
+
+    },
     "Thinking Level" : {
       "localizations" : {
         "zh-Hans" : {
@@ -33074,6 +33109,9 @@
 
     },
     "Thinking level updated" : {
+
+    },
+    "Thinking level: %@" : {
 
     },
     "This ACP response has no compatible steering capability" : {
@@ -33660,6 +33698,9 @@
           }
         }
       }
+    },
+    "Thread usage" : {
+
     },
     "Thread Usage" : {
 

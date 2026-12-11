@@ -1036,6 +1036,7 @@ final class AppState: IDEToolHandling {
 
     // MARK: - MCP State
 
+    var managedMCPBindings: [String: ManagedMCPBinding] = [:]
     var mcpServers: [MCPServerInfo] = []
     /// Keyed by `MCPServerInfo.id` (scope:projectPath:name) so rows with the same
     /// name across different scopes/projects don't collide.

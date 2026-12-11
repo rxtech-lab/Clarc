@@ -149,9 +149,6 @@ extension BackendSendRequest {
         if let ideBridgeCommand {
             specs.append(.ideBridge(ideBridgeCommand))
         }
-        specs += mcpServers
-            .sorted { $0.name < $1.name }
-            .compactMap(RxAgentCore.MCPServerSpec.init)
         return specs
     }
 }

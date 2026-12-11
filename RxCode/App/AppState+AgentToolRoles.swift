@@ -25,25 +25,17 @@ extension AppState {
         }
     }
 
-    /// The limits a provider applies to its own tools for this turn.
-    func backendToolPolicy(role: AgentToolRole, provider: AgentProvider, records: [MCPServerRecord]) -> BackendToolPolicy {
-        guard role == .helper || role == .teammate else { return BackendToolPolicy(role: role) }
-        let withheld = records.flatMap { record in
-            record.toolsWithheldFromHelpers.map { provider == .localAgent ? $0 : "mcp__\(record.name)__\($0)" }
-        }
-        return BackendToolPolicy(role: role, disallowedTools: withheld)
-    }
-
     /// The agent tools of a turn, for a model running in this process. Local models
     /// get this short list rather than everything RxCode offers.
-    func inProcessAgentTools(sessionKey: String, role: AgentToolRole) -> BackendSendRequest.InProcessTools {
+    func inProcessAgentTools(sessionKey: String, role: AgentToolRole) async -> BackendSendRequest.InProcessTools {
         let lookups = ["ide__get_projects", "ide__get_threads", "ide__get_thread_messages", "ide__get_tasks"]
         var tools = agentMemoryDatabaseTools(forSession: sessionKey)
         if role != .direct {
             tools += agentHubTools(forSession: sessionKey) + voiceCallTools(forSession: sessionKey)
                 + (role == .helper ? IDEToolRegistry.helperTools : IDEToolRegistry.allTools.filter { lookups.contains($0.name) })
         }
-        return .init(tools: tools.filter { AgentToolRoles.denial(of: $0.name, role: role) == nil }) { [weak self] name, arguments in
+        let managed = await managedMCPTools(sessionKey: sessionKey)
+        return .init(tools: tools.filter { AgentToolRoles.denial(of: $0.name, role: role) == nil } + managed) { [weak self] name, arguments in
             guard let self else { throw CancellationError() }
             return try await ideHandleToolCall(name: name, arguments: arguments, sessionKey: sessionKey)
         }
@@ -101,69 +93,6 @@ extension AppState {
             ]))
         default:
             throw IDEToolError.invalidArguments("action must be schedule or cancel.")
-        }
-    }
-
-    // MARK: Tools from the user's MCP servers
-
-    /// Runs tools the user allowed the main agent. They are reached only through
-    /// here, so what a tool is for is checked on every call and for every provider.
-    func handleSuppliedTool(agent: AgentProfile, arguments: JSONValue, sessionKey: String) async throws -> JSONValue {
-        let path = agentWorkingDirectory(agent)
-        let servers = await mcp.serversSuppliedToMainAgent(projectPath: path)
-        switch arguments["action"]?.stringValue {
-        case "list":
-            var listed: [JSONValue] = []
-            for server in servers {
-                do {
-                    let tools = try await mcp.appConnection(for: server, projectPath: path).nativeToolDescriptors()
-                    for tool in tools {
-                        guard let name = tool["name"]?.stringValue, server.access(toTool: name).isOfferedToMainAgent else { continue }
-                        listed.append(.object([
-                            "server": .string(server.name), "tool": .string(name),
-                            "use": .string(server.access(toTool: name).rawValue),
-                            "description": tool["description"] ?? .string(""),
-                            "input_schema": tool["inputSchema"] ?? .object([:]),
-                        ]))
-                    }
-                } catch {
-                    listed.append(.object(["server": .string(server.name), "error": .string(error.localizedDescription)]))
-                }
-            }
-            return jsonTextResult(.array(listed))
-        case "call":
-            let tool = arguments["tool"]?.stringValue ?? ""
-            guard let server = servers.first(where: { $0.name == arguments["server"]?.stringValue }) else {
-                throw IDEToolError.invalidArguments("No such server. Call action=list first.")
-            }
-            let access = server.access(toTool: tool)
-            guard access.isOfferedToMainAgent else {
-                throw IDEToolError.notSupported("\(tool) belongs to helpers. Assign the work instead.")
-            }
-            let approvalID = arguments["approval_id"]?.stringValue
-            let message = arguments["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let input = arguments["arguments"]?.objectValue ?? [:]
-            // Connected first, so a server that is down doesn't use up the contact.
-            let connection = try await mcp.appConnection(for: server, projectPath: path)
-            guard try await connection.nativeToolDescriptors().contains(where: { $0["name"]?.stringValue == tool }) else {
-                throw IDEToolError.invalidArguments("\(server.name) has no tool named \(tool).")
-            }
-            switch access {
-            case .call:
-                guard !message.isEmpty else {
-                    throw IDEToolError.invalidArguments("message is required for calls: it is sent if the user can't be called now.")
-                }
-                switch await authorizeAgentCall(sessionKey: sessionKey, message: message, approvalID: approvalID) {
-                case .allowed: break
-                case .messaged(let note), .suppressed(let note): return textResult(note)
-                }
-            case .message:
-                if let reason = claimAgentContact(sessionKey: sessionKey, approvalID: approvalID) { return textResult(reason) }
-            case .information, .helperWork: break
-            }
-            return try await connection.callNativeTool(tool, arguments: input)
-        default:
-            throw IDEToolError.invalidArguments("action must be list or call.")
         }
     }
 }

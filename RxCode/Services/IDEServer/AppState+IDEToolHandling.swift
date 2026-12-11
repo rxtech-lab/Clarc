@@ -25,6 +25,7 @@ extension AppState {
         let tools = IDEToolRegistry.tools(for: caps, provider: provider) + agentHubTools(forSession: sessionKey)
             + agentMemoryDatabaseTools(forSession: sessionKey) + voiceCallTools(forSession: sessionKey) + (role == .helper ? IDEToolRegistry.helperTools : [])
         return tools.filter { AgentToolRoles.denial(of: $0.name, role: role) == nil || allowsScheduledEmail($0.name, sessionKey: sessionKey) }
+            + (await managedMCPTools(sessionKey: sessionKey))
     }
 
     /// A schedule that asks for an email keeps sending it. Everything else a
@@ -70,6 +71,9 @@ extension AppState {
         arguments: JSONValue,
         sessionKey: String
     ) async throws -> JSONValue {
+        if name.hasPrefix("mcp_route_") {
+            return try await dispatchManagedMCP(name: name, arguments: arguments, sessionKey: sessionKey)
+        }
         if !allowsScheduledEmail(name, sessionKey: sessionKey) { try checkToolRole(name, sessionKey: sessionKey) }
         if IDEToolRegistry.memoryDatabaseReadTools.contains(name) || IDEToolRegistry.memoryDatabaseWriteTools.contains(name) {
             return try await handleMemoryDatabaseTool(name, arguments: arguments, sessionKey: sessionKey)

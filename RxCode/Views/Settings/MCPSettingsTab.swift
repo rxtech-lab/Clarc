@@ -9,7 +9,6 @@ struct MCPSettingsTab: View {
     @State private var showEditor = false
     @State private var showMarketplace = false
     @State private var authenticationServer: MCPServerInfo?
-    @State private var accessServer: MCPServerInfo?
     @State private var pendingRemoval: MCPServerInfo?
     @State private var actionError: String?
 
@@ -44,7 +43,6 @@ struct MCPSettingsTab: View {
             }
         }
         .sheet(isPresented: $showMarketplace) { MCPMarketplaceSheet() }
-        .sheet(item: $accessServer) { MCPToolAccessSheet(server: $0) }
         .sheet(item: $authenticationServer) { server in
             MCPServerAuthenticationSheet(server: server)
         }
@@ -189,7 +187,6 @@ struct MCPSettingsTab: View {
                             projectPath: appState.activeProjectPath,
                             probe: appState.mcpProbeResults[server.id],
                             isProbing: appState.mcpInFlightProbes.contains(server.id),
-                            onAccess: { accessServer = server },
                             onTest: { Task { await appState.probeMCPServer(info: server) } },
                             onAuthenticate: { authenticationServer = server },
                             onGlobalEnabledChange: { enabled in
@@ -239,7 +236,6 @@ private struct MCPServerRow: View {
     let projectPath: String?
     let probe: MCPProbeResult?
     let isProbing: Bool
-    let onAccess: () -> Void
     let onTest: () -> Void
     let onAuthenticate: () -> Void
     let onGlobalEnabledChange: (Bool) -> Void
@@ -294,7 +290,6 @@ private struct MCPServerRow: View {
                     if server.transport != .stdio || server.marketplace?.fields.isEmpty == false {
                         Button("Authentication…", systemImage: "person.crop.circle.badge.checkmark", action: onAuthenticate)
                     }
-                    Button("Agent Tool Access…", systemImage: "person.badge.key", action: onAccess)
                     Button(isProbing ? "Testing…" : "Test connection", action: onTest)
                         .disabled(isProbing || !server.effectiveEnabled)
                     if probe != nil {

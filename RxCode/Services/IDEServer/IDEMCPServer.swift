@@ -62,6 +62,7 @@ actor IDEMCPServer {
         let sessionHandler: (any IDEToolHandling)?
         var toolExposures: [ToolExposure]?
         var connections: [UUID: NWConnection] = [:]
+        var initializedConnections = Set<UUID>()
         /// Last time an agent connected or disconnected (or the listener was
         /// created). Used to reclaim listeners no running agent is using.
         var lastActivity = Date()
@@ -367,8 +368,18 @@ actor IDEMCPServer {
 
         connection.cancel()
         allocations[sessionKey]?.connections.removeValue(forKey: id)
+        allocations[sessionKey]?.initializedConnections.remove(id)
         allocations[sessionKey]?.lastActivity = Date()
         Self.logger.info("[IDE] closed connection id=\(id.uuidString, privacy: .public)")
+    }
+
+    func notifyToolsChanged() async {
+        let connections = allocations.values.flatMap { allocation in
+            allocation.initializedConnections.compactMap { allocation.connections[$0] }
+        }
+        for connection in connections where connection.state == .ready {
+            await send(json: ["jsonrpc": "2.0", "method": "notifications/tools/list_changed"], on: connection)
+        }
     }
 
     // MARK: - MCP Protocol Loop
@@ -469,6 +480,10 @@ actor IDEMCPServer {
 
         // Notifications (no id) — we only care about `notifications/initialized`
         if id == nil {
+            if method == "notifications/initialized", toolExposures == nil,
+               let key = allocations.first(where: { $0.value.connections[connectionId] != nil })?.key {
+                allocations[key]?.initializedConnections.insert(connectionId)
+            }
             Self.logger.info("[IDE.recv] conn=\(connectionId.uuidString.prefix(8), privacy: .public) session=\(sessionKey, privacy: .public) notif=\(method ?? "<nil>", privacy: .public)")
             return
         }
@@ -488,7 +503,7 @@ actor IDEMCPServer {
                 result: [
                     "protocolVersion": protocolVersion,
                     "capabilities": [
-                        "tools": [String: Any]()
+                        "tools": ["listChanged": toolExposures == nil]
                     ],
                     "serverInfo": [
                         "name": toolExposures == nil ? "rxcode-ide" : "rxcode",

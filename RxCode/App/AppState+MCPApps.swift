@@ -22,11 +22,24 @@ private enum MCPAppToolCache {
 extension AppState {
     func loadMCPApp(for toolCall: ToolCall, projectPath: String?, sessionKey: String) async throws -> MCPAppResource? {
         let records = try await mcp.globalRecords()
-        guard let (record, tool) = Self.mcpAppOrigin(for: toolCall, records: records),
+        let route = toolCall.name.hasPrefix("mcp__rxcode-ide__")
+            ? String(toolCall.name.dropFirst("mcp__rxcode-ide__".count)) : toolCall.name
+        let origin = if route.hasPrefix("mcp_route_") {
+            await mcp.routedToolOrigin(route, records: records, projectPath: projectPath)
+        } else {
+            Self.mcpAppOrigin(for: toolCall, records: records)
+        }
+        let agentID = managedMCPScope(sessionKey: sessionKey)?.agentID
+            ?? agentContext(forSession: sessionKey).map { Self.mcpAgentID(provider: .localAgent, profileID: $0.agent.id) }
+            ?? sessionStates[resolveCurrentSessionId(sessionKey)].flatMap { state in
+                state.agentProvider.map { Self.mcpAgentID(provider: $0, acpClientID: state.acpClientId) }
+            }
+        guard let (record, tool) = origin,
               record.isEnabled(for: projectPath),
+              agentID.map({ record.isEnabled(forAgent: $0) }) ?? true,
               try await mcpAppToolNames(record: record, projectPath: projectPath).contains(tool) else { return nil }
 
-        let connection = try await mcp.appConnection(for: record, projectPath: projectPath)
+        let connection = try await mcp.appConnection(for: record, projectPath: projectPath, agentID: agentID)
         return try await connection.load(toolName: tool) { [weak self] action in
             guard let self else { return false }
             // Encode every displayed field together so untrusted values cannot introduce Markdown.

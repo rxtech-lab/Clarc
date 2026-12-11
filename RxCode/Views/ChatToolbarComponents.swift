@@ -81,10 +81,9 @@ struct ChatModelControls: View {
         }
         .menuStyle(.borderlessButton)
         .frame(minWidth: 54)
-        .padding(.horizontal, 7)
-        .frame(minHeight: 25)
-        .background(ClaudeTheme.accent.opacity(0.12), in: Capsule())
-        .overlay { Capsule().strokeBorder(ClaudeTheme.accent.opacity(0.28), lineWidth: 1).allowsHitTesting(false) }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 26)
+        .background(ClaudeTheme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall))
         .pointerCursorOnHover()
         .help("Model: \(provider.displayNameText) · \(modelTitle)")
         .accessibilityLabel("Model")

@@ -54,58 +54,6 @@ extension CodexAppServer {
         return params
     }
 
-    /// Thread overrides replace the MCP table, so even disabled servers need their transport.
-    static func mainAgentThreadConfig(from config: JSONValue?) -> [String: JSONValue]? {
-        guard let effective = config?["mcp_servers"]?.objectValue,
-              effective["rxcode-ide"]?["command"]?.stringValue != nil else { return nil }
-        var servers: [String: JSONValue] = [:]
-        for (name, value) in effective {
-            guard let entry = value.objectValue else { return nil }
-            // config/read returns unset options such as tool_timeout_sec as null.
-            // Omit them when Codex converts this request back into TOML.
-            var fields = entry.filter { !$0.value.isNull }
-            if name != "rxcode-ide" { fields["enabled"] = .bool(false) }
-            servers[name] = .object(fields)
-        }
-        var overrides: [String: JSONValue] = ["mcp_servers": .object(servers)]
-        // Plugins can contribute servers that never appear in config/read's
-        // mcp_servers table. Main agents reach approved tools through the bridge.
-        if let plugins = config?["plugins"]?.objectValue, !plugins.isEmpty {
-            overrides["plugins"] = .object(plugins.mapValues { _ in ["enabled": false] })
-        }
-        return overrides
-    }
-
-    struct MainAgentMCPInventory {
-        private var hasConnectedIDEBridge = false
-        private var cursors = Set<String>()
-
-        mutating func nextCursor(after page: JSONValue, cwd: String) throws -> String? {
-            func failure(_ detail: String) -> CodexError {
-                .startupFailed(method: "mcpServerStatus/list", directory: cwd, detail: detail)
-            }
-
-            guard let servers = page["data"]?.arrayValue else { throw failure("Missing MCP server inventory.") }
-            for server in servers {
-                let name = server["name"]?.stringValue ?? "(unknown)"
-                let status = server["runtimeStatus"]?.stringValue ?? "unknown"
-                if name == "rxcode-ide", server["pluginId"]?.stringValue == nil, status == "connected" {
-                    hasConnectedIDEBridge = true
-                } else if status != "disabled" {
-                    throw failure("Unexpected MCP connection state for \(name): \(status).")
-                }
-            }
-            if let cursor = page["nextCursor"], !cursor.isNull {
-                guard let value = cursor.stringValue, !value.isEmpty, cursors.insert(value).inserted else {
-                    throw failure("Invalid MCP inventory cursor.")
-                }
-                return value
-            }
-            guard hasConnectedIDEBridge else { throw failure("The RxCode tool connection is unavailable.") }
-            return nil
-        }
-    }
-
     /// Config for a main agent's turn: no shell, no nested agents, no other way to
     /// act on the Mac. Servers besides RxCode's own are already disabled.
     static func toolRoleOverrides(_ role: AgentToolRole) -> [String] {

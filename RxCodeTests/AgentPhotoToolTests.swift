@@ -40,7 +40,8 @@ final class AgentPhotoToolTests: XCTestCase {
 
         let tools = await state.ideAvailableTools(forSession: summary.id)
         XCTAssertTrue(tools.contains { $0.name == "send_attachment" })
-        XCTAssertTrue(state.inProcessAgentTools(sessionKey: summary.id, role: .mainAgent).tools.contains { $0.name == photoToolName })
+        let localTools = await state.inProcessAgentTools(sessionKey: summary.id, role: .mainAgent)
+        XCTAssertTrue(localTools.tools.contains { $0.name == photoToolName })
         let caption = "Here’s the mountain study."
         let arguments: JSONValue = .object([
             "path": .string(source.path), "request_id": .string("fixture-one"), "caption": .string(caption),
