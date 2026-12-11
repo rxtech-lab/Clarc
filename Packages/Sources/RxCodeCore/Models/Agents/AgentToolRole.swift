@@ -46,7 +46,7 @@ extension AgentProvider {
     public var supportsMainAgentRole: Bool {
         switch self {
         case .claudeCode, .codex, .localAgent: true
-        case .acp, .flowcy: false
+        case .antigravity, .acp, .flowcy: false
         }
     }
 }

@@ -318,7 +318,7 @@ public enum ComputerUseSupport {
     public static func modelSupportsComputerUse(provider: AgentProvider?, model: String?) -> Bool {
         let name = (model ?? "").lowercased()
         switch provider {
-        case .claudeCode, .codex, nil:
+        case .claudeCode, .codex, .antigravity, nil:
             // Every model these CLIs serve is a multimodal computer-use model.
             return true
         case .acp, .localAgent:

@@ -235,6 +235,7 @@ final class AppState: IDEToolHandling {
 
     var claudeModels: [AgentModel] = []
     var codexModels: [AgentModel] = []
+    var antigravityModels: [AgentModel] = []
     var flowcyModels: [AgentModel]?
     var flowcyModelAccountID: String?
     var flowcyModelRequestID: UUID?
@@ -842,6 +843,7 @@ final class AppState: IDEToolHandling {
     var secretsEnrolled: Bool?
     let permission = PermissionServer()
     let codex: CodexAppServer
+    let antigravity: AntigravityService
     let acp: ACPService
 
     /// Test-only seam — populated by XCTests to substitute a mock backend for
@@ -859,6 +861,7 @@ final class AppState: IDEToolHandling {
     /// A property of the agent binary rather than of any thread, so it is
     /// fetched once per provider and read by the composer's effort picker.
     var codexLevelsByModel: [String: [ReasoningLevel]] = [:]
+    var antigravityLevelsByModel: [String: [ReasoningLevel]] = [:]
     var acpThinkingLevelsByClient: [String: [String: [ReasoningLevel]]] = [:]
     @ObservationIgnored var acpThinkingProbes: [String: Task<[ReasoningLevel]?, Never>] = [:]
     var reasoningLevelsByProvider: [AgentProvider: [ReasoningLevel]] = [:]
@@ -1066,6 +1069,7 @@ final class AppState: IDEToolHandling {
         let cliStore = core.cliStore
         let claude = core.claude
         self.codex = CodexAppServer()
+        self.antigravity = AntigravityService()
         self.acp = ACPService()
         self.marketplace = MarketplaceService(baseURL: active.storageURL)
         self.mcp = MCPService(baseURL: active.storageURL, claudeService: claude)

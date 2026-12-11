@@ -105,6 +105,14 @@ extension AppState {
         bridge.refreshACPUsageHandler = { [weak self, weak window] forceRefresh in
             guard let self, let window else { return }
             let selection = self.effectiveModelSelection(in: window)
+            if selection.provider == .antigravity {
+                await self.refreshACPUsage(
+                    for: selection.model,
+                    clientID: Self.antigravityCanonicalClientID,
+                    forceRefresh: forceRefresh
+                )
+                return
+            }
             guard selection.provider == .acp else { return }
             let sessionClientID = self.streamState(in: window).acpClientId
             await self.refreshACPUsage(
@@ -199,23 +207,27 @@ extension AppState {
                 if bridge.selectedModelID != currentModel {
                     bridge.selectedModelID = currentModel
                 }
-                let isAntigravity = provider == .acp && isAntigravitySelection(
+                let isAntigravity = provider == .antigravity || (provider == .acp && isAntigravitySelection(
                     model: currentModel,
                     clientID: state.acpClientId,
                     sessionIsAntigravity: state.acpIsAntigravity
-                )
+                ))
                 if bridge.isGoogleAntigravity != isAntigravity {
                     bridge.isGoogleAntigravity = isAntigravity
                 }
-                let hasAntigravity = primaryAntigravityClient?.enabled == true
+                let hasAntigravity = antigravityInstalled
                 if bridge.hasGoogleAntigravity != hasAntigravity {
                     bridge.hasGoogleAntigravity = hasAntigravity
                 }
-                let supportsACP = provider == .acp ? supportsACPUsage(for: currentModel, clientID: state.acpClientId) : false
+                let supportsACP = provider == .antigravity
+                    ? antigravityInstalled
+                    : (provider == .acp ? supportsACPUsage(for: currentModel, clientID: state.acpClientId) : false)
                 if bridge.supportsACPUsage != supportsACP {
                     bridge.supportsACPUsage = supportsACP
                 }
-                let acpUsage = provider == .acp ? acpUsageSnapshot(for: currentModel, clientID: state.acpClientId) : nil
+                let acpUsage = provider == .antigravity
+                    ? googleAntigravityUsageSnapshot()
+                    : (provider == .acp ? acpUsageSnapshot(for: currentModel, clientID: state.acpClientId) : nil)
                 if bridge.acpUsageSnapshot != acpUsage {
                     bridge.acpUsageSnapshot = acpUsage
                 }
@@ -257,6 +269,7 @@ extension AppState {
                 bridge.appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
                 bridge.claudeVersion = self.claudeVersion
                 bridge.codexVersion = self.codexVersion
+                bridge.antigravityVersion = self.antigravityVersion
             } onChange: {
                 Task { @MainActor in observeSettings() }
             }

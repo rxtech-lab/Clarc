@@ -260,7 +260,7 @@ extension AppState {
         let prompt = agentBatchPrompt(batch)
         let steerPrompt = projectNote.isEmpty ? prompt : prompt + "\n\n" + projectNote
         let pending = SessionStreamState.PendingSteer(id: batch.id, prompt: steerPrompt, messageIDs: batch.messages.map(\.id))
-        if provider == .claudeCode {
+        if provider == .claudeCode || provider == .antigravity {
             updateState(sessionID) { $0.pendingSteers.append(pending) }
         }
         if let acpService = backend(for: provider, streamID: turnID) as? ACPService {

@@ -41,6 +41,8 @@ extension AppState {
             toolGuidance = "Use Codex’s `update_plan` tool to track the checklist."
         case .localAgent where !hasIDEBridge:
             toolGuidance = "Use the native `todowrite` tool to track the checklist."
+        case .antigravity:
+            toolGuidance = "Use your native todo or checklist tools when available."
         case .acp where !hasIDEBridge:
             toolGuidance = "Use the client’s native todo or plan tool when available."
         case .claudeCode, .codex, .localAgent, .acp:
@@ -368,6 +370,15 @@ extension AppState {
             mcpCodexOverrides += codexSkillOverrides
             resolvedPrompt = Self.promptWithBackgroundContext(codexAndACPContext, prompt: resolvedPrompt)
             resolvedSendMode = registerMode
+        case .antigravity:
+            resolvedPrompt = Self.promptWithBackgroundContext(codexAndACPContext, prompt: resolvedPrompt)
+            resolvedModel = AntigravityStreamParser.normalizedModelID(model)
+            resolvedSendMode = registerMode
+            if antigravityUninstallInProgress {
+                earlyStream = Self.failedStream("Antigravity CLI is being uninstalled.", sessionId: cliSessionId)
+            } else if !antigravityInstalled {
+                earlyStream = Self.failedStream("Google Antigravity CLI is not installed. Set it up in Settings → Agent.", sessionId: cliSessionId)
+            }
         case .flowcy:
             break // Handled before local preflight.
         case .localAgent:

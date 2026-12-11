@@ -220,11 +220,11 @@ struct AntigravitySettingsRow: View {
 
             Divider()
 
-            if let primary = appState.primaryAntigravityClient {
+            if appState.antigravityInstalled {
                 Button("Refresh Models") {
                     Task {
                         statusMessage = "Refreshing models…"
-                        await appState.refreshACPClientModels(id: primary.id)
+                        await appState.refreshAntigravityModels()
                         statusMessage = "Models refreshed."
                     }
                 }

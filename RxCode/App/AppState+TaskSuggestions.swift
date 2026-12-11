@@ -148,6 +148,10 @@ extension AppState {
             return await claude.generatePlainSummary(prompt: prompt, model: agent.model ?? "haiku", limit: 2000)
         case .codex:
             return await codex.generateCodexPlainSummary(prompt: prompt, model: agent.model)
+        case .antigravity:
+            let cwd = projects.first(where: { $0.id == projectId })?.path
+                ?? FileManager.default.homeDirectoryForCurrentUser.path
+            return try? await antigravity.runOneShot(prompt: prompt, cwd: cwd, model: agent.model)
         case .flowcy:
             return nil
         case .localAgent:

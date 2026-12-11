@@ -51,7 +51,13 @@ struct UsageIntegrationEditor: View {
     private var acp: Bool { integration.pluginID.hasPrefix("acp-") }
     private var local: Bool { integration.pluginID.hasPrefix("ai-") || acp }
     private var compatibleACPClients: [ACPClientSpec] {
-        appState.acpClients.filter { ACPUsageProvider.provider(for: $0)?.pluginID == integration.pluginID }
+        var clients = appState.acpClients.filter { ACPUsageProvider.provider(for: $0)?.pluginID == integration.pluginID }
+        if integration.pluginID == ACPUsageProvider.antigravity.pluginID,
+           let synthetic = appState.antigravityUsageClientSpec,
+           !clients.contains(where: { $0.id == synthetic.id }) {
+            clients.insert(synthetic, at: 0)
+        }
+        return clients
     }
     private var usesOAuth: Bool { ["vercel", "cloudflare"].contains(integration.pluginID) }
     private var vercel: Bool { integration.pluginID == "vercel" }

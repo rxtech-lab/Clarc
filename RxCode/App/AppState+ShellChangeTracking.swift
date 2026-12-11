@@ -16,6 +16,8 @@ extension AppState {
             return await claude.rootPid(for: streamId)
         case .codex:
             return await codex.rootPid(for: streamId)
+        case .antigravity:
+            return await antigravity.rootPid(for: streamId)
         case .acp:
             return await acp.rootPid(for: streamId)
         case .localAgent, .flowcy:

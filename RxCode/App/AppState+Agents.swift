@@ -20,6 +20,7 @@ extension AppState {
         switch provider {
         case .claudeCode: return claude
         case .codex: return codex
+        case .antigravity: return antigravity
         case .acp: return acp
         case .localAgent: return localAgentBackend
         case .flowcy: return flowcyCloudBackend

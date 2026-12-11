@@ -39,8 +39,11 @@ extension AppState {
         await usagePluginRegistry.register(GitHubCIUsagePlugin())
         for provider in ACPUsageProvider.allCases {
             await usagePluginRegistry.register(LocalUsagePlugin(id: provider.pluginID, title: provider.title) { [weak self] integration in
-                guard let self,
-                      let client = await self.acpClients.first(where: { $0.id == integration.resource }) else {
+                guard let self else { throw ACPUsageError.unavailable }
+                if provider == .antigravity, let spec = await self.antigravityUsageClientSpec {
+                    return try await ACPUsageService.shared.fetch(client: spec, integration: integration)
+                }
+                guard let client = await self.acpClients.first(where: { $0.id == integration.resource }) else {
                     throw ACPUsageError.unavailable
                 }
                 return try await ACPUsageService.shared.fetch(client: client, integration: integration)
@@ -90,18 +93,18 @@ extension AppState {
 
     /// Only supported installed runtimes receive an automatic usage connection.
     func reconcileACPUsageIntegrations() {
-        let primaryAntigravityID = primaryAntigravityClient?.id
+        if antigravityInstalled,
+           !usageDashboard.integrations.contains(where: { $0.pluginID == ACPUsageProvider.antigravity.pluginID }) {
+            let integration = UsageIntegration(
+                pluginID: ACPUsageProvider.antigravity.pluginID,
+                title: "Google Antigravity usage",
+                resource: Self.antigravityCanonicalClientID
+            )
+            usageDashboard.integrations.append(integration)
+            usageDashboard.cards.append(.init(integrationID: integration.id, style: "metrics"))
+        }
         for client in acpClients where client.enabled {
-            guard let provider = ACPUsageProvider.provider(for: client) else { continue }
-            if provider == .antigravity {
-                // Keep a single Antigravity account usage card for the official `agy` CLI.
-                if let primaryAntigravityID, client.id != primaryAntigravityID {
-                    continue
-                }
-                if usageDashboard.integrations.contains(where: { $0.pluginID == provider.pluginID }) {
-                    continue
-                }
-            }
+            guard let provider = ACPUsageProvider.provider(for: client), provider != .antigravity else { continue }
             guard !usageDashboard.integrations.contains(where: { $0.pluginID == provider.pluginID && $0.resource == client.id }) else { continue }
             let integration = UsageIntegration(pluginID: provider.pluginID, title: "\(client.displayName) usage", resource: client.id)
             usageDashboard.integrations.append(integration)
@@ -109,14 +112,21 @@ extension AppState {
         }
     }
 
-    /// Refreshes the usage integration for the active ACP client (used by chat footer & turn completion).
+    /// Refreshes the usage integration for the active Antigravity or ACP client.
     func refreshACPUsage(for model: String?, clientID: String? = nil, forceRefresh: Bool = false) async {
         guard !usageDashboard.integrations.isEmpty else { return }
         reconcileACPUsageIntegrations()
-        guard let resolvedID = resolvedACPUsageClientID(for: model, clientID: clientID),
-              let client = acpClients.first(where: { $0.id == resolvedID && $0.enabled }),
-              let provider = ACPUsageProvider.provider(for: client),
-              let integration = acpUsageIntegration(for: resolvedID, provider: provider) else { return }
+        let integration: UsageIntegration?
+        if clientID == Self.antigravityCanonicalClientID || selectedAgentProvider == .antigravity {
+            integration = acpUsageIntegration(for: Self.antigravityCanonicalClientID, provider: .antigravity)
+        } else if let resolvedID = resolvedACPUsageClientID(for: model, clientID: clientID),
+                  let client = acpClients.first(where: { $0.id == resolvedID && $0.enabled }),
+                  let provider = ACPUsageProvider.provider(for: client) {
+            integration = acpUsageIntegration(for: resolvedID, provider: provider)
+        } else {
+            integration = nil
+        }
+        guard let integration else { return }
 
         if !forceRefresh,
            let existing = usageDashboard.snapshots.first(where: { $0.id == integration.id }),

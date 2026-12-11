@@ -3,6 +3,7 @@ import Foundation
 public enum AgentProvider: String, Codable, CaseIterable, Sendable, Hashable {
     case claudeCode
     case codex
+    case antigravity
     case acp
     /// RxCode's own in-process agent (RxAgentHarness) running a local model
     /// downloaded from Hugging Face.
@@ -13,6 +14,7 @@ public enum AgentProvider: String, Codable, CaseIterable, Sendable, Hashable {
         switch self {
         case .claudeCode: return "Claude Code"
         case .codex: return "Codex"
+        case .antigravity: return "Google Antigravity"
         case .acp: return "ACP"
         case .localAgent: return "RxCode Agent"
         case .flowcy: return "Flowcy"
@@ -40,7 +42,7 @@ public enum AgentProvider: String, Codable, CaseIterable, Sendable, Hashable {
         case .claudeCode: return .cliBacked
         case .codex: return .codexAppServer
         // These providers use RxCode’s JSON transcript for replay.
-        case .acp, .localAgent, .flowcy: return .acpAgent
+        case .antigravity, .acp, .localAgent, .flowcy: return .acpAgent
         }
     }
 }

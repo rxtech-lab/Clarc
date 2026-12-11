@@ -14,6 +14,16 @@ extension AppState {
             return acpClients.first(where: { $0.id == selection.clientId })?.thinkingLevelsByModel?[selection.model] ?? []
         }
         if provider == .codex, let model, let levels = codexLevelsByModel[model] { return levels }
+        if provider == .antigravity {
+            if let model {
+                let normalized = AntigravityStreamParser.normalizedModelID(model) ?? model
+                if let levels = antigravityLevelsByModel[normalized] { return levels }
+                let base = AntigravityStreamParser.splitModelEffortVariant(id: normalized).baseID
+                if let levels = antigravityLevelsByModel[base] { return levels }
+                if antigravityModels.contains(where: { $0.id == normalized }) { return [] }
+            }
+            return reasoningLevelsByProvider[.antigravity] ?? []
+        }
         return reasoningLevelsByProvider[provider] ?? []
     }
 
@@ -26,6 +36,10 @@ extension AppState {
             return acpClients.first(where: { $0.id == selection.clientId })?.thinkingLevelsByModel?[selection.model] != nil
         }
         if provider == .codex, let model, codexLevelsByModel[model] != nil { return true }
+        if provider == .antigravity, let model {
+            let normalized = AntigravityStreamParser.normalizedModelID(model) ?? model
+            if antigravityLevelsByModel[normalized] != nil { return true }
+        }
         return reasoningLevelsByProvider[provider] != nil
     }
 
@@ -36,6 +50,9 @@ extension AppState {
             guard let selection = acpSelectionParts(for: model) else { return }
             await loadACPThinkingLevels(clientId: selection.clientId, model: selection.model, cwd: cwd)
             return
+        }
+        if provider == .antigravity, antigravityModels.isEmpty, antigravityInstalled && antigravitySignedIn {
+            await refreshAntigravityModels()
         }
         guard reasoningLevelsByProvider[provider] == nil else { return }
         let levels = await backend(for: provider).availableReasoningLevels()

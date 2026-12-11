@@ -23,6 +23,8 @@ extension AppState {
             raw = await claude.generatePlainSummary(prompt: prompt, model: model.id, limit: 1000)
         case .codex:
             raw = await codex.generateCodexPlainSummary(prompt: prompt, model: model.id)
+        case .antigravity:
+            raw = try await antigravity.runOneShot(prompt: prompt, cwd: cwd, model: model.id)
         case .acp:
             guard let selection = acpSelectionParts(for: model.id),
                   let client = acpClients.first(where: { $0.id == selection.clientId && $0.enabled })

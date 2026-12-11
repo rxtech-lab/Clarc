@@ -38,6 +38,8 @@ extension AppState {
                 prompt: prompt, model: selected.model, readOnly: true,
                 configOverrides: overrides + CodexAppServer.toolRoleOverrides(.mainAgent)
             )
+        case .antigravity:
+            reply = try await antigravity.runOneShot(prompt: prompt, cwd: root, model: selected.model)
         case .acp:
             guard let parts = acpSelectionParts(for: selected.model),
                   let client = acpClients.first(where: { $0.id == parts.clientId && $0.enabled })

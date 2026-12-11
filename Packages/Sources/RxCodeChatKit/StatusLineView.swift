@@ -190,12 +190,13 @@ struct StatusLineView: View {
         switch chatBridge.agentProvider {
         case .claudeCode: return chatBridge.claudeVersion
         case .codex: return chatBridge.codexVersion
+        case .antigravity: return chatBridge.antigravityVersion
         case .acp, .localAgent, .flowcy: return nil
         }
     }
 
     private var isGoogleAntigravity: Bool {
-        chatBridge.agentProvider == .acp && chatBridge.isGoogleAntigravity
+        chatBridge.agentProvider == .antigravity || (chatBridge.agentProvider == .acp && chatBridge.isGoogleAntigravity)
     }
 
     private var currentProviderDisplayName: String {
@@ -206,6 +207,7 @@ struct StatusLineView: View {
         switch chatBridge.agentProvider {
         case .claudeCode: return "CC"
         case .codex: return "Codex"
+        case .antigravity: return "Google"
         case .acp: return isGoogleAntigravity ? "Google" : "ACP"
         case .localAgent: return "Local"
         case .flowcy: return "Flowcy"
@@ -217,21 +219,15 @@ struct StatusLineView: View {
     private func providerMenuSegment() -> some View {
         Menu {
             ForEach(AgentProvider.allCases, id: \.self) { provider in
-                if provider == .acp && (chatBridge.hasGoogleAntigravity || isGoogleAntigravity) {
-                    Button {
-                        chatBridge.selectGoogleAntigravity()
-                    } label: {
-                        Text("Google")
-                        if isGoogleAntigravity {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
                 Button {
-                    chatBridge.setSessionProvider(provider)
+                    if provider == .antigravity {
+                        chatBridge.selectGoogleAntigravity()
+                    } else {
+                        chatBridge.setSessionProvider(provider)
+                    }
                 } label: {
-                    Text(provider.displayName)
-                    if chatBridge.agentProvider == provider && !(provider == .acp && isGoogleAntigravity) {
+                    Text(provider == .antigravity ? "Google" : provider.displayName)
+                    if chatBridge.agentProvider == provider {
                         Image(systemName: "checkmark")
                     }
                 }
@@ -326,7 +322,7 @@ struct StatusLineView: View {
                 .help("Release model from memory")
                 .accessibilityLabel("Release model from memory")
             }
-        case .acp:
+        case .antigravity, .acp:
             acpUsageSegments()
         case .flowcy:
             EmptyView()

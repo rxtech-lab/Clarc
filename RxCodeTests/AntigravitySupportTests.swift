@@ -218,14 +218,13 @@ final class AntigravitySupportTests: XCTestCase {
             models: ["gemini-2.5-flash"]
         )
         appState.acpClients = [catalog, official]
+        appState.selectedAgentProvider = .acp
         appState.selectedACPClientId = "antigravity-acp"
         appState.selectedModel = "antigravity-acp::gemini-2.5-pro"
         appState.pruneLegacyAntigravityCatalogClients()
-        XCTAssertEqual(appState.acpClients.map(\.id), ["antigravity"])
-        XCTAssertEqual(appState.selectedACPClientId, "antigravity")
-        XCTAssertEqual(appState.selectedModel, "antigravity::gemini-2.5-pro")
-        XCTAssertEqual(appState.acpSelectionParts(for: "antigravity-acp::gemini-2.5-pro")?.clientId, "antigravity")
-        XCTAssertEqual(appState.acpSelectionParts(for: "antigravity-acp::gemini-2.5-pro")?.model, "gemini-2.5-pro")
+        XCTAssertTrue(appState.acpClients.isEmpty)
+        XCTAssertEqual(appState.selectedAgentProvider, .antigravity)
+        XCTAssertEqual(appState.selectedModel, "gemini-2.5-pro")
 
         appState.antigravityInstallation = AntigravityInstallation(
             kind: .officialCLI,
@@ -238,17 +237,18 @@ final class AntigravitySupportTests: XCTestCase {
             state: .googleOAuth,
             accountEmail: "user@example.com"
         )
-
-        XCTAssertEqual(appState.primaryAntigravityClient?.id, "antigravity")
+        appState.antigravityModels = [
+            AgentModel(provider: .antigravity, id: "gemini-4-neon", displayName: "Gemini 4 Neon", description: "Google Antigravity")
+        ]
 
         let desktopSections = appState.availableAgentModelSections(includeFlowcy: false, includeAntigravitySetup: true)
-        let antigravitySections = desktopSections.filter { $0.id == "acp:antigravity" || $0.id == "acp:antigravity-acp" }
+        let antigravitySections = desktopSections.filter { $0.provider == .antigravity }
         XCTAssertEqual(antigravitySections.count, 1)
-        XCTAssertEqual(antigravitySections.first?.id, "acp:antigravity")
+        XCTAssertEqual(antigravitySections.first?.id, "antigravity")
 
         // When not installed, desktop can show the setup sentinel, but mobile snapshots must exclude it.
-        appState.acpClients = []
         appState.antigravityInstallation = nil
+        appState.antigravityModels = []
         appState.antigravityAccountStatus = AntigravityAccountStatus(state: .signedOut)
         let setupDesktopSections = appState.availableAgentModelSections(includeFlowcy: false, includeAntigravitySetup: true)
         XCTAssertTrue(setupDesktopSections.contains(where: {
@@ -261,7 +261,13 @@ final class AntigravitySupportTests: XCTestCase {
         }))
 
         // Usage reconciliation creates a single Antigravity usage integration for the official CLI.
-        appState.acpClients = [official]
+        appState.antigravityInstallation = AntigravityInstallation(
+            kind: .officialCLI,
+            executablePath: "/Users/test/.local/bin/agy",
+            arguments: [],
+            version: "1.5.29",
+            source: .localBin
+        )
         appState.usageDashboard = UsageDashboard()
         appState.reconcileACPUsageIntegrations()
         let antigravityUsageIntegrations = appState.usageDashboard.integrations.filter {
@@ -673,8 +679,7 @@ final class AntigravitySupportTests: XCTestCase {
         XCTAssertEqual(MenuBarAgentSelection.google.shortLabel, "GOOGLE")
 
         appState.setDefaultGoogleAntigravity()
-        XCTAssertEqual(appState.selectedAgentProvider, .acp)
-        XCTAssertEqual(appState.selectedACPClientId, "antigravity")
+        XCTAssertEqual(appState.selectedAgentProvider, .antigravity)
         XCTAssertTrue(appState.isSelectedProviderGoogleAntigravity)
         XCTAssertEqual(MenuBarAgentSelection.current(in: appState), .google)
 
