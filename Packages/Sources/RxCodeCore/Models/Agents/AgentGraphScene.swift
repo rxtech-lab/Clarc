@@ -111,8 +111,10 @@ public enum AgentGraphLayout {
         var seen = [Bool](repeating: false, count: count)
         var order: [Int] = []
         order.reserveCapacity(count)
-        let byDegree = (0..<count).sorted {
-            neighbours[$0].count > neighbours[$1].count || (neighbours[$0].count == neighbours[$1].count && $0 < $1)
+        let byDegree = (0..<count).sorted { left, right in
+            let leftDegree = neighbours[left].count
+            let rightDegree = neighbours[right].count
+            return leftDegree == rightDegree ? left < right : leftDegree > rightDegree
         }
         for start in byDegree where !seen[start] {
             seen[start] = true
@@ -409,7 +411,7 @@ public enum AgentGraphHitTest {
         for id in entityIDs where visibility.shows(entity: id) {
             guard let position = positions[id] else { continue }
             let projection = camera.project(position, in: size)
-            let distance = hypot(projection.point.x - point.x, projection.point.y - point.y)
+            let distance = Double(hypot(projection.point.x - point.x, projection.point.y - point.y))
             guard distance <= nodeRadius else { continue }
             let score = distance - projection.depth * 12
             if best == nil || score < best!.score { best = (id, score) }
