@@ -134,6 +134,7 @@ extension AppState {
            !isLoadingOpenAISummarizationModels {
             await refreshOpenAISummarizationModels()
         }
+        let agentRelayFloor = activeSessionID.flatMap(agentRelaySessionID(for:)).map { _ in agentRelayRevision }
         let active = await mobileActiveSessionPayload(for: activeSessionID)
         // Viewing a thread on any paired device counts as reading it: drop the
         // "finished, unread" flag so the green indicator clears on desktop and
@@ -188,7 +189,8 @@ extension AppState {
             runTasks: runTasks,
             webProxy: webProxy,
             seq: nextMobileSnapshotSeq(),
-            voiceCalls: MobileSyncService.shared.voiceCalls.capabilities
+            voiceCalls: MobileSyncService.shared.voiceCalls.capabilities,
+            agentRelayRevision: agentRelayFloor
         )
         await MobileSyncService.shared.send(.snapshot(payload), toHex: hex)
         // The snapshot doesn't carry the question queue; send it alongside so a
@@ -332,35 +334,42 @@ extension AppState {
         // as a change), but bake the user-decision summary into the broadcast
         // copy so the mobile plan banner clears once a plan is resolved.
         let summaries = sessionStates[sessionKey]?.planDecisionSummaries ?? [:]
+        let agentRelaySession = agentRelaySessionID(for: sessionKey)
+        let hidesAgentPhotoArguments = agentContext(forSession: sessionKey)?.role == .conversation
         let prevById = Dictionary(uniqueKeysWithValues: prev.map { ($0.id, $0) })
         for message in next {
-            if let old = prevById[message.id] {
-                guard old != message else { continue }
-                MobileSyncService.shared.broadcastSessionUpdate(
-                    sessionID: sessionKey,
-                    kind: .messageUpdated,
-                    message: messageWithAgentFileTransfers(messageWithPlanDecisions(message, summaries: summaries)),
-                    isStreaming: isStreaming
-                )
-            } else {
-                MobileSyncService.shared.broadcastSessionUpdate(
-                    sessionID: sessionKey,
-                    kind: .messageAppended,
-                    message: messageWithAgentFileTransfers(messageWithPlanDecisions(message, summaries: summaries)),
-                    isStreaming: isStreaming
+            let old = prevById[message.id]
+            guard old != message else { continue }
+            let kind: SessionUpdatePayload.Kind = old == nil ? .messageAppended : .messageUpdated
+            let sanitized = messageWithPlanDecisions(message, summaries: summaries, hidesAgentPhotoArguments: hidesAgentPhotoArguments)
+            let wireMessage = messageWithAgentFileTransfers(sanitized)
+            let revision = agentRelaySession.map { sessionID in
+                publishAgentRelayMessage(
+                    sessionID: sessionID, kind: kind, message: wireMessage, previous: old, isStreaming: isStreaming
                 )
             }
+            MobileSyncService.shared.broadcastSessionUpdate(
+                sessionID: sessionKey,
+                kind: kind,
+                message: wireMessage,
+                isStreaming: isStreaming,
+                agentRelayRevision: revision
+            )
         }
     }
 
     func broadcastMobileSessionStatus(sessionID: String, kind: SessionUpdatePayload.Kind = .statusChanged) {
         guard let summary = mobileSessionSummary(for: sessionID) else { return }
+        let agentRelayRevision = agentRelaySessionID(for: sessionID).map { scope in
+            kind == .streamingFinished ? publishAgentRelayStreamFinished(sessionID: scope) : nextAgentRelayRevision()
+        }
         MobileSyncService.shared.broadcastSessionUpdate(
             sessionID: sessionID,
             kind: kind,
             message: nil,
             isStreaming: summary.isStreaming,
-            summary: summary
+            summary: summary,
+            agentRelayRevision: agentRelayRevision
         )
     }
 
@@ -455,6 +464,9 @@ extension AppState {
         guard previousSessionID != sessionID,
               let summary = mobileSessionSummary(for: sessionID)
         else { return }
+        if let scope = agentRelaySessionID(for: sessionID) {
+            publishAgentRelaySessionRedirect(to: scope)
+        }
         MobileSyncService.shared.broadcastSessionUpdate(
             sessionID: sessionID,
             kind: .statusChanged,

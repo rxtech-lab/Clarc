@@ -172,6 +172,8 @@ public struct SessionUpdatePayload: Codable, Sendable {
     /// Persisted file edits changed, including asynchronous script detection.
     /// Optional so older desktops and mobile clients remain compatible.
     public let fileEditsChanged: Bool?
+    /// Shared by the live and queued copies of an Agent transcript change.
+    public let agentRelayRevision: UInt64?
 
     public init(
         sessionID: String,
@@ -181,7 +183,8 @@ public struct SessionUpdatePayload: Codable, Sendable {
         isThinking: Bool? = nil,
         summary: SessionSummary? = nil,
         previousSessionID: String? = nil,
-        fileEditsChanged: Bool? = nil
+        fileEditsChanged: Bool? = nil,
+        agentRelayRevision: UInt64? = nil
     ) {
         self.sessionID = sessionID
         self.kind = kind
@@ -191,6 +194,7 @@ public struct SessionUpdatePayload: Codable, Sendable {
         self.summary = summary
         self.previousSessionID = previousSessionID
         self.fileEditsChanged = fileEditsChanged
+        self.agentRelayRevision = agentRelayRevision
     }
 }
 

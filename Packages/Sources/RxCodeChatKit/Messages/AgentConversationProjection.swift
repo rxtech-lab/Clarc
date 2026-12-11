@@ -53,7 +53,8 @@ public nonisolated enum AgentConversationProjection {
     /// calls in place: text calls become text blocks, files become attachments
     /// and the first tapback leads the message as tapback markup.
     public static func visibleMessage(_ message: ChatMessage) -> ChatMessage {
-        guard message.role == .assistant, !message.isError, !message.isCompactBoundary else { return message }
+        guard message.role == .assistant, !message.isError, !message.isCompactBoundary,
+              message.agentPhoto == nil else { return message }
         var visible = message
         var blocks: [MessageBlock] = []
         var tapback: MessageBlock?

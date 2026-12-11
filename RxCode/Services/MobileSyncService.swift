@@ -481,7 +481,8 @@ final class MobileSyncService: ObservableObject {
         isThinking: Bool? = nil,
         summary: RxCodeSync.SessionSummary? = nil,
         previousSessionID: String? = nil,
-        fileEditsChanged: Bool? = nil
+        fileEditsChanged: Bool? = nil,
+        agentRelayRevision: UInt64? = nil
     ) {
         Task {
             let payload = SessionUpdatePayload(
@@ -492,7 +493,8 @@ final class MobileSyncService: ObservableObject {
                 isThinking: isThinking,
                 summary: summary,
                 previousSessionID: previousSessionID,
-                fileEditsChanged: fileEditsChanged
+                fileEditsChanged: fileEditsChanged,
+                agentRelayRevision: agentRelayRevision
             )
             await broadcastToAllClients(.sessionUpdate(payload))
         }

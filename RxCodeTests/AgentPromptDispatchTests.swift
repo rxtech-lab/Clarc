@@ -5,6 +5,73 @@ import XCTest
 
 @MainActor
 final class AgentPromptDispatchTests: XCTestCase {
+    func testRelayPublisherSelectsOnlyTheCurrentPersonalAgentConversation() {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let agent = AgentProfile(name: "Relay fixture")
+        state.agentProfiles = [agent]
+        state.agentHubLoaded = true
+        state.sessionIdRedirect["pending-primary"] = "primary"
+        state.allSessionSummaries = [
+            ChatSession(id: "primary", projectId: agent.id).summary,
+            ChatSession(id: "earlier", projectId: agent.id, updatedAt: .distantPast).summary,
+            ChatSession(id: "archive", projectId: agent.id, isArchived: true).summary,
+            ChatSession(id: "collaboration", projectId: agent.id, threadLabel: AgentJob.collaborationThreadLabel).summary,
+            ChatSession(id: "helper", projectId: agent.subagentProjectId).summary,
+            ChatSession(id: "project", projectId: UUID()).summary
+        ]
+
+        XCTAssertEqual(state.agentRelaySessionID(for: "primary"), "primary")
+        XCTAssertEqual(state.agentRelaySessionID(for: "pending-primary"), "primary")
+        for session in ["earlier", "archive", "collaboration", "helper", "project"] {
+            XCTAssertNil(state.agentRelaySessionID(for: session), session)
+        }
+    }
+
+    func testRelayDeliveryCoalescesOnlyUnsentAdjacentBubbleVersions() throws {
+        let delivery = AgentRelayDelivery()
+        let messageID = UUID()
+        let first = relayBubble(id: messageID, content: "First", revision: 1)
+        delivery.enqueue(first)
+        let inFlight = try XCTUnwrap(delivery.takeNext())
+        delivery.enqueue(relayBubble(id: messageID, content: "Second", revision: 2))
+        let replacement = relayBubble(id: messageID, content: "Third", kind: .messageUpdated, revision: 3)
+        delivery.enqueue(replacement)
+        let nextMessage = relayBubble(id: UUID(), content: "Another bubble", revision: 4)
+        delivery.enqueue(nextMessage)
+
+        XCTAssertEqual(inFlight.id, first.id)
+        XCTAssertEqual(inFlight.update.message?.content, "First")
+        let next = try XCTUnwrap(delivery.takeNext())
+        XCTAssertEqual(next.update.kind, .messageAppended)
+        XCTAssertEqual(next.update.message?.content, "Third")
+        XCTAssertEqual(next.update.agentRelayRevision, 3)
+        XCTAssertEqual(delivery.takeNext()?.id, nextMessage.id)
+        XCTAssertNil(delivery.takeNext())
+    }
+
+    func testRelayDeliveryReportsLostEventsAfterOverflow() throws {
+        let delivery = AgentRelayDelivery()
+        for revision in 1...AgentRelayDelivery.maximumPendingCount {
+            delivery.enqueue(relayBubble(id: UUID(), content: "Queued", revision: UInt64(revision)))
+        }
+        let latest = relayBubble(id: UUID(), content: "Latest", revision: UInt64(AgentRelayDelivery.maximumPendingCount + 1))
+        delivery.enqueue(latest)
+
+        let gap = try XCTUnwrap(delivery.takeNext())
+        XCTAssertTrue(gap.requiresSnapshot)
+        XCTAssertEqual(gap.update.kind, .statusChanged)
+        XCTAssertEqual(gap.update.agentRelayRevision, latest.update.agentRelayRevision.map { $0 - 1 })
+        XCTAssertEqual(delivery.takeNext()?.id, latest.id)
+        XCTAssertNil(delivery.takeNext())
+    }
+
+    private func relayBubble(
+        id: UUID, content: String, kind: SessionUpdatePayload.Kind = .messageAppended, revision: UInt64
+    ) -> AgentRelayDelivery.Event {
+        .init(update: .init(sessionID: "agent", kind: kind, message: ChatMessage(id: id, role: .assistant, content: content),
+                            agentRelayRevision: revision))
+    }
+
     func testReadRepliesStaySuppressedAfterLeavingChatWithoutSuppressingNewText() {
         let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let controller = AppStateHookController(app: state)

@@ -1,5 +1,7 @@
+import CryptoKit
 import RxCodeCore
 import RxCodeSync
+import UIKit
 import XCTest
 
 final class MobileAgentConversationUITests: XCTestCase {
@@ -73,6 +75,99 @@ final class MobileAgentConversationUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    @MainActor
+    func testAgentSentPhotoRendersFromEncryptedStorage() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Photo Review Agent")
+        let session = SessionSummary(id: UUID().uuidString, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                     isPinned: false, isArchived: false, isStreaming: false)
+        let fixture = try sentPhotoFixture()
+        let photo = fixture.message
+        let reference = try XCTUnwrap(photo.agentPhoto)
+        let expired = AgentPhotoReference(ticket: "synthetic-expired", key: reference.key, filename: "Expired.webp",
+                                          size: reference.size, expiresAt: .distantPast)
+        let expiredMessage = ChatMessage(role: .assistant, isResponseComplete: true, agentPhoto: expired)
+        let fixtures = MockFixtures(projects: [], sessions: [session], branchBriefings: [], briefingPlans: [],
+                                    briefingDocuments: [], threadSummaries: [],
+                                    messagesBySession: [session.id: [ChatMessage(role: .user, content: "Send me the mountain study.")]],
+                                    agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: session.id)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+        let photoURL = try server.serveEncryptedPhoto(fixture.ciphertext)
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex,
+                               "-flowcy.assistant.selection", agent.id.uuidString,
+                               "-uitest-agent-photo-url", photoURL.absoluteString]
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(app.staticTexts["Send me the mountain study."].waitForExistence(timeout: 12))
+        server.sendMessageUpdate(photo, in: session.id, kind: .messageAppended)
+
+        let bubble = app.buttons["agent-sent-photo"]
+        XCTAssertTrue(bubble.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(bubble.label, reference.filename)
+        if !photo.content.isEmpty { XCTAssertTrue(app.staticTexts[photo.content].exists) }
+        let sentScreenshot = XCTAttachment(screenshot: app.screenshot())
+        sentScreenshot.name = "rxcode-agent-sent-photo"
+        sentScreenshot.lifetime = .keepAlways
+        add(sentScreenshot)
+
+        server.sendMessageUpdate(expiredMessage, in: session.id, kind: .messageAppended)
+        XCTAssertTrue(app.descendants(matching: .any)["agent-photo-expired"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons.matching(identifier: "agent-sent-photo").count, 1)
+        let expiredScreenshot = XCTAttachment(screenshot: app.screenshot())
+        expiredScreenshot.name = "rxcode-agent-photo-expired"
+        expiredScreenshot.lifetime = .keepAlways
+        add(expiredScreenshot)
+    }
+
+    private struct SentPhotoFixture: Decodable {
+        let message: ChatMessage
+        let ciphertext: Data
+    }
+
+    @MainActor
+    private func sentPhotoFixture() throws -> SentPhotoFixture {
+        // A desktop dispatch test can provide its exact emitted message and
+        // encrypted storage bytes for a local cross-app verification run.
+        if let encoded = ProcessInfo.processInfo.environment["RXCODE_SENT_PHOTO_FIXTURE"] {
+            return try JSONDecoder().decode(SentPhotoFixture.self, from: XCTUnwrap(Data(base64Encoded: encoded)))
+        }
+        let sky = UIColor(red: 0.26, green: 0.55, blue: 0.82, alpha: 1)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 420, height: 264)).image { context in
+            sky.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 420, height: 264))
+            UIColor(red: 1, green: 0.83, blue: 0.49, alpha: 1).setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 310, y: 35, width: 60, height: 60))
+            UIColor(red: 0.27, green: 0.37, blue: 0.58, alpha: 1).setFill()
+            let peaks = UIBezierPath()
+            peaks.move(to: CGPoint(x: 0, y: 206))
+            peaks.addLine(to: CGPoint(x: 128, y: 77))
+            peaks.addLine(to: CGPoint(x: 240, y: 190))
+            peaks.addLine(to: CGPoint(x: 308, y: 118))
+            peaks.addLine(to: CGPoint(x: 420, y: 206))
+            peaks.addLine(to: CGPoint(x: 420, y: 264))
+            peaks.addLine(to: CGPoint(x: 0, y: 264))
+            peaks.close()
+            peaks.fill()
+            UIColor(red: 0.14, green: 0.39, blue: 0.40, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 207, width: 420, height: 57))
+        }
+        let webp = try XCTUnwrap(WebPEncoder.encode(try XCTUnwrap(image.cgImage)))
+        let key = SymmetricKey(size: .bits256)
+        let ciphertext = try XCTUnwrap(AES.GCM.seal(webp, using: key).combined)
+        let reference = AgentPhotoReference(ticket: "synthetic-photo", key: key.withUnsafeBytes { Data($0) },
+                                            filename: "Mountain study.webp", size: webp.count,
+                                            expiresAt: .now.addingTimeInterval(7 * 24 * 60 * 60))
+        let photo = ChatMessage(role: .assistant, content: "Here’s the mountain study.", isResponseComplete: true, agentPhoto: reference)
+        return SentPhotoFixture(message: photo, ciphertext: ciphertext)
     }
 
     @MainActor

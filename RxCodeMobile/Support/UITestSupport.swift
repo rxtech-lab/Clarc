@@ -24,6 +24,14 @@ enum UITestSupport {
     /// WebSocket URL of the in-process mock relay server.
     static var relayURL: String? { value(for: "-uitest-relay-url") }
 
+    /// A loopback object endpoint used by the synthetic Agent photo UI test.
+    static var agentPhotoFixtureURL: URL? {
+        guard isActive, let value = value(for: "-uitest-agent-photo-url"),
+              let components = URLComponents(string: value), components.scheme == "http",
+              components.host == "127.0.0.1" else { return nil }
+        return components.url
+    }
+
     /// Public-key hex of the deterministic desktop identity the mock impersonates.
     static var desktopPubkeyHex: String? { value(for: "-uitest-desktop-pubkey") }
 

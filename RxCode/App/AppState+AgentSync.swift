@@ -16,11 +16,15 @@ extension AppState {
                 petActivity: profile.petLookId == nil ? nil : agentActivitySnapshot(profile.id),
                 isUsingComputer: agentComputerUseActivity[profile.id] != nil)
         }
+        let relayAccountID = agentRelayClient(for: peer) == nil ? nil : agentRelayAccountID
+        publishAgentRelayRecovery(to: peer, sessions: agents.compactMap(\.primarySessionId), accountID: relayAccountID)
         let hub = AgentHubSnapshot(workspaceID: activeWorkspace.id, agents: agents, memory: agentMemoryNotes,
             jobs: agentJobs.map { $0.syncCopy(presentation: $0.isAssignment ? assignmentPresentation($0) : nil) },
             schedules: scheduledTasks.filter { $0.agentId != nil && $0.assignmentId == nil }, remoteAccess: agentRemoteAccess,
             canCaptureScreen: ComputerControl.hasScreenRecordingAccess, canControlInput: ComputerControl.hasAccessibilityAccess(),
-            hooks: agentHookCatalog, recognizesRepeatedMessages: true)
+            hooks: agentHookCatalog, recognizesRepeatedMessages: true,
+            supportsAgentRelay: relayAccountID != nil,
+            agentRelayAccountTag: relayAccountID.map(AgentRelayAccount.tag(for:)))
         MobileSyncService.shared.agentHubSyncSeq &+= 1
         await MobileSyncService.shared.send(.agentHubUpdate(.init(snapshot: hub, seq: MobileSyncService.shared.agentHubSyncSeq)), toHex: peer)
     }
@@ -263,6 +267,13 @@ extension AppState {
         let attached = message.attachmentPaths.contains { $0.isImage && $0.path == url.path }
         guard attached || Self.isPath(url.path, underAnyProject: roots.map { $0.resolvingSymlinksInPath().path }) else {
             throw AgentHubError.sendFailed("Save the image in the conversation’s project to share it.")
+        }
+        if agentContext(forSession: session)?.role == .conversation {
+            let data = try await Task.detached(priority: .utility) {
+                try Self.readPersonalAgentPhoto(url.path, base: root, roots: Array(roots.prefix(2)),
+                                               attachedPaths: attached ? [url.path] : [])
+            }.value
+            return AgentAttachmentReference(photo: try await uploadPersonalAgentPhoto(data))
         }
         let prepared = try await Task.detached(priority: .utility) {
             guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {

@@ -63,6 +63,25 @@ struct AgentConversationProjectionTests {
         #expect(texts(items) == ["Hello from before", "All good."])
     }
 
+    @Test("relayed photo messages and captions appear after explicit messaging starts")
+    func relayedPhotosAfterMessagingTools() {
+        let photo = AgentPhotoReference(ticket: "photo", key: Data(repeating: 1, count: 32),
+                                        filename: "Photo.webp", size: 10, expiresAt: .distantFuture)
+        let messages = [
+            ChatMessage(role: .assistant, blocks: [send("Here are the photos.")], isResponseComplete: true),
+            ChatMessage(role: .assistant, content: "A caption", isResponseComplete: true, agentPhoto: photo),
+            ChatMessage(role: .assistant, isResponseComplete: true, agentPhoto: photo),
+        ]
+        let items = ChatTranscriptListItem.items(for: messages, agentConversation: true)
+        #expect(items.count == 3)
+        #expect(texts(items) == ["Here are the photos.", "A caption", ""])
+        guard case .message(let shown) = items.last?.kind else {
+            Issue.record("Missing photo without a caption")
+            return
+        }
+        #expect(shown.agentPhoto == photo)
+    }
+
     @Test("a streaming turn hides its plain text")
     func streamingTurnHidesText() {
         let messages = [

@@ -406,6 +406,8 @@ public struct SnapshotPayload: Codable, Sendable {
     /// "load more" as the user scrolls up. `nil`/`false` means the window is
     /// the whole thread (or the desktop predates message paging).
     public let activeSessionHasMore: Bool?
+    /// The transcript revision at the start of an Agent history read.
+    public let agentRelayRevision: UInt64?
     /// Current git branch resolved per project on the desktop. Mobile uses this
     /// to surface "you're about to create a thread on branch X" when starting
     /// a new thread. Missing entries mean the project isn't a git repo or the
@@ -453,7 +455,8 @@ public struct SnapshotPayload: Codable, Sendable {
         runTasks: [MobileRunTaskSnapshot]? = nil,
         webProxy: MobileWebProxyInfo? = nil,
         seq: UInt64? = nil,
-        voiceCalls: VoiceCallCapabilities? = nil
+        voiceCalls: VoiceCallCapabilities? = nil,
+        agentRelayRevision: UInt64? = nil
     ) {
         self.voiceCalls = voiceCalls
         self.projects = projects
@@ -468,6 +471,7 @@ public struct SnapshotPayload: Codable, Sendable {
         self.activeSessionID = activeSessionID
         self.activeSessionMessages = activeSessionMessages
         self.activeSessionHasMore = activeSessionHasMore
+        self.agentRelayRevision = agentRelayRevision
         self.projectBranches = projectBranches
         self.usage = usage
         self.hostMetrics = hostMetrics
@@ -479,7 +483,7 @@ public struct SnapshotPayload: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case projects, sessions, branchBriefings, briefingPlans, briefingDocuments, usageDashboard, threadSummaries, ciStatuses, settings
-        case activeSessionID, activeSessionMessages, activeSessionHasMore, projectBranches
+        case activeSessionID, activeSessionMessages, activeSessionHasMore, agentRelayRevision, projectBranches
         case usage, hostMetrics, runProfiles, runTasks, webProxy, seq, voiceCalls
     }
 
@@ -497,6 +501,7 @@ public struct SnapshotPayload: Codable, Sendable {
         activeSessionID = try c.decodeIfPresent(String.self, forKey: .activeSessionID)
         activeSessionMessages = try c.decodeIfPresent([ChatMessage].self, forKey: .activeSessionMessages)
         activeSessionHasMore = try c.decodeIfPresent(Bool.self, forKey: .activeSessionHasMore)
+        agentRelayRevision = try c.decodeIfPresent(UInt64.self, forKey: .agentRelayRevision)
         projectBranches = try c.decodeIfPresent([ProjectBranchInfo].self, forKey: .projectBranches)
         usage = try c.decodeIfPresent(MobileUsageSnapshot.self, forKey: .usage)
         hostMetrics = try c.decodeIfPresent(HostMetricsSnapshot.self, forKey: .hostMetrics)

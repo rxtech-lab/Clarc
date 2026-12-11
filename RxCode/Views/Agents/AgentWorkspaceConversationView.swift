@@ -40,6 +40,7 @@ struct AgentWorkspaceConversationView: View {
             })
             .environment(\.isAgentConversation, namedConversation)
             .environment(\.showsTranscriptMessageSlider, false)
+            .modifier(DesktopAgentPhotoRendering())
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .modifier(ChatDetailModifiers())
         }

@@ -95,11 +95,13 @@ struct MobileChatImage: View {
     let usesBubbleStyle: Bool
     /// The encrypted copy of a photo the agent sent, readable without the Mac.
     var transfer: AgentFileTransfer? = nil
+    var remotePhoto: AgentPhotoReference? = nil
     @State private var preview: UIImage?
     @State private var error: String?
     @State private var showFullImage = false
     @State private var attempt = 0
     @State private var resizer = MobileRowResizer()
+    @State private var expired = false
 
     // Decoded previews survive cell recycling so revisiting a photo can draw it immediately.
     static let thumbnails: NSCache<NSURL, UIImage> = {
@@ -183,20 +185,36 @@ struct MobileChatImage: View {
     var downloadedURL: URL {
         let digest = SHA256.hash(data: Data("\(peer)/\(session)/\(messageID)/\(path)".utf8))
         let key = digest.map { String(format: "%02x", $0) }.joined()
-        return URL.cachesDirectory.appending(path: "ChatImages/\(key)")
+        let directory = remotePhoto == nil ? "ChatImages" : "AgentPhotos"
+        return URL.cachesDirectory.appending(path: "\(directory)/\(key)")
     }
 
     var body: some View {
         Group {
-            switch display {
-            case .automatic: automaticBody
-            case .card(let size): cardBody(size)
-            case .thumbnail: thumbnailBody
-            case .detail: detailBody
+            if expired || remotePhoto?.isExpired() == true {
+                Label("Photo expired", systemImage: "photo")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("agent-photo-expired")
+            } else {
+                switch display {
+                case .automatic: automaticBody
+                case .card(let size): cardBody(size)
+                case .thumbnail: thumbnailBody
+                case .detail: detailBody
+                }
             }
         }
         .transaction { $0.animation = nil }
         .task(id: attempt) { await load() }
+        .task(id: remotePhoto?.expiresAt) {
+            guard let remotePhoto else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, remotePhoto.expiresAt.timeIntervalSinceNow)))
+                guard !Task.isCancelled else { return }
+                expireRemotePhoto()
+            } catch { return }
+        }
         .fullScreenCover(isPresented: $showFullImage) {
             MobileChatPhotoViewer(file: file, title: (path as NSString).lastPathComponent,
                                   thumbnail: preview ?? cachedThumbnail)
@@ -280,6 +298,7 @@ struct MobileChatImage: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel((path as NSString).lastPathComponent)
+                .accessibilityIdentifier(remotePhoto == nil ? "" : "agent-sent-photo")
             } else if let error {
                 Button { attempt += 1 } label: { Label(error, systemImage: "arrow.clockwise") }
                     .font(.caption)
@@ -306,6 +325,7 @@ struct MobileChatImage: View {
 
     private func load() async {
         error = nil
+        guard !expired, remotePhoto?.isExpired() != true else { return }
         let url = file
         if let cached = Self.thumbnails.object(forKey: url as NSURL),
            FileManager.default.fileExists(atPath: url.path) {
@@ -316,24 +336,18 @@ struct MobileChatImage: View {
         let needsDownload = !FileManager.default.fileExists(atPath: url.path)
         do {
             if needsDownload {
-                let bytes: Data
-                if let sent = try? await Self.downloadSentCopy(transfer) {
-                    bytes = sent
-                } else {
-                    guard state.pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
-                    let result = try await state.performAgentRequest(.init(operation: .fetchChatImage,
-                        chatImage: .init(sessionID: session, messageID: messageID, path: path)), timeout: .seconds(150))
-                    guard let ref = result.attachment else { throw AgentAttachmentTransfer.TransferError.invalid }
-                    defer { Task { await AgentAttachmentTransfer.discard(ref) } }
-                    bytes = try await AgentAttachmentTransfer.download(ref)
-                }
+                guard state.pairedDesktopPubkey == peer else { throw URLError(.networkConnectionLost) }
+                let bytes = try await download()
+                guard !Task.isCancelled, state.pairedDesktopPubkey == peer, !expired,
+                      remotePhoto?.isExpired() != true else { return }
+                let dataOptions: Data.WritingOptions = remotePhoto == nil ? .atomic : [.atomic, .completeFileProtection]
                 try await Task.detached(priority: .utility) {
                     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try bytes.write(to: url, options: .atomic)
+                    try bytes.write(to: url, options: dataOptions)
                 }.value
             }
             let image = try await Self.decodeThumbnail(at: url)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !expired, remotePhoto?.isExpired() != true else { return }
             // Agent conversation photos keep a fixed frame, so only the
             // automatic layout resizes its row.
             if needsDownload, display == .automatic {
@@ -341,8 +355,41 @@ struct MobileChatImage: View {
             } else {
                 preview = image
             }
+        } catch AgentAttachmentTransfer.TransferError.expired, AgentAttachmentTransfer.TransferError.http(410) {
+            if !Task.isCancelled { expireRemotePhoto() }
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    private func download() async throws -> Data {
+        if let remotePhoto {
+            #if DEBUG
+            if let fixture = UITestSupport.agentPhotoFixtureURL {
+                return try await AgentAttachmentTransfer.downloadAgentPhoto(remotePhoto, from: fixture)
+            }
+            #endif
+            return try await AgentAttachmentTransfer.downloadAgentPhoto(remotePhoto)
+        }
+        if let sent = try? await Self.downloadSentCopy(transfer) { return sent }
+        let result = try await state.performAgentRequest(.init(operation: .fetchChatImage,
+            chatImage: .init(sessionID: session, messageID: messageID, path: path)), timeout: .seconds(150))
+        guard let reference = result.attachment else { throw AgentAttachmentTransfer.TransferError.invalid }
+        defer {
+            if reference.expiresAt == nil { Task { await AgentAttachmentTransfer.discard(reference) } }
+        }
+        return try await AgentAttachmentTransfer.download(reference)
+    }
+
+    private func expireRemotePhoto() {
+        expired = true
+        showFullImage = false
+        preview = nil
+        if remotePhoto != nil {
+            let url = downloadedURL
+            Self.thumbnails.removeObject(forKey: url as NSURL)
+            Self.pixelSizes.removeObject(forKey: url as NSURL)
+            Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: url) }
         }
     }
 }

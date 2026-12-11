@@ -10,6 +10,7 @@ horizontally scalable service.
   `redis://redis.redis.svc.cluster.local:6379` (namespace `redis`) for pub/sub
   routing across replicas, so desktop and mobile peers may land on different
   pods. Without `REDIS_URL` the relay runs single-node (1 replica only).
+  The manifest also sets `AGENT_QUEUE_DRIVER=redis` for shared transcript replay.
 
 Everything lives in the `rxcode-relay` namespace.
 
@@ -18,7 +19,7 @@ Everything lives in the `rxcode-relay` namespace.
 | File | Purpose |
 |------|---------|
 | `namespace.yaml` | `rxcode-relay` namespace |
-| `configmap.yaml` | Non-secret config — `RELAY_ADDR`, `APNS_TOPIC`, `APNS_PRODUCTION`, `REDIS_URL`, `FCM_PROJECT_ID` |
+| `configmap.yaml` | Non-secret config — `RELAY_ADDR`, `APNS_TOPIC`, `APNS_PRODUCTION`, `REDIS_URL`, `AGENT_QUEUE_DRIVER`, `FCM_PROJECT_ID` |
 | `secrets.yaml` | APNs + FCM credentials (placeholder values — **not** in kustomization) |
 | `deployment.yaml` | Relay Deployment, 2 replicas, `/healthz` probes |
 | `service.yaml` | ClusterIP on port 8787 |

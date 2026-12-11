@@ -186,6 +186,8 @@ final class MobileAppState: ObservableObject {
     let agentHistoryCache: MobileAgentHistoryCache
     private(set) lazy var agentOutbox = makeAgentOutbox()
     var restoredThreadHistories: Set<String> = []
+    var agentRelayHistory: [String: MobileAgentRelayHistory] = [:]
+    var agentRelaySubscription: MobileAgentRelaySubscription?
     var automaticHistorySessions: Set<String> = []
     var threadHistoryAnchors: [String: UUID] = [:]
     var dirtyThreadHistories: Set<String> = []
@@ -650,7 +652,8 @@ final class MobileAppState: ObservableObject {
         trailingSnapshotRequestTask = nil
         lastSnapshotRequestAt = nil
         logger.info("[MobileSync] resync after reconnect reason=\(reason, privacy: .public) activeSession=\(self.activeSessionID ?? "<nil>", privacy: .public)")
-        if let sessionID = activeSessionID, !MobileDraftSessionID.isDraft(sessionID) {
+        if let sessionID = activeSessionID, !MobileDraftSessionID.isDraft(sessionID),
+           !hasActiveAgentRelayReplay {
             // `subscribe_session` also makes the Mac send a snapshot.
             await subscribe(to: sessionID)
         } else {

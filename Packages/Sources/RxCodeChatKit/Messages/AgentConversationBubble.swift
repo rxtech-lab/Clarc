@@ -19,23 +19,28 @@ public struct AgentConversationBubble: View {
     let layout: AgentBubbleLayout
 
     private let groupedPhotos: [AgentConversationPhoto]?
+    private let agentPhotoPreview: ((AgentPhotoReference) -> AnyView)?
     private let sourceImagePreview: ((ChatMessage, String) -> AnyView)?
 
     private var imagePreview: ((String) -> AnyView)? {
         sourceImagePreview.map { preview in { preview(message, $0) } }
     }
 
-    public init(message: ChatMessage, layout: AgentBubbleLayout, imagePreview: ((String) -> AnyView)? = nil) {
+    public init(message: ChatMessage, layout: AgentBubbleLayout, imagePreview: ((String) -> AnyView)? = nil,
+                agentPhotoPreview: ((AgentPhotoReference) -> AnyView)? = nil) {
         self.init(message: message, layout: layout, groupedPhotos: nil,
-                  imagePreview: imagePreview.map { preview in { _, path in preview(path) } })
+                  imagePreview: imagePreview.map { preview in { _, path in preview(path) } },
+                  agentPhotoPreview: agentPhotoPreview)
     }
 
     init(message: ChatMessage, layout: AgentBubbleLayout, groupedPhotos: [AgentConversationPhoto]?,
-         imagePreview: ((ChatMessage, String) -> AnyView)?) {
+         imagePreview: ((ChatMessage, String) -> AnyView)?,
+         agentPhotoPreview: ((AgentPhotoReference) -> AnyView)? = nil) {
         self.message = message
         self.layout = layout
         self.groupedPhotos = groupedPhotos
         sourceImagePreview = imagePreview
+        self.agentPhotoPreview = agentPhotoPreview
     }
 
     private var isOutgoing: Bool { message.role == .user }
@@ -47,18 +52,20 @@ public struct AgentConversationBubble: View {
         case card(ToolCall)
         case attachment(id: String, AttachmentInfo)
         case imageStack(id: String, [AgentConversationPhoto])
+        case agentPhoto(AgentPhotoReference)
 
         var id: String {
             switch self {
             case .text(let id, _), .completion(let id, _), .attachment(let id, _), .imageStack(let id, _): id
             case .card(let tool): tool.id
+            case .agentPhoto: "agent-photo"
             case .replyQuote(let id, _): id
             }
         }
 
         var isBubble: Bool {
             switch self {
-            case .text, .attachment, .imageStack: true
+            case .text, .attachment, .imageStack, .agentPhoto: true
             case .completion, .card, .replyQuote: false
             }
         }
@@ -124,6 +131,11 @@ public struct AgentConversationBubble: View {
                 case .imageStack(_, let images):
                     AgentImageStack(images: images, isOutgoing: isOutgoing, reactions: layout.reactions,
                                     actions: actions, imagePreview: sourceImagePreview)
+                case .agentPhoto(let photo):
+                    if let agentPhotoPreview {
+                        agentPhotoPreview(photo)
+                            .padding(isOutgoing ? .trailing : .leading, AgentBubbleMetrics.tailWidth)
+                    }
                 case .completion(_, let directive):
                     ActivityCompletionRow(directive: directive)
                 case .card(let tool):
@@ -191,6 +203,7 @@ public struct AgentConversationBubble: View {
             return result
         }
         var result = photoPieces(photos, id: "photos") + files
+        if let photo = message.agentPhoto, agentPhotoPreview != nil { result.append(.agentPhoto(photo)) }
         if let groupedPhotos, !groupedPhotos.isEmpty {
             result.insert(.imageStack(id: "photos", groupedPhotos), at: 0)
         }

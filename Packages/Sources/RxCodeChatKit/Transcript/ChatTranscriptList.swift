@@ -143,7 +143,7 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
                     visible.blocks[index].text = body
                 }
             }
-            guard !visible.blocks.isEmpty || !visible.attachmentPaths.isEmpty else { return nil }
+            guard !visible.blocks.isEmpty || !visible.attachmentPaths.isEmpty || visible.agentPhoto != nil else { return nil }
             visible.duration = nil
             var row = Self.message(visible)
             if let reactions = folded.reactions[message.id] {
@@ -181,7 +181,7 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
                         layout.reactions[quote] = reaction
                     }
                 }
-                if message.blocks.isEmpty, message.attachmentPaths.allSatisfy(\.isImage) {
+                if message.agentPhoto == nil, message.blocks.isEmpty, message.attachmentPaths.allSatisfy(\.isImage) {
                     hidden.insert(index)
                 } else {
                     result[index].groupedPhotos = []
@@ -281,6 +281,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
     private let rowPadding: EdgeInsets
     private let accessibilityIdentifier: String?
     private let messageImages: ((ChatMessage, String) -> AnyView)?
+    private let agentPhoto: ((ChatMessage, AgentPhotoReference) -> AnyView)?
     private let accessoryContent: (ChatTranscriptAccessory) -> AccessoryContent
 
     public init(
@@ -296,6 +297,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         rowPadding: EdgeInsets? = nil,
         accessibilityIdentifier: String? = nil,
         messageImages: ((ChatMessage, String) -> AnyView)? = nil,
+        agentPhoto: ((ChatMessage, AgentPhotoReference) -> AnyView)? = nil,
         @ViewBuilder accessoryContent: @escaping (ChatTranscriptAccessory) -> AccessoryContent
     ) {
         self.items = items
@@ -310,6 +312,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
         self.rowPadding = rowPadding ?? Self.defaultRowPadding
         self.accessibilityIdentifier = accessibilityIdentifier
         self.messageImages = messageImages
+        self.agentPhoto = agentPhoto
         self.accessoryContent = accessoryContent
     }
 
@@ -457,11 +460,11 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
     private func rowContent(for item: ChatTranscriptListItem) -> some View {
         switch item.kind {
         case .message(let message):
-            ChatTranscriptMessageRow(item: item, mobileImages: messageImages)
+            ChatTranscriptMessageRow(item: item, mobileImages: messageImages, agentPhoto: agentPhoto)
                 .equatable()
                 // UIKit can assign the same hosting cell to another message on scroll.
                 .id(message.id)
-                .transition(messageImages != nil && !message.localChatImagePaths.isEmpty
+                .transition(message.agentPhoto != nil || (messageImages != nil && !message.localChatImagePaths.isEmpty)
                             ? .identity : messageFadeTransition(role: message.role))
         case .transientGroup:
             ChatTranscriptMessageRow(item: item)
@@ -525,17 +528,21 @@ private struct TranscriptRowMeasurement: ViewModifier {
 struct ChatTranscriptMessageRow: View, Equatable {
     let item: ChatTranscriptListItem
     var mobileImages: ((ChatMessage, String) -> AnyView)? = nil
+    var agentPhoto: ((ChatMessage, AgentPhotoReference) -> AnyView)? = nil
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.item == rhs.item }
     var body: some View {
         switch item.kind {
         case .message(let message):
             if let layout = item.agentLayout {
-                AgentConversationBubble(message: message, layout: layout, groupedPhotos: item.groupedPhotos, imagePreview: mobileImages)
+                AgentConversationBubble(message: message, layout: layout, groupedPhotos: item.groupedPhotos,
+                                        imagePreview: mobileImages,
+                                        agentPhotoPreview: agentPhoto.map { render in { render(message, $0) } })
             } else {
                 VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {
                     ChatMessageBubble(message: message)
                         .environment(\.chatImagePreview, mobileImages.map { images in { images(message, $0) } })
+                    if let photo = message.agentPhoto, let agentPhoto { agentPhoto(message, photo) }
                     if let mobileImages {
                         // Images grouped into a stack already show inside the message.
                         let stacked = Self.stackedImagePaths(in: message)

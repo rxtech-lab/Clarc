@@ -17,6 +17,9 @@ extension AppState {
         MobileSyncService.shared.agentPayloadHandler = { [weak self] payload, peer in
             await self?.handleAgentPayload(payload, from: peer)
         }
+        let observationID = UUID()
+        agentRelayAuthObservationID = observationID
+        observeAgentRelayAccount(observationID)
         scheduleAgentHubBroadcast()
         broadcastMobileConfirmationQueue()
 
@@ -54,6 +57,8 @@ extension AppState {
         let center = NotificationCenter.default
         mobileSyncObservers.forEach { center.removeObserver($0) }
         mobileSyncObservers.removeAll()
+        agentRelayAuthObservationID = nil
+        stopAgentRelayDeliveries()
         screenShareService.stop()
         MobileSyncService.shared.agentPayloadHandler = nil
     }

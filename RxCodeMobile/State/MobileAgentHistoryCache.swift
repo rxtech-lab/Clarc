@@ -9,6 +9,7 @@ import RxCodeSync
 nonisolated struct MobileAgentHistory: Codable, Sendable {
     var messages: [ChatMessage] = []
     var nextPageBefore: UUID?
+    var relay: MobileAgentRelayHistory?
 
     mutating func apply(_ page: [ChatMessage], hasMore: Bool, before anchor: UUID? = nil) {
         let end: Int
@@ -126,6 +127,14 @@ extension MobileAppState {
         guard pairedDesktopPubkey == peer, activeSessionID == session,
               restoredThreadHistories.insert(session).inserted else { return }
         var history = saved ?? MobileAgentHistory()
+        if let savedRelay = saved?.relay {
+            var relay = savedRelay
+            if let live = agentRelayHistory[session] {
+                relay.messageRevisions.merge(live.messageRevisions, uniquingKeysWith: max)
+                if let revision = live.streamingRevision { _ = relay.acceptStreamingRevision(revision) }
+            }
+            agentRelayHistory[session] = relay
+        }
         // Live events received during the read take precedence. Subscribing
         // next will establish which part of the transcript is complete.
         if let live = messagesBySession[session], !live.isEmpty {
@@ -140,11 +149,35 @@ extension MobileAppState {
         }
     }
 
-    func applyThreadHistoryPage(_ messages: [ChatMessage], hasMore: Bool, session: String, before anchor: UUID? = nil) {
-        var history = MobileAgentHistory(messages: messagesBySession[session] ?? [], nextPageBefore: threadHistoryAnchors[session])
-        history.apply(messages, hasMore: hasMore, before: anchor)
+    func applyThreadHistoryPage(_ messages: [ChatMessage], hasMore: Bool, session: String,
+                                before anchor: UUID? = nil, agentRelayRevision: UInt64? = nil) {
+        let existing = messagesBySession[session] ?? []
+        var history = MobileAgentHistory(messages: existing, nextPageBefore: threadHistoryAnchors[session])
+        var relayCheckpointChanged = false
+        if anchor == nil, let revision = agentRelayRevision {
+            var relay = agentRelayHistory[session] ?? MobileAgentRelayHistory()
+            // The snapshot carries a floor captured before loading the page.
+            // Keep per-message revisions newer than that floor on either path.
+            guard revision >= (relay.snapshotRevision ?? 0) else { return }
+            let newer = existing.filter { (relay.messageRevisions[$0.id] ?? 0) > revision }
+            let newerByID = Dictionary(uniqueKeysWithValues: newer.map { ($0.id, $0) })
+            history.apply(messages.map { newerByID[$0.id] ?? $0 }, hasMore: hasMore)
+            let retained = Set(history.messages.map(\.id))
+            for message in newer where !retained.contains(message.id) {
+                MobileAgentRelayHistory.insert(message, in: &history.messages)
+            }
+            relayCheckpointChanged = relay.snapshotRevision != revision || relay.needsSnapshot
+            relay.snapshotRevision = revision
+            if relay.requiredSnapshotRevision.map({ revision >= $0 }) ?? true {
+                relay.requiredSnapshotRevision = nil
+                relay.needsSnapshot = false
+            }
+            agentRelayHistory[session] = relay
+        } else {
+            history.apply(messages, hasMore: hasMore, before: anchor)
+        }
         let changed = messagesBySession[session] != history.messages
-            || threadHistoryAnchors[session] != history.nextPageBefore
+            || threadHistoryAnchors[session] != history.nextPageBefore || relayCheckpointChanged
         if messagesBySession[session] != history.messages {
             messagesBySession[session] = history.messages
         }
@@ -170,7 +203,8 @@ extension MobileAppState {
         guard restoredThreadHistories.contains(session), !pairedDesktopPubkey.isEmpty,
               let messages = messagesBySession[session] else { return }
         dirtyThreadHistories.remove(session)
-        let history = MobileAgentHistory(messages: messages, nextPageBefore: threadHistoryAnchors[session])
+        let history = MobileAgentHistory(messages: messages, nextPageBefore: threadHistoryAnchors[session],
+                                         relay: agentRelayHistory[session])
         agentHistoryCache.save(history, peer: pairedDesktopPubkey, session: session)
     }
 

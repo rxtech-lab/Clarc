@@ -536,6 +536,7 @@ extension AppState {
             notifiesPhone: owner.agent.notifiesPhone,
             computerUse: owner.agent.computerUse.resolvedDriver(provider: session.provider, model: session.model),
             hasTeammates: agentProfiles.count > 1,
+            canSendAttachments: agentRelaySessionID(for: sessionKey) != nil,
             role: agentToolRole(forSession: sessionKey),
             chatsWithUser: chatsWithUser
         )

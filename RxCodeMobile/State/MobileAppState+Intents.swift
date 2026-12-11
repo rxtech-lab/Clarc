@@ -346,6 +346,7 @@ extension MobileAppState {
         sessions.removeAll { $0.id == sessionID }
         messagesBySession.removeValue(forKey: sessionID)
         restoredThreadHistories.remove(sessionID)
+        agentRelayHistory.removeValue(forKey: sessionID)
         automaticHistorySessions.remove(sessionID)
         dirtyThreadHistories.remove(sessionID)
         threadHistoryAnchors.removeValue(forKey: sessionID)

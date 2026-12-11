@@ -200,6 +200,7 @@ struct AgentDetailView: View {
                 }
             })
             .environment(\.showsTranscriptMessageSlider, false)
+            .modifier(DesktopAgentPhotoRendering())
             // A messaging-app transcript: bubbles, no pinned prompt, sends
             // go straight to the agent even while it is replying. Subagent
             // threads keep the full transcript of their tool work.

@@ -18,7 +18,7 @@ import os
 /// the relay-only behavior byte-for-byte.
 public actor SyncClient: PeerManagerHost {
     public let identity: DeviceIdentity
-    public let relayURL: URL
+    public nonisolated let relayURL: URL
     public let directPathsEnabled: Bool
     private let relay: RelayClient
     private let logger = Logger(subsystem: "com.idealapp.RxCodeSync", category: "SyncClient")
@@ -185,6 +185,38 @@ public actor SyncClient: PeerManagerHost {
                 try? await relay.send(payload, to: key)
             }
         }
+    }
+
+    public nonisolated var supportsAgentMessageRelay: Bool {
+        AgentMessageRelay.endpoint(for: relayURL) != nil
+    }
+
+    public func appendAgentMessage(
+        _ update: SessionUpdatePayload,
+        toHex peer: String,
+        scope: String,
+        eventID: UUID,
+        token: String,
+        requiresSnapshot: Bool = false
+    ) async throws {
+        let relay = try agentMessageRelay(peer: peer, scope: scope)
+        try await relay.append(.init(id: eventID, update: update, requiresSnapshot: requiresSnapshot), token: token)
+    }
+
+    public func readAgentMessages(
+        fromHex peer: String,
+        scope: String,
+        after: String?,
+        token: String
+    ) async throws -> AgentRelayPage {
+        let relay = try agentMessageRelay(peer: peer, scope: scope)
+        return try await relay.read(after: after, token: token)
+    }
+
+    private func agentMessageRelay(peer: String, scope: String) throws -> AgentMessageRelay {
+        guard let key = peers[peer] else { throw SyncError.unknownPeer }
+        guard let endpoint = AgentMessageRelay.endpoint(for: relayURL) else { throw AgentRelayError.unavailable }
+        return AgentMessageRelay(endpoint: endpoint, identity: identity, peer: key, scope: scope)
     }
 
     // MARK: - PeerManagerHost

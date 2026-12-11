@@ -10,12 +10,18 @@ public struct AgentAttachmentReference: Codable, Sendable {
     public let key: Data
     public let filename: String
     public let size: Int
+    public let expiresAt: Date?
 
-    public init(ticket: String, key: Data, filename: String, size: Int) {
+    public init(ticket: String, key: Data, filename: String, size: Int, expiresAt: Date? = nil) {
         self.ticket = ticket
         self.key = key
         self.filename = filename
         self.size = size
+        self.expiresAt = expiresAt
+    }
+
+    public init(photo: AgentPhotoReference) {
+        self.init(ticket: photo.ticket, key: photo.key, filename: photo.filename, size: photo.size, expiresAt: photo.expiresAt)
     }
 }
 
@@ -31,6 +37,18 @@ public enum AgentAttachmentTransfer {
         }
         public let ticket: String
         let upload: Upload
+        let expiresAt: TimeInterval?
+
+        init(ticket: String, upload: Upload, expiresAt: TimeInterval? = nil) {
+            self.ticket = ticket
+            self.upload = upload
+            self.expiresAt = expiresAt
+        }
+    }
+
+    private struct RegistrationRequest: Encodable {
+        let size: Int
+        let purpose: String?
     }
 
     /// Prepare the bytes and filename before counting or encrypting the upload.
@@ -53,12 +71,16 @@ public enum AgentAttachmentTransfer {
     }
 
     public static func register(size: Int, token: String) async throws -> Registration {
+        try await register(size: size, token: token, purpose: nil, endpoint: endpoint)
+    }
+
+    private static func register(size: Int, token: String, purpose: String?, endpoint: URL) async throws -> Registration {
         guard (0...maximumSize).contains(size) else { throw TransferError.tooLarge }
         var register = URLRequest(url: endpoint)
         register.httpMethod = "POST"
         register.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         register.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        register.httpBody = try JSONEncoder().encode(["size": size + 28])
+        register.httpBody = try JSONEncoder().encode(RegistrationRequest(size: size + 28, purpose: purpose))
         let (response, status) = try await URLSession.shared.data(for: register)
         try check(status)
         return try JSONDecoder().decode(Registration.self, from: response)
@@ -90,6 +112,36 @@ public enum AgentAttachmentTransfer {
         return reference
     }
 
+    /// Publishes a reusable WebP photo for a personal Agent conversation.
+    public static func uploadAgentPhoto(_ data: Data, filename: String, token: String) async throws -> AgentPhotoReference {
+        try await uploadAgentPhoto(data, filename: filename, token: token, endpoint: endpoint)
+    }
+
+    static func uploadAgentPhoto(_ data: Data, filename: String, token: String, endpoint: URL) async throws -> AgentPhotoReference {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source) as String?,
+              UTType(type)?.conforms(to: .image) == true else { throw TransferError.imageEncodingFailed }
+        let prepared = try prepareUpload(data, filename: filename, requiresImage: true)
+        let registration = try await register(size: prepared.data.count, token: token, purpose: "agent_photo", endpoint: endpoint)
+        guard let seconds = registration.expiresAt, seconds.isFinite else {
+            _ = try? await URLSession.shared.data(for: request(ticket: registration.ticket, method: "DELETE", endpoint: endpoint))
+            throw TransferError.invalid
+        }
+        let expiry = Date(timeIntervalSince1970: seconds)
+        guard expiry > .now else { throw TransferError.expired }
+        let uploaded = try await upload(prepared.data, filename: prepared.filename, registration: registration) { _, _ in }
+        return AgentPhotoReference(ticket: uploaded.ticket, key: uploaded.key, filename: uploaded.filename,
+                                   size: uploaded.size, expiresAt: expiry)
+    }
+
+    public static func downloadAgentPhoto(_ photo: AgentPhotoReference, from signedURL: URL? = nil) async throws -> Data {
+        let bytes = try await download(AgentAttachmentReference(photo: photo), from: signedURL)
+        guard !photo.isExpired() else { throw TransferError.expired }
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              CGImageSourceGetType(source) as String? == UTType.webP.identifier else { throw TransferError.invalid }
+        return bytes
+    }
+
     public static func downloadURL(ticket: String) async throws -> URL {
         let (response, status) = try await URLSession.shared.data(for: request(ticket: ticket, method: "GET"))
         try check(status)
@@ -98,6 +150,7 @@ public enum AgentAttachmentTransfer {
     }
 
     public static func download(_ ref: AgentAttachmentReference, from signedURL: URL? = nil) async throws -> Data {
+        if let expiresAt = ref.expiresAt, expiresAt <= .now { throw TransferError.expired }
         guard (0...maximumSize).contains(ref.size), ref.key.count == 32,
               !ref.filename.isEmpty, ref.filename != ".", ref.filename != "..",
               !ref.filename.contains("/"), !ref.filename.contains("\0") else { throw TransferError.invalid }
@@ -119,7 +172,7 @@ public enum AgentAttachmentTransfer {
         _ = try? await URLSession.shared.data(for: request(ticket: ticket, method: "DELETE"))
     }
 
-    private static func request(ticket: String, method: String) -> URLRequest {
+    private static func request(ticket: String, method: String, endpoint: URL = endpoint) -> URLRequest {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method
         request.setValue(ticket, forHTTPHeaderField: "X-Transfer-Ticket")
@@ -131,12 +184,13 @@ public enum AgentAttachmentTransfer {
         guard (200..<300).contains(http.statusCode) else { throw TransferError.http(http.statusCode) }
     }
 
-    public enum TransferError: LocalizedError {
-        case tooLarge, invalid, imageEncodingFailed, http(Int)
+    public enum TransferError: LocalizedError, Equatable {
+        case tooLarge, invalid, expired, imageEncodingFailed, http(Int)
         public var errorDescription: String? {
             switch self {
             case .tooLarge: "Choose a file of 25 MB or less."
             case .invalid: "The attachment could not be read."
+            case .expired: "Photo expired."
             case .imageEncodingFailed: "The image could not be converted to WebP."
             case .http(let code): "The attachment service returned HTTP \(code)."
             }

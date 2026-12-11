@@ -124,6 +124,17 @@ extension IDEToolRegistry {
         ], required: ["action"])
     )
 
+    public static let sendAttachmentTool = IDETool(
+        name: "send_attachment",
+        description: "Send a photo directly in your personal Agent conversation. Pass a readable image in the conversation folder or a photo already attached to this conversation. On success RxCode posts the photo and optional caption as a chat message. The user can open it on their phone for seven days. Do not paste the image path or repeat the photo in a reply.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: object([
+            "path": string("Path to the photo, relative to the conversation folder or an allowed absolute path."),
+            "caption": string("Optional text to show with the photo."),
+            "request_id": string("Optional unique identifier for this send. Reuse it when retrying the same send."),
+        ], required: ["path"])
+    )
+
     public static let agentNotifyUserTool = IDETool(
         name: "ide__agent_notify_user",
         description: "Send the user a short message as a notification on their Mac and/or paired phone (whichever they chose in RxCode's notification settings). Opening it shows your conversation. Use it when something needs their attention while they may be away from the Mac. The message also appears in your conversation. When you are answering a helper's report, at most one message is sent.",
@@ -274,6 +285,7 @@ extension IDEToolRegistry {
         notifiesPhone: Bool,
         computerUse: AgentComputerUseDriver?,
         hasTeammates: Bool = false,
+        canSendAttachments: Bool = false,
         role: AgentToolRole = .direct,
         chatsWithUser: Bool = true
     ) -> [IDETool] {
@@ -283,6 +295,7 @@ extension IDEToolRegistry {
             tools += [agentRenameTool, agentSpawnSubagentTool, agentJobsTool, agentScheduleTool, agentHooksTool]
             if hasTeammates { tools.append(agentContactTool) }
             tools.append(agentSuppliedToolsTool)
+            if canSendAttachments { tools.append(sendAttachmentTool) }
         }
         tools.append(agentRunBackgroundTaskTool)
         if notifiesPhone { tools.append(agentNotifyUserTool) }
@@ -307,6 +320,6 @@ extension IDEToolRegistry {
     public static let agentHubToolNames: Set<String> = Set([
         agentMemoryTool.name, agentRenameTool.name, agentSpawnSubagentTool.name, agentRunBackgroundTaskTool.name, agentJobsTool.name,
         agentScheduleTool.name, agentHooksTool.name, agentContactTool.name, agentNotifyUserTool.name, computerScreenshotTool.name, computerActionTool.name,
-        computerDelegateTool.name, agentSuppliedToolsTool.name,
+        computerDelegateTool.name, agentSuppliedToolsTool.name, sendAttachmentTool.name,
     ]).union(AgentMessagingTool.names)
 }

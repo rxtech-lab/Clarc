@@ -1,6 +1,7 @@
 # rxcode-relay
 
-Stateless WebSocket relay + APNs/FCM forwarder for the RxCode desktop ↔ mobile sync channel.
+WebSocket relay and APNs/FCM forwarder for the RxCode desktop ↔ mobile sync channel.
+Redis also backs the encrypted personal Agent message queue.
 
 The relay never decrypts payloads. All sync messages are E2E encrypted between
 device pairs using Curve25519 + ChaCha20-Poly1305; the relay only sees opaque
@@ -13,6 +14,8 @@ envelopes (`{v, to, from, nonce, ct}`) and a destination pubkey.
   already prevents reading or forging messages. Drop-on-offline: if the
   recipient pubkey isn't currently connected, the envelope is dropped and the
   sender receives a `delivery_failed` notice.
+- `GET /agent-messages` and `POST /agent-messages` serve the [personal Agent
+  queue](../docs/api/relay-server.md#get-agent-messages-and-post-agent-messages).
 - `POST /push` — desktop submits APNs or FCM pushes. The optional `provider`
   field selects `"apns"` (default) or `"fcm"`. For APNs, the `push_type` field
   selects one of three delivery modes (defaults to `alert`):
@@ -95,11 +98,19 @@ missing file is non-fatal — the relay just uses whatever's in the process env.
 | `-fcm-service-account` | `GOOGLE_APPLICATION_CREDENTIALS` | Path to Firebase service-account JSON. |
 | *(none)*            | `FCM_SERVICE_ACCOUNT_JSON` | Raw Firebase service-account JSON. |
 | *(none)*            | `FCM_SERVICE_ACCOUNT_B64` | Base64-encoded Firebase service-account JSON, preferred for container secrets. |
-| `-redis-url`        | `REDIS_URL`        | Redis URL for the multi-node backplane. Empty = single-node. |
+| `-redis-url`        | `REDIS_URL`        | Redis URL for the live WebSocket backplane. |
+| `-agent-queue-driver` | `AGENT_QUEUE_DRIVER` | Agent replay storage, `go` by default, or `redis` or `rabbitmq`. |
+| `-agent-queue-redis-url` | `AGENT_QUEUE_REDIS_URL` | Optional Redis replay URL. Falls back to `REDIS_URL` with the Redis driver. |
+| `-agent-queue-rabbitmq-url` | `AGENT_QUEUE_RABBITMQ_URL` | AMQP URL for RabbitMQ replay. |
+| `-agent-queue-rabbitmq-stream` | `AGENT_QUEUE_RABBITMQ_STREAM` | RabbitMQ stream name, default `rxcode.agent.queue.v1`. |
 
 `APNS_KEY_B64` wins over `APNS_KEY_PATH` when both are set. Both standard and
 URL-safe base64 are accepted, and embedded whitespace/newlines are stripped —
 so `cat AuthKey.p8 | base64` works as-is.
+
+Set the replay driver independently from live WebSocket fanout. See the
+[Agent queue configuration and rollout examples](../docs/api/relay-server.md#agent-replay-queue-examples)
+for single-process, Redis, and RabbitMQ setups.
 
 ### Run with a `.env` file
 
@@ -114,6 +125,7 @@ APNS_TOPIC=app.rxlab.rxcodemobile
 APNS_PRODUCTION=false                    # fallback only for old desktop builds
 FCM_PROJECT_ID=your-firebase-project
 FCM_SERVICE_ACCOUNT_B64=ewogICJ0eXBlIjog... # base64 of service account JSON
+AGENT_QUEUE_DRIVER=go
 ```
 
 Encode the `.p8` ready for the file:
@@ -176,7 +188,8 @@ peer on pod B never share a connection map.
   `relay:route` channel, and the pod holding that connection delivers it.
   Per-pubkey presence keys (`relay:presence:*`, TTL-refreshed on every ping)
   keep the `delivery_failed` notice accurate cluster-wide. Scale to any replica
-  count — no sticky sessions required.
+  count with `AGENT_QUEUE_DRIVER=redis` and common replay storage — no sticky
+  sessions required.
 
 `/healthz` reports the active mode (`"mode": "single-node" | "multi-node"`).
 
@@ -185,7 +198,7 @@ peer on pod B never share a connection map.
 Manifests for a multi-replica deployment live in [`k8s/`](./k8s/) — Deployment
 (2 replicas), Service, Ingress (WebSocket-friendly timeouts), HPA, and a
 PodDisruptionBudget. They wire `REDIS_URL` to the cluster-level Redis so the
-backplane is on by default. See [`k8s/README.md`](./k8s/README.md).
+backplane is on by default and select Redis for Agent replay. See [`k8s/README.md`](./k8s/README.md).
 
 Creating a GitHub **release** builds, pushes, and deploys the relay via the
 `Deploy Relay Server` GitHub Actions workflow
