@@ -190,14 +190,18 @@ struct AgentDetailView: View {
             AgentThreadContextBanner(agent: agent, openConversation: {
                 state.openAgentConversation(agent.id, in: window)
             })
-            ChatView(showsStatusLine: isSubagentThread, inputAccessory: {
-                if isSubagentThread { ChatToolbarControls(placement: .composer) }
+            ChatView(showsStatusLine: isSubagentThread, leadingInputAccessory: {
+                if isSubagentThread { ChatModelControls() }
+            }, inputAccessory: {
+                if isSubagentThread { ChatPermissionMenu() }
             }, aboveInputAccessory: {
                 VStack(spacing: 8) {
                     AgentConfirmationBanner()
                     PermissionQueueBanner()
                     ComputerUsePreviewBanner()
                 }
+            }, statusAccessory: {
+                ThreadUsageStatusAccessory()
             })
             .environment(\.showsTranscriptMessageSlider, false)
             .modifier(DesktopAgentPhotoRendering())

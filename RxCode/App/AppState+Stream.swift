@@ -86,7 +86,7 @@ extension AppState {
                     // Codex `fileChange` shape: one tool call may touch multiple files.
                     let codexDiffs = call.fileChangeDiffs
                     guard !codexDiffs.isEmpty else { return [] }
-                    return codexDiffs.map { ($0.path, [$0.hunk], false) }
+                    return codexDiffs.map { ($0.path, $0.anchoredHunks, false) }
                 }()
                 // Preserve the user-decision summary on ExitPlanMode. After the user
                 // accepts/rejects the plan, the CLI emits its own follow-up tool_result

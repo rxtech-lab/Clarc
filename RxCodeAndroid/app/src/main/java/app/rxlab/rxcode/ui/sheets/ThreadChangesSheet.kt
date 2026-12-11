@@ -422,15 +422,14 @@ private fun gitStatusColor(change: SyncGitChange): Color {
 }
 
 private fun editStat(edit: SyncFileEdit): Pair<Int, Int> {
+    if (!edit.fullFileDiff.isNullOrEmpty()) return unifiedStat(edit.fullFileDiff)
     val fromSnapshot = snapshotStat(edit.originalContent, edit.modifiedContent)
     if (fromSnapshot.first > 0 || fromSnapshot.second > 0) return fromSnapshot
-    val fromHunks = edit.hunks.fold(0 to 0) { acc, hunk ->
+    return edit.hunks.fold(0 to 0) { acc, hunk ->
         val removed = if (hunk.oldString.isEmpty()) 0 else hunk.oldString.split('\n').size
         val added = if (hunk.newString.isEmpty()) 0 else hunk.newString.split('\n').size
         (acc.first + added) to (acc.second + removed)
     }
-    if (fromHunks.first > 0 || fromHunks.second > 0) return fromHunks
-    return unifiedStat(edit.fullFileDiff.orEmpty())
 }
 
 /**
@@ -468,10 +467,13 @@ private fun unifiedStat(diff: String): Pair<Int, Int> {
     if (diff.isEmpty()) return 0 to 0
     var added = 0
     var removed = 0
+    var inHunk = false
     diff.split('\n').forEach { line ->
         when {
-            line.startsWith("+") && !line.startsWith("+++") -> added++
-            line.startsWith("-") && !line.startsWith("---") -> removed++
+            line.startsWith("@@") -> inHunk = true
+            line.startsWith("diff ") -> inHunk = false
+            line.startsWith("+") && (inHunk || !line.startsWith("+++ ")) -> added++
+            line.startsWith("-") && (inHunk || !line.startsWith("--- ")) -> removed++
         }
     }
     return added to removed

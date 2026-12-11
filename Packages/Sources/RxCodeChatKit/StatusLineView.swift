@@ -2,6 +2,7 @@ import SwiftUI
 import RxCodeCore
 
 struct StatusLineView: View {
+    var accessory: AnyView? = nil
     @Environment(ChatBridge.self) private var chatBridge
     @State private var localResources: (memory: UInt64?, gpu: UInt64?, context: Int?)?
     @State private var localFooter: (modelID: String, cached: Int, preparing: Bool, canRelease: Bool)?
@@ -43,7 +44,8 @@ struct StatusLineView: View {
                 }
             }
 
-            Spacer()
+            accessory
+            Spacer(minLength: 0)
 
             HStack(spacing: 4) {
                 Image(systemName: "stopwatch")

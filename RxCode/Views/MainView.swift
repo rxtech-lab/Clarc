@@ -148,7 +148,6 @@ struct MainView: View {
         } detail: {
             detailContent
         }
-        .toolbar(removing: .sidebarToggle)
         .background {
             Button("") {
                 columnVisibility = (columnVisibility == .all) ? .detailOnly : .all
@@ -287,6 +286,14 @@ struct MainView: View {
                     .accessibilityIdentifier("toolbar-navigation-title")
             }
         }
+
+        if windowState.selectedProject != nil, windowState.conversationOpening == nil,
+           !windowState.showingTasks, !windowState.showingBriefing,
+           windowState.generalRoute != .agents, windowState.generalRoute != .scheduled {
+            ToolbarItem(placement: .automatic) {
+                BranchPickerChip()
+            }
+        }
     }
 
     // MARK: - Sidebar
@@ -297,6 +304,7 @@ struct MainView: View {
         }
         .background(ClaudeTheme.sidebarBackground.ignoresSafeArea())
         .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 500)
+        .toolbar(removing: .sidebarToggle)
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 WorkspaceSwitcher(
@@ -356,8 +364,10 @@ struct MainView: View {
                 ScheduledTasksView()
             } else if windowState.selectedProject != nil {
                 VStack(spacing: 0) {
-                    ChatView(inputAccessory: {
-                        ChatToolbarControls(placement: .composer, showsBranch: true)
+                    ChatView(leadingInputAccessory: {
+                        ChatModelControls()
+                    }, inputAccessory: {
+                        ChatPermissionMenu()
                     }, bottomAccessory: {
                         RecentChatsSuggestionList()
                     }, aboveInputAccessory: {
@@ -368,6 +378,8 @@ struct MainView: View {
                             ThreadDiffBanner()
                             HookBannerHost(surface: .newProject, position: .aboveInputBox)
                         }
+                    }, statusAccessory: {
+                        ThreadUsageStatusAccessory()
                     })
                 }
                 .modifier(ChatDetailModifiers())

@@ -138,7 +138,8 @@ struct ThreadDiffBanner: View {
             var added = 0
             var removed = 0
             for summary in summaries {
-                if summary.modifiedContent != nil || summary.hasExternalInterleaving {
+                if summary.modifiedContent != nil || summary.hasExternalInterleaving
+                    || summary.hunks.contains(where: { $0.newLineOffset != nil }) {
                     let stat = DiffComputation.threadEditStat(
                         originalContent: summary.originalContent,
                         modifiedContent: summary.modifiedContent,

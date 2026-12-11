@@ -69,6 +69,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     @State var inputEditor = ChatInputEditor()
 
     private let accessory: Accessory
+    private let leadingAccessory: AnyView?
     private let topAccessory: TopAccessory
     private let injectedChatBridge: ChatBridge?
     private let injectedWindowState: WindowState?
@@ -103,7 +104,8 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     /// plus a small rounding margin so `ViewThatFits` reliably expands at the threshold.
     private static var composerHorizontalChrome: CGFloat { 48 }
 
-    init(accessory: Accessory, @ViewBuilder topAccessory: () -> TopAccessory) {
+    init(leadingAccessory: AnyView? = nil, accessory: Accessory, @ViewBuilder topAccessory: () -> TopAccessory) {
+        self.leadingAccessory = leadingAccessory
         self.accessory = accessory
         self.topAccessory = topAccessory()
         self.injectedChatBridge = nil
@@ -116,6 +118,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
         accessory: Accessory,
         @ViewBuilder topAccessory: () -> TopAccessory
     ) {
+        self.leadingAccessory = nil
         self.accessory = accessory
         self.topAccessory = topAccessory()
         self.injectedChatBridge = chatBridge
@@ -337,6 +340,9 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
 
     private var composerActionRow: some View {
         HStack(spacing: 10) {
+            if !isAgentConversation {
+                leadingAccessory
+            }
             attachButton
 
             if chatBridge.studioKind.isStudio {
@@ -353,6 +359,9 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
 
             if isAgentConversation {
                 Spacer(minLength: 0)
+            } else if leadingAccessory != nil {
+                Spacer(minLength: 0)
+                accessory
             } else {
                 accessory
                     .frame(maxWidth: .infinity, alignment: .leading)

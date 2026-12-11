@@ -41,7 +41,6 @@ struct ProjectWindowView: View {
                     } detail: {
                         detailContent
                     }
-                    .toolbar(removing: .sidebarToggle)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background {
                         Button("") {
@@ -125,6 +124,7 @@ struct ProjectWindowView: View {
         }
         .background(ClaudeTheme.sidebarBackground.ignoresSafeArea())
         .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 360)
+        .toolbar(removing: .sidebarToggle)
         .toolbar {
             if columnVisibility != .detailOnly {
                 ToolbarItem(placement: .automatic) {
@@ -153,6 +153,7 @@ struct ProjectWindowView: View {
             }
 
             Spacer()
+            BranchPickerChip()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -175,8 +176,10 @@ struct ProjectWindowView: View {
                 VStack(spacing: 0) {
                     chatToolbarArea
                     ClaudeThemeDivider()
-                    ChatView(inputAccessory: {
-                        ChatToolbarControls(placement: .composer, showsBranch: true)
+                    ChatView(leadingInputAccessory: {
+                        ChatModelControls()
+                    }, inputAccessory: {
+                        ChatPermissionMenu()
                     }, bottomAccessory: {
                         RecentChatsSuggestionList()
                     }, aboveInputAccessory: {
@@ -187,6 +190,8 @@ struct ProjectWindowView: View {
                             ThreadDiffBanner()
                             HookBannerHost(surface: .newProject, position: .aboveInputBox)
                         }
+                    }, statusAccessory: {
+                        ThreadUsageStatusAccessory()
                     })
                 }
                 .modifier(ChatDetailModifiers())

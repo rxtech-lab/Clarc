@@ -62,7 +62,9 @@ public final class ThreadFileEdit {
         guard let decoded = try? JSONDecoder().decode([StoredHunk].self, from: hunksData) else {
             return []
         }
-        return decoded.map { PreviewFile.EditHunk(oldString: $0.oldString, newString: $0.newString) }
+        return decoded.map {
+            PreviewFile.EditHunk(oldString: $0.oldString, newString: $0.newString, newLineOffset: $0.newLineOffset)
+        }
     }
 
     public func append(hunks newHunks: [PreviewFile.EditHunk], containsWrite addWrite: Bool, at date: Date = .now) {
@@ -88,12 +90,15 @@ public final class ThreadFileEdit {
     }
 
     private static func encode(_ hunks: [PreviewFile.EditHunk]) -> Data {
-        let stored = hunks.map { StoredHunk(oldString: $0.oldString, newString: $0.newString) }
+        let stored = hunks.map {
+            StoredHunk(oldString: $0.oldString, newString: $0.newString, newLineOffset: $0.newLineOffset)
+        }
         return (try? JSONEncoder().encode(stored)) ?? Data()
     }
 
     private struct StoredHunk: Codable {
         let oldString: String
         let newString: String
+        let newLineOffset: Int?
     }
 }

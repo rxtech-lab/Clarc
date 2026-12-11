@@ -36,127 +36,24 @@ extension AppState {
         }
     }
 
-    nonisolated static func mobileFullFileDiff(
-        path: String,
-        hunks: [PreviewFile.EditHunk],
-        originalContent: String?,
-        isDeleted: Bool = false,
-        preferHunks: Bool = false
-    ) async -> String? {
-        await Task.detached(priority: .utility) { () -> String? in
-            if let currentContent = try? String(contentsOfFile: path, encoding: .utf8) {
-                if !preferHunks, let originalContent {
-                    return snapshotDiff(original: originalContent, current: currentContent)
-                }
-                return fullFileDiff(currentContent: currentContent, hunks: hunks)
-            }
-            if isDeleted, let originalContent {
-                return snapshotDiff(original: originalContent, current: "")
-            }
-            return nil
+    nonisolated static func mobileFullFileDiff(for edit: FileEditSummary) async -> String? {
+        await Task.detached(priority: .utility) {
+            let current = edit.modifiedContent ?? (edit.isDeleted
+                ? ""
+                : try? String(contentsOfFile: edit.path, encoding: .utf8))
+            let lines = DiffComputation.buildThreadEditDiff(
+                originalContent: edit.originalContent,
+                modifiedContent: current,
+                hunks: edit.hunks,
+                preferHunks: edit.hasExternalInterleaving
+            )
+            guard !lines.isEmpty else { return nil }
+            let oldCount = lines.count { $0.oldLineNumber != nil }
+            let newCount = lines.count { $0.newLineNumber != nil }
+            let rows = lines.map(\.text).joined(separator: "\n")
+            guard oldCount > 0 || newCount > 0 else { return rows }
+            return "@@ -\(oldCount > 0 ? 1 : 0),\(oldCount) +\(newCount > 0 ? 1 : 0),\(newCount) @@\n" + rows
         }.value
-    }
-
-    nonisolated static func fullFileDiff(currentContent: String, hunks: [PreviewFile.EditHunk]) -> String {
-        currentContentDiff(currentContent: currentContent, hunks: hunks)
-    }
-
-    /// Build a unified diff string from a pre-edit snapshot and the file's
-    /// current content. Mirrors `FileDiffView.buildSnapshotDiffLines` on
-    /// macOS but emits the wire-format string the mobile renderer parses.
-    nonisolated static func snapshotDiff(original: String, current: String) -> String {
-        let oldLines = contentLines(original)
-        let newLines = contentLines(current)
-        let diff = newLines.difference(from: oldLines)
-        var removalIndices = Set<Int>()
-        var insertionElements: [Int: String] = [:]
-        for change in diff {
-            switch change {
-            case .remove(let offset, _, _):
-                removalIndices.insert(offset)
-            case .insert(let offset, let element, _):
-                insertionElements[offset] = element
-            }
-        }
-
-        var lines: [String] = []
-        var oldIdx = 0
-        var newIdx = 0
-        while oldIdx < oldLines.count || newIdx < newLines.count {
-            if oldIdx < oldLines.count, removalIndices.contains(oldIdx) {
-                lines.append("-\(oldLines[oldIdx])")
-                oldIdx += 1
-            } else if newIdx < newLines.count, let added = insertionElements[newIdx] {
-                lines.append("+\(added)")
-                newIdx += 1
-            } else if oldIdx < oldLines.count, newIdx < newLines.count {
-                lines.append(" \(newLines[newIdx])")
-                oldIdx += 1
-                newIdx += 1
-            } else if oldIdx < oldLines.count {
-                lines.append(" \(oldLines[oldIdx])")
-                oldIdx += 1
-            } else if newIdx < newLines.count {
-                lines.append(" \(newLines[newIdx])")
-                newIdx += 1
-            }
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    nonisolated static func currentContentDiff(
-        currentContent: String,
-        hunks: [PreviewFile.EditHunk]
-    ) -> String {
-        var lines = contentLines(currentContent).map { " \($0)" }
-        guard !lines.isEmpty else {
-            return hunks.flatMap { hunk in
-                contentLines(hunk.oldString).map { "-\($0)" } + contentLines(hunk.newString).map { "+\($0)" }
-            }.joined(separator: "\n")
-        }
-
-        for hunk in hunks {
-            let addedLines = contentLines(hunk.newString)
-            guard !addedLines.isEmpty else { continue }
-            let matchStart = firstRange(of: addedLines, in: lines.map(contentWithoutDiffMarker))
-            guard let matchStart else { continue }
-
-            let removedLines = contentLines(hunk.oldString)
-            if !removedLines.isEmpty {
-                lines.insert(contentsOf: removedLines.map { "-\($0)" }, at: matchStart)
-            }
-
-            let addedStart = matchStart + removedLines.count
-            for offset in addedLines.indices where addedStart + offset < lines.count {
-                lines[addedStart + offset] = "+\(addedLines[offset])"
-            }
-        }
-
-        return lines.joined(separator: "\n")
-    }
-
-    nonisolated static func firstRange(of needle: [String], in haystack: [String]) -> Int? {
-        guard !needle.isEmpty, needle.count <= haystack.count else { return nil }
-        for start in 0...(haystack.count - needle.count) {
-            if Array(haystack[start..<(start + needle.count)]) == needle {
-                return start
-            }
-        }
-        return nil
-    }
-
-    nonisolated static func contentWithoutDiffMarker(_ text: String) -> String {
-        guard let first = text.first, first == " " || first == "+" || first == "-" else {
-            return text
-        }
-        return String(text.dropFirst())
-    }
-
-    nonisolated static func contentLines(_ content: String) -> [String] {
-        guard !content.isEmpty else { return [] }
-        var lines = content.components(separatedBy: "\n")
-        if lines.last == "" { lines.removeLast() }
-        return lines
     }
 }
 

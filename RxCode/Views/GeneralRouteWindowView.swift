@@ -180,14 +180,19 @@ private struct GeneralRouteWindowView: View {
                 }
 
                 Spacer()
+                if windowState.selectedProject?.isGlobalChat == false {
+                    BranchPickerChip()
+                }
             }
             .buttonStyle(.borderless)
             .padding(12)
 
             ClaudeThemeDivider()
 
-            ChatView(inputAccessory: {
-                ChatToolbarControls(placement: .composer, showsBranch: windowState.selectedProject?.isGlobalChat == false)
+            ChatView(leadingInputAccessory: {
+                ChatModelControls()
+            }, inputAccessory: {
+                ChatPermissionMenu()
             }, aboveInputAccessory: {
                 VStack(spacing: 8) {
                     AgentConfirmationBanner()
@@ -195,6 +200,8 @@ private struct GeneralRouteWindowView: View {
                     ComputerUsePreviewBanner()
                     ThreadDiffBanner()
                 }
+            }, statusAccessory: {
+                ThreadUsageStatusAccessory()
             })
         }
         .modifier(ChatDetailModifiers())

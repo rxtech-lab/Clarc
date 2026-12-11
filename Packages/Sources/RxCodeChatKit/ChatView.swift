@@ -13,6 +13,8 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
 
     private let showsStatusLine: Bool
     private let inputAccessory: InputAccessory
+    private let leadingInputAccessory: AnyView?
+    private let statusAccessory: AnyView?
     private let bottomAccessory: BottomAccessory
     private let aboveInputAccessory: AboveInputAccessory
 
@@ -22,10 +24,37 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
         @ViewBuilder bottomAccessory: () -> BottomAccessory = { EmptyView() },
         @ViewBuilder aboveInputAccessory: () -> AboveInputAccessory = { EmptyView() }
     ) {
+        self.init(showsStatusLine: showsStatusLine, leadingInputAccessory: nil, inputAccessory: inputAccessory,
+                  bottomAccessory: bottomAccessory, aboveInputAccessory: aboveInputAccessory, statusAccessory: nil)
+    }
+
+    public init<LeadingInputAccessory: View, StatusAccessory: View>(
+        showsStatusLine: Bool = true,
+        @ViewBuilder leadingInputAccessory: () -> LeadingInputAccessory,
+        @ViewBuilder inputAccessory: () -> InputAccessory,
+        @ViewBuilder bottomAccessory: () -> BottomAccessory = { EmptyView() },
+        @ViewBuilder aboveInputAccessory: () -> AboveInputAccessory = { EmptyView() },
+        @ViewBuilder statusAccessory: () -> StatusAccessory
+    ) {
+        self.init(showsStatusLine: showsStatusLine, leadingInputAccessory: AnyView(leadingInputAccessory()),
+                  inputAccessory: inputAccessory, bottomAccessory: bottomAccessory,
+                  aboveInputAccessory: aboveInputAccessory, statusAccessory: AnyView(statusAccessory()))
+    }
+
+    private init(
+        showsStatusLine: Bool,
+        leadingInputAccessory: AnyView?,
+        inputAccessory: () -> InputAccessory,
+        bottomAccessory: () -> BottomAccessory,
+        aboveInputAccessory: () -> AboveInputAccessory,
+        statusAccessory: AnyView?
+    ) {
         self.showsStatusLine = showsStatusLine
+        self.leadingInputAccessory = leadingInputAccessory
         self.inputAccessory = inputAccessory()
         self.bottomAccessory = bottomAccessory()
         self.aboveInputAccessory = aboveInputAccessory()
+        self.statusAccessory = statusAccessory
     }
 
     private var isEmptyState: Bool {
@@ -67,7 +96,7 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
                 bottomAccessory
             }
 
-            if showsStatusLine { StatusLineView() }
+            if showsStatusLine { StatusLineView(accessory: statusAccessory) }
         }
         .coordinateSpace(.named(AtMentionPopupPlacement.coordinateSpace))
         .background(ClaudeTheme.background)
@@ -125,7 +154,7 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
             .padding(.bottom, 12)
             .accessibilityIdentifier("computer-use-session-banner")
         } else {
-            InputBarView(accessory: inputAccessory) {
+            InputBarView(leadingAccessory: leadingInputAccessory, accessory: inputAccessory) {
                 aboveInputAccessory
             }
         }

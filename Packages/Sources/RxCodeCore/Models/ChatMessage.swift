@@ -392,9 +392,7 @@ public extension ToolCall {
             self.diff = diff
         }
 
-        /// Synthesize a single `(oldString, newString)` hunk from a unified diff
-        /// body so Codex `fileChange` calls can flow through the same
-        /// `ThreadFileEdit` storage as Claude Edit/MultiEdit/Write.
+        /// The changed lines flattened in the format used by older thread records.
         public var hunk: PreviewFile.EditHunk {
             guard let lines = changedLines else {
                 return PreviewFile.EditHunk(oldString: "", newString: diff)
@@ -403,6 +401,40 @@ public extension ToolCall {
                 oldString: lines.removed.joined(separator: "\n"),
                 newString: lines.added.joined(separator: "\n")
             )
+        }
+
+        /// Keep each patch hunk's context and position so it can be reverse-applied.
+        public var anchoredHunks: [PreviewFile.EditHunk] {
+            var hunks: [PreviewFile.EditHunk] = []
+            var old = ""
+            var new = ""
+            var offset: Int?
+
+            func appendHunk() {
+                guard let offset, old != new else { return }
+                hunks.append(PreviewFile.EditHunk(oldString: old, newString: new, newLineOffset: offset))
+            }
+
+            for line in diff.components(separatedBy: "\n") {
+                if line.hasPrefix("@@ ") {
+                    appendHunk()
+                    old = ""
+                    new = ""
+                    let range = line.split(separator: " ").dropFirst(2).first
+                    let bounds = range?.dropFirst().split(separator: ",") ?? []
+                    if range?.first == "+", let first = bounds.first, let start = Int(first), start >= 0 {
+                        // A zero-length range starts after the preceding line.
+                        offset = bounds.count == 2 && bounds.last == "0" ? start : max(0, start - 1)
+                    } else {
+                        offset = nil
+                    }
+                } else if offset != nil, let marker = line.first {
+                    if marker == " " || marker == "-" { old += line.dropFirst() + "\n" }
+                    if marker == " " || marker == "+" { new += line.dropFirst() + "\n" }
+                }
+            }
+            appendHunk()
+            return hunks.isEmpty ? [hunk] : hunks
         }
 
         /// Counts patch rows directly so blank changed lines are included.

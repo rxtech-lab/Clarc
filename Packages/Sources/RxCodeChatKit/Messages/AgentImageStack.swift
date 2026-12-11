@@ -12,7 +12,7 @@ public enum AgentImageDisplay: Equatable, Sendable {
     case automatic
     /// A card of exactly this size in the conversation. Tapping opens the photo.
     case card(CGSize)
-    /// A grid cell: fills the frame it is given, without interaction.
+    /// A passive preview that fills its frame. The gallery or stack handles gestures.
     case thumbnail
     /// The whole photo, fitted to the screen, in the gallery's detail page.
     case detail
@@ -378,10 +378,14 @@ struct AgentImageStack: View {
         }
         .frame(width: frame.width, height: frame.height)
         .contentShape(.rect)
-        .simultaneousGesture(swipe)
+        // Keep the transcript's scroll gesture, but give a drag precedence over
+        // opening the photo, even when the drag is too short to change cards.
+        .simultaneousGesture(swipe.exclusively(before: TapGesture().onEnded { openCurrentImage() }))
         .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0.2), value: index)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("Image \(index + 1) of \(images.count)", bundle: .module))
+        .accessibilityHint(Text("Opens the image", bundle: .module))
+        .accessibilityAction { openCurrentImage() }
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: move(by: 1)
@@ -413,7 +417,8 @@ struct AgentImageStack: View {
             rotation = Double(side) * 3.5 * Double(position)
             scale = 1 - 0.04 * CGFloat(position)
         }
-        return imageContent(cardIndex, .card(size))
+        // Let the deck own taps instead of installing the host's photo button.
+        return imageContent(cardIndex, .thumbnail)
             .frame(width: size.width, height: size.height)
             .clipShape(.rect(cornerRadius: AgentImageMetrics.cornerRadius, style: .continuous))
             .overlay {
@@ -429,6 +434,10 @@ struct AgentImageStack: View {
             // Only the top card takes taps; the ones behind are decoration.
             .allowsHitTesting(position == 0)
             .accessibilityHidden(position != 0)
+    }
+
+    private func openCurrentImage() {
+        gallery = AgentImageGalleryRequest(detail: min(index, images.count - 1))
     }
 
     private var swipe: some Gesture {
@@ -636,17 +645,22 @@ struct AgentImageGallery: View {
             #endif
             .navigationDestination(for: Int.self) { index in
                 AgentImageDetail(images: images, start: index, imageContent: imageContent)
+                    #if os(iOS)
+                    .toolbar { closeToolbar }
+                    #endif
             }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Done", bundle: .module)) { dismiss() }
-                }
-            }
+            .toolbar { closeToolbar }
         }
         .sensoryFeedback(.selection, trigger: path)
         #if os(macOS)
         .frame(minWidth: 640, idealWidth: 760, maxWidth: .infinity, minHeight: 520, idealHeight: 640, maxHeight: .infinity)
         #endif
+    }
+
+    private var closeToolbar: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            Button(String(localized: "Done", bundle: .module)) { dismiss() }
+        }
     }
 
     private var columnSpacing: CGFloat {
@@ -677,6 +691,9 @@ struct AgentImageDetail: View {
                              : Text("\(index + 1) of \(images.count)", bundle: .module))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.black, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             #endif
             .sensoryFeedback(.selection, trigger: index)
     }

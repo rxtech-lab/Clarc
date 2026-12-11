@@ -80,6 +80,73 @@ final class MobileAgentConversationUITests: XCTestCase {
     }
 
     @MainActor
+    func testImageStackSwipesWithoutOpeningPhoto() throws {
+        continueAfterFailure = false
+        let agent = AgentProfile(name: "Photo Review Agent")
+        let session = SessionSummary(id: UUID().uuidString, projectId: agent.id, title: agent.name, updatedAt: .now,
+                                     isPinned: false, isArchived: false, isStreaming: false)
+        func photo(_ filename: String, endOfReply: Bool) -> ChatMessage {
+            var message = ChatMessage(role: .assistant, isResponseComplete: endOfReply)
+            message.attachmentPaths = [.init(name: filename, path: "/tmp/\(filename)", type: "image", width: 420, height: 264)]
+            return message
+        }
+        let first = photo("First.png", endOfReply: false)
+        let second = photo("Second.png", endOfReply: true)
+        let messages = [
+            ChatMessage(role: .user, content: "Show me both photos."),
+            first,
+            ChatMessage(role: .assistant, content: "Here are both options."),
+            second,
+        ]
+        let fixtures = MockFixtures(projects: [], sessions: [session], branchBriefings: [], briefingPlans: [],
+                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [session.id: messages],
+                                    agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: session.id)]))
+        let server = MockRelayServer(fixtures: fixtures)
+        try server.start()
+        defer { server.stop() }
+
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 420, height: 264)).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 420, height: 264))
+            UIColor.systemYellow.setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 290, y: 42, width: 80, height: 80))
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-relay-url", server.relayURL,
+                               "-uitest-desktop-pubkey", server.desktopPublicKeyHex, "-flowcy.assistant.selection", agent.id.uuidString,
+                               "-uitest-cached-photo", [first.id, second.id].map(\.uuidString).joined(separator: ",")]
+        app.launchEnvironment["UITEST_PHOTO_PNG"] = png.base64EncodedString()
+        app.launch()
+        let agentTab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
+        agentTab.tap()
+
+        let count = app.buttons["agent-image-stack-count"]
+        let stack = app.descendants(matching: .any)["agent-image-stack"].firstMatch
+        XCTAssertTrue(stack.waitForExistence(timeout: 15))
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "1 of 2 images", timeout: 5))
+        stack.swipeLeft()
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "2 of 2 images", timeout: 5))
+        XCTAssertFalse(app.buttons["Done"].exists)
+
+        stack.swipeRight()
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "1 of 2 images", timeout: 5))
+        XCTAssertFalse(app.buttons["Done"].exists)
+        stack.swipeLeft()
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "2 of 2 images", timeout: 5))
+        keepScreenshot("Photo stack after swiping", in: app)
+
+        stack.tap()
+        XCTAssertTrue(app.navigationBars["2 of 2"].waitForExistence(timeout: 5))
+        keepScreenshot("Selected photo detail after tapping", in: app)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        count.tap()
+        XCTAssertTrue(app.navigationBars["2 Images"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "agent-image-gallery-cell").count, 2)
+    }
+
+    @MainActor
     func testAgentSentPhotoRendersFromEncryptedStorage() throws {
         continueAfterFailure = false
         let agent = AgentProfile(name: "Photo Review Agent")

@@ -119,16 +119,16 @@ struct DiffComputationTests {
         )
 
         #expect(lines.map(\.text) == [
-            "@@ unmatched change @@",
-            "-before",
-            "+after",
             " import SwiftUI",
             " ",
             " struct Example {}",
+            "@@ unmatched change @@",
+            "-before",
+            "+after",
         ])
     }
 
-    @Test("full-file edit diff shows pure deletion as orphan above full file")
+    @Test("full-file edit diff shows an unlocated deletion after the numbered file")
     func fullFileEditDiffShowsPureDeletionAsOrphan() {
         let hunk = PreviewFile.EditHunk(
             oldString: "        guard Self.hasExplicitMemoryIntent(userMessage) else { return }",
@@ -141,11 +141,11 @@ struct DiffComputationTests {
         )
 
         #expect(lines.map(\.text) == [
-            "@@ unmatched change @@",
-            "-        guard Self.hasExplicitMemoryIntent(userMessage) else { return }",
             "         let userMessage = lastUserMessageText(in: messages)",
             "         let finalResponse = lastAssistantResponseText(in: messages)",
             "         let sourceMessageId = nil",
+            "@@ unmatched change @@",
+            "-        guard Self.hasExplicitMemoryIntent(userMessage) else { return }",
         ])
     }
 
@@ -205,6 +205,50 @@ struct DiffComputationTests {
     }
 
     // MARK: - Edge cases pulled from real chat threads
+
+    @Test("Codex thread changes retain disjoint edits, context, and gutter positions after snapshot collapse")
+    func codexThreadEditsStayInFileOrder() {
+        let patch = ToolCall.FileChangeDiff(path: "/tmp/Example.swift", diff: """
+        @@ -2,2 +2,2 @@
+         func setup() {
+        -    oldSetup()
+        +    newSetup()
+        @@ -6,3 +6,3 @@
+         func finish() {
+        -    obsolete()
+             cleanup()
+        +    logCompletion()
+        """)
+        let current = "import Foundation\nfunc setup() {\n    newSetup()\n}\n\nfunc finish() {\n    cleanup()\n    logCompletion()\n}\n"
+        let lines = DiffComputation.buildThreadEditDiff(
+            originalContent: current, modifiedContent: current, hunks: patch.anchoredHunks
+        )
+
+        #expect(lines.map(\.text) == [
+            " import Foundation", " func setup() {", "-    oldSetup()", "+    newSetup()", " }", " ",
+            " func finish() {", "-    obsolete()", "     cleanup()", "+    logCompletion()", " }",
+        ])
+        #expect(lines.map(\.oldLineNumber) == [1, 2, 3, nil, 4, 5, 6, 7, 8, nil, 9])
+        #expect(lines.map(\.newLineNumber) == [1, 2, nil, 3, 4, 5, 6, nil, 7, 8, 9])
+    }
+
+    @Test("patch positions distinguish duplicate text and locate a deletion with no context")
+    func patchUsesRecordedPosition() {
+        let patch = ToolCall.FileChangeDiff(path: "/tmp/example", diff: """
+        @@ -2,2 +2,1 @@
+        -deleted
+        -old
+        +same
+        @@ -6 +4,0 @@
+        -removed
+        """)
+        let lines = DiffComputation.buildThreadEditDiff(
+            originalContent: nil, modifiedContent: "same\nsame\nkeep\nlast\n", hunks: patch.anchoredHunks
+        )
+
+        #expect(lines.map(\.text) == [" same", "-deleted", "-old", "+same", " keep", " last", "-removed"])
+        #expect(lines.filter { $0.kind == .removed }.compactMap(\.oldLineNumber) == [2, 3, 6])
+    }
 
     @Test("thread edit diff falls back to hunks when snapshot pair collapses")
     func threadEditDiffFallsBackWhenSnapshotPairCollapses() {

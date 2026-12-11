@@ -24,12 +24,17 @@ struct AgentWorkspaceConversationView: View {
                     Text("Conversations").font(.headline)
                 }
             } trailing: {
+                if !namedConversation, project?.isGlobalChat == false {
+                    BranchPickerChip()
+                }
                 if !sidebarVisible { AgentWorkspaceNewChatButton() }
                 ChatCreationMenu()
             }
             ClaudeThemeDivider()
-            ChatView(inputAccessory: {
-                ChatToolbarControls(placement: .composer, showsBranch: project?.isGlobalChat == false)
+            ChatView(leadingInputAccessory: {
+                ChatModelControls()
+            }, inputAccessory: {
+                ChatPermissionMenu()
             }, aboveInputAccessory: {
                 VStack(spacing: 8) {
                     AgentConfirmationBanner()
@@ -37,6 +42,8 @@ struct AgentWorkspaceConversationView: View {
                     ComputerUsePreviewBanner()
                     if project?.isGlobalChat == false { ThreadDiffBanner() }
                 }
+            }, statusAccessory: {
+                ThreadUsageStatusAccessory()
             })
             .environment(\.isAgentConversation, namedConversation)
             .environment(\.showsTranscriptMessageSlider, false)

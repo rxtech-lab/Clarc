@@ -219,7 +219,8 @@ private struct ThisThreadFileRow: View {
     }
 
     private func computeSnapshotStat() async {
-        guard summary.modifiedContent != nil || summary.hasExternalInterleaving else {
+        guard summary.modifiedContent != nil || summary.hasExternalInterleaving
+            || summary.hunks.contains(where: { $0.newLineOffset != nil }) else {
             snapshotStat = nil
             return
         }

@@ -120,7 +120,7 @@ struct RunProfileToolbarGroup: View {
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
-            .frame(maxWidth: 200)
+            .frame(maxWidth: 144)
             .toolbarLabelForeground()
             .contentShape(Rectangle())
         }
@@ -281,7 +281,7 @@ struct RunProfileToolbarGroup: View {
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
-            .frame(maxWidth: 220)
+            .frame(maxWidth: 144)
             .toolbarLabelForeground()
             .contentShape(Rectangle())
         }
