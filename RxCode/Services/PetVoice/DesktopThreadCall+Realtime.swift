@@ -12,6 +12,7 @@ final class AgentVoiceTools: IDEToolHandling {
     private weak var app: AppState?
     private let agentID: UUID
     private let workspaceID: String
+    private let generation = DesktopThreadCall.shared.generation
 
     init(app: AppState, agentID: UUID) {
         self.app = app
@@ -35,6 +36,9 @@ final class AgentVoiceTools: IDEToolHandling {
     func ideHandleToolCall(name: String, arguments: RxCodeCore.JSONValue, sessionKey: String) async throws -> RxCodeCore.JSONValue {
         guard let app = owner(sessionKey) else {
             throw IDEToolError.notSupported("This agent conversation is no longer available.")
+        }
+        if name == IDEToolRegistry.callUserTool.name, let generation {
+            return try await app.handleCallUser(arguments: arguments, sessionKey: sessionKey, voiceGeneration: generation)
         }
         return try await app.ideHandleToolCall(name: name, arguments: arguments, sessionKey: sessionKey)
     }
@@ -104,7 +108,7 @@ extension AppState {
         launch.includesIDEToolEvents = true
         // The speaking model hands work to Codex, which owns the MCP connection.
         let handoff = """
-        You are speaking directly with the user. For actions, including scheduling tasks, saving memories and taking notes, delegate the request to the backing Codex thread with the user's exact details. It executes the tool instructions below. Wait for its result before reporting success.
+        You are speaking directly with the user. For actions, including calling the user back, scheduling tasks, saving memories and taking notes, delegate the request to the backing Codex thread with the user's exact details. It executes the tool instructions below. Wait for its result before reporting success.
 
         """
         let limit = PetController.realtimeVoiceContextLimit

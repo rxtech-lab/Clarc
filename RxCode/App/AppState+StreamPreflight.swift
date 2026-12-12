@@ -346,7 +346,10 @@ extension AppState {
         let scope = managedMCPScope(sessionKey: sessionKey)
         let records = if let scope { await mcp.agentRecords(agentID: scope.agentID, projectPath: scope.projectPath) } else { [MCPServerRecord]() }
         let toolPolicy = BackendToolPolicy(role: toolRole)
-        let assignmentContext = isGroupTurn ? "" : assignmentPromptContext(turnID: streamId, provider: agentProvider)
+        let assignmentContext = isGroupTurn ? "" : assignmentPromptContext(
+            turnID: streamId, provider: agentProvider, sessionKey: sessionKey,
+            hasIDETools: bridge != nil || (agentProvider == .localAgent && shouldIncludeIDEMCP)
+        )
         let mentionNames = records.map(\.name) + (bridge == nil ? [] : ["rxcode-ide"])
         let mentionContext = agentProvider == .codex && !shouldIncludeIDEMCP
             ? "" : Self.mcpMentionContext(in: prompt, names: mentionNames)

@@ -278,6 +278,132 @@ final class DesktopThreadCallTests: XCTestCase {
         func current(at date: Date) async -> CallAvailability { availability }
     }
 
+    private func withCallbackHost(
+        _ test: (AppState, AgentProfile, String, DesktopVoiceCallHost, CalendarStub) async throws -> Void
+    ) async rethrows {
+        let workspaces = WorkspaceManager()
+        let app = workspaces.frontmostAppState
+        let sync = MobileSyncService()
+        let previous = MobileSyncService.shared.voiceCalls
+        let host = DesktopVoiceCallHost(sync: sync)
+        host.install(workspaces: workspaces)
+        host.onChange = { _ in }
+        host.deliverInvitation = { _, _ in }
+        MobileSyncService.shared.voiceCalls = host
+        defer {
+            if let id = host.active?.invitation.id { host.end(id) }
+            MobileSyncService.shared.voiceCalls = previous
+            withExtendedLifetime((workspaces, sync)) {}
+        }
+        sync.pairedDevices = [.init(pubkeyHex: String(repeating: "a1", count: 32), displayName: "Test iPhone",
+                                    platform: "ios", voiceCalls: .init(outgoing: true, incoming: true), pairedAt: .now)]
+        let agent = AgentProfile(name: "Caller", voiceMode: .localPipeline, callsPhone: true)
+        let own = ChatSession(id: UUID().uuidString, projectId: agent.id, title: "Caller", agentProvider: .codex)
+        app.agentProfiles = [agent]
+        app.allSessionSummaries.append(own.summary)
+        let calendar = CalendarStub()
+        calendar.availability = .free
+        app.calendarAvailability = calendar
+        try await test(app, agent, own.id, host, calendar)
+    }
+
+    func testScheduledCallUsesOwnerAndRejectsDuplicateOrStaleContact() async throws {
+        try await withCallbackHost { app, agent, owner, host, calendar in
+            let name = IDEToolRegistry.callUserTool.name
+            let args = RxCodeCore.JSONValue.object(["message": .string("Time for our call.")])
+            let delivery = AgentJob.Delivery(kind: .assignment, text: "Call me once.")
+            let worker = "pending-\(delivery.id.uuidString)"
+            var job = AgentJob(agentId: agent.id, kind: .scheduled, title: "Call", prompt: delivery.text,
+                               status: .running, sessionKey: worker, scheduleId: UUID())
+            job.workerProjectId = agent.subagentProjectId
+            job.record(delivery)
+            job.deliveries[0].state = .sending
+            app.agentJobs = [job]
+            app.updateState(worker) { $0.activeStreamId = delivery.id }
+            let tools = await app.ideAvailableTools(forSession: worker)
+            XCTAssertTrue(tools.contains { $0.name == name })
+            XCTAssertFalse(tools.contains { $0.name == IDEToolRegistry.agentNotifyUserTool.name })
+            let local = await app.inProcessAgentTools(sessionKey: worker, role: .helper)
+            XCTAssertTrue(local.tools.contains { $0.name == name })
+            let prompt = app.assignmentPromptContext(turnID: delivery.id, provider: .codex, sessionKey: worker, hasIDETools: true)
+            XCTAssertTrue(prompt.contains(name))
+            let target = try XCTUnwrap(DesktopThreadCall.shared.target(for: owner, app: app))
+            _ = try await local.call(name, args)
+            let invite = try XCTUnwrap(host.active?.invitation)
+            XCTAssertEqual(invite.conversation, target.conversation)
+            XCTAssertNil(host.messageForAnsweredCall(target.conversation))
+            host.receive(.action(id: invite.id, action: .answer), from: try XCTUnwrap(invite.endpoints.first))
+            let context = app.agentPromptContext(projectId: agent.id, sessionKey: owner, provider: .codex,
+                                                 model: nil, hasIDETools: true, forVoiceCall: true)
+            XCTAssertTrue(context.contains("Time for our call."))
+            host.end(invite.id)
+            XCTAssertNil(host.messageForAnsweredCall(target.conversation))
+            let continuation = UUID()
+            app.linkContinuation(continuation, of: delivery.id)
+            app.updateState(worker) { $0.activeStreamId = continuation }
+            let second = try await app.ideHandleToolCall(name: name, arguments: args, sessionKey: worker)
+            XCTAssertTrue(second["content"]?.arrayValue?.first?["text"]?.stringValue?.contains("not_sent") == true)
+            XCTAssertNil(host.active)
+            XCTAssertTrue(app.agentProfiles[0].phoneMessages.isEmpty)
+
+            app.agentJobs[0].status = .cancelled
+            XCTAssertThrowsError(try app.checkToolRole(name, sessionKey: worker))
+            app.agentJobs[0].status = .running
+            app.agentJobs[0].kind = .subagent
+            XCTAssertThrowsError(try app.checkToolRole(name, sessionKey: worker))
+            app.agentJobs[0].kind = .scheduled
+            app.agentProfiles[0].callsPhone = false
+            XCTAssertTrue(app.voiceCallTools(forSession: worker).isEmpty)
+            do {
+                _ = try await local.call(name, args)
+                XCTFail("An existing tool must respect revoked phone access.")
+            } catch IDEToolError.notSupported {}
+            app.agentProfiles[0].callsPhone = true
+            var next = AgentJob.Delivery(kind: .assignment, text: delivery.text)
+            next.state = .accepted
+            app.agentJobs[0].deliveries = [next]
+            app.updateState(worker) { $0.activeStreamId = next.id }
+            calendar.availability = .unknown
+            _ = try await app.ideHandleToolCall(name: name, arguments: args, sessionKey: worker)
+            XCTAssertEqual(app.agentProfiles[0].phoneMessages.map(\.sessionID), [owner])
+            XCTAssertNil(host.active)
+        }
+    }
+
+    func testVoiceCallbackWaitsForHangupAndRunsOnce() async throws {
+        try await withCallbackHost { app, agent, owner, host, _ in
+            let call = DesktopThreadCall.shared
+            let target = try XCTUnwrap(call.target(for: owner, app: app))
+            let original = call.connect
+            call.connect = { _ in }
+            defer { call.connect = original }
+            await call.start(target, app: app, audio: PairedVoiceAudioDriver())
+            let tools = AgentVoiceTools(app: app, agentID: agent.id)
+            let delivered = expectation(description: "Callback after hangup")
+            host.deliverInvitation = { invite, _ in
+                XCTAssertEqual(invite.conversation, target.conversation)
+                delivered.fulfill()
+            }
+            do {
+                for _ in 0..<2 {
+                    let result = try await tools.ideHandleToolCall(
+                        name: IDEToolRegistry.callUserTool.name, arguments: .object(["message": .string("Calling back.")]),
+                        sessionKey: owner
+                    )
+                    XCTAssertTrue(result["content"]?.arrayValue?.first?["text"]?.stringValue?.contains("queued") == true)
+                }
+                XCTAssertNil(host.active)
+            } catch {
+                await call.end()
+                throw error
+            }
+            await call.end()
+            await fulfillment(of: [delivered], timeout: 2)
+            XCTAssertEqual(host.active?.phase, .ringing)
+            XCTAssertTrue(app.agentProfiles[0].phoneMessages.isEmpty)
+        }
+    }
+
     func testAgentCallToolUsesItsProfileAndPairedPhoneCapabilities() async throws {
         let workspaces = WorkspaceManager()
         let app = workspaces.frontmostAppState

@@ -59,6 +59,8 @@ extension AgentJob {
         public var createdAt: Date
         public var acceptedAt: Date?
         public var finishedAt: Date?
+        /// One call or calendar fallback per scheduled delivery, including continuations.
+        public var callAttemptedAt: Date?
         /// Turns that worked on this delivery. Starts as `id`; automatic
         /// continuations add theirs, and a correction taken by a running turn
         /// names that turn.

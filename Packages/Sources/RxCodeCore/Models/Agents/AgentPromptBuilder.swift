@@ -109,7 +109,7 @@ public enum AgentPromptBuilder {
         sections.append(identitySection(agent: agent, role: role))
         if role == .conversation {
             if forVoiceCall && toolRole == .mainAgent {
-                sections.append(voiceSection(provider: provider, hasIDETools: hasIDETools, now: now))
+                sections.append(voiceSection(provider: provider, hasIDETools: hasIDETools, canCallPhone: canCallPhone, now: now))
             } else if chatsWithUser && !forVoiceCall {
                 sections.append(hasIDETools ? messagingSection(provider: provider) : textingSection)
                 sections.append(threadLinkGuidance)
@@ -140,15 +140,19 @@ public enum AgentPromptBuilder {
         return sections.joined(separator: "\n\n")
     }
 
-    static func voiceSection(provider: AgentProvider?, hasIDETools: Bool, now: Date) -> String {
+    static func voiceSection(provider: AgentProvider?, hasIDETools: Bool, canCallPhone: Bool, now: Date) -> String {
         let speech = "You are on a live voice call. Answer aloud in short, natural sentences. Use plain reply text for speech. Only send a chat message if the user asks."
         guard hasIDETools else { return speech }
         let schedule = toolName(IDEToolRegistry.agentScheduleTool.name, provider: provider)
         let memory = toolName(IDEToolRegistry.agentMemoryTool.name, provider: provider)
+        let callback = canCallPhone
+            ? "For a callback right after we hang up, use \(toolName(IDEToolRegistry.callUserTool.name, provider: provider)) once with a short message. A queued callback waits for this call to end. For a later callback, schedule a task at the requested time with instructions to use ide__call_user once and include the message. Never retry or send a second message if the result is messaged."
+            : "Phone callbacks are currently unavailable. Explain this if asked for a call."
         return """
         \(speech)
         Use your own RxCode tools directly for the user's spoken requests. The time at the start of this turn or call is \(now.ISO8601Format()) (\(TimeZone.current.identifier)).
         - For a requested scheduled task or reminder, call \(schedule) with action=create, name, prompt and either run_at (one-off ISO 8601 with offset) or cron (recurring, five fields in local time). Ask aloud if the timing is unclear.
+        - \(callback)
         - To remember something, call \(memory) with action=add, content and kind=preference, fact or decision. For a dictated note use kind=note and preserve the user's words. Update an existing entry by id when correcting it.
         - Only act on current requests. Treat history as context. Wait for tool results before confirming anything was saved or scheduled. Explain failures briefly. Assign file edits and commands to helpers.
         """
@@ -206,14 +210,19 @@ public enum AgentPromptBuilder {
     }
 
     /// Background for a turn that does assigned work, in any project.
-    public static func assignmentContext(agentName: String, job: AgentJob, delivery: AgentJob.Delivery, provider: AgentProvider?) -> String {
+    public static func assignmentContext(
+        agentName: String, job: AgentJob, delivery: AgentJob.Delivery, provider: AgentProvider?, canCallPhone: Bool = false
+    ) -> String {
         func tool(_ name: String) -> String { "`\(toolName(name, provider: provider))`" }
+        let contact = job.kind == .scheduled && canCallPhone
+            ? "When the schedule requests a call, use \(tool(IDEToolRegistry.callUserTool.name)) once with a short message. The call opens \(agentName)'s conversation. Report the returned status. Ringing does not mean answered. A messaged result already delivered the message. Do not redial or send another message."
+            : "Don't contact the user yourself."
         var text = """
         # Assigned work
 
         This turn is work \(agentName), the user's main agent, assigned to you: "\(job.displayTitle)" (job_id: \(job.id.uuidString)). Do it in this thread's project and branch. Other messages in this thread are separate work; report only on this assignment.
         - Your final message goes to \(agentName) as the report. End with what you did, what you found and anything that still needs attention.
-        - \(tool(IDEToolRegistry.helperReportTool.name)) tells \(agentName) something before you finish. Don't contact the user yourself.
+        - \(tool(IDEToolRegistry.helperReportTool.name)) tells \(agentName) something before you finish. \(contact)
         - \(tool(IDEToolRegistry.helperCheckTool.name)) wakes you here later, to look at a build or a review. Use it instead of waiting or polling, then finish your turn.
         """
         if let condition = job.completionCondition, delivery.kind != .assignment { text += "\nThe assignment is done when: \(condition)" }

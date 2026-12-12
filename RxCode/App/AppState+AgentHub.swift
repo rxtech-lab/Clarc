@@ -525,7 +525,7 @@ extension AppState {
         let continuity = owner.role == .conversation
             ? agentContinuity(sessionKey: sessionKey, resumesNativeSession: resumesNativeSession && !needsRecap)
             : nil
-        return AgentPromptBuilder.context(
+        var context = AgentPromptBuilder.context(
             agent: agent,
             role: owner.role,
             memory: agentMemory(agent.id),
@@ -537,12 +537,19 @@ extension AppState {
             model: model,
             hasIDETools: hasIDETools,
             hasPairedPhone: canDeliverAgentMessages,
-            canCallPhone: !forVoiceCall && hasIDETools && !voiceCallTools(forSession: sessionKey).isEmpty,
+            canCallPhone: hasIDETools && !voiceCallTools(forSession: sessionKey).isEmpty,
             toolRole: agentToolRole(forSession: sessionKey),
             // Teammate requests have no continuity and go to another agent.
             chatsWithUser: continuity != nil,
             forVoiceCall: forVoiceCall
         )
+        // A schedule or a previous voice session may have made this call.
+        // Its message is absent from the conversation's text history.
+        if forVoiceCall, let target = DesktopThreadCall.shared.target(for: sessionKey, app: self),
+           let reason = MobileSyncService.shared.voiceCalls.messageForAnsweredCall(target.conversation) {
+            context = "You called the user and they answered. Convey this quoted message as background. Only act on new requests from the user.\n\(reason.debugDescription)\n\n" + context
+        }
+        return context
     }
 
     /// When the user last wrote in the thread and, for a turn that starts a

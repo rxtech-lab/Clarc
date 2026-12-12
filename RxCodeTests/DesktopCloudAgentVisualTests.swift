@@ -208,10 +208,12 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
             ),
         ]
         let edits = DesktopCloudAgentSheetState()
-        let selectedConversationID = try XCTUnwrap(directory.directConversations.first?.id)
+        let local = try XCTUnwrap(state.agentProfiles.first)
+        let selectedConversationID = try XCTUnwrap(directory.existingDirectConversation(for: contact)?.id)
+        edits.page = .cloudConversation(selectedConversationID)
         let content = HStack(spacing: 0) {
             AgentHubSidebar(
-                page: .constant(.cloudConversation(selectedConversationID)),
+                page: Bindable(edits).page,
                 onNew: {},
                 onNewCloud: {},
                 onGroup: { _ in },
@@ -219,20 +221,23 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
                 onDelete: { _ in },
                 onRemoteAccess: {},
                 cloud: directory,
-                onSelectCloud: { _ in XCTFail("Avatar opened chat") },
+                onSelectCloud: { selected in
+                    XCTAssertEqual(selected.id, contact.id)
+                    edits.page = .cloudConversation(selectedConversationID)
+                },
                 onEditCloud: { edits.cloud = $0 },
                 onRetryAvatar: { _ in }
             )
             .frame(width: 272)
             Rectangle().fill(ClaudeTheme.divider).frame(width: 1)
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            DesktopAgentTestHeader(selection: edits, local: local, contact: contact, api: api)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(ClaudeTheme.background)
         }
         .sheet(item: Bindable(edits).local) { AgentProfileEditor(profile: $0) }
         .sheet(item: Bindable(edits).cloud) { CloudAgentProfileEditor(agent: $0, api: api, onSaved: {}) }
         .environment(state)
-        .frame(width: 420, height: 560)
+        .frame(width: 760, height: 560)
         .preferredColorScheme(.dark)
 
         let host = NSHostingController(rootView: content)
@@ -245,21 +250,39 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
         try attachScreenshot(of: host.view, named: "macOS Unified Agents Sidebar")
         var role: CFTypeRef?
         AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXRoleAttribute as CFString, &role)
-        let localID = try XCTUnwrap(state.agentProfiles.first?.id)
-        for id in [localID.uuidString, "research"] {
+        func element(_ identifier: String) -> AnyObject? {
             var nodes: [AnyObject] = [window, host.view]
             var visited = Set<ObjectIdentifier>()
-            var avatar: AnyObject?
             while let node = nodes.popLast() {
                 guard visited.insert(ObjectIdentifier(node)).inserted else { continue }
-                if node.accessibilityIdentifier?() == "agent-edit-avatar-\(id)" {
-                    avatar = node
-                    break
-                }
+                if node.accessibilityIdentifier?() == identifier { return node }
                 nodes.append(contentsOf: (node.accessibilityChildren?() ?? []).map { $0 as AnyObject })
                 if let view = node as? NSView { nodes.append(contentsOf: view.subviews) }
             }
-            let button = try XCTUnwrap(avatar, "Missing avatar for \(id)")
+            return nil
+        }
+
+        let cases: [(String, String, AgentHubPage)] = [
+            (local.id.uuidString, "agent-profile-\(local.displayName)", .agent(local.id)),
+            (contact.id, "cloud-agent-profile-\(contact.name)", .cloudConversation(selectedConversationID))
+        ]
+        for (id, identifier, page) in cases {
+            let avatarID = "agent-edit-avatar-\(id)"
+            XCTAssertNil(element(avatarID), "An unselected agent should have no edit avatar in the sidebar")
+            let row = try XCTUnwrap(element(identifier))
+            let rowFrame = try XCTUnwrap(row.accessibilityFrame?())
+            // The avatar is centered 33 points from the sidebar's leading edge.
+            let avatarCenter = window.convertPoint(toScreen: host.view.convert(CGPoint(x: 33, y: 0), to: nil))
+            XCTAssertTrue(rowFrame.contains(CGPoint(x: avatarCenter.x, y: rowFrame.midY)))
+            XCTAssertEqual(row.accessibilityPerformPress?(), true)
+            XCTAssertEqual(edits.page, page)
+            XCTAssertNil(edits.local)
+            XCTAssertNil(edits.cloud)
+            let headerDeadline = ContinuousClock.now + .seconds(3)
+            while element(avatarID) == nil, ContinuousClock.now < headerDeadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let button = try XCTUnwrap(element(avatarID), "Missing main header avatar for \(id)")
             XCTAssertEqual(button.accessibilityPerformPress?(), true)
             let deadline = ContinuousClock.now + .seconds(5)
             while window.attachedSheet == nil, ContinuousClock.now < deadline {
@@ -269,7 +292,7 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
             let sheet = try XCTUnwrap(window.attachedSheet)
             try await Task.sleep(for: .milliseconds(450))
             let view = try XCTUnwrap(sheet.contentView)
-            let name = id == "research" ? "Cloud" : "Local"
+            let name = id == contact.id ? "Cloud" : "Local"
             try attachScreenshot(of: view.superview ?? view, named: "macOS Edit \(name) Agent")
             edits.local = nil
             edits.cloud = nil
@@ -386,8 +409,26 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
 
 }
 
+private struct DesktopAgentTestHeader: View {
+    let selection: DesktopCloudAgentSheetState
+    let local: AgentProfile
+    let contact: CloudAgentContact
+    let api: CloudAgentClient
+
+    var body: some View {
+        if selection.page == .agent(local.id) {
+            DesktopAgentHeader(agent: local.editableAgent { selection.local = local }, sidebarVisible: .constant(true),
+                               subtitle: nil, pose: .idle, tint: Color(hex: local.colorHex)) { DesktopLocalTag() }
+        } else {
+            DesktopAgentHeader(agent: contact.editableAgent(api: api) { selection.cloud = contact }, sidebarVisible: .constant(true),
+                               subtitle: nil, pose: .idle, tint: ClaudeTheme.accent) { DesktopCloudTag() }
+        }
+    }
+}
+
 @MainActor @Observable
 private final class DesktopCloudAgentSheetState {
+    var page: AgentHubPage = .team
     var local: AgentProfile?
     var cloud: CloudAgentContact?
     var isPresented = false

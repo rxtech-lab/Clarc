@@ -17,10 +17,28 @@ extension AppState {
         return allSessionSummaries.first { $0.id == id }?.threadLabel == AgentJob.collaborationThreadLabel ? .direct : .mainAgent
     }
 
+    /// A scheduled run may call through its owner's conversation. The helper
+    /// thread itself never acquires a phone grant.
+    func scheduledCallSession(forSession key: String) -> String? {
+        guard let (job, delivery) = activeAssignment(forSession: key),
+              job.kind == .scheduled, job.status == .running, job.scheduleId != nil,
+              delivery.kind == .assignment, delivery.state == .sending || delivery.state == .accepted,
+              let worker = job.sessionKey, resolveCurrentSessionId(worker) == resolveCurrentSessionId(key),
+              let agent = agentProfile(id: job.agentId), !agentsBeingDeleted.contains(agent.id),
+              job.workerProjectId == agent.subagentProjectId else { return nil }
+        return agentConversationSummary(agent)?.id
+    }
+
+    func toolDenial(_ name: String, role: AgentToolRole, sessionKey: String) -> String? {
+        if role == .helper, name == IDEToolRegistry.callUserTool.name,
+           scheduledCallSession(forSession: sessionKey) != nil { return nil }
+        return AgentToolRoles.denial(of: name, role: role)
+    }
+
     /// Refuses a call the session's role doesn't allow, whatever the client was
     /// offered when it started.
     func checkToolRole(_ name: String, sessionKey: String) throws {
-        if let reason = AgentToolRoles.denial(of: name, role: agentToolRole(forSession: sessionKey)) {
+        if let reason = toolDenial(name, role: agentToolRole(forSession: sessionKey), sessionKey: sessionKey) {
             throw IDEToolError.notSupported(reason)
         }
     }
@@ -38,7 +56,7 @@ extension AppState {
                 + (role == .helper ? IDEToolRegistry.helperTools : IDEToolRegistry.allTools.filter { lookups.contains($0.name) })
         }
         let managed = await managedMCPTools(sessionKey: sessionKey)
-        return .init(tools: tools.filter { AgentToolRoles.denial(of: $0.name, role: role) == nil } + managed) { [weak self] name, arguments in
+        return .init(tools: tools.filter { toolDenial($0.name, role: role, sessionKey: sessionKey) == nil } + managed) { [weak self] name, arguments in
             if let handler { return try await handler.ideHandleToolCall(name: name, arguments: arguments, sessionKey: sessionKey) }
             guard let self else { throw CancellationError() }
             return try await ideHandleToolCall(name: name, arguments: arguments, sessionKey: sessionKey)
@@ -46,10 +64,11 @@ extension AppState {
     }
 
     /// What an assigned turn needs to know, in whichever project its thread is.
-    func assignmentPromptContext(turnID: UUID, provider: AgentProvider) -> String {
+    func assignmentPromptContext(turnID: UUID, provider: AgentProvider, sessionKey: String, hasIDETools: Bool) -> String {
         guard let (job, delivery) = assignment(forTurn: turnID), job.isAssignment else { return "" }
         return AgentPromptBuilder.assignmentContext(
-            agentName: agentProfile(id: job.agentId)?.displayName ?? "the main agent", job: job, delivery: delivery, provider: provider
+            agentName: agentProfile(id: job.agentId)?.displayName ?? "the main agent", job: job, delivery: delivery, provider: provider,
+            canCallPhone: hasIDETools && job.kind == .scheduled && !voiceCallTools(forSession: sessionKey).isEmpty
         )
     }
 

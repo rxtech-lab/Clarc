@@ -256,8 +256,29 @@ struct AgentHubModelTests {
             #expect(voice.contains("\(prefix)ide__agent_memory with action=add"))
             #expect(voice.contains("kind=note"))
             #expect(!voice.contains("ide__agent_send_text"))
-            #expect(!voice.contains("ide__call_user"))
+            #expect(voice.contains("\(prefix)ide__call_user once"))
+            #expect(voice.contains("queued callback"))
+            #expect(voice.contains("later callback"))
             #expect(!voice.contains("plain reply text is private"))
+        }
+    }
+
+    @Test("scheduled calls are the only helper exception to reporting through the main agent")
+    func scheduledCallTool() {
+        let job = AgentJob(agentId: UUID(), kind: .scheduled, title: "Callback", prompt: "Call me")
+        let delivery = AgentJob.Delivery(kind: .assignment, text: job.prompt)
+        for available in [true, false] {
+            let prompt = AgentPromptBuilder.assignmentContext(
+                agentName: "Atlas", job: job, delivery: delivery, provider: .claudeCode, canCallPhone: available
+            )
+            #expect(prompt.contains("`mcp__rxcode-ide__ide__call_user`") == available)
+            #expect(prompt.contains("Don't contact the user yourself.") != available)
+            let voice = AgentPromptBuilder.context(
+                agent: AgentProfile(name: "Atlas"), role: .conversation, memory: [], jobs: [], schedules: [],
+                provider: .codex, model: nil, hasIDETools: true, hasPairedPhone: true, canCallPhone: available,
+                forVoiceCall: true
+            )
+            #expect(voice.contains("ide__call_user") == available)
         }
     }
 

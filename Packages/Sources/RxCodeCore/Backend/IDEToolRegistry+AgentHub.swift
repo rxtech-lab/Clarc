@@ -196,7 +196,7 @@ extension IDEToolRegistry {
 
     public static let callUserTool = IDETool(
         name: "ide__call_user",
-        description: "Call the user's iPhone, like a phone call from a person: it rings with the system incoming-call screen, even when the phone is locked. If they answer, you keep talking by voice in this same conversation. RxCode checks the user's calendar first. When they are in a meeting, or their availability can't be read, the phone doesn't ring and your message is sent instead, so don't send another one. Returns at once with status ringing or messaged; a call stops ringing after about 45 seconds if they don't pick up. Call when something is urgent, when talking is clearly easier than texting, or when the user asked you to call. Don't call for routine updates.",
+        description: "Call the user's iPhone, like a phone call from a person: it rings with the system incoming-call screen, even when the phone is locked. If they answer, you talk by voice in the owning conversation. During a live voice session, an explicitly requested callback returns queued and waits for hangup. RxCode checks the user's calendar first. When they are in a meeting, or their availability can't be read, the phone doesn't ring and your message is sent instead, so don't send another one. Other results include ringing, messaged and not_sent. A call stops ringing after about 45 seconds if they don't pick up. Call when something is urgent, when talking is clearly easier than texting, or when the user asked you to call. Don't call for routine updates.",
         visibility: .alwaysIDEOnly,
         inputSchema: object([
             "message": string("What to tell the user in one or two sentences. Sent as a message if the phone can't ring now."),

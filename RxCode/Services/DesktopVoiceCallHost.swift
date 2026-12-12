@@ -30,6 +30,14 @@ final class DesktopVoiceCallHost {
     #endif
     private(set) var active: VoiceCallState?
     private(set) var lastEnded: VoiceCallState?
+    /// The reason stays on the Mac, outside the invitation and push payload.
+    private var callMessage: String?
+
+    func messageForAnsweredCall(_ conversation: VoiceCallConversation) -> String? {
+        guard let active, case .accepted = active.phase, active.invitation.conversation == conversation else { return nil }
+        return callMessage
+    }
+
     var resolveTitle: ((VoiceCallConversation) -> String?)?
     var onChange: ((VoiceCallState) -> Void)?
     var deliverInvitation: ((VoiceCallInvitation, Set<String>) async -> Void)?
@@ -153,7 +161,7 @@ final class DesktopVoiceCallHost {
         }
     }
 
-    func inviteAgent(_ conversation: VoiceCallConversation) -> VoiceCallInvitation? {
+    func inviteAgent(_ conversation: VoiceCallConversation, message: String? = nil) -> VoiceCallInvitation? {
         guard active == nil, media?.available == true, capabilities.supports(.agent),
               let sync, let (app, title) = media?.resolve(conversation) else { return nil }
         let eligible = allowedEndpoints(for: conversation)
@@ -169,6 +177,7 @@ final class DesktopVoiceCallHost {
                                                              png: PetController.shared.looks.thumbnail(for: $0.petLookId))
                                          })
         guard let state = ledger.invite(invite) else { return nil }
+        callMessage = message.map { String($0.prefix(600)) }
         publish(state)
         Task { [weak self] in
             guard let self, let current = active, current.invitation.id == invite.id, current.phase == .ringing else { return }
@@ -276,6 +285,7 @@ final class DesktopVoiceCallHost {
         if changed {
             if case .ended = state.phase {
                 lastEnded = state
+                callMessage = nil
                 active = nil
             } else { active = state }
             expiry?.cancel()

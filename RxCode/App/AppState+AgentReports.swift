@@ -75,7 +75,10 @@ extension AppState {
                     ? String(localized: "↩︎ \(job.targetAgentName ?? "Teammate") replied to “\(job.displayTitle)” (\(job.status.rawValue))")
                     : String(localized: "↩︎ \(job.kind == .shell ? "Background task" : "Subagent") “\(job.displayTitle)” \(job.status.rawValue)")
             } else {
-                noticeText = job.reportText(report) + "\n" + Self.reportGuidance(report)
+                let guidance = isClosingReport && job.kind == .scheduled && job.deliveries.contains { $0.callAttemptedAt != nil }
+                    ? "This run already attempted the requested call. Do not redial or repeat its fallback message. If nothing else needs attention, reply with exactly \(AgentPromptBuilder.noReply)."
+                    : Self.reportGuidance(report)
+                noticeText = job.reportText(report) + "\n" + guidance
                 displayText = String(localized: "↩︎ “\(job.displayTitle)”: \(Self.reportLabel(report.kind))")
             }
             return AgentNotice(
@@ -354,12 +357,17 @@ extension AppState {
         case suppressed(String)
     }
 
-    /// The one gate every agent-placed call passes, with RxCode's own tool or a
-    /// supplied one. Reads the calendar now, and sends `message` when the phone
-    /// must not ring.
-    func authorizeAgentCall(sessionKey: String, message: String, approvalID: String?) async -> AgentCallPermission {
-        let availability = await calendarAvailability.current(at: .now)
+    /// Claim contact on the calling turn, but send any fallback to the
+    /// conversation the user would have answered.
+    func authorizeAgentCall(sessionKey: String, message: String, approvalID: String?,
+                            availability: CallAvailability, destination: String) -> AgentCallPermission {
         if let reason = claimAgentContact(sessionKey: sessionKey, approvalID: approvalID) { return .suppressed(reason) }
+        if let (job, delivery) = activeAssignment(forSession: sessionKey), job.kind == .scheduled {
+            guard delivery.callAttemptedAt == nil else {
+                return .suppressed("This scheduled run already attempted a call. Nothing was sent.")
+            }
+            updateAgentJob(job.id, immediately: true) { $0.updateDelivery(delivery.id) { $0.callAttemptedAt = .now } }
+        }
         let explanation: String
         switch availability {
         case .free: return .allowed
@@ -371,7 +379,7 @@ extension AppState {
         }
         // Counts as this turn's contact, so it isn't followed by the same message.
         if let turnID = sessionStates[resolveCurrentSessionId(sessionKey)]?.activeStreamId { agentContactedTurns.insert(turnID) }
-        sendInsteadOfCalling(message, sessionKey: sessionKey)
+        sendInsteadOfCalling(message, sessionKey: destination)
         return .messaged(explanation)
     }
 

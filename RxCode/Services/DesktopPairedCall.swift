@@ -188,8 +188,10 @@ final class DesktopPairedCall {
         Task { [weak self] in
             guard let self, id == invite.id else { return }
             if case .pet = invite.conversation, pet.remoteVoiceCallID == id { await pet.stopVoice(drainAnnouncements: false) }
-            if case .thread = invite.conversation, thread.usesPhoneAudio { await thread.end() }
+            // The thread target keeps media busy until teardown finishes. Release
+            // this device before the thread can run a requested callback.
             id = nil
+            if case .thread = invite.conversation, thread.usesPhoneAudio { await thread.end() }
         }
     }
 

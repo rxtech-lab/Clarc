@@ -152,10 +152,12 @@ struct AgentHubSidebar: View {
         activity: AgentActivity = .idle, tint: Color? = nil, jobs: Int = 0,
         select: @escaping () -> Void, @ViewBuilder tag: () -> Tag, @ViewBuilder extraActions: () -> Extra
     ) -> some View {
-        HStack(spacing: 10) {
-            AgentEditAvatar(agent, size: 34, pose: activity.avatarPose, tint: tint ?? ClaudeTheme.accent,
-                            status: activity.avatarStatus, animated: selected || activity != .idle)
-            Button(action: select) {
+        Button(action: select) {
+            HStack(spacing: 10) {
+                AgentManagementUI.AgentAvatarView(
+                    avatar: agent.avatar, activity: activity.avatarPose, size: 34, tint: tint ?? ClaudeTheme.accent,
+                    animated: selected || activity != .idle, status: activity.avatarStatus
+                )
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(agent.name)
@@ -178,14 +180,14 @@ struct AgentHubSidebar: View {
                         }
                     }
                 }
-                .contentShape(Rectangle())
             }
-            .accessibilityIdentifier(identifier)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall).fill(selected ? ClaudeTheme.sidebarItemSelected : .clear))
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall).fill(selected ? ClaudeTheme.sidebarItemSelected : .clear))
         .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
         .contextMenu {
             AgentActionList(agent)
             extraActions()
