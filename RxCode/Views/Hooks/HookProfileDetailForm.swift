@@ -419,8 +419,8 @@ private struct HookLifecycleDiagram: View {
     private func foreground(for role: NodeRole) -> Color {
         switch role {
         case .hook: return ClaudeTheme.textOnAccent
-        case .success: return .green
-        case .failure: return .orange
+        case .success: return ClaudeTheme.semanticForeground(ClaudeTheme.statusSuccess, on: ClaudeTheme.surfaceSecondary)
+        case .failure: return ClaudeTheme.semanticForeground(ClaudeTheme.statusWarning, on: ClaudeTheme.surfaceSecondary)
         case .agent, .neutral: return ClaudeTheme.textSecondary
         }
     }
@@ -428,8 +428,8 @@ private struct HookLifecycleDiagram: View {
     private func background(for role: NodeRole) -> Color {
         switch role {
         case .hook: return ClaudeTheme.accent
-        case .success: return Color.green.opacity(0.12)
-        case .failure: return Color.orange.opacity(0.12)
+        case .success: return ClaudeTheme.statusSuccess.opacity(0.12)
+        case .failure: return ClaudeTheme.statusWarning.opacity(0.12)
         case .agent: return ClaudeTheme.surfaceTertiary
         case .neutral: return ClaudeTheme.surfacePrimary
         }
@@ -438,8 +438,8 @@ private struct HookLifecycleDiagram: View {
     private func border(for role: NodeRole) -> Color {
         switch role {
         case .hook: return .clear
-        case .success: return Color.green.opacity(0.4)
-        case .failure: return Color.orange.opacity(0.4)
+        case .success: return ClaudeTheme.statusSuccess.opacity(0.4)
+        case .failure: return ClaudeTheme.statusWarning.opacity(0.4)
         case .agent, .neutral: return ClaudeTheme.border
         }
     }

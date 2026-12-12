@@ -99,7 +99,7 @@ private struct GeneralRouteWindowView: View {
 
     var body: some View {
         Group {
-            if windowState.conversationOpening != nil, windowState.generalRoute != .agents {
+            if windowState.conversationOpening?.isWithinBenchmark == false, windowState.generalRoute != .agents {
                 ConversationOpeningView()
             } else if isShowingRoute {
                 routeContent

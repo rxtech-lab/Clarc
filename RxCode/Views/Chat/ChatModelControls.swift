@@ -1,3 +1,4 @@
+import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
 import TipKit
@@ -28,7 +29,6 @@ struct ChatModelControls: View {
 
     @State private var isPresented = false
     @State private var choosingModel = false
-    @State private var hovered = false
 
     var body: some View {
         let (provider, model) = modelSelection
@@ -69,16 +69,8 @@ struct ChatModelControls: View {
                         .layoutPriority(1)
                 }
             }
-            .font(.system(size: ClaudeTheme.size(13), weight: .medium))
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .frame(minHeight: 28)
-            .background(.primary.opacity(hovered || isPresented ? 0.12 : 0.06), in: Capsule())
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .pointerCursorOnHover()
+        .buttonStyle(ComposerPillButtonStyle(isActive: isPresented))
         .help(summary)
         .accessibilityLabel(levels.isEmpty ? "Model" : "Model and thinking level")
         .accessibilityValue(summary)
@@ -124,6 +116,7 @@ struct ChatModelControls: View {
 
 private struct ComposerModelList: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.colorSchemeContrast) private var contrast
     let sections: [AgentModelSection]
     let selectedKey: String
     let goBack: (() -> Void)?
@@ -147,9 +140,17 @@ private struct ComposerModelList: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(sections) { section in
+                            if section.id != sections.first?.id {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(contrast == .increased ? 0.55 : 0.32))
+                                    .frame(height: 1)
+                                    .padding(.horizontal, 10)
+                                    .padding(.top, 8)
+                                    .accessibilityHidden(true)
+                            }
                             HStack {
                                 if let url = section.iconURL { ACPIconView(url: url, size: 14) }
-                                Text(section.title).font(.caption.weight(.semibold))
+                                Text(section.title).font(.subheadline.weight(.semibold))
                                 Spacer()
                                 if section.provider == .flowcy, appState.isSignedIn {
                                     Button("Reload Flowcy Models", systemImage: "arrow.clockwise") {

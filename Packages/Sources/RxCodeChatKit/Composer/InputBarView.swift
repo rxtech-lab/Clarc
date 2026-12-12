@@ -429,7 +429,8 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                 } label: {
                     Label("Resume", systemImage: "play.fill")
                 }
-                .controlSize(.small)
+                .buttonStyle(ComposerPillButtonStyle())
+                .fixedSize(horizontal: true, vertical: false)
                 .help("Resume the interrupted conversation")
                 .accessibilityIdentifier("resume-interrupted-turn")
             }

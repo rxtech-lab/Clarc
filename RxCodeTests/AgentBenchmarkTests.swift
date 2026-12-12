@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 import RxCodeCore
 @testable import RxCode
 
@@ -33,6 +34,67 @@ extension CodingPlanTests {
         XCTAssertNotNil(AgentBenchmark(prompt: "Compare", team: [team[0], saved]))
         XCTAssertTrue(saved.request(for: "Compare").contains("Use plain English."))
         XCTAssertTrue(saved.request(for: "Compare").hasSuffix("Compare"))
+    }
+
+    func testSwitchingBenchmarkChatsKeepsWorkspaceDuringTranscriptLoad() async throws {
+        let run = UUID()
+        let first = ChatSession(id: "benchmark-first", projectId: project.id, agentProvider: .codex,
+                                worktreePath: repo.path, threadLabel: "Benchmark · Codex", benchmarkID: run)
+        let second = ChatSession(id: "benchmark-second", projectId: project.id,
+                                 messages: [ChatMessage(role: .assistant, content: "Second answer")],
+                                 agentProvider: .claudeCode, worktreePath: repo.path,
+                                 threadLabel: "Benchmark · Claude Code", benchmarkID: run)
+        let missing = ChatSession(id: "benchmark-missing", projectId: project.id, benchmarkID: run)
+        let other = ChatSession(id: "other-benchmark", projectId: project.id, benchmarkID: UUID())
+        state.allSessionSummaries = [first, second, missing, other].map(\.summary)
+        state.threadStore.upsert(first.summary)
+        await persistence.stubFullSession(second)
+        window.isInitialized = true
+        window.selectedProject = project
+        window.generalRoute = nil
+        window.currentSessionId = first.id
+
+        state.selectSession(id: second.id, in: window)
+        XCTAssertEqual(window.conversationOpening?.isWithinBenchmark, true)
+        XCTAssertEqual(window.currentSessionId, first.id)
+        if let path = ProcessInfo.processInfo.environment["RXCODE_BENCHMARK_PNG"] {
+            let captureWindow = WindowState()
+            captureWindow.currentSessionId = first.id
+            captureWindow.conversationOpening = window.conversationOpening
+            let root = CodingPlanChatSurface(chat: EmptyView(), sessionID: first.id)
+                .environment(state).environment(captureWindow)
+                .background(ClaudeTheme.background).preferredColorScheme(.dark)
+                .frame(width: 980, height: 480)
+            let host = NSHostingController(rootView: root)
+            let panel = NSWindow(contentViewController: host)
+            panel.isReleasedWhenClosed = false
+            panel.orderBack(nil)
+            defer { panel.close() }
+            try await Task.sleep(for: .milliseconds(250))
+            let view = host.view
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: path))
+        }
+        for _ in 0..<50 where window.conversationOpening != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(window.conversationOpening)
+        XCTAssertEqual(window.currentSessionId, second.id)
+        XCTAssertEqual(state.messages(in: window).map(\.content), ["Second answer"])
+
+        state.selectSession(id: missing.id, in: window)
+        for _ in 0..<50 where window.conversationOpening != .benchmarkMemberUnavailable {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(window.conversationOpening, .benchmarkMemberUnavailable)
+        XCTAssertEqual(window.currentSessionId, second.id)
+
+        state.selectSession(id: other.id, in: window)
+        XCTAssertEqual(window.conversationOpening?.isWithinBenchmark, false)
+        state.selectSession(id: second.id, in: window)
+        XCTAssertNil(window.conversationOpening)
     }
 
     private func initializeBenchmarkRepo() async throws {

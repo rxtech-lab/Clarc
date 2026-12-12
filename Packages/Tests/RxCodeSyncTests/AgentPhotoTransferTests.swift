@@ -34,6 +34,23 @@ struct AgentPhotoTransferTests {
         #expect(bytes != png as Data)
     }
 
+    @Test("Attachment registration accepts Flowcy dates and remains compatible with paired clients")
+    func registrationExpiry() throws {
+        let decoder = JSONDecoder()
+        let isoDate = Data(#"{"ticket":"fixture","upload":{"url":"https://example.com/upload","headers":{}},"expiresAt":"2026-12-20T12:34:56.123Z"}"#.utf8)
+        let registration = try decoder.decode(AgentAttachmentTransfer.Registration.self, from: isoDate)
+        let seconds = try #require(registration.expiresAt)
+        #expect(abs(seconds - 1_797_770_096.123) < 0.001)
+
+        struct LegacyExpiry: Decodable { let expiresAt: TimeInterval }
+        let encoded = try JSONEncoder().encode(registration)
+        #expect(try decoder.decode(LegacyExpiry.self, from: encoded).expiresAt == seconds)
+        #expect(try decoder.decode(AgentAttachmentTransfer.Registration.self, from: encoded).expiresAt == seconds)
+
+        let withoutExpiry = Data(#"{"ticket":"fixture","upload":{"url":"https://example.com/upload","headers":{}}}"#.utf8)
+        #expect(try decoder.decode(AgentAttachmentTransfer.Registration.self, from: withoutExpiry).expiresAt == nil)
+    }
+
     @Test("Encrypted photo metadata survives session updates and old attachment JSON still decodes")
     func interoperablePhotoMetadata() throws {
         let reference = AgentPhotoReference(ticket: "fixture", key: Data(repeating: 17, count: 32),
@@ -128,7 +145,7 @@ private final class PhotoStorage: Sendable {
            request["purpose"] as? String == "agent_photo", let size = request["size"] as? Int, size > 28 {
             return try? JSONSerialization.data(withJSONObject: [
                 "ticket": "fixture-agent-photo",
-                "expiresAt": expiry.timeIntervalSince1970,
+                "expiresAt": expiry.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
                 "upload": ["url": url.absoluteString, "headers": ["X-Test-Encrypted-Length": String(size)]]
             ])
         }

@@ -85,10 +85,35 @@ struct ThreadTemporaryFilesTests {
         let selection = await service.candidates(messages: messages, through: .now)
         #expect(selection.count == 1)
         #expect(await service.moveToTrash(selection, messages: transcript("pwd"), through: .now).isEmpty)
+        #expect(await service.delete(selection, messages: transcript("pwd"), through: .now).isEmpty)
         try FileManager.default.moveItem(at: path, to: root.appending(component: "previous"))
         try Data("second".utf8).write(to: path)
         #expect(await service.moveToTrash(selection, messages: messages, through: .now).isEmpty)
+        #expect(await service.delete(selection, messages: messages, through: .now).isEmpty)
         #expect(try Data(contentsOf: path) == Data("second".utf8))
+    }
+
+    @Test func permanentDeleteRemovesConfirmedItemsWithoutFollowingSymlinks() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = root.appending(component: "outside")
+        try directory(outside)
+        let sentinel = outside.appending(component: "keep.txt")
+        try Data("keep".utf8).write(to: sentinel)
+        let messages = transcript("cat /tmp/rx-legacy")
+        let folder = service.workspace(for: messages[0].id)
+        try directory(folder)
+        try FileManager.default.createSymbolicLink(at: folder.appending(component: "link"), withDestinationURL: outside)
+        let legacyFile = root.appending(component: "rx-legacy")
+        try Data("temp".utf8).write(to: legacyFile)
+        let items = await service.candidates(messages: messages, through: .now)
+        #expect(items.count == 2)
+        #expect(await service.delete(items, messages: messages, through: .now, canDelete: { false }).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        let deleted = await service.delete(items, messages: messages, through: .now)
+        #expect(Set(deleted.map(\.id)) == Set(items.map(\.id)))
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(!FileManager.default.fileExists(atPath: legacyFile.path))
+        #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
     }
 
     @Test func exposesOnlyListingAsReadOnly() {

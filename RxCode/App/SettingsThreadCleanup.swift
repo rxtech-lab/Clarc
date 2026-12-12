@@ -72,18 +72,18 @@ struct SettingsThreadCleanup {
         return threads
     }
 
-    func trash(_ threads: [Thread]) async -> Set<String> {
-        var moved = Set<String>()
+    func delete(_ threads: [Thread]) async -> Set<String> {
+        var deleted = Set<String>()
         for thread in threads {
             guard !Task.isCancelled else { break }
-            let remaining = thread.items.filter { !moved.contains($0.id) }
+            let remaining = thread.items.filter { !deleted.contains($0.id) }
             guard !remaining.isEmpty,
                   let workspace = workspaces.first(where: { $0.state.activeWorkspace.id == thread.id.workspace }),
                   let summary = workspace.summaries.first(where: { $0.id == thread.id.session }),
                   let scope = await scope(for: summary, in: workspace) else { continue }
-            moved.formUnion(await scope.trash(remaining).map(\.id))
+            deleted.formUnion(await scope.delete(remaining).map(\.id))
         }
-        return moved
+        return deleted
     }
 
     private func scope(for summary: ChatSession.Summary, in workspace: Workspace) async -> AppState.CleanupScope? {

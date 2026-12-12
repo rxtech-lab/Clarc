@@ -226,8 +226,17 @@ public enum ConversationRequest: Equatable, Sendable {
 }
 
 public enum ConversationOpening: Equatable, Sendable {
-    case loading(id: String, projectID: UUID?, inAgents: Bool)
+    case loading(id: String, projectID: UUID?, inAgents: Bool, inBenchmark: Bool = false)
     case unavailable
+    case benchmarkMemberUnavailable
+
+    public var isWithinBenchmark: Bool {
+        switch self {
+        case .loading(_, _, _, let inBenchmark): inBenchmark
+        case .unavailable: false
+        case .benchmarkMemberUnavailable: true
+        }
+    }
 }
 
 @Observable

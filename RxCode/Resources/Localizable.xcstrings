@@ -1636,6 +1636,9 @@
     "%lld percent" : {
 
     },
+    "%lld points" : {
+
+    },
     "%lld projects" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3827,6 +3830,9 @@
 
     },
     "Agent histories" : {
+
+    },
+    "Agent histories width" : {
 
     },
     "Agent Media Tools" : {
@@ -6971,6 +6977,9 @@
     "Choose an integration" : {
 
     },
+    "Choose another agent from the benchmark history." : {
+
+    },
     "Choose another conversation from history or start a new chat." : {
 
     },
@@ -7406,9 +7415,6 @@
     "Clear All Messages…" : {
 
     },
-    "Clear All…" : {
-
-    },
     "Clear Cached Data" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7545,16 +7551,7 @@
     "Clear Task" : {
 
     },
-    "Clear temporary files for %@" : {
-
-    },
-    "Clear temporary files from one thread or all workspaces. Active threads are skipped. Chats and attachments stay in RxCode." : {
-
-    },
     "Clear Terminal" : {
-
-    },
-    "Clear…" : {
 
     },
     "Click + in the toolbar to add one." : {
@@ -10934,6 +10931,9 @@
     "Delete all user-global memories shared by pets and workspaces on this Mac, plus this workspace's project and pet memories? Other workspaces' project memories and voice transcripts are unchanged. This action cannot be undone." : {
 
     },
+    "Delete All…" : {
+
+    },
     "Delete Branch" : {
 
     },
@@ -11223,6 +11223,12 @@
           }
         }
       }
+    },
+    "Delete temporary files for %@" : {
+
+    },
+    "Delete temporary files?" : {
+
     },
     "Delete the generated briefing for %@ on %@ from %@? Thread summaries will remain available." : {
       "localizations" : {
@@ -19723,9 +19729,6 @@
         }
       }
     },
-    "Move temporary files to Trash?" : {
-
-    },
     "Move this task to In Progress when every linked task reaches Pending Review or Done" : {
       "localizations" : {
         "zh-Hans" : {
@@ -23936,6 +23939,9 @@
           }
         }
       }
+    },
+    "Permanently delete temporary files from one thread or all workspaces. Active threads are skipped. Chats and attachments stay in RxCode." : {
+
     },
     "Permission" : {
 
@@ -31470,7 +31476,7 @@
     "Some items could not be moved" : {
 
     },
-    "Some items couldn’t be moved" : {
+    "Some items couldn’t be deleted" : {
 
     },
     "Something Went Wrong" : {
@@ -34150,13 +34156,13 @@
     "This month" : {
 
     },
-    "This moves the listed files and entire folders for %@ to Trash. Other threads may use these files. Empty Trash in Finder to reclaim disk space." : {
-
-    },
     "This passage was added." : {
 
     },
     "This permanently deletes the group and its message history." : {
+
+    },
+    "This permanently deletes the listed files and entire folders for %@. Other threads may use these files. This action cannot be undone." : {
 
     },
     "This profile has no extensions." : {

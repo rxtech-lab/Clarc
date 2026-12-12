@@ -1,77 +1,131 @@
 import RxCodeCore
 import SwiftUI
 
-/// "Hooks" section embedded in the General settings tab. Hooks are per-project,
-/// so this offers a project picker and opens the split-pane editor as a sheet.
 struct HooksSettingsSection: View {
-    @Environment(AppState.self) private var appState
+    @State private var showingHooks = false
 
-    @State private var selectedProjectId: UUID?
-    @State private var showEditor = false
-
-    private var selectedProject: Project? {
-        guard let id = selectedProjectId else { return appState.projects.first }
-        return appState.projects.first { $0.id == id } ?? appState.projects.first
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Hooks")
+                    .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
+                Text("Run commands or built-in actions when a session starts or stops. Hooks are configured per project.")
+                    .font(.system(size: ClaudeTheme.size(11)))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Manage Hooks…") { showingHooks = true }
+                .accessibilityIdentifier("manage-hooks")
+        }
+        .sheet(isPresented: $showingHooks) {
+            ProjectHooksSheet()
+        }
     }
+}
 
-    private var hookCount: Int {
-        guard let project = selectedProject else { return 0 }
-        return appState.hookProfiles(for: project.id).count
+private struct ProjectHooksSheet: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var projectID: UUID?
+    @State private var hoveredID: UUID?
+
+    private var projects: [Project] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return appState.projects.filter {
+            query.isEmpty || $0.name.localizedStandardContains(query) || $0.path.localizedStandardContains(query)
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Hooks")
-                .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
-
-            Text("Run commands or built-in actions when a session starts or stops. Hooks are configured per project.")
-                .font(.system(size: ClaudeTheme.size(11)))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if appState.projects.isEmpty {
-                Text("Add a project to configure hooks.")
-                    .font(.system(size: ClaudeTheme.size(12)))
-                    .foregroundStyle(ClaudeTheme.textTertiary)
-            } else {
-                HStack(spacing: 10) {
-                    Picker("Project", selection: Binding(
-                        get: { selectedProject?.id },
-                        set: { selectedProjectId = $0 }
-                    )) {
-                        ForEach(appState.projects) { project in
-                            Text(project.name).tag(UUID?.some(project.id))
-                        }
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Project Hooks").font(.headline)
+                        Text("Select a Project").font(.subheadline).foregroundStyle(ClaudeTheme.textSecondary)
                     }
-                    .labelsHidden()
-                    .frame(maxWidth: 240)
-
-                    Spacer(minLength: 0)
-
-                    if hookCount > 0 {
-                        Text("^[\(hookCount) hook](inflect: true)")
-                            .font(.system(size: ClaudeTheme.size(11)))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                    Spacer()
+                    if !appState.projects.isEmpty {
+                        TextField("Search", text: $search)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 220)
                     }
-
-                    Button("Manage Hooks…") {
-                        showEditor = true
-                    }
-                    .disabled(selectedProject == nil)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+                ClaudeThemeDivider()
+                projectList.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+            .navigationDestination(item: $projectID) { id in
+                if let project = appState.projects.first(where: { $0.id == id }) {
+                    HookConfigurationsView(project: project) { dismiss() }
+                        .id(id)
+                } else {
+                    ContentUnavailableView("Project Unavailable", systemImage: "folder.badge.questionmark")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
-        .task(id: selectedProject?.id) {
-            if let project = selectedProject {
-                await appState.ensureHookProfilesLoaded(for: project.id)
+        .frame(minWidth: 760, idealWidth: 820, maxWidth: .infinity,
+               minHeight: 560, idealHeight: 620, maxHeight: .infinity)
+        .foregroundStyle(ClaudeTheme.textPrimary, ClaudeTheme.textSecondary, ClaudeTheme.textTertiary)
+    }
+
+    @ViewBuilder private var projectList: some View {
+        if appState.projects.isEmpty {
+            ContentUnavailableView("No Projects", systemImage: "folder",
+                                   description: Text("Add a project to configure hooks."))
+        } else {
+            let matches = projects
+            if matches.isEmpty {
+                ContentUnavailableView.search(text: search)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(matches) { project in
+                            projectRow(project)
+                        }
+                    }
+                    .padding(10)
+                }
             }
         }
-        .sheet(isPresented: $showEditor) {
-            if let project = selectedProject {
-                HookConfigurationsView(project: project)
-                    .environment(appState)
+    }
+
+    private func projectRow(_ project: Project) -> some View {
+        Button { projectID = project.id } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "folder")
+                    .font(.title2)
+                    .foregroundStyle(ClaudeTheme.accentText)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(project.name).fontWeight(.medium)
+                    Text((project.path as NSString).abbreviatingWithTildeInPath)
+                        .font(.caption)
+                        .foregroundStyle(ClaudeTheme.textSecondary)
+                }
+                .lineLimit(1)
+                .truncationMode(.middle)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold())
+                    .foregroundStyle(ClaudeTheme.textTertiary)
             }
+            .padding(10)
+            .background(hoveredID == project.id ? ClaudeTheme.sidebarItemHover : .clear,
+                        in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { hoveredID = $0 ? project.id : nil }
+        .accessibilityIdentifier("hook-project-\(project.id)")
     }
 }

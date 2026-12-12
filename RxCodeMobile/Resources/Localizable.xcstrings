@@ -5230,9 +5230,6 @@
         }
       }
     },
-    "Edit the transcribed text" : {
-
-    },
     "Edit this view's Swift filter in RxCode on your Mac." : {
 
     },
@@ -6164,9 +6161,6 @@
 
     },
     "Finished" : {
-
-    },
-    "Finishing…" : {
 
     },
     "Fix Check Error" : {
@@ -8005,12 +7999,6 @@
         }
       }
     },
-    "Microphone sound level" : {
-
-    },
-    "Microphone stopped" : {
-
-    },
     "Midnight" : {
 
     },
@@ -9131,9 +9119,6 @@
         }
       }
     },
-    "No speech detected" : {
-
-    },
     "No status" : {
       "localizations" : {
         "en" : {
@@ -9700,9 +9685,6 @@
           }
         }
       }
-    },
-    "On-device language availability depends on your device and installed dictation languages. Audio is never sent to a speech recognition server." : {
-
     },
     "Only" : {
 
@@ -10742,12 +10724,6 @@
     "Reconnecting…" : {
 
     },
-    "Recorded audio waveform" : {
-
-    },
-    "Recording duration" : {
-
-    },
     "Refresh" : {
       "localizations" : {
         "en" : {
@@ -11242,9 +11218,6 @@
           }
         }
       }
-    },
-    "Requesting permission…" : {
-
     },
     "Rescan Workflows" : {
 
@@ -12500,9 +12473,6 @@
     "Send this assignment again?" : {
 
     },
-    "Send Voice Message" : {
-
-    },
     "Sending to your Mac…" : {
 
     },
@@ -13262,9 +13232,6 @@
           }
         }
       }
-    },
-    "Stop Recording" : {
-
     },
     "Stop watching %@?" : {
 

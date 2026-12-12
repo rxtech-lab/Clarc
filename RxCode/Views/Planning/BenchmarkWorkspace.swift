@@ -8,9 +8,16 @@ struct BenchmarkWorkspace<Chat: View>: View {
     let chat: Chat
     let benchmarkID: UUID
     let baseCommit: String?
+    @AppStorage("benchmarkHistoryWidth") private var historyWidth = 300.0
+    @GestureState private var dividerTranslation: CGFloat = 0
     @State private var comparing = false
     @State private var picking = false
     @State private var deleting: ChatSession.Summary?
+
+    private let minimumHistoryWidth: CGFloat = 160
+    private let maximumHistoryWidth: CGFloat = 420
+    private let minimumChatWidth: CGFloat = 450
+    private let dividerWidth: CGFloat = 7
 
     var body: some View {
         // Observe provider ID promotion and new activity without losing team order.
@@ -18,11 +25,7 @@ struct BenchmarkWorkspace<Chat: View>: View {
             .sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
         GeometryReader { proxy in
             if proxy.size.width >= 680 {
-                HSplitView {
-                    histories(chats)
-                        .frame(minWidth: 160, idealWidth: 196, maxWidth: 280, maxHeight: .infinity)
-                    chat.frame(minWidth: 450, maxWidth: .infinity, maxHeight: .infinity)
-                }
+                splitWorkspace(chats, width: proxy.size.width)
             } else {
                 VStack(spacing: 0) {
                     HStack {
@@ -41,7 +44,7 @@ struct BenchmarkWorkspace<Chat: View>: View {
                     }
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     Divider()
-                    chat
+                    chatPane
                 }
             }
         }
@@ -74,6 +77,58 @@ struct BenchmarkWorkspace<Chat: View>: View {
                 }
             }
             .frame(minWidth: 740, idealWidth: 960, maxWidth: .infinity, minHeight: 490, idealHeight: 600, maxHeight: .infinity)
+        }
+    }
+
+    private func splitWorkspace(_ chats: [ChatSession.Summary], width: CGFloat) -> some View {
+        let maximum = min(maximumHistoryWidth, width - dividerWidth - minimumChatWidth)
+        let start = min(max(CGFloat(historyWidth), minimumHistoryWidth), maximum)
+
+        func resizedWidth(_ translation: CGFloat) -> CGFloat {
+            min(max(start + translation, minimumHistoryWidth), maximum)
+        }
+
+        func saveWidth(_ translation: CGFloat) {
+            let resized = resizedWidth(translation)
+            if resized != start { historyWidth = Double(resized) }
+        }
+
+        return HStack(spacing: 0) {
+            histories(chats)
+                .frame(width: resizedWidth(dividerTranslation))
+                .frame(maxHeight: .infinity)
+            Color.clear
+                .frame(width: dividerWidth)
+                .overlay { Divider() }
+                .contentShape(Rectangle())
+                .pointerStyle(.columnResize)
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($dividerTranslation) { value, translation, transaction in
+                        translation = value.translation.width
+                        transaction.animation = nil
+                    }
+                    .onEnded { saveWidth($0.translation.width) })
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Agent histories width")
+                .accessibilityValue("\(Int(start.rounded())) points")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: saveWidth(24)
+                    case .decrement: saveWidth(-24)
+                    @unknown default: break
+                    }
+                }
+            chatPane.frame(minWidth: minimumChatWidth, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: width)
+    }
+
+    @ViewBuilder
+    private var chatPane: some View {
+        if window.conversationOpening?.isWithinBenchmark == true {
+            ConversationOpeningView()
+        } else {
+            chat
         }
     }
 
@@ -154,7 +209,7 @@ struct BenchmarkWorkspace<Chat: View>: View {
     private func open(_ chat: ChatSession.Summary) {
         comparing = false
         picking = false
-        guard chat.id != window.currentSessionId else { return }
+        guard chat.id != window.currentSessionId || window.conversationOpening?.isWithinBenchmark == true else { return }
         app.selectSession(id: chat.id, inAgents: window.showsWorkspaceConversation, in: window)
     }
 }

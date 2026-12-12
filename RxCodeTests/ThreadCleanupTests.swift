@@ -138,8 +138,8 @@ extension ThreadCleanupTests {
         XCTAssertNil(state.sessionStates[saved.id])
         state.updateState(live.id) { $0.isStreaming = true }
         state.updateState("busy") { $0.messages.append(contentsOf: saved.messages) }
-        let moved = await catalog.trash(rows)
-        XCTAssertTrue(moved.isEmpty)
+        let deleted = await catalog.delete(rows)
+        XCTAssertTrue(deleted.isEmpty)
         XCTAssertTrue(folders.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
     }
 
@@ -157,13 +157,13 @@ extension ThreadCleanupTests {
         let rows = await catalog.scan { _, _ in }
         XCTAssertEqual(rows.count, 3)
         let first = try XCTUnwrap(rows.first { $0.id.session == "thread-0" })
-        let one = await catalog.trash([first])
+        let one = await catalog.delete([first])
         XCTAssertEqual(one, Set(first.items.map(\.id)))
         XCTAssertFalse(FileManager.default.fileExists(atPath: folders[0].path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: folders[1].path))
         try FileManager.default.removeItem(at: folders[2])
         try FileManager.default.createDirectory(at: folders[2], withIntermediateDirectories: false)
-        let all = await catalog.trash(rows)
+        let all = await catalog.delete(rows)
         XCTAssertEqual(all.count, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folders[1].path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: folders[2].path))

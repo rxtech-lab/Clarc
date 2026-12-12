@@ -341,7 +341,7 @@ struct MainView: View {
         Group {
             if windowState.generalRoute == .agents {
                 AgentHubView()
-            } else if windowState.conversationOpening != nil {
+            } else if windowState.conversationOpening?.isWithinBenchmark == false {
                 ConversationOpeningView()
             } else if windowState.showingTasks {
                 TaskBoardView()

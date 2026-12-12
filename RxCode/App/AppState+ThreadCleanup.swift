@@ -36,6 +36,12 @@ extension AppState {
                 items, messages: messages, through: end, protectedPaths: protectedPaths, activeThreads: activeThreads
             )
         }
+
+        func delete(_ items: [ThreadTemporaryFiles.Item]) async -> [ThreadTemporaryFiles.Item] {
+            await ThreadTemporaryFiles().delete(
+                items, messages: messages, through: end, protectedPaths: protectedPaths, activeThreads: activeThreads
+            )
+        }
     }
 
     func cleanupScope(for sessionKey: String, requestingStream: UUID? = nil) -> CleanupScope? {

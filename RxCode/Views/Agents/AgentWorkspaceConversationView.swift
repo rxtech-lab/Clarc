@@ -95,7 +95,13 @@ struct ConversationOpeningView: View {
 
     var body: some View {
         Group {
-            if window.conversationOpening == .unavailable {
+            if window.conversationOpening == .benchmarkMemberUnavailable {
+                ContentUnavailableView(
+                    "Conversation Unavailable", systemImage: "bubble.left.and.exclamationmark.bubble.right",
+                    description: Text("Choose another agent from the benchmark history.")
+                )
+                .accessibilityIdentifier("conversation-unavailable")
+            } else if window.conversationOpening == .unavailable {
                 ContentUnavailableView {
                     Label("Conversation Unavailable", systemImage: "bubble.left.and.exclamationmark.bubble.right")
                 } description: {

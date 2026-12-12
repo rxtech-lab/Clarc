@@ -183,7 +183,7 @@ struct AgentHubView: View {
 
     @ViewBuilder
     private var pageContent: some View {
-        if window.conversationOpening != nil {
+        if window.conversationOpening?.isWithinBenchmark == false {
             ConversationOpeningView()
         } else if window.agentHubEntryRequested {
             ProgressView()

@@ -114,27 +114,55 @@ public struct ThreadTemporaryFiles: Sendable {
     }
 
     /// Manual cleanup requires confirmation. Opt-in hooks may select only managed
-    /// scratch folders. Recheck identities and protected paths before moving.
+    /// scratch folders. Recheck identities and protected paths before removing.
     @concurrent public func moveToTrash(
         _ selected: [Item], messages: [ChatMessage], through end: Date,
         protectedPaths: [String] = [], activeThreads: [[ChatMessage]] = [],
         canMove: (@MainActor @Sendable () -> Bool)? = nil
     ) async -> [Item] {
+        await remove(
+            selected, permanently: false, messages: messages, through: end,
+            protectedPaths: protectedPaths, activeThreads: activeThreads, canProceed: canMove
+        )
+    }
+
+    /// Permanently deletes confirmed temporary items after rechecking identities
+    /// and protected paths.
+    @concurrent public func delete(
+        _ selected: [Item], messages: [ChatMessage], through end: Date,
+        protectedPaths: [String] = [], activeThreads: [[ChatMessage]] = [],
+        canDelete: (@MainActor @Sendable () -> Bool)? = nil
+    ) async -> [Item] {
+        await remove(
+            selected, permanently: true, messages: messages, through: end,
+            protectedPaths: protectedPaths, activeThreads: activeThreads, canProceed: canDelete
+        )
+    }
+
+    @concurrent private func remove(
+        _ selected: [Item], permanently: Bool, messages: [ChatMessage], through end: Date,
+        protectedPaths: [String], activeThreads: [[ChatMessage]],
+        canProceed: (@MainActor @Sendable () -> Bool)?
+    ) async -> [Item] {
         let current = await candidates(
             messages: messages, through: end, protectedPaths: protectedPaths, activeThreads: activeThreads,
             managedOnly: selected.allSatisfy(\.isManaged)
         )
-        var moved = [Item]()
+        var removed = [Item]()
         for item in selected {
-            if let canMove, await !canMove() { break }
+            if let canProceed, await !canProceed() { break }
             guard !Task.isCancelled, current.contains(item),
                   Item(url: item.url, managed: item.isManaged, since: .distantPast, until: .distantFuture) == item else { continue }
             do {
-                try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
-                moved.append(item)
+                if permanently {
+                    try FileManager.default.removeItem(at: item.url)
+                } else {
+                    try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
+                }
+                removed.append(item)
             } catch { continue }
         }
-        return moved
+        return removed
     }
 }
 #endif

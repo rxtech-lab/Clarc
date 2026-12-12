@@ -14,7 +14,7 @@ struct TemporaryFilesSheet: View {
     @State private var sizes = [String: Int64]()
     @State private var measuring = false
     @State private var selection = [Thread]()
-    @State private var moving = false
+    @State private var deleting = false
     @State private var skipped = 0
 
     private var itemIDs: Set<String> { Set(threads.flatMap { $0.items.map(\.id) }) }
@@ -22,7 +22,7 @@ struct TemporaryFilesSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Text("Clear temporary files from one thread or all workspaces. Active threads are skipped. Chats and attachments stay in RxCode.")
+                Text("Permanently delete temporary files from one thread or all workspaces. Active threads are skipped. Chats and attachments stay in RxCode.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -41,7 +41,7 @@ struct TemporaryFilesSheet: View {
                             .monospacedDigit()
                     }
                     Spacer()
-                    Button("Clear All…", role: .destructive) { selection = threads }
+                    Button("Delete All…", role: .destructive) { selection = threads }
                         .disabled(threads.isEmpty)
                 }
                 .disabled(scanning)
@@ -51,31 +51,31 @@ struct TemporaryFilesSheet: View {
             .navigationTitle("Temporary Files")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.disabled(moving)
+                    Button("Done") { dismiss() }.disabled(deleting)
                 }
             }
-            .disabled(moving)
+            .disabled(deleting)
             .overlay {
-                if moving {
-                    ProgressView("Moving to Trash…")
+                if deleting {
+                    ProgressView("Deleting…")
                         .padding(24)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                 }
             }
         }
         .frame(width: 640, height: 460)
-        .interactiveDismissDisabled(moving)
+        .interactiveDismissDisabled(deleting)
         .task(id: scanID) { await scan() }
-        .alert("Move temporary files to Trash?", isPresented: Binding(
+        .alert("Delete temporary files?", isPresented: Binding(
             get: { !selection.isEmpty }, set: { if !$0 { selection = [] } }
         ), presenting: selection) { requested in
             Button("Cancel", role: .cancel) {}
-            Button("Move to Trash", role: .destructive) { clear(requested) }
+            Button("Delete", role: .destructive) { delete(requested) }
         } message: { requested in
             let target = requested.count == 1 ? "“\(requested[0].title)”" : "all \(requested.count) listed threads"
-            Text("This moves the listed files and entire folders for \(target) to Trash. Other threads may use these files. Empty Trash in Finder to reclaim disk space.")
+            Text("This permanently deletes the listed files and entire folders for \(target). Other threads may use these files. This action cannot be undone.")
         }
-        .alert("Some items couldn’t be moved", isPresented: Binding(
+        .alert("Some items couldn’t be deleted", isPresented: Binding(
             get: { skipped > 0 }, set: { if !$0 { skipped = 0 } }
         )) {
             Button("Refresh") { scanID = UUID() }
@@ -119,9 +119,9 @@ struct TemporaryFilesSheet: View {
                         Spacer()
                         Text(formattedSize(Set(thread.items.map(\.id))))
                             .foregroundStyle(.secondary).monospacedDigit()
-                        Button("Clear…", role: .destructive) { selection = [thread] }
+                        Button("Delete…", role: .destructive) { selection = [thread] }
                             .buttonStyle(.bordered)
-                            .accessibilityLabel("Clear temporary files for \(thread.title)")
+                            .accessibilityLabel("Delete temporary files for \(thread.title)")
                     }
                     .padding(.vertical, 5)
                 }
@@ -154,17 +154,17 @@ struct TemporaryFilesSheet: View {
         measuring = false
     }
 
-    private func clear(_ requested: [Thread]) {
-        moving = true
+    private func delete(_ requested: [Thread]) {
+        deleting = true
         Task {
-            let moved = await catalog().trash(requested)
+            let deleted = await catalog().delete(requested)
             // A shared /tmp reference can appear under more than one thread.
             for index in threads.indices {
-                threads[index].items.removeAll { moved.contains($0.id) }
+                threads[index].items.removeAll { deleted.contains($0.id) }
             }
             threads.removeAll { $0.items.isEmpty }
-            moving = false
-            skipped = Set(requested.flatMap { $0.items.map(\.id) }).subtracting(moved).count
+            deleting = false
+            skipped = Set(requested.flatMap { $0.items.map(\.id) }).subtracting(deleted).count
         }
     }
 }

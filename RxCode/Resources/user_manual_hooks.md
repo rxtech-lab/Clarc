@@ -7,9 +7,12 @@ commands when a turn finishes. Hooks are configured **per project**.
 
 ## Where to configure
 
-Open **Settings → General → Hooks**, choose a project, and click **Manage
-Hooks…**. The editor works like Run Configurations: a list of hooks on the left
-(grouped by trigger) and a detail form on the right. Each hook has a name, an
+Open **Settings → General → Hooks** and click **Manage Hooks…**. Select a
+project by name or path. Choose **Add Hook** to create the first hook, or
+select an existing hook on the left to edit it. Click **Apply** to save
+your changes for that project.
+
+Each hook has a name, an
 **Enabled** toggle, a **trigger**, and an **action**. Command hooks also have
 a shell **command**, an optional **working
 directory**, and reusable **environment presets** (manual key/value pairs or a
