@@ -277,7 +277,7 @@ struct AgentAvatarStudio: View {
             }
         case .cloud(let contact, let api, _):
             if let sprite = sprites[pose] {
-                CloudStickerView(agentID: contact.id, api: api, sprite: sprite, size: 258,
+                CloudStickerView(contact: status?.agent ?? contact, api: api, sprite: sprite, size: 258,
                                  playing: playing, frame: Int(frame)) {
                     DesktopCloudAgentAvatar(contact: status?.agent ?? contact, api: api, size: 150)
                 }

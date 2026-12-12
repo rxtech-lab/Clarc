@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Base64
 import android.util.Log
@@ -101,6 +102,14 @@ class RxCodeFirebaseMessagingService : FirebaseMessagingService() {
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .apply {
+                alert.agentAvatar?.let { avatar ->
+                    runCatching {
+                        val image = Base64.decode(avatar.webP, Base64.DEFAULT)
+                        BitmapFactory.decodeByteArray(image, 0, image.size)
+                    }.getOrNull()?.let { setLargeIcon(it) }
+                }
+            }
             .build()
         try {
             NotificationManagerCompat.from(this).notify(notifID, notification)

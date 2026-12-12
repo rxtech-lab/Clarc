@@ -93,7 +93,6 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     @State var messageHistory = ComposerMessageHistory()
     @State var recalledHistoryText: String?
     @State var textFieldLayoutID = 0
-    @State var measuredInputHeight: CGFloat = 20
     @State var inputHasMarkedText = false
     /// Queued messages whose "steer now" was declined by the running turn.
     /// Non-private because the queue UI lives in an InputBarView extension in

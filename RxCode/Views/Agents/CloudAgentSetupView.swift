@@ -1,3 +1,4 @@
+import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
 
@@ -13,7 +14,7 @@ struct CloudAgentSetupView: View {
     let api: CloudAgentClient
     let onUpdated: () async -> Void
 
-    private var skipKey: String { "cloudSetup.skipped.\(agent.userId ?? "").\(agent.id)" }
+    private var skipKey: String { agent.setupSkipKey }
 
     var body: some View {
         CloudProfileSheet(title: "Agent Setup", action: action) {

@@ -14,6 +14,21 @@ public extension CloudAgentClient {
     }
 }
 
+struct CloudTurnActivity: Decodable, Sendable {
+    let kind: String?
+    let status: String?
+    let createdAt: String?
+    let detail: JSONValue?
+
+    var readReceipt: CloudAgentReadReceipt? {
+        guard kind == "agent_turn", status == "pending", let createdAt,
+              detail?["triggerKind"]?.stringValue == "message",
+              let id = detail?["triggerId"]?.stringValue else { return nil }
+        let seq = detail?["triggerSeq"]?.numberValue.flatMap { Int(exactly: $0) }
+        return CloudAgentReadReceipt(messageId: id, seq: seq, readAt: createdAt)
+    }
+}
+
 private extension CloudAgentClient {
     typealias Events = AsyncStream<CloudConversationEvent>.Continuation
 
@@ -23,19 +38,13 @@ private extension CloudAgentClient {
     }
 
     struct SocketFrame: Decodable, Sendable {
-        struct Activity: Decodable, Sendable {
-            let id: String?
-            let kind: String?
-            let status: String?
-        }
-
         let type: String
         let conversationId: String?
         let seq: Int?
         let message: CloudMessage?
         let messageId: String?
         let clearedUpToSeq: Int?
-        let activity: Activity?
+        let activity: CloudTurnActivity?
         let code: Int?
         let error: String?
     }
@@ -44,6 +53,7 @@ private extension CloudAgentClient {
         let messages: [CloudMessage]
         let deletedMessageIds: [String]
         let isTyping: Bool?
+        let latestRead: CloudAgentReadReceipt?
     }
 
     enum SocketInput: Sendable {
@@ -110,6 +120,9 @@ private extension CloudAgentClient {
         reconciler: inout CloudConversationReconciler,
         continuation: Events
     ) {
+        if let receipt = history.latestRead, let event = reconciler.receiveRead(receipt) {
+            continuation.yield(event)
+        }
         let messages = reconciler.finishHistory(history.messages)
         emit(messages, reconciler: reconciler, continuation: continuation)
         if !history.deletedMessageIds.isEmpty {
@@ -200,6 +213,10 @@ private extension CloudAgentClient {
                                 continuation.yield(.cleared(upToSeq: upTo))
                             }
                         case "activity":
+                            if frame.conversationId == conversationId, let receipt = frame.activity?.readReceipt,
+                               let event = reconciler.receiveRead(receipt) {
+                                continuation.yield(event)
+                            }
                             if frame.activity?.kind == "agent_turn", let status = frame.activity?.status {
                                 continuation.yield(.typing(status == "pending"))
                             }
@@ -266,6 +283,7 @@ private extension CloudAgentClient {
         var messages: [CloudMessage] = []
         var deletedMessageIds: [String] = []
         var isTyping: Bool?
+        var latestRead: CloudAgentReadReceipt?
         var pageCursor = afterSeq
         var target: Int?
         var firstPage = true
@@ -279,7 +297,10 @@ private extension CloudAgentClient {
             if firstPage {
                 firstPage = false
                 if let deleted = page.deletedMessageIds { deletedMessageIds = deleted }
-                if let replyState = page.replyState { isTyping = replyState.isActive }
+                if let replyState = page.replyState {
+                    isTyping = replyState.isActive
+                    latestRead = replyState.latestRead
+                }
             }
             if target == nil { target = page.lastSeq }
             let current = page.messages.filter { $0.conversationId == conversationId }
@@ -288,7 +309,7 @@ private extension CloudAgentClient {
                   let end = current.map(\.seq).max(),
                   end > pageCursor,
                   target.map({ end < $0 }) ?? true else {
-                return CatchUpResult(messages: messages, deletedMessageIds: deletedMessageIds, isTyping: isTyping)
+                return CatchUpResult(messages: messages, deletedMessageIds: deletedMessageIds, isTyping: isTyping, latestRead: latestRead)
             }
             // This is only a page cursor. The subscription checkpoint advances in the reconciler.
             pageCursor = end

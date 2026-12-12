@@ -50,13 +50,25 @@ struct MobileAssistantPicker: View, Equatable {
     }
 
     var body: some View {
+        MobileAgentTitleButton(name: item.name, onOpen: onOpen) {
+            item.avatar(size: 40)
+        }
+    }
+}
+
+struct MobileAgentTitleButton<Avatar: View>: View {
+    let name: String
+    let onOpen: () -> Void
+    @ViewBuilder let avatar: () -> Avatar
+
+    var body: some View {
         Button {
             MobileHaptics.buttonTap()
             onOpen()
         } label: {
             HStack(spacing: 6) {
-                item.avatar(size: 40)
-                Text(item.name)
+                avatar()
+                Text(name)
                     .font(.headline)
                     .foregroundStyle(.primary)
                 Image(systemName: "chevron.down")
@@ -67,7 +79,7 @@ struct MobileAssistantPicker: View, Equatable {
             .contentShape(Rectangle())
         }
         .accessibilityLabel("Switch Agent")
-        .accessibilityValue(item.name)
+        .accessibilityValue(name)
         .accessibilityIdentifier("assistant-picker")
     }
 }

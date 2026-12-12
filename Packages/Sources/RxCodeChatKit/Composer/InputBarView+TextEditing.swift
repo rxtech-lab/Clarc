@@ -7,35 +7,28 @@ import RxCodeCore
 extension InputBarView {
     @ViewBuilder
     var inputTextField: some View {
-        let editor = IMETextView(
-            text: Bindable(windowState).inputText,
-            isFocused: $isInputFocused,
-            hasMarkedText: $inputHasMarkedText,
-            focusTrigger: inputFocusTrigger,
-            font: .systemFont(ofSize: ClaudeTheme.size(14)),
-            textColor: NSColor(ClaudeTheme.textPrimary),
-            chipColor: NSColor(ClaudeTheme.accent),
-            placeholder: composerPlaceholder,
+        DesktopChatInputField(
+            text: Bindable(windowState).inputText, isFocused: $isInputFocused,
+            hasMarkedText: $inputHasMarkedText, focusTrigger: inputFocusTrigger,
+            placeholder: composerPlaceholder, attachments: windowState.attachments,
             onReturn: handleReturnKey,
             onUpArrow: { handleUpArrow() == .handled },
             onDownArrow: { handleDownArrow() == .handled },
             onTab: { handleTab() == .handled },
             onEscape: handleEscapeKey,
             onPasteCommandV: handlePaste,
-            onTextViewReady: { [inputEditor, serverNames] in inputEditor.attach(to: $0, serverNames: serverNames) }
-        )
-        AttachmentTextField(editor: editor, attachments: windowState.attachments, editorHeight: clampedInputHeight,
-                            showsFilePicker: false, onAdd: { attachment, source in
-            if source == .paste {
-                let enabled = attachment.type == .image ? chatBridge.autoPreviewSettings.image : chatBridge.autoPreviewSettings.filePath
-                if !enabled {
-                    if !attachment.path.isEmpty { insertAtCursor(attachment.path) }
-                    return nil
+            onTextViewReady: { [inputEditor, serverNames] in inputEditor.attach(to: $0, serverNames: serverNames) },
+            onAdd: { attachment, source in
+                if source == .paste {
+                    let enabled = attachment.type == .image ? chatBridge.autoPreviewSettings.image : chatBridge.autoPreviewSettings.filePath
+                    if !enabled {
+                        if !attachment.path.isEmpty { insertAtCursor(attachment.path) }
+                        return nil
+                    }
                 }
-            }
-            addComposerAttachment(attachment)
-            return nil
-        }, onRemove: { windowState.removeAttachment($0.id) })
+                addComposerAttachment(attachment)
+                return nil
+            }, onRemove: { windowState.removeAttachment($0.id) })
         .id(textFieldLayoutID)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-input")
@@ -51,14 +44,6 @@ extension InputBarView {
                   editor.string == windowState.inputText else { return }
             updateAtPopup(for: currentAtMention(in: windowState.inputText))
         }
-        .background(InputHeightMeasurer(text: windowState.inputText, measuredHeight: $measuredInputHeight))
-    }
-
-    var clampedInputHeight: CGFloat {
-        let oneLine: CGFloat = 20
-        let minHeight: CGFloat = 38
-        let maxLines: CGFloat = 10
-        return min(max(measuredInputHeight, minHeight), oneLine * maxLines)
     }
 
     private func handleInputTextChange(oldValue: String, newValue: String) {
@@ -294,42 +279,4 @@ extension InputBarView {
     }
 }
 
-// IMETextView's NSScrollView doesn't surface intrinsic height, so a hidden Text at the same
-// width/font reports the wrapped height that drives clampedInputHeight.
-private struct InputHeightMeasurer: View {
-    let text: String
-    @Binding var measuredHeight: CGFloat
-
-    var body: some View {
-        GeometryReader { geo in
-            Text(measuringText)
-                .font(.system(size: ClaudeTheme.size(14)))
-                .frame(width: geo.size.width, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .background(heightReporter)
-                .hidden()
-                .allowsHitTesting(false)
-        }
-    }
-
-    private var heightReporter: some View {
-        GeometryReader { inner in
-            Color.clear
-                .onAppear { measuredHeight = inner.size.height }
-                .onChange(of: inner.size.height) { _, h in
-                    measuredHeight = h
-                }
-        }
-    }
-
-    // A trailing \n has zero intrinsic height when rendered through Text, so append a space to
-    // force the empty final line to be measured. Cap input length: clampedInputHeight saturates
-    // at 10 lines (~200pt), so once the text definitely exceeds that we don't need exact height
-    // and can avoid laying out arbitrarily large pasted buffers on every keystroke.
-    private var measuringText: String {
-        if text.isEmpty { return " " }
-        let capped = text.count > 2000 ? String(text.prefix(2000)) : text
-        return capped.hasSuffix("\n") ? capped + " " : capped
-    }
-}
 #endif

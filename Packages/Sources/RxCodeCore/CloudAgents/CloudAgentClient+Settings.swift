@@ -1,6 +1,16 @@
 import Foundation
 
 public extension CloudAgentClient {
+    func localMailbox(agentID: UUID) async throws -> CloudMailboxInfo {
+        try await request(["local-agents", agentID.uuidString, "mailbox"], as: CloudMailboxInfo.self)
+    }
+
+    func claimLocalMailbox(agentID: UUID, localPart: String) async throws -> CloudAgentMailboxRecord {
+        try await request(["local-agents", agentID.uuidString, "mailbox"], method: "POST", body: [
+            "localPart": .string(localPart),
+        ], as: MailboxResponse.self).mailbox
+    }
+
     func mailbox(agentId: String) async throws -> CloudMailboxInfo {
         try await request(["agents", agentId, "mailbox"], as: CloudMailboxInfo.self)
     }

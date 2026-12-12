@@ -144,6 +144,8 @@ extension AppState {
             return try await PetController.shared.screenCapture.capture(arguments)
         case "ide__set_todos":
             return try handleSetTodos(arguments: arguments, sessionKey: sessionKey)
+        case IDEToolRegistry.listThreadTempFiles.name, IDEToolRegistry.cleanThreadTempFiles.name:
+            return try await handleThreadTempFiles(name: name, arguments: arguments, sessionKey: sessionKey)
         case "ide__get_running_jobs":
             return handleGetRunningJobs()
         case "ide__get_job_output":

@@ -11,6 +11,9 @@ data class EncryptedAlert(
 )
 
 @Serializable
+data class NotificationAgentAvatar(val webP: String)
+
+@Serializable
 data class AlertPlaintext(
     val title: String,
     val body: String,
@@ -18,4 +21,5 @@ data class AlertPlaintext(
     val projectID: String? = null,
     val kind: String? = null,
     val notificationID: String? = null,
+    val agentAvatar: NotificationAgentAvatar? = null,
 )

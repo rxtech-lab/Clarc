@@ -291,6 +291,9 @@
     "Concise" : {
 
     },
+    "Confirm force deletion to discard local files." : {
+
+    },
     "Couldn’t delete “%@”.\n%@" : {
       "localizations" : {
         "en" : {
@@ -777,6 +780,9 @@
     "Review" : {
 
     },
+    "Review the worktree files before forcing deletion." : {
+
+    },
     "Reviewed by %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -962,6 +968,9 @@
 
     },
     "The checkout changed. Open Amend Commit again." : {
+
+    },
+    "The files in this worktree changed. Review the changes again before deleting it." : {
 
     },
     "The first kept commit can’t be squashed or fixed up." : {

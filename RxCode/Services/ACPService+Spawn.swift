@@ -37,7 +37,7 @@ extension ACPService {
         process.standardError = stderrPipe
 
         do {
-            try process.run()
+            try AgentProcessLifetime.run(process)
             let elapsed = Date().timeIntervalSince(launchStartedAt)
             logger.info("[ACP] process launched pid=\(process.processIdentifier) client=\(spec.displayName, privacy: .public) after=\(String(format: "%.2f", elapsed), privacy: .public)s")
         } catch {

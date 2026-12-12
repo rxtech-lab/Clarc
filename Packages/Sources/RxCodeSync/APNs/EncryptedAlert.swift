@@ -27,6 +27,16 @@ public struct EncryptedAlert: Codable, Sendable {
     public var ciphertextData: Data? { Data(base64Encoded: ct) }
 }
 
+public struct NotificationAgentAvatar: Codable, Sendable, Equatable {
+    public let name: String
+    public let webP: Data
+
+    public init(name: String, webP: Data) {
+        self.name = name
+        self.webP = webP
+    }
+}
+
 /// Plaintext shape of the decrypted alert. The NSE rewrites the visible
 /// `aps.alert.title` and `aps.alert.body` from these fields.
 public struct AlertPlaintext: Codable, Sendable {
@@ -36,6 +46,7 @@ public struct AlertPlaintext: Codable, Sendable {
     public let projectID: UUID?
     public let kind: String?
     public let notificationID: UUID?
+    public let agentAvatar: NotificationAgentAvatar?
 
     public init(
         title: String,
@@ -43,7 +54,8 @@ public struct AlertPlaintext: Codable, Sendable {
         sessionID: String? = nil,
         projectID: UUID? = nil,
         kind: String? = nil,
-        notificationID: UUID? = nil
+        notificationID: UUID? = nil,
+        agentAvatar: NotificationAgentAvatar? = nil
     ) {
         self.title = title
         self.body = body
@@ -51,6 +63,7 @@ public struct AlertPlaintext: Codable, Sendable {
         self.projectID = projectID
         self.kind = kind
         self.notificationID = notificationID
+        self.agentAvatar = agentAvatar
     }
 }
 
@@ -113,6 +126,29 @@ public struct WidgetSnapshotPayload: Codable, Sendable {
 }
 
 public enum APNsCrypto {
+    /// Keeps optional avatar artwork from making an otherwise deliverable push too large.
+    public static func pushEnvelope(
+        for payload: NotificationPayload,
+        sender: Curve25519.KeyAgreement.PrivateKey,
+        recipient: Curve25519.KeyAgreement.PublicKey,
+        maximumEnvelopeBytes: Int
+    ) throws -> String {
+        func encode(avatar: NotificationAgentAvatar?) throws -> String {
+            let plaintext = AlertPlaintext(
+                title: payload.title, body: payload.body, sessionID: payload.sessionID,
+                projectID: payload.projectID, kind: payload.kind.rawValue, notificationID: payload.notificationID,
+                agentAvatar: avatar
+            )
+            let envelope = try seal(plaintext: plaintext, sender: sender, recipient: recipient)
+            return try JSONEncoder().encode(envelope).base64EncodedString()
+        }
+        if let avatar = payload.agentAvatar {
+            let enriched = try encode(avatar: avatar)
+            if enriched.utf8.count <= maximumEnvelopeBytes { return enriched }
+        }
+        return try encode(avatar: nil)
+    }
+
     /// Seal any `Encodable` value into the content-agnostic `EncryptedAlert`
     /// envelope. Backs both the alert and widget paths below.
     public static func sealValue<T: Encodable>(

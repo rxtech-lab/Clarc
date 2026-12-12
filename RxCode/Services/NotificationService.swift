@@ -1,4 +1,7 @@
+import AgentManagementUI
 import AppKit
+import RxAgentManagement
+import SwiftUI
 import UserNotifications
 import RxCodeCore
 import RxCodeSync
@@ -366,16 +369,10 @@ final class NotificationService: NSObject {
 
     /// Each bubble is a separate notification containing its original Markdown text.
     func postAgentReplies(
-        title: String, replies: [(text: String, receipt: AssistantReplyReceipt, messageReceipt: AssistantReplyReceipt?)],
-        projectId: UUID, sessionId: String, workspaceID: String?, shouldDeliver: @escaping @MainActor () -> Bool
+        from agent: AgentProfile, replies: [(text: String, receipt: AssistantReplyReceipt, messageReceipt: AssistantReplyReceipt?)],
+        sessionId: String, workspaceID: String?, shouldDeliver: @escaping @MainActor () -> Bool
     ) {
         guard !isRunningTests else { return }
-        let payloads = replies.map { reply in
-            (receipt: reply.receipt, messageReceipt: reply.messageReceipt, payload: NotificationPayload(
-                kind: .responseComplete, title: title, body: reply.text, sessionID: sessionId,
-                projectID: projectId, notificationID: UUID()
-            ))
-        }
         let previous = agentReplyDelivery
         agentReplyDelivery = Task { [weak self] in
             guard let self else { return }
@@ -383,9 +380,14 @@ final class NotificationService: NSObject {
             await previous?.value
             let postToDevices = routing[.agentResponseComplete].contains(.pairedDevices)
             let postToDesktop = await canPostDesktopBanner(for: .agentResponseComplete)
-            for (receipt, messageReceipt, payload) in payloads {
+            let avatar = postToDevices && shouldDeliver() ? await notificationAvatar(for: agent) : nil
+            for reply in replies {
+                let payload = NotificationPayload(
+                    kind: .responseComplete, title: agent.displayName, body: reply.text, sessionID: sessionId,
+                    projectID: agent.id, notificationID: UUID(), agentAvatar: avatar
+                )
                 let isUnread = { @MainActor in
-                    shouldDeliver() && !self.hasReadAssistantReply(receipt) && !self.hasReadAssistantReply(messageReceipt)
+                    shouldDeliver() && !self.hasReadAssistantReply(reply.receipt) && !self.hasReadAssistantReply(reply.messageReceipt)
                 }
                 if postToDesktop, !NSApp.isActive, isUnread() {
                     await postDesktopResponse(payload, workspaceID: workspaceID)
@@ -424,15 +426,23 @@ final class NotificationService: NSObject {
     /// Post a message an agent sent to the user. Goes to paired devices and/or
     /// this Mac per its routing; the banner shows even while RxCode is active
     /// because the agent explicitly asked for the user's attention.
-    func postAgentMessage(title: String, body: String, projectId: UUID?, sessionId: String?, workspaceID: String?) async {
+    func postAgentMessage(
+        title: String, body: String, projectId: UUID?, sessionId: String?, workspaceID: String?, agent: AgentProfile?
+    ) async {
         guard !isRunningTests else { return }
         let cleanBody = stripMarkdown(body)
+        let avatar: NotificationAgentAvatar? = if let agent, reachableChannels(for: .agentMessage).contains(.pairedDevices) {
+            await notificationAvatar(for: agent)
+        } else {
+            nil
+        }
         await fanoutToMobile(for: .agentMessage, .init(
             kind: .generic,
             title: title,
             body: cleanBody,
             sessionID: sessionId,
-            projectID: projectId
+            projectID: projectId,
+            agentAvatar: avatar
         ))
         guard await canPostDesktopBanner(for: .agentMessage) else { return }
 
@@ -457,6 +467,19 @@ final class NotificationService: NSObject {
         } catch {
             logger.error("Failed to post agent message notification: \(error.localizedDescription)")
         }
+    }
+
+    private func notificationAvatar(for agent: AgentProfile) async -> NotificationAgentAvatar? {
+        let avatar = AgentManagementUI.AgentAvatarView(
+            avatar: agent.managedAgent().avatar, size: 48, tint: Color(hex: agent.colorHex), animated: false
+        )
+        guard let image = await avatar.stillImage() else { return nil }
+        for quality: Float in [65, 40, 20] {
+            if let data = WebPEncoder.encode(image, quality: quality), data.count <= 680 {
+                return NotificationAgentAvatar(name: String(agent.displayName.prefix(80)), webP: data)
+            }
+        }
+        return nil
     }
 
     /// Completion, permission, question and CI events are delivered by PetCompanionHook.

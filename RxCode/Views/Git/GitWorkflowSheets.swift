@@ -49,14 +49,14 @@ struct GitSheetOperation<Content: View>: View {
     @ViewBuilder let content: (_ submit: @escaping () -> Void) -> Content
     @Environment(\.dismiss) private var dismiss
     @State private var running = false
-    @State private var error: String?
+    @State private var error: GitOperationFailure?
 
     var body: some View {
         if let error {
             let title = store.snapshot.hasUnmergedFiles ? conflictTitle : nil
             GitOperationFailureView(
                 store: store, title: title ?? "Git operation failed",
-                failure: GitOperationFailure(output: error, operation: progressTitle)
+                failure: error
             ) {
                 if title != nil { dismiss() } else { self.error = nil }
             }
@@ -72,7 +72,7 @@ struct GitSheetOperation<Content: View>: View {
         guard !running else { return }
         running = true
         Task {
-            let failure = await action()
+            let failure = await GitOperationFailure.run(progressTitle, action: action)
             await store.reload()
             running = false
             if let failure {

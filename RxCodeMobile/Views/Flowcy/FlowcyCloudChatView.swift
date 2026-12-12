@@ -12,18 +12,13 @@ struct FlowcyCloudChatView: View {
     let conversation: CloudConversation
 
     @State private var prompt = ""
-    @State private var promptSelection: TextSelection?
-    @State private var voiceSession = MobileVoiceInputSession()
     @State private var draft = MobileAgentAttachmentDraft()
-    @State private var composerFocused = false
-    @State private var showingMentions = false
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var showingActions = false
     @State private var pendingAction: AgentCapacity?
     @State private var editing: CloudAgentContact?
     @State private var confirmingArchive = false
-    @State private var confirmingStop = false
     @State private var confirmingDiscard = false
     @State private var confirmingClear = false
     @State private var replyQuote: String?
@@ -46,10 +41,6 @@ struct FlowcyCloudChatView: View {
         (conversation.kind == "group" || contact?.allows(.chat) == true) && !draft.isPreparing && pending == nil && connection != .revoked
             && draft.files.count <= 10 && prompt.utf16.count <= 32_000
     }
-    private var hasDraft: Bool {
-        !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.files.isEmpty
-    }
-
     private var contact: CloudAgentContact? {
         guard conversation.kind == "direct", let id = conversation.agentMembers.first?.memberId else { return nil }
         return agent.cloudContacts.first { $0.id == id }
@@ -58,9 +49,8 @@ struct FlowcyCloudChatView: View {
     private func managed(_ contact: CloudAgentContact) -> CloudAgent {
         var ops = AgentOperations()
         let available = connection != .revoked
-        for feature in [AgentCapacity.editAgent, .archiveAgent, .clearMessages, .stop] {
-            let enabled = available && (feature != .stop || !agent.cloudStoppedConversations.contains(conversation.id))
-                && (feature != .clearMessages || !messages.isEmpty)
+        for feature in [AgentCapacity.editAgent, .archiveAgent, .clearMessages] {
+            let enabled = available && (feature != .clearMessages || !messages.isEmpty)
             ops.register(feature, enabled: enabled) {
                 pendingAction = feature
                 showingActions = false
@@ -91,7 +81,6 @@ struct FlowcyCloudChatView: View {
         case .editAgent: editing = contact
         case .clearMessages: confirmingClear = true
         case .archiveAgent: confirmingArchive = true
-        case .stop: confirmingStop = true
         case .remoteDesktop: startSession(.remoteDesktop, for: contact)
         default: break
         }
@@ -104,33 +93,44 @@ struct FlowcyCloudChatView: View {
             cachedAttachmentPath: { agent.existingCloudAttachmentPath(for: $0) },
             showTyping: isTyping
         )
-        Group {
-            if connection == .revoked {
-                ContentUnavailableView("Chat Access Removed", systemImage: "lock",
-                                       description: Text("You no longer have access to this conversation."))
-            } else if projection.items.isEmpty && pending == nil {
-                if connection == .connecting {
-                    ProgressView("Loading chat…")
+        VStack(spacing: 0) {
+            Group {
+                if connection == .revoked {
+                    ContentUnavailableView("Chat Access Removed", systemImage: "lock",
+                                           description: Text("You no longer have access to this conversation."))
+                } else if projection.items.isEmpty && pending == nil {
+                    if connection == .connecting {
+                        ProgressView("Loading chat…")
+                    } else {
+                        ContentUnavailableView("No Messages", systemImage: "bubble.left.and.bubble.right",
+                                               description: Text("Send a message to start the conversation."))
+                    }
                 } else {
-                    ContentUnavailableView("No Messages", systemImage: "bubble.left.and.bubble.right",
-                                           description: Text("Send a message to start the conversation."))
+                    transcript(projection: projection)
                 }
-            } else {
-                transcript(projection: projection)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if connection != .revoked { composerBar }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle(conversation.mobileTitle)
+        .navigationTitle(contact == nil ? conversation.mobileTitle : "")
+        .navigationBarBackButtonHidden(contact != nil)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if connection == .reconnecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ProgressView().controlSize(.small).accessibilityLabel("Reconnecting…")
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             if let contact {
-                ToolbarItem(placement: .principal) {
-                    HStack {
+                ToolbarItem(placement: .topBarLeading) {
+                    MobileAgentTitleButton(name: contact.name, onOpen: { dismiss() }) {
                         AgentManagementUI.AgentAvatarView(avatar: managed(contact).avatar,
-                                                          activity: isTyping ? .working : .idle, size: 30)
-                        Text(contact.name).font(.headline).lineLimit(1)
+                                                          activity: isTyping ? .working : .idle, size: 40)
+                            .clipShape(Circle())
                     }
                 }
+                .sharedBackgroundVisibility(.hidden)
                 if managed(contact).supports(.voiceChat) {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Voice Chat", systemImage: "phone", action: managed(contact).startVoiceChat)
@@ -146,18 +146,14 @@ struct FlowcyCloudChatView: View {
             } else if conversation.kind == "group" {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button("Stop Exchange", systemImage: "stop.circle") {
-                            MobileHaptics.buttonTap()
-                            confirmingStop = true
-                        }
-                        .disabled(connection == .revoked || agent.cloudStoppedConversations.contains(conversation.id))
                         Button("Clear All Messages…", systemImage: "trash", role: .destructive) {
                             MobileHaptics.buttonTap()
                             confirmingClear = true
                         }
                         .disabled(connection == .revoked || messages.isEmpty)
                     } label: { Image(systemName: "ellipsis.circle") }
-                    .accessibilityIdentifier("flowcy-stop-exchange")
+                    .accessibilityLabel("Group actions")
+                    .accessibilityIdentifier("flowcy-group-actions")
                 }
             }
         }
@@ -179,21 +175,6 @@ struct FlowcyCloudChatView: View {
                 }
             }
         }
-        .safeAreaBar(edge: .bottom) {
-            if connection != .revoked { composerBar }
-        }
-        .overlay(alignment: .top) {
-            if connection == .reconnecting {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Reconnecting…").font(.footnote)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(.regularMaterial, in: Capsule())
-                .padding(.top, 8)
-            }
-        }
         .task(id: scenePhase) {
             if scenePhase == .active {
                 agent.subscribeCloudConversation(conversation.id)
@@ -208,14 +189,8 @@ struct FlowcyCloudChatView: View {
             replyQuote = nil
             replyToMessageID = nil
             previewedFile = nil
-            confirmingStop = false
             confirmingDiscard = false
             confirmingClear = false
-        }
-        .confirmationDialog("Stop this exchange?", isPresented: $confirmingStop, titleVisibility: .visible) {
-            Button("Stop Exchange", role: .destructive) {
-                action.run("Stopping exchange…") { try await agent.stopCloudExchange(conversationID: conversation.id) }
-            }
         }
         .confirmationDialog("Discard the unsent message?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
             Button("Discard Message", role: .destructive) {
@@ -225,16 +200,6 @@ struct FlowcyCloudChatView: View {
         }
         .confirmClearingAgentMessages(isPresented: $confirmingClear, agentName: conversation.mobileTitle) {
             try await agent.clearCloudMessages(in: conversation.id)
-        }
-        .confirmationDialog("Mention Agent", isPresented: $showingMentions, titleVisibility: .visible) {
-            ForEach(conversation.agentMembers) { member in
-                Button(member.name) {
-                    MobileHaptics.buttonTap()
-                    let separator = prompt.isEmpty || prompt.last?.isWhitespace == true ? "" : " "
-                    prompt += separator + "@" + (member.slug ?? member.name) + " "
-                    composerFocused = true
-                }
-            }
         }
         .alert("Couldn’t React", isPresented: Binding(get: { tapbackError != nil }, set: { if !$0 { tapbackError = nil } })) {
             Button("OK", role: .cancel) { tapbackError = nil }
@@ -386,90 +351,23 @@ struct FlowcyCloudChatView: View {
                         self.replyToMessageID = nil
                     }
                 }
+                .padding(.horizontal, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                if voiceSession.isPresented {
-                    MobileVoiceCancelButton { prompt = voiceSession.discard() }
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                } else {
-                    MobileAgentAttachmentMenu(draft: draft)
-                }
-                composer
-                if !conversation.agentMembers.isEmpty && !voiceSession.isPresented {
-                    MobileComposerSideButton(title: "Mention Agent", systemImage: "at") {
-                        MobileHaptics.buttonTap()
-                        showingMentions = true
-                    }
-                }
-            }
+            MobileInputBar(
+                text: $prompt, isStreaming: false, onSend: { _ in sendPrompt() }, onStop: {},
+                canSendWithoutText: !draft.files.isEmpty, clearsTextOnSend: false,
+                attachmentDraft: draft,
+                groupMembers: conversation.kind == "group" ? conversation.agentMembers : [],
+                sendEnabled: canSend, fieldIdentifier: "flowcy-agent-composer", sendIdentifier: "flowcy-agent-send"
+            )
         }
-        .animation(.easeInOut(duration: 0.15), value: hasDraft)
-        .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
-        .mobileVoiceInput(session: voiceSession, text: $prompt)
-        .onChange(of: voiceSession.mode) { _, mode in
-            if mode != .idle { composerFocused = false }
-        }
-        .frame(maxWidth: 820)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .mobileKeyboardAvoidanceFallback(isActive: composerFocused)
-    }
-
-    // The same message capsule and voice controls used by paired agent chats.
-    private var composer: some View {
-        Group {
-            switch voiceSession.mode {
-            case .idle:
-                MobileAttachmentComposerContent(draft: draft) {
-                    HStack(alignment: .bottom, spacing: 8) {
-                        MobileMentionTextField(
-                            placeholder: String(localized: "Message…"),
-                            text: $prompt, selection: $promptSelection, mentions: [],
-                            isFocused: $composerFocused, accessibilityIdentifier: "flowcy-agent-composer"
-                        )
-                        .padding(.vertical, 7)
-                        if hasDraft {
-                            MobileComposerButton("Send", systemImage: "arrow.up", style: .accent, action: sendPrompt)
-                                .disabled(!canSend)
-                                .accessibilityIdentifier("flowcy-agent-send")
-                                .transition(.scale.combined(with: .opacity))
-                        } else {
-                            MobileVoiceMicButton(text: $prompt, session: voiceSession)
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                    }
-                }
-                .transition(.blurReplace)
-            case .recording:
-                MobileVoiceRecordingContent(session: voiceSession)
-                    .transition(.blurReplace)
-            case .review:
-                MobileVoiceReviewContent(session: voiceSession, canSend: canSend) {
-                    prompt = voiceSession.draft
-                    voiceSession.endReview()
-                    sendPrompt()
-                } onEdit: {
-                    prompt = voiceSession.draft
-                    voiceSession.endReview()
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(250))
-                        composerFocused = true
-                    }
-                }
-                .transition(.blurReplace)
-            }
-        }
-        .padding(.leading, 6)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .animation(.snappy(duration: 0.2), value: replyQuote)
     }
 
     private func sendPrompt() {
         guard canSend else { return }
-        let mentions = conversation.agentMembers.filter { $0.isMentioned(in: prompt) }.map(\.memberId)
+        let mentions = conversation.kind == "group" ? conversation.agentMembers.filter { $0.isMentioned(in: prompt) }.map(\.memberId) : []
         guard agent.sendCloudMessage(
             prompt,
             files: draft.files,
@@ -478,7 +376,6 @@ struct FlowcyCloudChatView: View {
             replyQuote: replyQuote,
             in: conversation.id
         ) else { return }
-        MobileHaptics.buttonTap()
         prompt = ""
         draft.files.removeAll()
         replyQuote = nil
@@ -494,25 +391,23 @@ struct FlowcyCloudTranscript<AccessoryContent: View>: View {
     @State private var isFollowingLatestTurn = true
 
     var body: some View {
-        ChatTranscriptList(
-            items: [.accessory(.init(id: "flowcy-top-padding", kind: .topPadding))] + items,
+        MobileTranscriptList(
+            items: [.accessory(.init(id: "mobile-top-padding", kind: .topPadding))] + items
+                + [.accessory(.init(id: "mobile-bottom-spacer", kind: .custom))],
             shouldScrollToBottom: scrollToLatest,
             isAtBottom: $isFollowingLatestTurn,
-            rowPadding: EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16),
             accessibilityIdentifier: "flowcy-agent-transcript",
             messageImages: messageImages
         ) { accessory in
-            if accessory.kind == .topPadding {
-                Color.clear.frame(height: 16)
+            if accessory.id == "mobile-bottom-spacer" {
+                Color.clear.frame(height: MobileTranscriptLayout.agentTail)
             } else {
                 accessoryContent(accessory)
             }
         }
         .environment(\.showsTranscriptMessageSlider, false)
         .mobileDismissesKeyboardOnScroll(.interactively)
-        .frame(maxWidth: 820)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.bottom, 16)
         .task {
             try? await Task.sleep(for: .milliseconds(50))
             if !Task.isCancelled { scrollToLatest = false }
@@ -557,26 +452,18 @@ extension FlowcyCloudPendingSend {
     }
 }
 
-extension CloudConversationMember {
-    func isMentioned(in text: String) -> Bool {
-        [slug, name].compactMap { $0 }.contains { alias in
-            let escaped = NSRegularExpression.escapedPattern(for: alias)
-            return text.range(of: "(?<![\\p{L}\\p{N}_.+-])@\(escaped)(?![\\p{L}\\p{N}_-])",
-                              options: [.regularExpression, .caseInsensitive]) != nil
-        }
-    }
-}
-
 private struct CloudAgentActionsSheet: View {
     @Environment(FlowcyAgentState.self) private var state
     let contact: CloudAgentContact
     let base: CloudAgent
     let close: () -> Void
     @State private var path: [AgentCapacity] = []
+    @State private var needsSetup = false
 
     private var managed: CloudAgent {
         var ops = base.operations
-        for feature in [AgentCapacity.setup, .memory, .schedules, .notebook, .email, .mcp] {
+        for feature in [AgentCapacity.setup, .events, .memory, .schedules, .notebook, .email, .mcp] {
+            if feature == .setup && !needsSetup { continue }
             ops.register(feature) { path.append(feature) }
         }
         return contact.managedAgent(api: state.cloudTransport as? CloudAgentClient, operations: ops)
@@ -586,7 +473,14 @@ private struct CloudAgentActionsSheet: View {
         AgentActionsSheet(agent: managed, path: $path, close: close) {
             EmptyView()
         } destination: { feature in
-            CloudAgentResourcePage(contact: contact, feature: feature)
+            if feature == .events, let api = state.cloudTransport as? CloudAgentClient {
+                CloudAgentEventsView(agent: contact, api: api)
+            } else {
+                CloudAgentResourcePage(contact: contact, feature: feature)
+            }
+        }
+        .task(id: contact) {
+            needsSetup = await contact.needsSetup(using: state.cloudTransport as? CloudAgentClient)
         }
     }
 }

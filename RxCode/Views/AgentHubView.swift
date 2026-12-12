@@ -106,7 +106,7 @@ struct AgentHubView: View {
                 if cloudSheet?.id != "sign-in" { cloudSheet = nil }
                 cloudError = nil
                 let account = cloudAccountID
-                cloud.setAccount(account, api: account.map(makeCloudAPI(accountID:)))
+                cloud.setAccount(account, api: account.map(state.makeCloudAPI(accountID:)))
             }
             await cloud.refresh()
         }
@@ -216,7 +216,7 @@ struct AgentHubView: View {
         case .agent(let id):
             if let agent = state.agentProfile(id: id) {
                 AgentDetailView(
-                    agent: agent,
+                    agent: agent, cloudAPI: cloudAPI, accountID: cloudAccountID,
                     sidebarVisible: $showsSidebar,
                     onEdit: { draft = agent },
                     onDelete: { deleting = agent },
@@ -243,16 +243,6 @@ struct AgentHubView: View {
     private var pendingPortraits: [String] {
         guard cloudAPI != nil else { return [] }
         return cloud.contacts.filter { ["queued", "generating"].contains($0.avatarStatus) }.map(\.id).sorted()
-    }
-
-    private func makeCloudAPI(accountID: String) -> CloudAgentClient {
-        let auth = state.rxAuth
-        return CloudAgentClient { forceRefresh in
-            guard await MainActor.run(body: { auth.isAuthenticated && auth.user?.id == accountID }) else { return nil }
-            let token = await auth.accessToken(forceRefresh: forceRefresh)
-            guard await MainActor.run(body: { auth.isAuthenticated && auth.user?.id == accountID }) else { return nil }
-            return token
-        }
     }
 
     @ViewBuilder
@@ -787,5 +777,17 @@ struct AgentHubSidebar: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Capsule().fill(ClaudeTheme.accent))
+    }
+}
+
+extension AppState {
+    func makeCloudAPI(accountID: String) -> CloudAgentClient {
+        let auth = rxAuth
+        return CloudAgentClient(accountID: accountID) { forceRefresh in
+            guard await MainActor.run(body: { auth.isAuthenticated && auth.user?.id == accountID }) else { return nil }
+            let token = await auth.accessToken(forceRefresh: forceRefresh)
+            guard await MainActor.run(body: { auth.isAuthenticated && auth.user?.id == accountID }) else { return nil }
+            return token
+        }
     }
 }

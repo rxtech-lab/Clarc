@@ -32,7 +32,16 @@ struct DesktopCloudConversationView: View {
     @State private var text = ""
     @State private var attachments: [CloudMessageAttachment] = []
     @State private var attachmentThumbnails: [String: NSImage] = [:]
-    @State private var explicitMentions: Set<String> = []
+    @State private var mention: CloudAgentMention?
+    @State private var focused = false
+    @State private var marked = false
+    @State private var focusTrigger: UUID?
+    @State private var editor = EditorReference()
+    @State private var needsSetup = false
+
+    private final class EditorReference {
+        weak var view: NSTextView?
+    }
     @State private var replyQuote: String?
     @State private var replyToMessageID: String?
     @State private var pending: Outgoing?
@@ -48,7 +57,7 @@ struct DesktopCloudConversationView: View {
     private enum Connection { case connecting, connected, reconnecting }
 
     private enum Activity {
-        case sending, uploading, stopping, opening, archiving
+        case sending, uploading, opening, archiving
 
         var overlayMessage: String? {
             switch self {
@@ -56,7 +65,6 @@ struct DesktopCloudConversationView: View {
             case .archiving: "Archiving agent…"
             case .sending: nil
             case .uploading: String(localized: "Uploading attachments…")
-            case .stopping: String(localized: "Stopping exchange…")
             }
         }
     }
@@ -68,6 +76,7 @@ struct DesktopCloudConversationView: View {
         case memory(CloudAgentContact)
         case notebook(CloudAgentContact)
         case schedules(CloudAgentContact)
+        case events(CloudAgentContact)
         case email(CloudAgentContact)
         case mcp(CloudAgentContact)
 
@@ -79,6 +88,7 @@ struct DesktopCloudConversationView: View {
             case .memory(let c): "memory-\(c.id)"
             case .notebook(let c): "notebook-\(c.id)"
             case .schedules(let c): "schedules-\(c.id)"
+            case .events(let c): "events-\(c.id)"
             case .email(let c): "email-\(c.id)"
             case .mcp(let c): "mcp-\(c.id)"
             }
@@ -128,6 +138,11 @@ struct DesktopCloudConversationView: View {
             composer
         }
         .task(id: conversation.id) { await hydrateAndListen() }
+        .task(id: activeSheet?.id ?? directContact?.updatedAt) {
+            guard activeSheet == nil, let contact = directContact else { return }
+            let needed = await contact.needsSetup(using: context.api)
+            if !Task.isCancelled { needsSetup = needed }
+        }
         .task(id: lastReceivedSeq) {
             let sequence = lastReceivedSeq
             guard sequence > max(lastReadSeq, conversation.lastReadSeq) else { return }
@@ -180,13 +195,13 @@ struct DesktopCloudConversationView: View {
         var ops = AgentOperations()
         ops.register(.chat, perform: triggerScrollToBottom)
         ops.register(.editAgent) { activeSheet = .editAgent(contact) }
-        ops.register(.setup) { activeSheet = .setup(contact) }
+        if needsSetup { ops.register(.setup) { activeSheet = .setup(contact) } }
         ops.register(.memory) { activeSheet = .memory(contact) }
         ops.register(.notebook) { activeSheet = .notebook(contact) }
         ops.register(.schedules) { activeSheet = .schedules(contact) }
+        ops.register(.events) { activeSheet = .events(contact) }
         ops.register(.email) { activeSheet = .email(contact) }
         ops.register(.mcp) { activeSheet = .mcp(contact) }
-        if !stopped { ops.register(.stop, enabled: activity == nil, perform: stop) }
         ops.register(.clearMessages, enabled: activity == nil) { confirmsClear = true }
         ops.register(.archiveAgent, enabled: activity == nil) { confirmsArchive = true }
         ops.registerCloudSessions { feature in
@@ -222,12 +237,8 @@ struct DesktopCloudConversationView: View {
             } trailing: {
                 if connection == .reconnecting { Text("Reconnecting…").font(.caption) }
                 if isGroup {
-                    if isAgentTyping && !stopped {
-                        Button("Stop", systemImage: "stop.circle", action: stop).disabled(activity != nil)
-                    }
                     Menu {
                         Button("Edit Members…", systemImage: "person.2") { activeSheet = .editMembers }
-                        if !stopped { Button("Stop Exchange", systemImage: "stop.circle", action: stop) }
                         Button("Clear All Messages…", systemImage: "trash", role: .destructive) { confirmsClear = true }
                     } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton)
@@ -267,6 +278,8 @@ struct DesktopCloudConversationView: View {
             CloudAgentNotebookView(agent: contact, api: context.api)
         case .schedules(let contact):
             CloudAgentSchedulesView(agent: contact, api: context.api)
+        case .events(let contact):
+            AgentEventsSheet(agent: contact, api: context.api)
         case .email(let contact):
             CloudAgentMailboxView(agent: contact, api: context.api, onUpdated: context.onRefreshDirectory)
         case .mcp(let contact):
@@ -393,7 +406,7 @@ struct DesktopCloudConversationView: View {
                 .padding(.bottom, 4)
             }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 if !attachments.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -404,78 +417,56 @@ struct DesktopCloudConversationView: View {
                     }
                 }
 
-                TextField("Message \(conversation.desktopDisplayName)…", text: $text, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: ClaudeTheme.size(13)))
-                    .lineLimit(1...7)
-                    .onKeyPress(keys: [.return], phases: .down) { press in
-                        if press.modifiers.contains(.shift) {
-                            return .ignored
+                DesktopChatInputField(
+                    text: $text, isFocused: $focused, hasMarkedText: $marked,
+                    focusTrigger: focusTrigger, placeholder: String(localized: "Type a message..."),
+                    onReturn: { if canSend { send() } },
+                    accessibilityIdentifier: "desktop-cloud-composer",
+                    onTextViewReady: { [editor] in editor.view = $0 },
+                    onAdd: { attachment, _ in
+                        if !attachment.path.isEmpty {
+                            upload([URL(fileURLWithPath: attachment.path)])
+                        } else if let data = attachment.imageData {
+                            upload([URL(fileURLWithPath: attachment.name)], imageData: data)
                         }
-                        if canSend {
-                            send()
-                            return .handled
-                        }
-                        return .ignored
+                        return nil
                     }
-                    .accessibilityIdentifier("desktop-cloud-composer")
+                )
+                .onChange(of: text) { old, new in
+                    guard isGroup, !members.isEmpty, !marked, mention == nil, new.count > old.count,
+                          let view = editor.view, !view.hasMarkedText() else { return }
+                    mention = CloudAgentMention(draft: new, cursor: view.selectedRange().location)
+                }
+                .sheet(item: $mention, onDismiss: { focusTrigger = UUID() }) { active in
+                    AgentMentionSheet(members: members, query: active.token.query) { member in
+                        guard text == active.draft else { return }
+                        let result = active.inserting(member)
+                        text = result.text
+                        DispatchQueue.main.async {
+                            editor.view?.setSelectedRange(NSRange(location: result.cursor, length: 0))
+                        }
+                    }
+                }
 
-                HStack(spacing: 8) {
-                    Button {
-                        attachFiles()
-                    } label: {
-                        Image(systemName: "paperclip")
-                            .font(.system(size: 13))
-                            .foregroundStyle(ClaudeTheme.textSecondary)
+                HStack(spacing: 10) {
+                    Button(action: attachFiles) {
+                        Image(systemName: "plus")
+                            .font(.system(size: ClaudeTheme.size(15)))
+                            .foregroundStyle(ClaudeTheme.textTertiary)
+                            .frame(width: 32, height: 32)
                     }
                     .buttonStyle(.borderless)
                     .disabled(attachments.count >= 10)
                     .help("Attach files or images (up to 10)")
-
-                    if isGroup && !members.isEmpty {
-                        Menu {
-                            ForEach(members, id: \.memberId) { member in
-                                Toggle(member.name, isOn: Binding(
-                                    get: { explicitMentions.contains(member.memberId) },
-                                    set: { selected in
-                                        if selected { explicitMentions.insert(member.memberId) }
-                                        else { explicitMentions.remove(member.memberId) }
-                                    }
-                                ))
-                            }
-                        } label: {
-                            Label("Mention", systemImage: "at")
-                                .font(.system(size: ClaudeTheme.size(12)))
-                                .foregroundStyle(ClaudeTheme.textSecondary)
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-
-                        ForEach(members.filter { explicitMentions.contains($0.memberId) }, id: \.memberId) { member in
-                            Text("@\(member.name)")
-                                .font(.caption)
-                                .foregroundStyle(ClaudeTheme.accentText)
-                                .lineLimit(1)
-                        }
-                    }
-
                     Spacer()
-
-                    Button(action: send) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(canSend ? ClaudeTheme.textOnAccent : ClaudeTheme.textTertiary)
-                            .frame(width: 26, height: 26)
-                            .background(Circle().fill(canSend ? ClaudeTheme.accent : ClaudeTheme.surfaceSecondary))
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!canSend)
-                    .accessibilityLabel("Send")
+                    ClaudeSendButton(isEnabled: canSend, action: send)
+                        .keyboardShortcut(.return, modifiers: .command)
                 }
+                .frame(height: 32)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.top, 16)
+            .padding(.bottom, 10)
             .background(ClaudeTheme.inputBackground)
             .clipShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusPill))
             .overlay(
@@ -555,6 +546,12 @@ struct DesktopCloudConversationView: View {
                     self.pending = nil
                 }
                 if followingLatest { triggerScrollToBottom() }
+            case .agentRead(let receipt):
+                if let updated = messages.last(where: { $0.id == receipt.messageId })?.applying(receipt) {
+                    messages = context.directory.mergeMessages(
+                        [updated], lastReceivedSeq: lastReceivedSeq, in: conversation.id
+                    ).messages
+                }
             case .messagesDeleted(let deletedIDs):
                 let updated = context.directory.removeMessages(deletedIDs, in: conversation.id)
                 messages = updated.messages
@@ -599,17 +596,7 @@ struct DesktopCloudConversationView: View {
     }
 
     private var mentionIDs: [String] {
-        let source = text as NSString
-        return members.compactMap { member in
-            if explicitMentions.contains(member.memberId) { return member.memberId }
-            let handles = [member.name, member.slug].compactMap { $0 }.filter { !$0.isEmpty }
-            let found = handles.contains { handle in
-                let escaped = NSRegularExpression.escapedPattern(for: handle)
-                let pattern = "(?<![\\p{L}\\p{N}_])@\(escaped)(?![\\p{L}\\p{N}_-])"
-                return source.range(of: pattern, options: [.regularExpression, .caseInsensitive]).location != NSNotFound
-            }
-            return found ? member.memberId : nil
-        }.sorted()
+        isGroup ? members.filter { $0.isMentioned(in: text) }.map(\.memberId).sorted() : []
     }
 
     private func send() {
@@ -704,24 +691,9 @@ struct DesktopCloudConversationView: View {
         text = ""
         attachments = []
         attachmentThumbnails = [:]
-        explicitMentions = []
+        mention = nil
         replyQuote = nil
         replyToMessageID = nil
-    }
-
-    private func stop() {
-        guard activity == nil else { return }
-        activity = .stopping
-        Task {
-            defer { activity = nil }
-            do {
-                try await context.api.stop(conversationId: conversation.id)
-                stopped = true
-                isAgentTyping = false
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
     }
 
     private func attachFiles() {
@@ -788,7 +760,7 @@ struct DesktopCloudConversationView: View {
         }
     }
 
-    private func upload(_ urls: [URL]) {
+    private func upload(_ urls: [URL], imageData: Data? = nil) {
         let remaining = 10 - attachments.count
         guard urls.count <= remaining else {
             error = String(localized: "You can attach up to 10 files per message.")
@@ -800,6 +772,7 @@ struct DesktopCloudConversationView: View {
             do {
                 for url in urls {
                     let data = try await Task.detached(priority: .userInitiated) {
+                        if let imageData { return imageData }
                         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                         guard values.isRegularFile == true, let size = values.fileSize, (1...52_428_800).contains(size) else {
                             throw CocoaError(.fileReadTooLarge)

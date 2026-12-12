@@ -24,6 +24,11 @@ struct MobileInputBar: View {
     var projectSearchAccountID: String? = nil
     var selectedProjectMentions: Binding<[ProjectMentionSelection]>? = nil
     var messageHistory: (() -> [String])? = nil
+    var groupMembers: [CloudConversationMember] = []
+    var sendEnabled = true
+    var fieldIdentifier = "chat-input"
+    var sendIdentifier = "send-button"
+    @State private var mention: CloudAgentMention?
 
     @State private var borderAnimationProgress: CGFloat = 0
     @State private var shimmerOffset: CGFloat = -1
@@ -71,9 +76,23 @@ struct MobileInputBar: View {
                     selectedMentions: selectedProjectMentions ?? $fallbackSelectedMentions,
                     candidates: projectCandidates,
                     cloudAccountID: projectSearchAccountID,
-                    isEnabled: isInputFocused && voiceSession.mode == .idle
+                    isEnabled: groupMembers.isEmpty && isInputFocused && voiceSession.mode == .idle
                 )
 
+            if !groupMembers.isEmpty && !voiceSession.isPresented {
+                MobileComposerSideButton(title: "Mention Agent", systemImage: "at") {
+                    MobileHaptics.buttonTap()
+                    let cursor = MobileProjectMentionHelper.cursorUTF16Offset(in: text, selection: textSelection)
+                    if let active = CloudAgentMention(draft: text, cursor: cursor) {
+                        mention = active
+                    } else {
+                        let index = String.Index(utf16Offset: cursor, in: text)
+                        let prefix = index == text.startIndex || text[text.index(before: index)].isWhitespace ? "@" : " @"
+                        let draft = text.replacingCharacters(in: index..<index, with: prefix)
+                        mention = CloudAgentMention(draft: draft, cursor: cursor + prefix.utf16.count)
+                    }
+                }
+            }
             if isStreaming {
                 stopButton
                     .transition(.scale.combined(with: .opacity))
@@ -91,6 +110,20 @@ struct MobileInputBar: View {
         .mobileKeyboardAvoidanceFallback(isActive: isInputFocused)
         .animation(.easeInOut(duration: 0.15), value: isStreaming)
         .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
+        .onChange(of: text) { old, new in
+            guard !groupMembers.isEmpty, isInputFocused, mention == nil,
+                  new.count > old.count, voiceSession.mode == .idle else { return }
+            let cursor = MobileProjectMentionHelper.cursorUTF16Offset(in: new, selection: textSelection)
+            mention = CloudAgentMention(draft: new, cursor: cursor)
+        }
+        .sheet(item: $mention, onDismiss: { isInputFocused = true }) { active in
+            AgentMentionSheet(members: groupMembers, query: active.token.query) { member in
+                MobileHaptics.buttonTap()
+                let result = active.inserting(member)
+                text = result.text
+                textSelection = TextSelection(insertionPoint: String.Index(utf16Offset: result.cursor, in: text))
+            }
+        }
         .mobileVoiceInput(session: voiceSession, text: $text)
         .onChange(of: voiceSession.mode) { _, mode in
             if mode != .idle { isInputFocused = false }
@@ -118,8 +151,8 @@ struct MobileInputBar: View {
         MobileComposerButton("Send", systemImage: "arrow.up", style: .accent) {
             sendIfPossible()
         }
-        .disabled(isSendDisabled || isPreparingAttachments)
-        .accessibilityIdentifier("send-button")
+        .disabled(isSendDisabled || isPreparingAttachments || !sendEnabled)
+        .accessibilityIdentifier(sendIdentifier)
     }
 
     private var stopButton: some View {
@@ -157,7 +190,7 @@ struct MobileInputBar: View {
                 MobileVoiceRecordingContent(session: voiceSession)
                     .transition(.blurReplace)
             case .review:
-                MobileVoiceReviewContent(session: voiceSession, canSend: !isPreparingAttachments) {
+                MobileVoiceReviewContent(session: voiceSession, canSend: sendEnabled && !isPreparingAttachments) {
                     text = voiceSession.draft
                     voiceSession.endReview()
                     sendIfPossible()
@@ -198,7 +231,7 @@ struct MobileInputBar: View {
             y: 0
         )
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("mobile-chat-composer-panel")
+        .accessibilityIdentifier(voiceSession.mode == .recording ? "voice-input-recording-bar" : "mobile-chat-composer-panel")
     }
 
     private var inputField: some View {
@@ -214,7 +247,7 @@ struct MobileInputBar: View {
             selection: $textSelection,
             mentions: selectedProjectMentions?.wrappedValue ?? fallbackSelectedMentions,
             isFocused: $isInputFocused,
-            accessibilityIdentifier: "chat-input",
+            accessibilityIdentifier: fieldIdentifier,
             historyAction: recall,
             photoAttachments: attachmentDraft
         )
@@ -266,7 +299,7 @@ struct MobileInputBar: View {
 
     private func sendIfPossible() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isPreparingAttachments, !trimmed.isEmpty || canSendWithoutText else { return }
+        guard sendEnabled, !isPreparingAttachments, !trimmed.isEmpty || canSendWithoutText else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         historyNavigation = ComposerMessageHistory()
         if clearsTextOnSend { text = "" }

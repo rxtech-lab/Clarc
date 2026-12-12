@@ -3,6 +3,11 @@ import Foundation
 public struct CloudMailboxInfo: Decodable, Sendable {
     public let domain: String
     public let mailbox: CloudAgentMailboxRecord?
+
+    public init(domain: String, mailbox: CloudAgentMailboxRecord?) {
+        self.domain = domain
+        self.mailbox = mailbox
+    }
 }
 
 public struct CloudAgentMailboxRecord: Codable, Identifiable, Hashable, Sendable {

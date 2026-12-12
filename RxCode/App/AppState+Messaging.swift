@@ -344,6 +344,7 @@ extension AppState {
         streamId: UUID = UUID(),
         deliverToActiveTurn: Bool = false,
         newThreadSkipsHooks: Bool = false,
+        startArchived: Bool = false,
         referencedProjectIDs: [UUID] = [],
         assistantMessageID: UUID? = nil,
         forceFreshSession: Bool = false,
@@ -554,6 +555,8 @@ extension AppState {
                 origin: effectiveProvider.defaultSessionOrigin,
                 worktreePath: sessionStates[sessionKey]?.worktreePath,
                 worktreeBranch: sessionStates[sessionKey]?.worktreeBranch,
+                isArchived: startArchived,
+                archivedAt: startArchived ? Date() : nil,
                 parentThreadId: implementationPlan?.id.uuidString,
                 threadLabel: benchmark.map { "Benchmark · \($0.name)" } ?? (implementationPlan == nil ? nil : ChatSession.implementationLabel),
                 benchmarkID: benchmark?.id

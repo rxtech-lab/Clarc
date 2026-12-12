@@ -137,21 +137,23 @@ struct GitCommitSheet: View {
         let draft = message
         operation = amend == nil ? "Committing…" : "Amending commit…"
         Task {
-            let failure = if let amend {
-                await GitWorkflow.amend(
-                    message: draft == amend.message ? nil : draft, replacing: amend.commit.id, on: amend.branch, at: tree.root
-                )
-            } else {
-                await GitHelper.commit(message: draft, at: tree.root)
+            let failure = await GitOperationFailure.run(amend == nil ? "Commit" : "Amend Commit") {
+                if let amend {
+                    await GitWorkflow.amend(
+                        message: draft == amend.message ? nil : draft, replacing: amend.commit.id, on: amend.branch, at: tree.root
+                    )
+                } else {
+                    await GitHelper.commit(message: draft, at: tree.root)
+                }
             }
             operation = "Updating file lists…"
             await repository.refresh(at: path)
             operation = nil
             if let failure {
                 if repairStore != nil {
-                    commitFailure = GitOperationFailure(output: failure, operation: amend == nil ? "Commit" : "Amend Commit")
+                    commitFailure = failure
                 } else {
-                    error = failure
+                    error = failure.output
                 }
             } else {
                 message = ""

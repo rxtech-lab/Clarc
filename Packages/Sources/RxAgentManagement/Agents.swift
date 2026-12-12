@@ -35,10 +35,10 @@ public enum AgentCapacity: String, CaseIterable, Codable, Sendable, Identifiable
 
     public static let localDefaults: [Self] = [
         .chat, .editAgent, .voiceChat, .remoteDesktop, .subagents, .activity, .memory,
-        .schedules, .events, .messages, .clearMessages, .deleteAgent
+        .schedules, .events, .email, .messages, .clearMessages, .deleteAgent
     ]
     public static let legacyCloud: [Self] = [
-        .chat, .editAgent, .setup, .memory, .schedules, .notebook, .email, .mcp, .stop, .clearMessages
+        .chat, .editAgent, .setup, .memory, .schedules, .events, .notebook, .email, .mcp, .stop, .clearMessages
     ]
 }
 

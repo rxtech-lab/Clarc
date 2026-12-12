@@ -394,7 +394,12 @@ struct ChatDetailModifiers: ViewModifier {
                 design?.setChatPresented(false, id: chatViewID)
                 appState.setViewedChat(nil, for: chatViewID)
             }
-            .environment(\.chatTranscriptEndActions, AnyView(CodingSessionRatingButton()))
+            .environment(\.chatTranscriptEndActions, AnyView(HStack(spacing: 8) {
+                if let id = windowState.currentSessionId {
+                    ThreadCleanupButton(threadID: id).id(id)
+                }
+                CodingSessionRatingButton()
+            }))
             .contentShape(Rectangle())
             .contextMenu {
                 if let sessionID = windowState.currentSessionId,

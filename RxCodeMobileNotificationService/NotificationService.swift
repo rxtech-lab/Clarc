@@ -18,19 +18,28 @@ final class NotificationService: UNNotificationServiceExtension {
         self.bestAttempt = (request.content.mutableCopy() as? UNMutableNotificationContent)
         guard let attempt = bestAttempt else {
             logger.error("[NSE] unable to copy notification content request=\(request.identifier, privacy: .public)")
-            contentHandler(request.content); return
+            finish(with: request.content)
+            return
         }
 
         logger.info("[NSE] received request=\(request.identifier, privacy: .public) category=\(request.content.categoryIdentifier, privacy: .public) userInfoKeys=\(request.content.userInfo.keys.map { "\($0)" }.sorted().joined(separator: ","), privacy: .public)")
 
+        if request.content.userInfo["source"] as? String == "flowcy" {
+            Task {
+                let updated = await attempt.applyingFlowcyAgentAvatar()
+                finish(with: updated ?? attempt)
+            }
+            return
+        }
+
         guard let encB64 = request.content.userInfo["enc"] as? String else {
             logger.error("[NSE] missing enc payload request=\(request.identifier, privacy: .public)")
-            contentHandler(attempt)
+            finish(with: attempt)
             return
         }
         guard let raw = Data(base64Encoded: encB64) else {
             logger.error("[NSE] enc payload is not valid base64 request=\(request.identifier, privacy: .public) length=\(encB64.count, privacy: .public)")
-            contentHandler(attempt)
+            finish(with: attempt)
             return
         }
         let envelope: EncryptedAlert
@@ -38,7 +47,7 @@ final class NotificationService: UNNotificationServiceExtension {
             envelope = try JSONDecoder().decode(EncryptedAlert.self, from: raw)
         } catch {
             logger.error("[NSE] encrypted alert decode failed request=\(request.identifier, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            contentHandler(attempt)
+            finish(with: attempt)
             return
         }
         let accessGroup = DeviceIdentity.resolveAccessGroup(
@@ -52,12 +61,12 @@ final class NotificationService: UNNotificationServiceExtension {
             logger.info("[NSE] loaded identity accessGroup=\(accessGroup, privacy: .public) publicKey=\(String(identity.publicKeyHex.prefix(12)), privacy: .public) sender=\(String(envelope.from.prefix(12)), privacy: .public)")
         } catch {
             logger.error("[NSE] identity load failed accessGroup=\(accessGroup, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            contentHandler(attempt)
+            finish(with: attempt)
             return
         }
         guard let senderRaw = Data(rxcodeHexString: envelope.from) else {
             logger.error("[NSE] sender public key is not hex sender=\(String(envelope.from.prefix(12)), privacy: .public)")
-            contentHandler(attempt)
+            finish(with: attempt)
             return
         }
         let senderKey: Curve25519.KeyAgreement.PublicKey
@@ -65,7 +74,7 @@ final class NotificationService: UNNotificationServiceExtension {
             senderKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: senderRaw)
         } catch {
             logger.error("[NSE] sender public key parse failed sender=\(String(envelope.from.prefix(12)), privacy: .public): \(error.localizedDescription, privacy: .public)")
-            contentHandler(attempt)
+            finish(with: attempt)
             return
         }
         let plaintext: AlertPlaintext
@@ -73,26 +82,41 @@ final class NotificationService: UNNotificationServiceExtension {
             plaintext = try APNsCrypto.open(envelope: envelope, recipient: identity.privateKey, sender: senderKey)
         } catch {
             logger.error("[NSE] decrypt failed request=\(request.identifier, privacy: .public) sender=\(String(envelope.from.prefix(12)), privacy: .public) identity=\(String(identity.publicKeyHex.prefix(12)), privacy: .public): \(error.localizedDescription, privacy: .public)")
-            contentHandler(attempt)
+            finish(with: attempt)
             return
         }
 
         attempt.title = plaintext.title
         attempt.body = plaintext.body
         var userInfo = attempt.userInfo
+        userInfo["rxcodePreparedNotification"] = true
         if let sessionID = plaintext.sessionID { userInfo["sessionId"] = sessionID }
         if let projectID = plaintext.projectID { userInfo["projectId"] = projectID.uuidString }
         if let kind = plaintext.kind { userInfo["kind"] = kind }
         attempt.userInfo = userInfo
         logger.info("[NSE] decrypted notification request=\(request.identifier, privacy: .public) kind=\(plaintext.kind ?? "<nil>", privacy: .public) sessionID=\(plaintext.sessionID ?? "<nil>", privacy: .public)")
-        contentHandler(attempt)
+        guard plaintext.agentAvatar != nil else {
+            finish(with: attempt)
+            return
+        }
+        Task {
+            let updated = await plaintext.applyingAgentAvatar(to: attempt)
+            finish(with: updated)
+        }
     }
 
     override func serviceExtensionTimeWillExpire() {
-        if let handler = contentHandler, let attempt = bestAttempt {
+        if let attempt = bestAttempt {
             logger.error("[NSE] service extension time will expire; returning best attempt title=\(attempt.title, privacy: .public)")
-            handler(attempt)
+            finish(with: attempt)
         }
+    }
+
+    private func finish(with content: UNNotificationContent) {
+        let handler = contentHandler
+        contentHandler = nil
+        bestAttempt = nil
+        handler?(content)
     }
 }
 

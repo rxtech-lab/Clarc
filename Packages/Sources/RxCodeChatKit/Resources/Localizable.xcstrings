@@ -162,6 +162,9 @@
         }
       }
     },
+    "%@ groups updates into a digest in your direct chat." : {
+
+    },
     "%@ in progress" : {
       "localizations" : {
         "ko" : {
@@ -199,6 +202,16 @@
     },
     "%@…" : {
 
+    },
+    "%@@%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@@%2$@"
+          }
+        }
+      }
     },
     "%lld" : {
       "localizations" : {
@@ -274,6 +287,9 @@
           }
         }
       }
+    },
+    "%lld min" : {
+
     },
     "%lld of %lld" : {
       "localizations" : {
@@ -902,6 +918,9 @@
         }
       }
     },
+    "Agent Events" : {
+
+    },
     "Agent: %@" : {
 
     },
@@ -1090,6 +1109,9 @@
     "Assign a task" : {
 
     },
+    "Assign Email Address…" : {
+
+    },
     "Assign work with @" : {
 
     },
@@ -1173,6 +1195,9 @@
           }
         }
       }
+    },
+    "Automatically reply to email senders" : {
+
     },
     "Back" : {
 
@@ -1417,6 +1442,9 @@
           }
         }
       }
+    },
+    "Cloud" : {
+
     },
     "Code review will start in %lld %@" : {
       "localizations" : {
@@ -2012,6 +2040,9 @@
         }
       }
     },
+    "Copy this token before closing" : {
+
+    },
     "Copy transcript" : {
 
     },
@@ -2036,6 +2067,12 @@
           }
         }
       }
+    },
+    "Could Not Change Event" : {
+
+    },
+    "Could Not Create Token" : {
+
     },
     "Couldn’t Clear Messages" : {
 
@@ -2087,6 +2124,9 @@
         }
       }
     },
+    "Couldn’t Save Address" : {
+
+    },
     "Couldn’t Save Host" : {
 
     },
@@ -2118,6 +2158,9 @@
         }
       }
     },
+    "Create an agent to choose the events it follows." : {
+
+    },
     "Create new file" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2144,7 +2187,13 @@
     "Create Value" : {
 
     },
+    "Create Webhook Token" : {
+
+    },
     "Creating group…" : {
+
+    },
+    "Creating token…" : {
 
     },
     "Current host" : {
@@ -2496,6 +2545,9 @@
         }
       }
     },
+    "Digest interval" : {
+
+    },
     "Disable" : {
       "localizations" : {
         "en" : {
@@ -2681,6 +2733,9 @@
         }
       }
     },
+    "Edit Email Address…" : {
+
+    },
     "Edit file" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2856,6 +2911,12 @@
     "Effective Frame Count" : {
 
     },
+    "Email" : {
+
+    },
+    "Email name" : {
+
+    },
     "Emphasize" : {
 
     },
@@ -2971,6 +3032,12 @@
           }
         }
       }
+    },
+    "Events" : {
+
+    },
+    "Events sent to this agent’s webhook URL." : {
+
     },
     "Execution Mode" : {
       "localizations" : {
@@ -3209,6 +3276,9 @@
 
     },
     "Flowcy can access the group transcript, shared notes and any files sent to this group." : {
+
+    },
+    "Flowcy Email Address" : {
 
     },
     "Frame Rate (fps)" : {
@@ -3626,6 +3696,12 @@
         }
       }
     },
+    "Inbox" : {
+
+    },
+    "Incoming Email" : {
+
+    },
     "Initialize project with CLAUDE.md" : {
       "localizations" : {
         "en" : {
@@ -3860,6 +3936,12 @@
         }
       }
     },
+    "Issue updates from connected GitHub installations." : {
+
+    },
+    "Issues" : {
+
+    },
     "isTerminalCommand: true runs the message as a terminal command instead of sending it to chat." : {
       "localizations" : {
         "en" : {
@@ -3960,6 +4042,15 @@
         }
       }
     },
+    "Loading agents…" : {
+
+    },
+    "Loading events…" : {
+
+    },
+    "Loading mailbox…" : {
+
+    },
     "Loading model…" : {
 
     },
@@ -4024,6 +4115,12 @@
       }
     },
     "made in %lld s" : {
+
+    },
+    "Mailbox" : {
+
+    },
+    "Mailbox unavailable" : {
 
     },
     "Make a Decision" : {
@@ -4214,6 +4311,9 @@
         }
       }
     },
+    "Manage Webhook…" : {
+
+    },
     "Maximum length: %lld tokens" : {
 
     },
@@ -4227,6 +4327,9 @@
 
     },
     "Memory of the local model process, including model weights, cache, and runtime overhead. Excludes other apps and system memory." : {
+
+    },
+    "Mention Agent" : {
 
     },
     "Message" : {
@@ -4305,6 +4408,9 @@
         }
       }
     },
+    "Messages sent to this agent’s inbox." : {
+
+    },
     "Mini App" : {
 
     },
@@ -4366,6 +4472,9 @@
           }
         }
       }
+    },
+    "Name or handle" : {
+
     },
     "Name shown on the button" : {
       "localizations" : {
@@ -4514,6 +4623,9 @@
     "No Activity Yet" : {
 
     },
+    "No Agents" : {
+
+    },
     "No changes" : {
       "localizations" : {
         "en" : {
@@ -4535,6 +4647,9 @@
           }
         }
       }
+    },
+    "No emails yet" : {
+
     },
     "No groups yet" : {
 
@@ -4957,6 +5072,9 @@
     "Plan Mode…" : {
 
     },
+    "Plan overview" : {
+
+    },
     "Plan ready" : {
       "localizations" : {
         "ko" : {
@@ -5019,6 +5137,9 @@
           }
         }
       }
+    },
+    "POST a JSON object with a bearer token and an X-Delivery-ID header. Reuse the delivery ID when retrying." : {
+
     },
     "Preparing last frame…" : {
 
@@ -5124,6 +5245,12 @@
           }
         }
       }
+    },
+    "Pull request updates from connected GitHub installations." : {
+
+    },
+    "Pull Requests" : {
+
     },
     "Quality" : {
 
@@ -5399,6 +5526,15 @@
           }
         }
       }
+    },
+    "Replace Token" : {
+
+    },
+    "Replace webhook token?" : {
+
+    },
+    "Replace Webhook Token…" : {
+
     },
     "Reply" : {
 
@@ -5840,6 +5976,9 @@
         }
       }
     },
+    "Saving address…" : {
+
+    },
     "Saving host…" : {
 
     },
@@ -6024,6 +6163,9 @@
           }
         }
       }
+    },
+    "Senders will need the new token for future deliveries." : {
+
     },
     "Sending queued instruction" : {
 
@@ -6431,6 +6573,9 @@
           }
         }
       }
+    },
+    "Sign in to Flowcy to manage email" : {
+
     },
     "Skill" : {
       "extractionState" : "stale",
@@ -7226,6 +7371,9 @@
     "Typing…" : {
 
     },
+    "Unable to Load Events" : {
+
+    },
     "Unable to Save" : {
 
     },
@@ -7553,6 +7701,12 @@
 
     },
     "Web Sources" : {
+
+    },
+    "Webhook" : {
+
+    },
+    "Webhook URL" : {
 
     },
     "What should we build in %@?" : {

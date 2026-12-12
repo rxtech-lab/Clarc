@@ -12,18 +12,33 @@ struct DirectTransportCodecTests {
     func agentReplyAlertRoundTrip() throws {
         let desktop = Curve25519.KeyAgreement.PrivateKey()
         let phone = Curve25519.KeyAgreement.PrivateKey()
+        let avatar = NotificationAgentAvatar(name: "Scout", webP: Data(repeating: 0xAC, count: 320))
+        let projectID = UUID()
         let first = UUID()
         let second = UUID()
         for (id, body) in [(first, "**Ready.**"), (second, "`swift test` passed.")] {
-            let alert = AlertPlaintext(title: "Scout", body: body, sessionID: "agent-chat", notificationID: id)
-            let sealed = try APNsCrypto.seal(plaintext: alert, sender: desktop, recipient: phone.publicKey)
-            let opened = try APNsCrypto.open(envelope: sealed, recipient: phone, sender: desktop.publicKey)
-            #expect(opened.notificationID == id)
-            #expect(opened.sessionID == "agent-chat")
-            #expect(opened.body == body)
+            let payload = NotificationPayload(
+                kind: .responseComplete, title: "Scout", body: body, sessionID: "agent-chat",
+                projectID: projectID, notificationID: id, agentAvatar: avatar
+            )
+            for (limit, expectedAvatar) in [(1_900, Optional(avatar)), (700, nil)] {
+                let push = try APNsCrypto.pushEnvelope(
+                    for: payload, sender: desktop, recipient: phone.publicKey, maximumEnvelopeBytes: limit
+                )
+                #expect(push.utf8.count <= limit)
+                let raw = try #require(Data(base64Encoded: push))
+                let sealed = try JSONDecoder().decode(EncryptedAlert.self, from: raw)
+                let opened = try APNsCrypto.open(envelope: sealed, recipient: phone, sender: desktop.publicKey)
+                #expect(opened.agentAvatar == expectedAvatar)
+                #expect(opened.notificationID == id)
+                #expect(opened.sessionID == "agent-chat")
+                #expect(opened.projectID == projectID)
+                #expect(opened.body == body)
+            }
         }
         let legacy = try JSONDecoder().decode(AlertPlaintext.self, from: Data(#"{"title":"Scout","body":"Ready"}"#.utf8))
         #expect(legacy.notificationID == nil)
+        #expect(legacy.agentAvatar == nil)
     }
 
     @Test("ice candidates payload round trips through Payload")

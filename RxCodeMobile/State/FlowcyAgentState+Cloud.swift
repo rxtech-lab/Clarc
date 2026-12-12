@@ -111,11 +111,12 @@ extension FlowcyAgentState {
             return CloudAgentClient(
                 baseURL: URL(string: "https://cloud-ui.test")!,
                 session: URLSession(configuration: configuration),
+                accountID: accountID,
                 token: { _ in "ui-test" }
             )
         }
         #endif
-        return CloudAgentClient(token: { @MainActor refresh in
+        return CloudAgentClient(accountID: accountID, token: { @MainActor refresh in
             guard !Task.isCancelled, RxAuthService.shared.user?.id == accountID else { return nil }
             let token = await RxAuthService.shared.accessToken(forceRefresh: refresh)
             guard !Task.isCancelled, RxAuthService.shared.user?.id == accountID else { return nil }
@@ -367,6 +368,10 @@ extension FlowcyAgentState {
                         MobileHaptics.connected()
                     }
                     scheduleCloudRead(in: id)
+                case .agentRead(let receipt):
+                    if let updated = cloudMessages[id]?.last(where: { $0.id == receipt.messageId })?.applying(receipt) {
+                        mergeCloudMessages([updated], in: id)
+                    }
                 case .messagesDeleted(let deletedIDs):
                     removeCloudMessages(deletedIDs, in: id)
                 case .cleared(let upToSeq):
@@ -550,7 +555,7 @@ extension FlowcyAgentState {
             if message.isDeleted {
                 bySeq.removeValue(forKey: message.seq)
             } else {
-                bySeq[message.seq] = message
+                bySeq[message.seq] = message.preservingRead(from: bySeq[message.seq])
             }
         }
         let sorted = bySeq.values.sorted { $0.seq < $1.seq }

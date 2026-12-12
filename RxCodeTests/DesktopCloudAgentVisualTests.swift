@@ -1,4 +1,5 @@
 import AppKit
+import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
 import XCTest
@@ -6,6 +7,66 @@ import XCTest
 
 @MainActor
 final class DesktopCloudAgentVisualTests: XCTestCase {
+    func testSharedAgentComposerAndLocalMailbox() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DesktopCloudAgentFixtureProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let api = CloudAgentClient(baseURL: URL(string: "https://settings-fixture.example")!, session: session) { _ in "fixture" }
+        let directory = DesktopCloudAgentDirectory()
+        directory.setAccount("group-fixture", api: api)
+        await directory.refresh()
+        let group = try XCTUnwrap(directory.groups.first)
+        directory.mergeMessages([
+            CloudMessage(id: "q", conversationId: group.id, seq: 1, senderType: "user", senderId: "owner",
+                         senderName: "You", text: "How did the build go?", createdAt: "2026-12-12T09:00:00Z"),
+            CloudMessage(id: "a", conversationId: group.id, seq: 2, senderType: "agent", senderId: "research",
+                         senderName: "Researcher", text: "The build passed. The preview is ready.", createdAt: "2026-12-12T09:01:00Z")
+        ], lastReceivedSeq: 2, in: group.id)
+        let context = DesktopCloudConversationContext(
+            conversation: group, contacts: directory.contacts, directory: directory, api: api,
+            onUpdate: { _ in }, onRefreshDirectory: {}, onRevoke: {}, onBack: {}
+        )
+        let content = DesktopCloudConversationView(sidebarVisible: .constant(true), context: context)
+            .environment(AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false))
+            .environment(WindowState())
+            .frame(width: 800, height: 560)
+            .background(ClaudeTheme.background)
+        let host = NSHostingController(rootView: content)
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        window.orderBack(nil)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(450))
+        func findEditor(_ view: NSView) -> NSTextView? {
+            if let text = view as? NSTextView, text.isEditable { return text }
+            for child in view.subviews {
+                if let match = findEditor(child) { return match }
+            }
+            return nil
+        }
+        let editor = try XCTUnwrap(findEditor(host.view))
+        editor.insertText("Review this ", replacementRange: NSRange(location: 0, length: 0))
+        try await Task.sleep(for: .milliseconds(180))
+        try attachScreenshot(of: host.view, named: "Mac Group Composer")
+        editor.insertText("@", replacementRange: editor.selectedRange())
+        try await Task.sleep(for: .milliseconds(600))
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        let view = try XCTUnwrap(sheet.contentView)
+        try attachScreenshot(of: view.superview ?? view, named: "Mac Group Suggestions")
+        window.endSheet(sheet)
+
+        let contact = try XCTUnwrap(directory.contacts.first)
+        try await checkAgentSheet("Cloud Events") {
+            AgentEventsSheet(agent: contact, api: api).frame(width: 600, height: 620)
+        }
+        try await checkAgentSheet("Local Agent Email") {
+            NavigationStack {
+                LocalAgentMailboxView(id: UUID(), name: "Planner", api: api)
+            }.frame(width: 560, height: 580)
+        }
+    }
+
     func testTeamShowsCloudContactsAndNewAgentUsesAFullHeightSheet() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [DesktopCloudAgentFixtureProtocol.self]
@@ -53,12 +114,22 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
         configuration.protocolClasses = [DesktopCloudAgentFixtureProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        let api = CloudAgentClient(baseURL: URL(string: "https://cloud-agent-fixture.example")!, session: session) { _ in "fixture" }
+        let api = CloudAgentClient(baseURL: URL(string: "https://cloud-agent-fixture.example")!,
+                                   session: session, accountID: "fixture-account") { _ in "fixture" }
         let directory = DesktopCloudAgentDirectory()
         directory.setAccount("fixture-account", api: api)
         await directory.refresh()
         XCTAssertNil(directory.error)
-        XCTAssertNotNil(directory.existingDirectConversation(for: try XCTUnwrap(directory.contacts.first)))
+        let contact = try XCTUnwrap(directory.contacts.first)
+        XCTAssertNotNil(directory.existingDirectConversation(for: contact))
+        // The directory can omit userId. Idle and working still use the same account-scoped portrait.
+        let avatar = contact.managedAgent(api: api).avatar
+        XCTAssertEqual(avatar.cacheKey.account, "fixture-account")
+        guard case .portrait(let idle) = try await avatar.asset(for: .idle),
+              case .portrait(let working) = try await contact.managedAgent(api: api).avatar.asset(for: .working) else {
+            return XCTFail("Missing cloud portrait")
+        }
+        XCTAssertTrue(idle === working)
 
         let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         state.agentProfiles = [
@@ -306,7 +377,7 @@ private nonisolated final class DesktopCloudAgentFixtureProtocol: URLProtocol, @
                 "entry":{"id":"documents","title":"Documents","slug":"documents"},
                 "grant":{"id":"grant","connectionId":"docs","enabled":true}}]}
                 """.utf8)
-        } else if url.path.hasSuffix("/edit/mailbox") {
+        } else if url.path.hasSuffix("/edit/mailbox") || url.path.contains("/local-agents/") {
             status = 200
             data = Data("""
                 {"domain":"agents.example","mailbox":{"agentId":"edit","id":"editor-inbox","localPart":"editor",
@@ -327,6 +398,12 @@ private nonisolated final class DesktopCloudAgentFixtureProtocol: URLProtocol, @
         } else if url.path.hasSuffix("/research/emails") {
             status = 200
             data = Data(#"{"emails":[]}"#.utf8)
+        } else if url.path.hasSuffix("/events") {
+            status = 200
+            data = Data("""
+                {"settings":{"sources":["github_pull_request","webhook"],"autoReplyToEmail":false,
+                 "intervalMinutes":15,"hasWebhookToken":true}}
+                """.utf8)
         } else if url.path.hasSuffix("/setup") {
             status = 200
             data = Data("""

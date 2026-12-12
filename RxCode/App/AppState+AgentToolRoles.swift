@@ -30,6 +30,9 @@ extension AppState {
     func inProcessAgentTools(sessionKey: String, role: AgentToolRole) async -> BackendSendRequest.InProcessTools {
         let lookups = ["ide__get_projects", "ide__get_threads", "ide__get_thread_messages", "ide__get_tasks"]
         var tools = agentMemoryDatabaseTools(forSession: sessionKey)
+        if role != .mainAgent {
+            tools += [IDEToolRegistry.listThreadTempFiles, IDEToolRegistry.cleanThreadTempFiles]
+        }
         if role != .direct {
             tools += agentHubTools(forSession: sessionKey) + voiceCallTools(forSession: sessionKey)
                 + (role == .helper ? IDEToolRegistry.helperTools : IDEToolRegistry.allTools.filter { lookups.contains($0.name) })

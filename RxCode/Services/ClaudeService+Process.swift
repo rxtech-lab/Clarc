@@ -406,6 +406,14 @@ extension ClaudeCodeServer {
         try? stdoutPipe.fileHandleForWriting.close()
         try? stderrPipe.fileHandleForWriting.close()
 
+        do {
+            try AgentProcessLifetime.watch(child: pid)
+        } catch {
+            killpg(pid, SIGKILL)
+            while waitpid(pid, nil, 0) < 0 && errno == EINTR {}
+            throw ClaudeError.spawnFailed(error.localizedDescription)
+        }
+
         // Keep stdin open for stream-json input protocol. closed in `closeStdin(streamId:)`
         // after the `result` event so the CLI can flush remaining output and exit.
         let stdinHandle = stdinPipe.fileHandleForWriting

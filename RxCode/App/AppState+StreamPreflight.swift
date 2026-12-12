@@ -322,11 +322,20 @@ extension AppState {
         let mcpClaudeConfigPath = agentProvider == .claudeCode
             ? await mcp.writeClaudeConfig(projectPath: cwd, bridgeCommand: bridge, role: toolRole)
             : nil
-        let taskProgressContext = isGroupTurn ? "" : Self.taskProgressPromptContext(
+        var taskProgressContext = isGroupTurn ? "" : Self.taskProgressPromptContext(
             for: agentProvider,
             hasIDEBridge: bridge != nil && (agentProvider != .claudeCode || mcpClaudeConfigPath != nil),
             planMode: permissionMode == .plan
         )
+        if !isGroupTurn, let messageID = sessionStates[sessionKey]?.messages.last(where: { $0.role == .user })?.id {
+            let path = ThreadTemporaryFiles().workspace(for: messageID).path
+            taskProgressContext += """
+
+
+            For disposable build, test and scratch files, create `\(path)` only if needed and use it instead of loose /tmp paths. \
+            RxCode can move this folder to Trash after the turn. Keep deliverables and persistent files elsewhere.
+            """
+        }
         let extensionContext = bridge != nil && extensionDevelopmentWorkspaces[streamId] != nil
             ? "For a native RxCode workspace service extension, use ide__create_extension, edit the generated Swift source, then use ide__reload_extension and ide__test_extension to check its response. Repeat reload and test after each source change."
             : ""

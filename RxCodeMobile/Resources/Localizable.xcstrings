@@ -361,6 +361,9 @@
         }
       }
     },
+    "%lld documents" : {
+
+    },
     "%lld entities, %lld relationships" : {
       "localizations" : {
         "en" : {
@@ -1545,6 +1548,12 @@
         }
       }
     },
+    "Archive Agent" : {
+
+    },
+    "Archive Agent?" : {
+
+    },
     "Archive this thread?" : {
       "localizations" : {
         "en" : {
@@ -1588,6 +1597,9 @@
           }
         }
       }
+    },
+    "Archiving agent…" : {
+
     },
     "Argument" : {
       "localizations" : {
@@ -3379,6 +3391,9 @@
         }
       }
     },
+    "Couldn’t Load Data" : {
+
+    },
     "Couldn’t Load Environments" : {
       "localizations" : {
         "ko" : {
@@ -4202,9 +4217,6 @@
     "Delete agent and its schedules, memory, and jobs?" : {
 
     },
-    "Delete Agent…" : {
-
-    },
     "Delete document?" : {
       "localizations" : {
         "ko" : {
@@ -4747,6 +4759,9 @@
         }
       }
     },
+    "Devices" : {
+
+    },
     "Diff truncated — open this file on your Mac for the full diff." : {
       "localizations" : {
         "en" : {
@@ -5107,9 +5122,6 @@
       }
     },
     "Edit Agent" : {
-
-    },
-    "Edit Agent…" : {
 
     },
     "Edit Directory" : {
@@ -7409,6 +7421,9 @@
         }
       }
     },
+    "Local" : {
+
+    },
     "Location" : {
 
     },
@@ -8667,6 +8682,9 @@
         }
       }
     },
+    "No Items" : {
+
+    },
     "No items for this project." : {
 
     },
@@ -9801,6 +9819,9 @@
 
     },
     "Opening notification…" : {
+
+    },
+    "Opening session…" : {
 
     },
     "Opens the project board. Long press and drag to reorder." : {
@@ -11634,6 +11655,9 @@
       }
     },
     "Saved conversation" : {
+
+    },
+    "Saving agent…" : {
 
     },
     "Saving automation settings…" : {
@@ -15252,9 +15276,6 @@
     "View Log" : {
 
     },
-    "View Mac Screen" : {
-
-    },
     "View pull request" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -15344,6 +15365,9 @@
 
     },
     "Voice Calls" : {
+
+    },
+    "Voice Chat" : {
 
     },
     "Voice Input" : {

@@ -145,11 +145,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let content = notification.request.content
         let requestID = notification.request.identifier
         logger.info("[APNs] willPresent request=\(requestID, privacy: .public)")
-        if content.userInfo["rxcodeForegroundDecrypted"] as? Bool == true {
-            logger.info("[APNs] willPresent decrypted foreground replacement request=\(requestID, privacy: .public)")
+        if content.userInfo["rxcodePreparedNotification"] as? Bool == true {
+            logger.info("[APNs] willPresent prepared notification request=\(requestID, privacy: .public)")
             return [.banner, .sound, .list]
         }
-        if let replacement = decryptedForegroundNotification(from: content, requestID: requestID) {
+        let replacement = if content.userInfo["source"] as? String == "flowcy" {
+            await content.applyingFlowcyAgentAvatar()
+        } else {
+            await decryptedForegroundNotification(from: content, requestID: requestID)
+        }
+        if let replacement {
             do {
                 let replacementID = "rxcode-decrypted-\(requestID)"
                 try await center.add(UNNotificationRequest(identifier: replacementID, content: replacement, trigger: nil))
@@ -206,7 +211,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     private func decryptedForegroundNotification(from content: UNNotificationContent,
-                                                 requestID: String) -> UNMutableNotificationContent? {
+                                                 requestID: String) async -> UNNotificationContent? {
         guard let plaintext = decryptAlertPlaintext(from: content.userInfo, context: requestID) else {
             return nil
         }
@@ -217,13 +222,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         replacement.title = plaintext.title
         replacement.body = plaintext.body
         var userInfo = replacement.userInfo
-        userInfo["rxcodeForegroundDecrypted"] = true
+        userInfo["rxcodePreparedNotification"] = true
         if let sessionID = plaintext.sessionID { userInfo["sessionId"] = sessionID }
         if let projectID = plaintext.projectID { userInfo["projectId"] = projectID.uuidString }
         if let kind = plaintext.kind { userInfo["kind"] = kind }
         replacement.userInfo = userInfo
         logger.info("[APNs] foreground decrypted notification request=\(requestID, privacy: .public) kind=\(plaintext.kind ?? "<nil>", privacy: .public) sessionID=\(plaintext.sessionID ?? "<nil>", privacy: .public)")
-        return replacement
+        return await plaintext.applyingAgentAvatar(to: replacement)
     }
 
     /// Decrypts the `enc` blob nested in an APNs payload into its

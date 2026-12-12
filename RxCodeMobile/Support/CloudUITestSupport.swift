@@ -11,6 +11,10 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
         (name: "Nova", slug: "nova", bio: "Research and source review", avatarStatus: "none"),
         (name: "Sage", slug: "sage", bio: "Planning and follow-up", avatarStatus: "failed")
     ]
+    nonisolated(unsafe) private static var eventSettings: [String: Any] = [
+        "sources": ["github_pull_request", "webhook"], "intervalMinutes": 15,
+        "autoReplyToEmail": false, "hasWebhookToken": true
+    ]
     nonisolated(unsafe) private static var createdAgents: [[String: Any]] = []
     nonisolated(unsafe) private static var tasks: [[String: Any]] = []
     nonisolated(unsafe) private static var stories: [[String: Any]] = []
@@ -48,7 +52,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                     "avatarStatus": agent.avatarStatus
                 ]
                 if agent.slug == "nova" {
-                    contact["capacities"] = ["chat", "editAgent", "memory", "schedules", "notebook", "email",
+                    contact["capacities"] = ["chat", "editAgent", "setup", "events", "memory", "schedules", "notebook", "email",
                                              "mcp", "stop", "clearMessages", "archiveAgent", "futureFeature"]
                     contact["mailbox"] = ["address": "nova@assistant.rxlab.app", "status": "active"]
                 }
@@ -63,6 +67,31 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                 "members": members, "lastSeq": 2, "lastReadSeq": 0, "maxExchangeTurns": 6,
                 "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
             ]]]
+        } else if path.contains("/local-agents/"), path.hasSuffix("/mailbox") {
+            if request.httpMethod == "POST" {
+                let name = requestBody()["localPart"] as? String ?? ""
+                object = ["mailbox": ["id": "local-mailbox", "agentId": "local:planner", "localPart": name,
+                                      "domain": "agents.example", "address": name + "@agents.example", "status": "active"]]
+            } else {
+                object = ["domain": "agents.example", "mailbox": NSNull()]
+            }
+        } else if path == "/api/v1/agent/cloud/agents/nova/events" {
+            if request.httpMethod == "PATCH" {
+                Self.eventSettings.merge(requestBody()) { _, new in new }
+            }
+            object = ["settings": Self.eventSettings]
+        } else if path == "/api/v1/agent/cloud/agents/nova/setup" {
+            object = ["steps": [], "summary": ["completed": 4, "total": 4, "remaining": 0]]
+        } else if path == "/api/v1/agent/cloud/conversations/direct-nova/messages", request.httpMethod == "GET" {
+            let messages: [[String: Any]] = [
+                ["id": "nova-question", "conversationId": "direct-nova", "seq": 1, "senderType": "user",
+                 "senderId": Self.userID, "senderName": "You", "text": "How did the build go?",
+                 "mentionedAgentIds": [], "attachments": [], "createdAt": "2026-01-01T00:00:00Z"],
+                ["id": "nova-answer", "conversationId": "direct-nova", "seq": 2, "senderType": "agent",
+                 "senderId": "nova", "senderName": "Nova", "text": "The build passed. The preview is ready.",
+                 "mentionedAgentIds": [], "attachments": [], "createdAt": "2026-01-01T00:00:01Z"]
+            ]
+            object = ["messages": messages, "lastSeq": 2]
         } else if path == "/api/v1/agent/cloud/agents", request.httpMethod == "POST" {
             var agent = requestBody()
             let name = agent["name"] as? String ?? ""

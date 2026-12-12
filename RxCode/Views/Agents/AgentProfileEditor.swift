@@ -310,6 +310,7 @@ struct CloudAgentProfileEditor: View {
     let onCreated: ((CloudAgentContact) -> Void)?
 
     private enum ManagementSection: String, Identifiable, CaseIterable {
+        case events = "Events"
         case email = "Email"
         case mcp = "Tools & MCP"
         case memory = "Memory"
@@ -320,6 +321,7 @@ struct CloudAgentProfileEditor: View {
 
         var capacity: AgentCapacity {
             switch self {
+            case .events: .events
             case .email: .email
             case .mcp: .mcp
             case .memory: .memory
@@ -330,6 +332,7 @@ struct CloudAgentProfileEditor: View {
 
         var icon: String {
             switch self {
+            case .events: "bell"
             case .email: "envelope"
             case .mcp: "powerplug"
             case .memory: "brain"
@@ -458,6 +461,7 @@ struct CloudAgentProfileEditor: View {
         .sheet(item: $section) { section in
             if let agent {
                 switch section {
+                case .events: AgentEventsSheet(agent: agent, api: api)
                 case .email: CloudAgentMailboxView(agent: agent, api: api, onUpdated: onSaved)
                 case .mcp: CloudAgentMCPView(agent: agent, api: api, onUpdated: refreshContact)
                 case .memory: CloudAgentMemoryView(agent: agent, api: api)

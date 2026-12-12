@@ -8,36 +8,78 @@ import XCTest
 
 @MainActor
 final class GitPullConflictTests: XCTestCase {
+    func testRepairSheetShowsTheFailedCommandAndSendsTheSameDiagnostics() async throws {
+        let repo = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: repo) }
+        try await initializeDivergedBranches(repo, fileCount: 1)
+        let store = GitWorkflowStore(root: repo.path)
+        await store.reload()
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        state.projects = [Project(name: "Repair checkout", path: repo.path)]
+        state.setDefaultAgentProvider(.codex)
+        let backend = MockAgentBackend(provider: .codex)
+        state.agentBackendOverrides[.codex] = backend
+        let sessionID = UUID().uuidString
+        await backend.enqueueScript([.systemInit(sessionId: sessionID), .result(sessionId: sessionID)], forCwd: repo.path)
+        let window = showPullSheet(store: store, state: state, height: 700)
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.orderOut(nil)
+        }
+        for title in [String(localized: "Pull"), String(localized: "Fix with Agent"), String(localized: "Start Repair")] {
+            let button = try await waitForButton(title, in: window)
+            XCTAssertEqual(button.accessibilityPerformPress?(), true, title)
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while state.sessionStates[sessionID] == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        await state.sessionStates[sessionID]?.streamTask?.value
+        let requests = await backend.receivedRequests
+        let message = try XCTUnwrap(state.sessionStates[sessionID]?.messages.first { $0.role == .user }?.content)
+        XCTAssertTrue(message.contains("git pull --ff-only (exit "))
+        XCTAssertTrue(message.contains("Branch: main"))
+        XCTAssertTrue(message.contains("fatal:"))
+        XCTAssertTrue(try XCTUnwrap(requests.first).prompt.contains(message))
+
+        try await Task.sleep(for: .milliseconds(350))
+        if let expand = button("Show more", in: window.attachedSheet) {
+            _ = expand.accessibilityPerformPress?()
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        let content = try XCTUnwrap(sheet.contentView)
+        let view = content.superview ?? content
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        attachment.name = "Git repair conversation"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let close = try await waitForButton(String(localized: "Close"), in: window)
+        let closeFrame = try XCTUnwrap(close.accessibilityFrame?())
+        XCTAssertLessThan(sheet.frame.maxY - closeFrame.midY, 56)
+        XCTAssertEqual(close.accessibilityPerformPress?(), true)
+        _ = try await waitForButton(String(localized: "Pull"), in: window)
+    }
+
     func testLongConflictScrollsInsideThePullSheetAndKeepsItsActionsReachable() async throws {
         let repo = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: repo) }
-        try await initialize(repo, fileCount: 80)
-        try await git("switch", "-c", "upstream", at: repo)
-        try await commit("incoming", at: repo, fileCount: 80)
-        try await git("switch", "main", at: repo)
-        try await commit("local", at: repo, fileCount: 80)
-        try await git("branch", "--set-upstream-to=upstream", at: repo)
+        try await initializeDivergedBranches(repo, fileCount: 80)
 
         let store = GitWorkflowStore(root: repo.path)
         await store.reload()
         let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         state.projects = [Project(name: "Pull checkout", path: repo.path)]
         var fixCount = 0
-        let host = NSHostingController(rootView: Color.clear
-            .frame(width: 900, height: 560)
-            .sheet(item: Bindable(store).sheet) { _ in
-                GitPullSheet(store: store).environment(state)
-            })
-        let window = NSWindow(contentViewController: host)
-        window.center()
-        window.orderBack(nil)
+        let window = showPullSheet(store: store, state: state, height: 560)
         defer {
             if let sheet = window.attachedSheet { window.endSheet(sheet) }
             window.orderOut(nil)
         }
-        var role: CFTypeRef?
-        AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXRoleAttribute as CFString, &role)
-        store.sheet = .pull
         let pull = String(localized: "Pull")
         let ok = String(localized: "OK")
         let fix = String(localized: "Fix with Agent")
@@ -128,9 +170,17 @@ final class GitPullConflictTests: XCTestCase {
         let requests = await backend.receivedRequests
         XCTAssertEqual(requests.map(\.cwd), [linked.path])
         XCTAssertTrue(requests.first?.prompt.contains("stage only the resolved files") == true)
+        XCTAssertTrue(requests.first?.prompt.contains("In progress: git rebase") == true)
+        XCTAssertTrue(requests.first?.prompt.contains("Unmerged files:\nconflicted-file-0.txt") == true)
         let summary = try XCTUnwrap(state.allSessionSummaries.first { $0.id == sessionID })
         XCTAssertEqual(summary.projectId, project.id)
         XCTAssertEqual(summary.worktreePath, linked.path)
+        XCTAssertEqual(summary.permissionMode, .auto)
+        XCTAssertTrue(summary.isArchived)
+        XCTAssertNotNil(summary.archivedAt)
+        XCTAssertTrue(HistoryListView.filteredSummaries(
+            from: state.allSessionSummaries, projectId: project.id, showArchived: false
+        ).isEmpty)
 
         try Data("resolved".utf8).write(to: linked.appending(path: "conflicted-file-0.txt"))
         try await git("add", "conflicted-file-0.txt", at: linked)
@@ -181,10 +231,18 @@ final class GitPullConflictTests: XCTestCase {
         let requests = await backend.receivedRequests
         let request = try XCTUnwrap(requests.first)
         XCTAssertEqual(request.model, model.id)
-        XCTAssertEqual(request.permissionMode, .default)
+        XCTAssertEqual(request.permissionMode, .auto)
+        XCTAssertEqual(HistoryListView.filteredSummaries(
+            from: state.allSessionSummaries, projectId: project.id, showArchived: true
+        ).map(\.id), [sessionID])
         XCTAssertEqual(request.cwd, repo.path)
         XCTAssertTrue(request.prompt.contains("Rejected https://example.test/repo"))
         XCTAssertFalse(request.prompt.contains("test-secret"))
+        let message = try XCTUnwrap(bridge.messages.first { $0.role == .user }?.content)
+        XCTAssertTrue(message.contains("Git action: Push"))
+        XCTAssertTrue(message.contains("Rejected https://example.test/repo"))
+        XCTAssertFalse(message.contains("test-secret"))
+        XCTAssertTrue(request.prompt.contains(message))
         XCTAssertFalse(request.prompt.contains("stage only the resolved files"))
 
         let (token, pending) = await state.permission.subscribe()
@@ -207,6 +265,31 @@ final class GitPullConflictTests: XCTestCase {
         XCTAssertEqual(bridge.messages.reversed().lazy.compactMap { $0.toolCalls.last }.first?.id, "status")
         finish.continuation.finish()
         await state.sessionStates[sessionID]?.streamTask?.value
+        XCTAssertEqual(state.threadStore.fetch(id: sessionID)?.isArchived, true)
+    }
+
+    private func showPullSheet(store: GitWorkflowStore, state: AppState, height: CGFloat) -> NSWindow {
+        let host = NSHostingController(rootView: Color.clear
+            .frame(width: 900, height: height)
+            .sheet(item: Bindable(store).sheet) { _ in
+                GitPullSheet(store: store).environment(state)
+            })
+        let window = NSWindow(contentViewController: host)
+        window.center()
+        window.orderBack(nil)
+        var role: CFTypeRef?
+        AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXRoleAttribute as CFString, &role)
+        store.sheet = .pull
+        return window
+    }
+
+    private func initializeDivergedBranches(_ repo: URL, fileCount: Int) async throws {
+        try await initialize(repo, fileCount: fileCount)
+        try await git("switch", "-c", "upstream", at: repo)
+        try await commit("incoming", at: repo, fileCount: fileCount)
+        try await git("switch", "main", at: repo)
+        try await commit("local", at: repo, fileCount: fileCount)
+        try await git("branch", "--set-upstream-to=upstream", at: repo)
     }
 
     private func initialize(_ repo: URL, fileCount: Int = 1) async throws {

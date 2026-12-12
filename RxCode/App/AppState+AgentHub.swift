@@ -629,8 +629,8 @@ extension AppState {
         guard !replies.isEmpty else { return }
         let id = resolveCurrentSessionId(sessionID)
         NotificationService.shared.postAgentReplies(
-            title: owner.agent.displayName, replies: replies,
-            projectId: owner.agent.id, sessionId: id, workspaceID: activeWorkspace.id,
+            from: owner.agent, replies: replies,
+            sessionId: id, workspaceID: activeWorkspace.id,
             shouldDeliver: { [weak self] in self?.isViewingChat(id) == false }
         )
     }
@@ -658,16 +658,19 @@ extension AppState {
             title: String(payloadTitle.prefix(120)),
             body: body,
             projectId: agent.id,
-            sessionId: sessionId.map(resolveCurrentSessionId)
+            sessionId: sessionId.map(resolveCurrentSessionId),
+            agent: agent
         )
     }
 
     /// Delivers an agent-sent message to the platforms chosen for agent messages.
-    func postAgentMessageNotification(title: String, body: String, projectId: UUID?, sessionId: String?) {
+    func postAgentMessageNotification(
+        title: String, body: String, projectId: UUID?, sessionId: String?, agent: AgentProfile? = nil
+    ) {
         Task {
             await NotificationService.shared.postAgentMessage(
                 title: title, body: body, projectId: projectId, sessionId: sessionId,
-                workspaceID: activeWorkspace.id
+                workspaceID: activeWorkspace.id, agent: agent
             )
         }
     }

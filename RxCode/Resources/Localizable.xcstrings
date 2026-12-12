@@ -438,6 +438,16 @@
         }
       }
     },
+    "%@ · ^[%lld tool](inflect: true)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · ^[%2$lld tool](inflect: true)"
+          }
+        }
+      }
+    },
     "%@ · change in each limit between a task's start and finish." : {
       "localizations" : {
         "zh-Hans" : {
@@ -1021,6 +1031,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 的任务和故事将与 Flowcy 项目的看板合并，并同步到登录你账户的所有设备。"
+          }
+        }
+      }
+    },
+    "%@@%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@@%2$@"
           }
         }
       }
@@ -1695,6 +1715,9 @@
           }
         }
       }
+    },
+    "%lld selected" : {
+
     },
     "%lld staged" : {
 
@@ -3675,10 +3698,10 @@
     "Adding worktree…" : {
 
     },
-    "Address" : {
+    "Address name" : {
 
     },
-    "Address name" : {
+    "Address preview" : {
 
     },
     "Affects %lld agents following the default: %@" : {
@@ -4268,6 +4291,9 @@
     "Allow the agent to control your Mac for the rest of this session?" : {
 
     },
+    "Allow this agent to send email, update tasks and manage GitHub work using your Flowcy account." : {
+
+    },
     "Allow this agent to use the server" : {
 
     },
@@ -4312,6 +4338,9 @@
 
     },
     "Also delete local branch “%@”" : {
+
+    },
+    "Also delete worktree" : {
 
     },
     "Also delete worktree for %@" : {
@@ -4381,6 +4410,9 @@
 
     },
     "An agent gives the pet its name, model and personality. Each agent picks its pet look in the Agents tab." : {
+
+    },
+    "An agent is using this worktree. Wait for it to finish before deleting." : {
 
     },
     "An agent is working on this story's tasks" : {
@@ -4826,6 +4858,9 @@
         }
       }
     },
+    "Archive %@?" : {
+
+    },
     "Archive after" : {
       "localizations" : {
         "ko" : {
@@ -4841,6 +4876,15 @@
           }
         }
       }
+    },
+    "Archive Agent" : {
+
+    },
+    "Archive Agent?" : {
+
+    },
+    "Archive Agent…" : {
+
     },
     "Archive Chat" : {
       "localizations" : {
@@ -6750,6 +6794,9 @@
     "Checking which device runs this task…" : {
 
     },
+    "Checking worktree…" : {
+
+    },
     "Checking..." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -6975,6 +7022,9 @@
     "Choose General Agent…" : {
 
     },
+    "Choose how people and services can reach this agent." : {
+
+    },
     "Choose how RxCode reviews ACP actions in Auto mode. Thread Model reviews actions in RxCode. Apple Intelligence and decision models are used when the client has no native Auto mode." : {
 
     },
@@ -7043,9 +7093,6 @@
           }
         }
       }
-    },
-    "Choose the events %@ follows" : {
-
     },
     "Choose the model for Design Studio" : {
 
@@ -7129,6 +7176,9 @@
           }
         }
       }
+    },
+    "Choose which tools this agent can use." : {
+
     },
     "Choose Window…" : {
 
@@ -7279,6 +7329,9 @@
         }
       }
     },
+    "Claim Address" : {
+
+    },
     "Claim Address…" : {
 
     },
@@ -7310,6 +7363,9 @@
           }
         }
       }
+    },
+    "Clean Up…" : {
+
     },
     "Clear" : {
       "localizations" : {
@@ -8590,6 +8646,9 @@
     "Connect" : {
 
     },
+    "Connect a server to give this agent access to more tools." : {
+
+    },
     "Connect any MCP server to give every agent extra tools. You can also skip this and add servers later in Settings → MCP." : {
       "localizations" : {
         "ko" : {
@@ -8849,6 +8908,9 @@
 
     },
     "Connections (%lld)" : {
+
+    },
+    "Connections unavailable" : {
 
     },
     "Contains…" : {
@@ -9265,6 +9327,9 @@
         }
       }
     },
+    "Couldn’t Delete Worktree" : {
+
+    },
     "Couldn’t initialize Git" : {
 
     },
@@ -9397,6 +9462,9 @@
         }
       }
     },
+    "Create a branch first to keep commits that only exist in this detached checkout." : {
+
+    },
     "Create a branch from HEAD" : {
 
     },
@@ -9455,9 +9523,6 @@
 
     },
     "Create a token on Hugging Face…" : {
-
-    },
-    "Create an agent in the Agents tab to choose the events it follows." : {
 
     },
     "Create an agent in the Agents tab to give it a memory database." : {
@@ -10763,9 +10828,6 @@
     "Delete %@" : {
 
     },
-    "Delete %@?" : {
-
-    },
     "Delete %lld Branches…" : {
 
     },
@@ -10785,13 +10847,7 @@
         }
       }
     },
-    "Delete Agent" : {
-
-    },
     "Delete agent and its schedules, memory, and jobs?" : {
-
-    },
-    "Delete Agent…" : {
 
     },
     "Delete All" : {
@@ -11276,6 +11332,9 @@
     "Delete Worktree" : {
 
     },
+    "Delete worktree for %@" : {
+
+    },
     "Delete Worktree…" : {
 
     },
@@ -11578,6 +11637,9 @@
 
     },
     "Detached at %@" : {
+
+    },
+    "Detached HEAD" : {
 
     },
     "Details" : {
@@ -11972,9 +12034,6 @@
       }
     },
     "Documents saved by this agent will appear here." : {
-
-    },
-    "Domain" : {
 
     },
     "Don't notify" : {
@@ -12999,9 +13058,6 @@
         }
       }
     },
-    "Email…" : {
-
-    },
     "Empty Bash Configuration" : {
       "localizations" : {
         "ko" : {
@@ -13340,7 +13396,13 @@
     "Enter a whole number from 0 to 2147483647." : {
 
     },
+    "Enter an address name" : {
+
+    },
     "Enter one pattern per line. Rules apply to untracked files." : {
+
+    },
+    "Enter only the part before the @ sign. The domain is fixed." : {
 
     },
     "Enter the client ID registered with this provider." : {
@@ -14735,6 +14797,15 @@
         }
       }
     },
+    "Force Delete" : {
+
+    },
+    "Force delete worktree" : {
+
+    },
+    "Force deletion permanently discards uncommitted changes, untracked files and ignored files in this worktree." : {
+
+    },
     "Force off" : {
       "localizations" : {
         "ko" : {
@@ -15061,9 +15132,6 @@
 
     },
     "Generating message…" : {
-
-    },
-    "Generating portrait" : {
 
     },
     "Generating portrait…" : {
@@ -15434,6 +15502,9 @@
 
     },
     "Group" : {
+
+    },
+    "Group actions" : {
 
     },
     "Groups" : {
@@ -16361,6 +16432,9 @@
         }
       }
     },
+    "Incoming and sent messages will appear here." : {
+
+    },
     "Incoming Call Settings…" : {
 
     },
@@ -16942,6 +17016,9 @@
       }
     },
     "Interact with the website, or click elements to comment on them" : {
+
+    },
+    "Interactive overview" : {
 
     },
     "Interactive Rebase" : {
@@ -17978,6 +18055,9 @@
     "Loading commit files…" : {
 
     },
+    "Loading connections…" : {
+
+    },
     "Loading conversation…" : {
 
     },
@@ -18037,6 +18117,9 @@
 
     },
     "Loading history…" : {
+
+    },
+    "Loading mailbox…" : {
 
     },
     "Loading model card…" : {
@@ -18229,6 +18312,9 @@
     "Local development build." : {
 
     },
+    "Local files and changes" : {
+
+    },
     "Local Models" : {
 
     },
@@ -18340,7 +18426,7 @@
     "macOS System Voice" : {
 
     },
-    "Mailbox" : {
+    "Mailbox unavailable" : {
 
     },
     "main" : {
@@ -18769,6 +18855,9 @@
         }
       }
     },
+    "Manage this agent’s address and messages." : {
+
+    },
     "Manage Types…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -19146,12 +19235,6 @@
       }
     },
     "Memory Type" : {
-
-    },
-    "Memory…" : {
-
-    },
-    "Mention" : {
 
     },
     "Mention species, colors, outfit and art style for the best results." : {
@@ -19606,6 +19689,9 @@
     "Mouth" : {
 
     },
+    "Move selected items to Trash?" : {
+
+    },
     "Move tasks to" : {
       "localizations" : {
         "zh-Hans" : {
@@ -19656,6 +19742,12 @@
         }
       }
     },
+    "Move to Trash" : {
+
+    },
+    "Move to Trash…" : {
+
+    },
     "Moved this task from Pending Review to done" : {
       "localizations" : {
         "ko" : {
@@ -19679,6 +19771,9 @@
 
     },
     "Moves the branch to %@. Later commits’ changes stay staged." : {
+
+    },
+    "Moving to Trash…" : {
 
     },
     "Mute" : {
@@ -20861,6 +20956,9 @@
         }
       }
     },
+    "No email address" : {
+
+    },
     "No email is sent when a run finishes." : {
       "localizations" : {
         "zh-Hans" : {
@@ -20982,6 +21080,9 @@
       }
     },
     "No ignored files" : {
+
+    },
+    "No items selected" : {
 
     },
     "No local branches" : {
@@ -21695,6 +21796,9 @@
     "No servers available" : {
 
     },
+    "No setup steps" : {
+
+    },
     "No Speech Models" : {
 
     },
@@ -22280,9 +22384,6 @@
           }
         }
       }
-    },
-    "Notebook…" : {
-
     },
     "Nothing Here Yet" : {
 
@@ -25490,6 +25591,9 @@
         }
       }
     },
+    "Referenced in /tmp" : {
+
+    },
     "Refine" : {
 
     },
@@ -25608,6 +25712,9 @@
           }
         }
       }
+    },
+    "Refresh setup" : {
+
     },
     "Refresh usage" : {
       "localizations" : {
@@ -25966,6 +26073,9 @@
     "Remotes" : {
 
     },
+    "Removal options" : {
+
+    },
     "Remove" : {
       "localizations" : {
         "en" : {
@@ -26183,6 +26293,9 @@
           }
         }
       }
+    },
+    "Remove the @ sign and domain." : {
+
     },
     "Remove the Auto Review Model?" : {
       "localizations" : {
@@ -27038,6 +27151,9 @@
     "Review comments that will be sent with your message" : {
 
     },
+    "Review each item before moving it to Trash. Folders may contain screenshots or files shared with other threads." : {
+
+    },
     "Review instructions" : {
 
     },
@@ -27066,6 +27182,9 @@
     "Review queued comments" : {
 
     },
+    "Review temporary files for this thread" : {
+
+    },
     "Review the CLI setup check" : {
       "localizations" : {
         "ko" : {
@@ -27083,6 +27202,9 @@
       }
     },
     "Review the staged changes, then continue." : {
+
+    },
+    "Review this worktree again before deleting it." : {
 
     },
     "Review working tree changes" : {
@@ -28220,12 +28342,6 @@
           }
         }
       }
-    },
-    "Schedules" : {
-
-    },
-    "Schedules…" : {
-
     },
     "Scheme" : {
       "localizations" : {
@@ -29676,9 +29792,6 @@
         }
       }
     },
-    "Set up this agent" : {
-
-    },
     "Set up your first MCP server" : {
       "localizations" : {
         "ko" : {
@@ -29718,9 +29831,6 @@
 
     },
     "Settings from README" : {
-
-    },
-    "Setup" : {
 
     },
     "Setup agent" : {
@@ -31272,6 +31382,9 @@
     "Some features may not work in RxCode:" : {
 
     },
+    "Some items could not be moved" : {
+
+    },
     "Something Went Wrong" : {
 
     },
@@ -31645,9 +31758,6 @@
     "Stop Debate" : {
 
     },
-    "Stop Exchange" : {
-
-    },
     "Stop Listening" : {
 
     },
@@ -31682,9 +31792,6 @@
     "Stop Speaking" : {
 
     },
-    "Stop the agent exchange" : {
-
-    },
     "Stop Voice" : {
 
     },
@@ -31711,9 +31818,6 @@
 
     },
     "Stopping current response…" : {
-
-    },
-    "Stopping exchange…" : {
 
     },
     "Storage and Cache" : {
@@ -31841,9 +31945,6 @@
 
     },
     "Subagent thread working for %@" : {
-
-    },
-    "Subagents" : {
 
     },
     "Subject" : {
@@ -32590,6 +32691,9 @@
         }
       }
     },
+    "Temporary Files" : {
+
+    },
     "Terminal" : {
       "localizations" : {
         "zh-Hans" : {
@@ -33027,6 +33131,9 @@
         }
       }
     },
+    "The Git branch and its commits will stay in the repository. This agent’s chat will become read-only. Other agents can continue working." : {
+
+    },
     "The Git repair agent couldn't start." : {
 
     },
@@ -33086,6 +33193,9 @@
           }
         }
       }
+    },
+    "The local branch and its commits will be kept." : {
+
     },
     "The milestone is cleared from every story and task that uses it." : {
       "localizations" : {
@@ -33849,6 +33959,9 @@
         }
       }
     },
+    "This includes all contents of selected folders. Empty Trash in Finder to reclaim disk space." : {
+
+    },
     "This instruction is still queued." : {
 
     },
@@ -34199,6 +34312,9 @@
         }
       }
     },
+    "This worktree is in use. Wait for the current operation to finish and try again." : {
+
+    },
     "Thread" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -34282,6 +34398,9 @@
 
     },
     "Thread Usage" : {
+
+    },
+    "Thread workspace" : {
 
     },
     "Threads" : {
@@ -34397,6 +34516,9 @@
     "To" : {
 
     },
+    "To %@" : {
+
+    },
     "To:" : {
 
     },
@@ -34501,9 +34623,6 @@
 
     },
     "Tool details" : {
-
-    },
-    "Tools & MCP…" : {
 
     },
     "Tools to Expose" : {
@@ -34718,6 +34837,9 @@
     "Type a message below or use Call in the toolbar to talk with your general agent. Choose your model in Pet Settings → General Agent." : {
 
     },
+    "Type a message..." : {
+
+    },
     "Type your answer…" : {
       "localizations" : {
         "ko" : {
@@ -34887,6 +35009,9 @@
 
     },
     "Unstage All" : {
+
+    },
+    "Unstage Files" : {
 
     },
     "Unstage Selected" : {
@@ -35078,6 +35203,9 @@
 
     },
     "Updating integration…" : {
+
+    },
+    "Updating setup…" : {
 
     },
     "Updating task model…" : {
@@ -36046,6 +36174,9 @@
     "Voice Calls" : {
 
     },
+    "Voice Chat" : {
+
+    },
     "Voice Companion Notice" : {
 
     },
@@ -36712,7 +36843,16 @@
     "Worktree for %@" : {
 
     },
+    "Worktree in use" : {
+
+    },
     "Worktree path" : {
+
+    },
+    "Worktree removed" : {
+
+    },
+    "Worktree removed. This agent’s history is read-only." : {
 
     },
     "Worktrees" : {

@@ -186,6 +186,31 @@ struct GitWorkflowIntegrationTests {
         return remote
     }
 
+    @Test("Repair diagnostics identify the failing command without adding private arguments")
+    func repairDiagnostics() async throws {
+        let repo = try makeRepo(commits: ["base"])
+        defer { try? FileManager.default.removeItem(at: repo) }
+        try git(["remote", "add", "origin", "."], at: repo)
+        try git(["fetch", "origin"], at: repo)
+        let raw = try #require(await GitWorkflow.pull(.fastForwardOnly, at: repo.path))
+        try await GitHelper.$includeCommandInFailure.withValue(true) {
+            let pull = try #require(await GitWorkflow.pull(.fastForwardOnly, at: repo.path))
+            #expect(pull.hasPrefix("git pull --ff-only (exit "))
+            #expect(pull.hasSuffix(raw))
+            let commit = try #require(await GitHelper.commit(message: "private draft", at: repo.path))
+            #expect(commit.hasPrefix("git commit -m "))
+            #expect(!commit.contains("private draft"))
+            let stage = try #require(await GitHelper.stage(paths: ["missing file.txt"], at: repo.path))
+            #expect(stage.contains("Paths: 'missing file.txt'"))
+            let remote = try #require(await GitWorkflow.addRemote(
+                name: "origin", url: "https://user:secret@example.test/repo", at: repo.path
+            ))
+            #expect(remote.hasPrefix("git remote add -- origin "))
+            #expect(!remote.contains("secret"))
+        }
+        #expect(await GitWorkflow.pull(.fastForwardOnly, at: repo.path) == raw)
+    }
+
     @Test("Primary branches stay first and publishing respects the chosen branch, destination and tracking option")
     func publishUntrackedBranch() async throws {
         let repo = try makeRepo(commits: ["base"])

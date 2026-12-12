@@ -9,6 +9,9 @@ struct AgentDetailView: View {
     @Environment(AppState.self) private var state
     @Environment(WindowState.self) private var window
     let agent: AgentProfile
+    let cloudAPI: CloudAgentClient?
+    let accountID: String?
+    @State private var showsEmail = false
     @Binding var sidebarVisible: Bool
     let onEdit: () -> Void
     let onDelete: () -> Void
@@ -67,6 +70,7 @@ struct AgentDetailView: View {
         ops.register(.editAgent) { onEdit() }
         ops.register(.clearMessages) { confirmsClear = true }
         ops.register(.deleteAgent) { onDelete() }
+        ops.register(.email) { showsEmail = true }
         ops.register(.events) { showsEvents = true }
         for item in AgentDetailTab.allCases {
             if let feature = AgentCapacity(rawValue: item.rawValue) {
@@ -92,6 +96,16 @@ struct AgentDetailView: View {
                                       return AgentDetailTab(rawValue: feature.rawValue).flatMap(badge) ?? 0
                                   }) {
             AgentActivityPill(activity: activity)
+        }
+        .sheet(isPresented: $showsEmail) {
+            NavigationStack {
+                LocalAgentMailboxView(id: agent.id, name: agent.displayName, api: cloudAPI)
+                    .id(accountID)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showsEmail = false } }
+                    }
+            }
+            .frame(minWidth: 520, minHeight: 480, maxHeight: .infinity)
         }
         .sheet(isPresented: $showsEvents) { AgentEventsSheet(agentID: agent.id) }
     }

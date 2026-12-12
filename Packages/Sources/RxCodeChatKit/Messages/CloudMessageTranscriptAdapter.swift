@@ -73,6 +73,11 @@ public enum CloudMessageTranscriptAdapter {
                 blocks: blocks,
                 timestamp: cloud.createdDate
             )
+            // Pending sends are rendered separately. Only committed user messages reach this adapter.
+            if role == .user {
+                chat.agentHasRead = cloud.agentReadAt != nil
+                chat.agentReadAt = cloud.agentReadAt
+            }
             chat.attachmentPaths = cloud.attachments.map { attachment in
                 let canonical = attachmentPath(for: attachment.id)
                 let resolvedPath = cachedAttachmentPath?(attachment) ?? canonical

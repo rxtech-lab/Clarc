@@ -28,6 +28,7 @@ public enum CloudAgentClientError: LocalizedError, Equatable, Sendable {
 public struct CloudAgentClient: Sendable {
     public static let defaultBaseURL = URL(string: "https://www.flowcy.dev")!
 
+    public let accountID: String?
     let session: URLSession
     let webSocketBaseURL: URL
     private let baseURL: URL
@@ -37,10 +38,12 @@ public struct CloudAgentClient: Sendable {
         baseURL: URL = CloudAgentClient.defaultBaseURL,
         webSocketBaseURL: URL? = nil,
         session: URLSession = .shared,
+        accountID: String? = nil,
         token: @escaping @Sendable (Bool) async -> String?
     ) {
         self.baseURL = baseURL
         self.webSocketBaseURL = webSocketBaseURL ?? baseURL
+        self.accountID = accountID
         self.session = session
         self.token = token
     }
@@ -57,6 +60,10 @@ public struct CloudAgentClient: Sendable {
         guard url.scheme == "https", url.host == baseURL.host, url.port == baseURL.port,
               url.user == nil, url.password == nil else { throw CloudAgentClientError.invalidResponse }
         return url
+    }
+
+    public func eventWebhookURL(agentId: String) -> URL {
+        baseURL.appending(path: "api/webhooks/cloud-agent-events").appending(component: agentId)
     }
 
     public func contacts() async throws -> CloudContactsPayload {

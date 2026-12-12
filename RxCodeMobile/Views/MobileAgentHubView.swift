@@ -368,6 +368,7 @@ private enum MobileAgentAction: Equatable {
 /// `Equatable` over its display fields so chat stream updates don't re-render
 /// the list while it's open; pushed pages observe app state themselves.
 private struct MobileAgentActionsSheet: View, Equatable {
+    @Environment(FlowcyAgentState.self) private var cloud
     @EnvironmentObject private var state: MobileAppState
     let agent: AgentHubAgent
     private var agentID: UUID { agent.id }
@@ -395,6 +396,7 @@ private struct MobileAgentActionsSheet: View, Equatable {
         ops.register(.subagents) { path.append(.subagents) }
         ops.register(.activity) { path.append(.activity) }
         ops.register(.memory) { path.append(.memory) }
+        ops.register(.email) { path.append(.email) }
         ops.register(.schedules) { path.append(.schedules) }
         if hasEvents { ops.register(.events) { path.append(.events) } }
         if hasPhoneMessages { ops.register(.messages) { path.append(.messages) } }
@@ -425,6 +427,9 @@ private struct MobileAgentActionsSheet: View, Equatable {
         case .memory: MobileAgentMemoryView(agentID: agentID)
         case .schedules: MobileAgentSchedulesView(agentID: agentID)
         case .events: MobileAgentEventsView(agentID: agentID).navigationTitle("Events")
+        case .email:
+            LocalAgentMailboxView(id: agentID, name: agentName, api: cloud.cloudTransport as? CloudAgentClient)
+                .id(cloud.activeAccountID)
         case .messages: MobileAgentMessagesView(agentID: agentID)
         default: EmptyView()
         }
