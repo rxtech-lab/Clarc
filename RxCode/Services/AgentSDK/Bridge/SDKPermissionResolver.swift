@@ -6,11 +6,20 @@ struct PlanningToolPermissions: RxAgentCore.PermissionResolving {
     let canAskUser: Bool
 
     func resolve(_ request: RxAgentCore.PermissionRequest) async -> RxAgentCore.PermissionDecision {
-        guard canAskUser, request.toolName == IDEToolRegistry.askUser.name ||
-                request.toolName == IDEToolRegistry.qualifiedAskUserName ||
-                request.toolName == IDEToolRegistry.createPlanStoryboard.name ||
-                request.toolName == IDEToolRegistry.mcpToolPrefix + IDEToolRegistry.createPlanStoryboard.name else { return .deny }
-        return .allow
+        guard canAskUser else { return .deny }
+        let input = request.toolInput.mapValues(AppJSON.init)
+        let allowedNames: Set<String> = [
+            IDEToolRegistry.askUser.name,
+            IDEToolRegistry.qualifiedAskUserName,
+            IDEToolRegistry.createPlanStoryboard.name,
+            IDEToolRegistry.mcpToolPrefix + IDEToolRegistry.createPlanStoryboard.name,
+        ]
+        if allowedNames.contains(request.toolName) { return .allow }
+        if let ideTool = ACPService.ideToolName(in: ["title": .string(request.toolName), "rawInput": .object(input)]),
+           ideTool == IDEToolRegistry.askUser.name || ideTool == IDEToolRegistry.createPlanStoryboard.name {
+            return .allow
+        }
+        return .deny
     }
 }
 
@@ -70,7 +79,7 @@ struct SDKPermissionResolver: RxAgentCore.PermissionResolving {
             guard let name = CodexAppServer.ideToolNameForApproval(input) else { return false }
             return IDEToolRegistry.toolNamesWithoutApproval.contains(name)
         case .acp:
-            return ACPService.isIDEPermissionExempt(["title": .string(toolName)])
+            return ACPService.isIDEPermissionExempt(["title": .string(toolName), "rawInput": .object(input)])
         default:
             return IDEToolRegistry.skipsApproval(forQualifiedName: toolName)
         }

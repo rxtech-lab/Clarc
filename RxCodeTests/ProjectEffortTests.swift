@@ -259,6 +259,93 @@ final class ProjectEffortTests: XCTestCase {
         XCTAssertEqual(effort, "high")
     }
 
+    func testAntigravityAndACPThinkingLevelStoresWithModelAcrossSwitchesAndRelaunch() async throws {
+        let antigravity = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: .binary(path: "/usr/local/bin/agy", args: ["acp"], env: [:]),
+            models: ["gemini-2.5-pro", "gemini-2.5-flash"]
+        )
+        let opencode = ACPClientSpec(
+            id: "opencode",
+            registryId: "opencode",
+            displayName: "OpenCode",
+            launch: .binary(path: "/usr/local/bin/opencode", args: ["acp"], env: [:]),
+            models: ["sonnet"]
+        )
+        appState.acpClients = [antigravity, opencode]
+        appState.recordACPThinkingLevels(.levels(["low", "medium", "high"]), clientId: "antigravity", model: "gemini-2.5-pro")
+        appState.recordACPThinkingLevels(.levels(["low", "medium"]), clientId: "antigravity", model: "gemini-2.5-flash")
+        appState.recordACPThinkingLevels(.levels(["quick", "deep"]), clientId: "opencode", model: "sonnet")
+
+        let project = makeProject("AntigravityProject")
+        appState.projects = [project]
+        appState.selectProject(project, in: window)
+
+        appState.setSessionModel("antigravity::gemini-2.5-pro", provider: .acp, in: window)
+        appState.setSessionEffort("high", in: window)
+        XCTAssertEqual(effort, "high")
+
+        appState.setSessionModel("antigravity::gemini-2.5-flash", provider: .acp, in: window)
+        XCTAssertNil(effort)
+        appState.setSessionEffort("low", in: window)
+
+        appState.setSessionModel("opencode::sonnet", provider: .acp, in: window)
+        XCTAssertNil(effort)
+        appState.setSessionEffort("deep", in: window)
+
+        appState.setSessionModel("antigravity::gemini-2.5-pro", provider: .acp, in: window)
+        XCTAssertEqual(effort, "high")
+
+        await appState.projectChatPreferencesSaveTask?.value
+        await appState.acpClientsSaveTask?.value
+
+        let savedProjects = await persistence.loadProjects()
+        let savedProjectsData = try JSONEncoder().encode(savedProjects)
+        let reopened = makeAppState()
+        reopened.projects = try JSONDecoder().decode([Project].self, from: savedProjectsData)
+        await reopened.loadACPClientsFromDisk()
+
+        let reopenedWindow = WindowState()
+        reopened.selectProject(try XCTUnwrap(reopened.projects.first), in: reopenedWindow)
+        XCTAssertEqual(reopened.effectiveModelSelection(in: reopenedWindow).provider, .acp)
+        XCTAssertEqual(reopened.effectiveModelSelection(in: reopenedWindow).model, "antigravity::gemini-2.5-pro")
+        XCTAssertEqual(reopened.reasoningLevels(for: .acp, model: "antigravity::gemini-2.5-pro").map(\.id), ["low", "medium", "high"])
+        XCTAssertEqual(reopened.effectiveSessionEffort(in: reopenedWindow), "high")
+
+        reopened.setSessionModel("antigravity::gemini-2.5-flash", provider: .acp, in: reopenedWindow)
+        XCTAssertEqual(reopened.effectiveSessionEffort(in: reopenedWindow), "low")
+
+        reopened.setSessionModel("opencode::sonnet", provider: .acp, in: reopenedWindow)
+        XCTAssertEqual(reopened.effectiveSessionEffort(in: reopenedWindow), "deep")
+        await reopened.projectChatPreferencesSaveTask?.value
+    }
+
+    func testACPBareAndCompositeModelKeysShareRememberedEffort() {
+        let antigravity = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: .binary(path: "/usr/local/bin/agy", args: ["acp"], env: [:]),
+            models: []
+        )
+        appState.acpClients = [antigravity]
+        appState.recordACPThinkingLevels(.levels(["low", "high"]), clientId: "antigravity", model: "")
+
+        let project = makeProject("DefaultACP")
+        appState.projects = [project]
+        appState.selectProject(project, in: window)
+
+        XCTAssertEqual(appState.googleAntigravityDefaultModel(), "antigravity::")
+        appState.setSessionModel("antigravity::", provider: .acp, in: window)
+        appState.setSessionEffort("high", in: window)
+        XCTAssertEqual(effort, "high")
+
+        appState.setSessionModel("antigravity", provider: .acp, in: window)
+        XCTAssertEqual(effort, "high")
+    }
+
     private var effort: String? { appState.effectiveSessionEffort(in: window) }
 
     private func makeAppState() -> AppState {

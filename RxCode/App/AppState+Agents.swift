@@ -1,5 +1,6 @@
 import Foundation
 import os
+import RxAgentClients
 import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
@@ -34,11 +35,26 @@ extension AppState {
     func loadACPClientsFromDisk() async {
         let loaded = await persistence.loadACPClients()
         acpClients = loaded
+        pruneLegacyAntigravityCatalogClients()
+        var hydratedAny = false
+        for client in acpClients {
+            if let persisted = client.thinkingLevelsByModel, !persisted.isEmpty {
+                acpThinkingLevelsByClient[client.id] = persisted
+                hydratedAny = true
+            }
+        }
+        if hydratedAny {
+            scheduleMobileSnapshotBroadcast()
+        }
     }
 
     func saveACPClients() {
-        let clients = acpClients
-        Task { [persistence] in
+        let previous = acpClientsSaveTask
+        previous?.cancel()
+        acpClientsSaveTask = Task { [weak self] in
+            await previous?.value
+            guard let self, !Task.isCancelled else { return }
+            let clients = acpClients
             try? await persistence.saveACPClients(clients)
         }
     }
@@ -54,6 +70,9 @@ extension AppState {
 
     func addACPClient(_ spec: ACPClientSpec) {
         acpClients.append(spec)
+        if let persisted = spec.thinkingLevelsByModel, !persisted.isEmpty {
+            acpThinkingLevelsByClient[spec.id] = persisted
+        }
         saveACPClients()
         reconcileACPUsageIntegrations()
         Task { await refreshUsagePlugins() }
@@ -61,15 +80,31 @@ extension AppState {
 
     func updateACPClient(_ spec: ACPClientSpec) {
         guard let idx = acpClients.firstIndex(where: { $0.id == spec.id }) else { return }
-        acpClients[idx] = spec
-        acpThinkingLevelsByClient[spec.id] = nil
+        let previous = acpClients[idx]
+        let launchChanged = previous.launch != spec.launch
+            || previous.extraArgs != spec.extraArgs
+            || previous.extraEnv != spec.extraEnv
+            || previous.installedVersion != spec.installedVersion
+        var updated = spec
+        if launchChanged {
+            acpThinkingLevelsByClient[spec.id] = nil
+            if updated.thinkingLevelsByModel == previous.thinkingLevelsByModel {
+                updated.thinkingLevelsByModel = nil
+            }
+        } else if updated.thinkingLevelsByModel == nil {
+            updated.thinkingLevelsByModel = previous.thinkingLevelsByModel
+        }
+        if let persisted = updated.thinkingLevelsByModel, !persisted.isEmpty {
+            acpThinkingLevelsByClient[spec.id] = persisted
+        }
+        acpClients[idx] = updated
         saveACPClients()
         reconcileACPUsageIntegrations()
         Task { await refreshUsagePlugins() }
     }
 
-    func removeACPClient(id: String) {
-        if let removed = acpClients.first(where: { $0.id == id }) {
+    func removeACPClient(id: String, uninstallManagedBinary: Bool = true) {
+        if uninstallManagedBinary, let removed = acpClients.first(where: { $0.id == id }) {
             // Clean up the on-disk install if this client owns a binary
             // under the installer's managed root.
             if case .binary(let path, _, _) = removed.launch,
@@ -99,6 +134,11 @@ extension AppState {
         from agent: ACPRegistryAgent, version: String? = nil,
         progress: (@Sendable (ACPInstallerService.Progress) -> Void)? = nil
     ) async throws -> ACPClientSpec {
+        if agent.id.lowercased() == "antigravity-acp" {
+            throw AntigravityRuntime.RuntimeError.unsupportedAction(
+                "Install Google Antigravity using the official `agy` CLI instead of the legacy ACP catalog client."
+            )
+        }
         let selectedVersion = version ?? agent.version
         let launch = try await resolveLaunch(for: agent, version: selectedVersion, progress: progress)
         let spec = ACPClientSpec(
@@ -137,13 +177,14 @@ extension AppState {
         switch spec.launch {
         case .npx, .uvx:
             var result = spec
-            let config = try await acp.probeModels(
+            let catalog = try await acp.probeModelCatalog(
                 spec: spec, cwd: NSHomeDirectory(),
                 timeout: .seconds(90), allowSessionFailure: true
             )
-            result.modelConfigId = config?.configId
-            result.models = config?.options.map(\.value) ?? []
-            result.modelOptions = config?.options
+            result.modelConfigId = catalog.model?.configId
+            result.models = catalog.model?.options.map(\.value) ?? []
+            result.modelOptions = catalog.model?.options
+            result.thinkingLevelsByModel = catalog.thinkingLevelsByModel.isEmpty ? nil : catalog.thinkingLevelsByModel
             return result
         case .binary, .custom:
             return await probedSpec(spec, agentId: agentId)
@@ -294,7 +335,11 @@ extension AppState {
         let updated = await probedSpec(current, agentId: current.registryId ?? current.id)
         if let liveIdx = acpClients.firstIndex(where: { $0.id == id }) {
             acpClients[liveIdx] = updated
+            if let persisted = updated.thinkingLevelsByModel, !persisted.isEmpty {
+                acpThinkingLevelsByClient[id] = persisted
+            }
             saveACPClients()
+            scheduleMobileSnapshotBroadcast()
         }
     }
 
@@ -302,7 +347,9 @@ extension AppState {
         var result = spec
         let probeCwd = NSHomeDirectory()
         do {
-            if let config = try await acp.probeModels(spec: spec, cwd: probeCwd) {
+            let catalog = try await acp.probeModelCatalog(spec: spec, cwd: probeCwd)
+            result.thinkingLevelsByModel = catalog.thinkingLevelsByModel.isEmpty ? nil : catalog.thinkingLevelsByModel
+            if let config = catalog.model {
                 result.modelConfigId = config.configId
                 result.models = config.options.map { $0.value }
                 result.modelOptions = config.options
@@ -310,6 +357,10 @@ extension AppState {
                 return result
             }
             logger.info("[ACP] no model selector advertised by \(agentId, privacy: .public)")
+            result.modelConfigId = nil
+            result.models = []
+            result.modelOptions = nil
+            return result
         } catch {
             logger.warning("[ACP] model probe failed for \(agentId, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
@@ -320,6 +371,7 @@ extension AppState {
         result.modelConfigId = nil
         result.models = []
         result.modelOptions = nil
+        result.thinkingLevelsByModel = nil
         return result
     }
 
@@ -339,6 +391,11 @@ extension AppState {
         updated.models = newModels
         updated.modelOptions = config.options
         updated.modelConfigId = config.configId
+        if let existing = updated.thinkingLevelsByModel {
+            let validKeys = Set(newModels).union([""])
+            let filtered = existing.filter { validKeys.contains($0.key) }
+            updated.thinkingLevelsByModel = filtered.isEmpty ? nil : filtered
+        }
         acpClients[idx] = updated
         saveACPClients()
     }

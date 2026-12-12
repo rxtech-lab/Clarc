@@ -13,7 +13,6 @@ struct AgentRuntimeSettingsView: View {
     }
 
     @State private var installRequest: InstallRequest?
-    @State private var showMCPServers = false
     @State private var runtimeMessage: String?
     @State private var pendingRemoval: AgentRuntimeInstaller.Runtime?
     @State private var latestVersion: String?
@@ -45,10 +44,6 @@ struct AgentRuntimeSettingsView: View {
                     initialVersion: request.version,
                     onInstalled: { await appState.refreshAgentInstallations() },
                 )
-            }
-            .sheet(isPresented: $showMCPServers) {
-                AgentMCPServersSheet(title: runtime.displayName, agentID: AppState.mcpAgentID(
-                    provider: runtime == .claude ? .claudeCode : .codex))
             }
             .task(id: currentVersion) {
                 await checkForUpdates()
@@ -95,7 +90,6 @@ struct AgentRuntimeSettingsView: View {
             }
             .disabled(isCheckingForUpdates)
             Divider()
-            Button("MCP Servers…") { showMCPServers = true }
             Button(signedIn ? "Re-sign In" : "Sign In") { signIn(runtime) }
             if signedIn { Button("Sign Out") { signOut(runtime) } }
             if path == AgentRuntimeInstaller.executablePath(for: runtime) {

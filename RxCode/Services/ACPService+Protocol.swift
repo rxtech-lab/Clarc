@@ -193,14 +193,17 @@ extension ACPService {
     }
 
     func resolveResponse(key: String, id: Int, body: [String: JSONValue]) {
-        if sessions[key]?.steering?.id == id {
+        if let steering = sessions[key]?.steering, steering.id == id, steering.mode == .hostOwnedRPC {
             resolveSteering(key: key, body: body)
+            return
+        }
+        if sessions[key]?.activePromptRequestIds.contains(id) == true {
+            resolvePromptResponse(key: key, id: id, body: body)
             return
         }
         var cont: CheckedContinuation<JSONValue, Error>?
         mutateSession(key) { entry in
             cont = entry.pending.removeValue(forKey: id)
-            if id == entry.promptRequestId { entry.acceptingUpdates = false }
         }
         guard let cont else {
             logger.warning("[ACP] ← response id=\(id) had no pending continuation key=\(key, privacy: .public)")
@@ -464,31 +467,79 @@ extension ACPService {
 
     /// ACP clients title MCP permission requests differently: `ide__ask_user`,
     /// `mcp__rxcode-ide__ide__ask_user` (Claude), `Tool: rxcode-ide/ide__ask_user`
-    /// (Codex), `rxcode-ide_ide__ask_user` (opencode), or the JSON arguments with
-    /// the tool named only in the "Always allow" options (Gemini).
+    /// (Codex), `rxcode-ide_ide__ask_user` (opencode), `MCP Tool ide__ask_user`
+    /// with `rawInput.ServerName = "rxcode-ide"` (Google Antigravity), or the JSON
+    /// arguments with the tool named only in the "Always allow" options (Gemini).
     nonisolated static func isAskUserPermission(_ params: JSONValue) -> Bool {
         let toolName = IDEToolRegistry.askUser.name
         let toolCall = params.objectValue?["toolCall"]?.objectValue ?? [:]
+        if ideToolName(in: toolCall) == toolName { return true }
         let labels = [toolCall["title"]?.stringValue, toolCall["kind"]?.stringValue]
             + (params.objectValue?["options"]?.arrayValue ?? []).map { $0.objectValue?["name"]?.stringValue }
         if labels.contains(where: { $0 == "AskUserQuestion" || $0?.contains(toolName) == true }) { return true }
         // Fall back to the tool's distinctive argument shape.
-        let input = toolCall["rawInput"]?.objectValue
+        let rawInput = toolCall["rawInput"]?.objectValue
+        let input = rawInput?["Arguments"]?.objectValue
+            ?? rawInput
             ?? toolCall["title"]?.stringValue.flatMap { try? JSONDecoder().decode([String: JSONValue].self, from: Data($0.utf8)) }
         return input?["question"]?.stringValue != nil && input?["options"]?.arrayValue != nil
     }
 
-    nonisolated static func isIDEPermissionExempt(_ toolCall: [String: JSONValue]) -> Bool {
-        guard let title = toolCall["title"]?.stringValue else { return false }
-        let label = title.hasPrefix("Tool: ") ? String(title.dropFirst("Tool: ".count)) : title
+    private nonisolated static func stripMCPTitlePrefix(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Tool: ", "MCP Tool: ", "MCP Tool ", "Calling MCP Tool ", "Running MCP Tool "] {
+            if trimmed.count >= prefix.count,
+               trimmed.prefix(prefix.count).caseInsensitiveCompare(prefix) == .orderedSame {
+                return String(trimmed.dropFirst(prefix.count))
+            }
+        }
+        return trimmed
+    }
+
+    /// Extracts the unqualified RxCode IDE tool name when an ACP `toolCall`
+    /// unambiguously identifies a tool served by `rxcode-ide`.
+    nonisolated static func ideToolName(in toolCall: [String: JSONValue]) -> String? {
+        let title = toolCall["title"]?.stringValue ?? ""
+        let label = stripMCPTitlePrefix(title)
+
         if let server = toolCall["serverName"]?.stringValue {
-            guard server == "rxcode-ide" else { return false }
-            if IDEToolRegistry.toolNamesWithoutApproval.contains(label) { return true }
+            guard server == "rxcode-ide" else { return nil }
+            return label.isEmpty ? nil : label
         }
-        for prefix in ["rxcode-ide/", "rxcode-ide_"] where label.hasPrefix(prefix) {
-            return IDEToolRegistry.toolNamesWithoutApproval.contains(String(label.dropFirst(prefix.count)))
+
+        for prefix in ["rxcode-ide/", "rxcode-ide_", IDEToolRegistry.mcpToolPrefix] where label.hasPrefix(prefix) {
+            let name = String(label.dropFirst(prefix.count))
+            return name.isEmpty ? nil : name
         }
-        return IDEToolRegistry.skipsApproval(forQualifiedName: label)
+
+        // Google Antigravity (`agy acp`) invokes MCP tools through its
+        // `call_mcp_tool` wrapper, titling the permission request
+        // `MCP Tool <ToolName>` (or `call_mcp_tool`) and carrying
+        // `ServerName` and `ToolName` in `rawInput`.
+        if let rawInput = toolCall["rawInput"]?.objectValue {
+            let rawServer = rawInput["ServerName"]?.stringValue
+                ?? rawInput["serverName"]?.stringValue
+                ?? rawInput["server_name"]?.stringValue
+            let rawTool = rawInput["ToolName"]?.stringValue
+                ?? rawInput["toolName"]?.stringValue
+                ?? rawInput["tool_name"]?.stringValue
+            if rawServer == "rxcode-ide", let rawTool, !rawTool.isEmpty {
+                let normalizedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let matchesWrapperTitle = normalizedTitle.isEmpty
+                    || normalizedTitle.caseInsensitiveCompare("call_mcp_tool") == .orderedSame
+                    || label == rawTool
+                if matchesWrapperTitle {
+                    return rawTool
+                }
+            }
+        }
+
+        return nil
+    }
+
+    nonisolated static func isIDEPermissionExempt(_ toolCall: [String: JSONValue]) -> Bool {
+        guard let name = ideToolName(in: toolCall) else { return false }
+        return IDEToolRegistry.toolNamesWithoutApproval.contains(name)
     }
 
     func startPermissionRequest(key: String, id: JSONValue, params: JSONValue) {
@@ -504,6 +555,9 @@ extension ACPService {
                                                  streamId: entry.currentStreamId, generation: entry.generation)
         }
         mutateSession(key) { $0.permissionRequests[id] = PendingPermission(toolUseId: toolUseId, params: params, task: task) }
+        if entry.steeringMode == .overlappingPrompt {
+            publishSteeringAvailability(key: key)
+        }
     }
 
     /// Answers a permission request with an option actually offered by the agent.
@@ -542,6 +596,9 @@ extension ACPService {
             request.task.cancel()
             resolved.append(request.toolUseId)
         }
+        if sessions[key]?.steeringMode == .overlappingPrompt {
+            publishSteeringAvailability(key: key)
+        }
         return resolved
     }
 
@@ -563,14 +620,18 @@ extension ACPService {
         }
         guard isCurrent(), let entry = sessions[key] else { return }
         defer {
-            if isCurrent() { mutateSession(key) { $0.permissionRequests.removeValue(forKey: id) } }
+            if isCurrent() {
+                mutateSession(key) { $0.permissionRequests.removeValue(forKey: id) }
+                if sessions[key]?.steeringMode == .overlappingPrompt {
+                    publishSteeringAvailability(key: key)
+                }
+            }
         }
         let toolCall = params.objectValue?["toolCall"]?.objectValue ?? [:]
         if entry.isEphemeral {
             let name = IDEToolRegistry.createPlanStoryboard.name
             let title = toolCall["title"]?.stringValue ?? ""
-            let storyboard = [name, IDEToolRegistry.mcpToolPrefix + name, "rxcode-ide_" + name,
-                              "rxcode-ide/" + name, "Tool: rxcode-ide/" + name].contains(title)
+            let storyboard = title == name || Self.ideToolName(in: toolCall) == name
             let allowed = entry.hasIDEBridge && (Self.isAskUserPermission(params) || storyboard)
             logger.info("[ACP] ephemeral permission title=\(toolCall["title"]?.stringValue ?? "-", privacy: .public) allowed=\(allowed, privacy: .public)")
             let option = params.objectValue?["options"]?.arrayValue?
@@ -595,7 +656,9 @@ extension ACPService {
         logger.info("[ACP] permission request tool=\(toolName, privacy: .public) id=\(toolUseId, privacy: .public)")
 
         if entry.hasIDEBridge, Self.isIDEPermissionExempt(toolCall),
-           sendSelectedOption(key: key, id: id, params: params, kind: "allow_once") {
+           sendSelectedOption(key: key, id: id, params: params, kind: "allow_once")
+           || sendSelectedOption(key: key, id: id, params: params, kind: "allow_always") {
+            logger.info("[ACP] auto-approved IDE tool=\(toolName, privacy: .public) id=\(toolUseId, privacy: .public)")
             return
         }
         if !isQuestion, entry.permissionMode == .bypassPermissions {

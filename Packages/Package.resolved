@@ -1,5 +1,5 @@
 {
-  "originHash" : "47f86eab5dd561343c5e2f343cd1a343be88eec35e010dde10cf2cd964f53ccb",
+  "originHash" : "a3a985fca3c7fed516d79df3aaaaa622d4d08db593a48a4f06ba5cf11d38546a",
   "pins" : [
     {
       "identity" : "libwebp-xcode",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/rxtech-lab/RxAgentSDK.git",
       "state" : {
-        "revision" : "632f6be0333febe322a5efa1ed2a7e47be60137e",
-        "version" : "1.5.0"
+        "revision" : "b384ce1c8bcd36c8b0dd2d459d5330d4395bc036",
+        "version" : "1.6.1"
       }
     },
     {

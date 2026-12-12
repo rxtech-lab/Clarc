@@ -38,6 +38,7 @@ actor ACPService {
         var agentSessionId: String?
         var modelConfigId: String?
         var model: String?
+        var hasConfigOptions = false
         var thinkingSelector: ThinkingSelector?
         var thinkingDefaults: [String: String] = [:]
         /// The agent's session-mode control, used to enter its native auto mode.
@@ -46,17 +47,28 @@ actor ACPService {
         var permissionMode: PermissionMode = .default
         var useThreadModelForAutoReview = false
         var applyingPermissionMode = false
+        /// Set after Stop (`session/cancel`) or session restore so the next turn
+        /// re-applies and re-verifies the saved permission mode before prompting.
+        var needsModeReapply = false
+        var lastConfirmedMode: PermissionMode?
+        var modeConfirmationFailed = false
         var nextId: Int = 1
         var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
         var stderr: String = ""
         var stdoutReaderTask: Task<Void, Never>?
         var stdoutLineCount: Int = 0
-        var supportsHostOwnedSteering = false
+        var steeringMode: SteeringMode = .none
 
         // Per-turn (reset before `session/prompt`)
         var currentStreamId: UUID?
         var continuation: AsyncStream<StreamEvent>.Continuation?
-        var promptRequestId: Int?
+        /// All in-flight `session/prompt` request IDs for the current turn.
+        /// Standard ACP turns hold one ID; overlapping-prompt steering (`agy acp`)
+        /// adds subsequent `session/prompt` IDs to the same turn.
+        var activePromptRequestIds: Set<Int> = []
+        var latestPromptResult: JSONValue?
+        var latestPromptError: Error?
+        var promptCompletion: CheckedContinuation<JSONValue, Error>?
         var cancellationRequested = false
         var permissionRequests: [JSONValue: PendingPermission] = [:]
         var steering: SteeringRequest?
@@ -136,7 +148,13 @@ actor ACPService {
         if entry.currentStreamId == streamId {
             entry.currentStreamId = nil
             entry.continuation = nil
-            entry.promptRequestId = nil
+            entry.activePromptRequestIds.removeAll()
+            if let promptCompletion = entry.promptCompletion {
+                entry.promptCompletion = nil
+                promptCompletion.resume(throwing: entry.latestPromptError ?? ACPError.streamClosed)
+            }
+            entry.latestPromptResult = nil
+            entry.latestPromptError = nil
             entry.cancellationRequested = false
             entry.applyingPermissionMode = false
             entry.acceptingUpdates = false
@@ -165,18 +183,25 @@ actor ACPService {
             return
         }
         guard !entry.cancellationRequested else { return }
-        guard let agentSid = entry.agentSessionId, entry.promptRequestId != nil else {
+        guard let agentSid = entry.agentSessionId, !entry.activePromptRequestIds.isEmpty else {
             // No prompt has started. Cancel only an in-progress setup.
             turnTasks[streamId]?.cancel()
             if entry.agentSessionId == nil || entry.isEphemeral {
                 killSession(key: key)
             } else {
+                mutateSession(key) { $0.needsModeReapply = true }
                 releaseStream(streamId: streamId)
             }
             return
         }
         guard entry.acceptingUpdates else { return }
-        mutateSession(key) { $0.cancellationRequested = true }
+        mutateSession(key) {
+            $0.cancellationRequested = true
+            $0.needsModeReapply = true
+        }
+        if entry.steeringMode != .none {
+            publishSteeringAvailability(key: key)
+        }
         do {
             try writeFrame(key: key, frame: .object([
                 "jsonrpc": .string("2.0"),
@@ -270,6 +295,11 @@ actor ACPService {
             entry.process.terminate()
         }
         entry.stdoutReaderTask?.cancel()
+        if let promptCompletion = entry.promptCompletion {
+            entry.promptCompletion = nil
+            promptCompletion.resume(throwing: entry.latestPromptError ?? ACPError.streamClosed)
+        }
+        entry.activePromptRequestIds.removeAll()
         for (_, cont) in entry.pending {
             cont.resume(throwing: ACPError.streamClosed)
         }
@@ -341,7 +371,16 @@ actor ACPService {
         for (_, cont) in entry.pending {
             cont.resume(throwing: ACPError.processExited(code: entry.process.terminationStatus))
         }
-        mutateSession(resolved) { $0.pending.removeAll() }
+        var promptCompletion: CheckedContinuation<JSONValue, Error>?
+        let exitError = ACPError.processExited(code: entry.process.terminationStatus)
+        mutateSession(resolved) { entry in
+            entry.pending.removeAll()
+            entry.activePromptRequestIds.removeAll()
+            entry.latestPromptError = exitError
+            promptCompletion = entry.promptCompletion
+            entry.promptCompletion = nil
+        }
+        promptCompletion?.resume(throwing: exitError)
         // Drop the entire pool entry — once the agent process is gone we
         // can't reuse it for the next turn anyway. The next `send()` will
         // spawn fresh.
@@ -360,6 +399,8 @@ enum ACPError: LocalizedError {
     case probeTimeout(seconds: Int)
     case authRequired(clientName: String)
     case previousTurnUnconfirmed
+    case manualModeUnconfirmed(clientName: String)
+    case sessionRestoreFailed(sessionId: String, clientId: String, detail: String)
 
     /// JSON-RPC error code ACP agents return when a request needs sign-in.
     static let authRequiredCode = -32000
@@ -374,6 +415,10 @@ enum ACPError: LocalizedError {
         case .probeTimeout(let s): return "ACP agent did not respond within \(s)s"
         case .authRequired(let name): return "\(name) requires sign-in. Open Settings → Agent and choose Manage → Sign In…"
         case .previousTurnUnconfirmed: return "The ACP client hasn’t confirmed that the previous response ended."
+        case .manualModeUnconfirmed(let name):
+            return "\(name) could not confirm Manual approval mode. Your prompt was held so actions cannot run without approval."
+        case let .sessionRestoreFailed(_, _, detail):
+            return detail
         }
     }
 }

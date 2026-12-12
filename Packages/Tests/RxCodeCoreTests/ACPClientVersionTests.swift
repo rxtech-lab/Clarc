@@ -32,6 +32,36 @@ final class ACPClientVersionTests: XCTestCase {
         XCTAssertEqual(decoded.installedVersion, "1.2.3")
     }
 
+    func testThinkingLevelsByModelPersistAndOlderRecordsDecodeCleanly() throws {
+        let levels: [String: [ReasoningLevel]] = [
+            "gemini-2.5-pro": [
+                ReasoningLevel(id: "low", displayName: "Low"),
+                ReasoningLevel(id: "high", displayName: "High", levelDescription: "Deeper reasoning"),
+            ],
+            "": [ReasoningLevel(id: "medium", displayName: "Medium")],
+        ]
+        let client = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: .binary(path: "/usr/local/bin/agy", args: ["acp"], env: [:]),
+            models: ["gemini-2.5-pro"],
+            thinkingLevelsByModel: levels
+        )
+        let encoded = try JSONEncoder().encode(client)
+        let decoded = try JSONDecoder().decode(ACPClientSpec.self, from: encoded)
+        XCTAssertEqual(decoded.thinkingLevelsByModel, levels)
+
+        var legacyObject = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacyObject.removeValue(forKey: "thinkingLevelsByModel")
+        let legacyDecoded = try JSONDecoder().decode(
+            ACPClientSpec.self,
+            from: JSONSerialization.data(withJSONObject: legacyObject)
+        )
+        XCTAssertNil(legacyDecoded.thinkingLevelsByModel)
+        XCTAssertEqual(legacyDecoded.models, ["gemini-2.5-pro"])
+    }
+
     func testNpxLaunchUsesSelectedVersionForScopedAndUnscopedPackages() {
         XCTAssertEqual(ACPPackageVersion.npx("@scope/agent@1.0.0", version: "2.1.0"), "@scope/agent@2.1.0")
         XCTAssertEqual(ACPPackageVersion.npx("agent", version: "2.1.0"), "agent@2.1.0")

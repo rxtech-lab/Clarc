@@ -49,7 +49,7 @@ final class CodingPlanUITests: XCTestCase {
         paste(text as NSString, in: field, matching: NSPredicate(format: "value == %@", text))
     }
 
-    func launchFixture(holdImplementationProbe: Bool = false) throws {
+    func launchFixture(holdImplementationProbe: Bool = false, environment: [String: String] = [:]) throws {
         continueAfterFailure = false
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
@@ -79,6 +79,7 @@ final class CodingPlanUITests: XCTestCase {
             "-summarizationProvider", "openAI", "-openAISummarizationModel", ""
         ]
         app.launchEnvironment = ["RXCODE_APP_SUPPORT_DIR": support.path, "RXCODE_UI_TESTING": "1", "RXCODE_UNIT_TESTING": "1"]
+        app.launchEnvironment.merge(environment) { _, override in override }
         addTeardownBlock { @MainActor [app, root] in
             app.terminate()
             try FileManager.default.removeItem(at: root)
@@ -429,6 +430,29 @@ final class CodingPlanUITests: XCTestCase {
         XCTAssertTrue(historyRow.exists)
         XCTAssertTrue(text(title, in: projects).exists)
         XCTAssertFalse(text("Interrupted", in: app).exists)
+    }
+
+    func testReopenSavedPlanFromHistoryWithoutChatTranscript() throws {
+        let planID = UUID().uuidString
+        try launchFixture(environment: ["RXCODE_DESIGN_PLAN": planID, "RXCODE_DESIGN_EMPTY_PLAN": "1"])
+
+        app.terminate()
+        let transcript = support.appendingPathComponent("sessions").appendingPathComponent("\(planID).json")
+        try FileManager.default.removeItem(at: transcript)
+
+        app.launch()
+        app.activate()
+        let agents = app.buttons["general-route-agents"]
+        XCTAssertTrue(agents.waitForExistence(timeout: 25))
+        agents.click()
+        let history = control("agents-conversation-history")
+        if !history.waitForExistence(timeout: 3) { app.buttons["agent-hub-sidebar-toggle"].click() }
+        let row = history.descendants(matching: .any)["history-thread-\(planID)"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+
+        XCTAssertTrue(control("coding-plan-workspace").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["coding-plan-implement"].exists)
     }
 
     func testChangeHostInParticipantsSheet() throws {

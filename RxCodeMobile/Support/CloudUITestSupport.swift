@@ -17,8 +17,62 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
         Self.lock.lock()
         defer { Self.lock.unlock() }
         let path = request.url!.path
+        let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
         var object: Any
-        if path == "/api/v1/agent/chat" {
+        var status = 200
+        if path == "/api/v1/agent/cloud/contacts" {
+            let agents = [
+                (name: "Nova", slug: "nova", bio: "Research and source review", avatarStatus: "none"),
+                (name: "Sage", slug: "sage", bio: "Planning and follow-up", avatarStatus: "failed")
+            ]
+            let contacts: [[String: Any]] = agents.map { agent in
+                var contact: [String: Any] = [
+                    "id": agent.slug, "name": agent.name, "slug": agent.slug, "initials": String(agent.name.prefix(1)),
+                    "bio": agent.bio, "instructions": "", "status": "active", "tag": "Cloud",
+                    "avatarStatus": agent.avatarStatus
+                ]
+                if agent.slug == "nova" {
+                    contact["mailbox"] = ["address": "nova@assistant.rxlab.app", "status": "active"]
+                }
+                return contact
+            }
+            let members = agents.map { agent in [
+                "memberType": "agent", "memberId": agent.slug, "name": agent.name,
+                "memberKey": "agent:\(agent.slug)", "role": "member", "slug": agent.slug, "status": "active"
+            ] }
+            object = ["contacts": contacts, "directConversations": [], "groups": [[
+                "id": "cloud-group-studio", "kind": "group", "title": "Studio Planning",
+                "members": members, "lastSeq": 2, "lastReadSeq": 0, "maxExchangeTurns": 6,
+                "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+            ]]]
+        } else if path == "/api/v1/agent/models" {
+            object = ["models": [
+                ["modelId": "anthropic/claude-sonnet-4.6", "alias": "Claude Sonnet 4.6", "provider": "gateway"],
+                ["modelId": "openai/gpt-5.4", "alias": "GPT-5.4", "provider": "gateway"]
+            ]]
+        } else if path == "/api/v1/agent/cloud/conversations/cloud-group-studio/messages", request.httpMethod == "GET" {
+            let afterSeq = Int(query?.first(where: { $0.name == "afterSeq" })?.value ?? "") ?? 0
+            let messages: [[String: Any]] = [
+                [
+                    "id": "studio-1", "conversationId": "cloud-group-studio", "seq": 1,
+                    "senderType": "agent", "senderId": "nova", "senderName": "Nova",
+                    "text": "I can review the reference material for the studio plan.",
+                    "mentionedAgentIds": [], "attachments": [], "createdAt": "2026-01-01T00:00:00Z"
+                ],
+                [
+                    "id": "studio-2", "conversationId": "cloud-group-studio", "seq": 2,
+                    "senderType": "agent", "senderId": "sage", "senderName": "Sage",
+                    "text": "I’ll turn the findings into milestones.",
+                    "mentionedAgentIds": [], "attachments": [], "createdAt": "2026-01-01T00:01:00Z"
+                ]
+            ]
+            object = ["messages": Array(messages.dropFirst(max(0, afterSeq))), "lastSeq": messages.count]
+        } else if path == "/api/v1/agent/cloud/ws-ticket" {
+            status = 503
+            object = ["error": "The UI fixture provides conversation history over HTTP."]
+        } else if path == "/api/v1/agent/cloud/conversations/cloud-group-studio/read" {
+            object = ["ok": true]
+        } else if path == "/api/v1/agent/chat" {
             let draft = ###"{"title":"Support offline work","details":"## Acceptance criteria\nBoard data remains available offline.","type":"Bug","priority":"urgent","version":"v2.0.0","size":"m","tags":[]}"###
             let events: [[String: Any]] = [["type": "text", "text": draft], ["type": "finish"]]
             let data = events.map { try! JSONSerialization.data(withJSONObject: $0) + Data([10]) }.reduce(Data(), +)
@@ -41,8 +95,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
         } else if path == "/api/v1/devices" {
             object = [["id": "cf8c1089-8a5d-47f9-bcd2-bcfe4c0a1691", "name": "Offline Work Mac"]]
         } else if path == "/api/v1/docs/repositories/quick-search" {
-            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "q" })?.value ?? ""
+            let search = query?.first(where: { $0.name == "q" })?.value ?? ""
             var projects = [["id": "quick-search-project", "displayName": "Cloud Workspace"]]
             if ProcessInfo.processInfo.arguments.contains("-uitest-project-mention-results") {
                 projects.append(contentsOf: (1...6).map { index in
@@ -50,7 +103,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                 })
             }
             object = ["items": projects.filter { project in
-                query.isEmpty || project["displayName"]?.localizedCaseInsensitiveContains(query) == true
+                search.isEmpty || project["displayName"]?.localizedCaseInsensitiveContains(search) == true
             }]
         } else if path == "/api/v1/docs/repositories" {
             if ProcessInfo.processInfo.arguments.contains("-uitest-project-cards") {
@@ -104,7 +157,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
             ]
         }
         let data = try! JSONSerialization.data(withJSONObject: object)
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }

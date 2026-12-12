@@ -75,6 +75,44 @@ final class ReasoningLevelTests: XCTestCase {
         XCTAssertTrue(appState.reasoningLevels(for: .acp, model: "two::other").isEmpty)
     }
 
+    func testACPThinkingLevelsPersistWithClientSpecAndSurviveReload() async throws {
+        let persistence = MockAppStatePersistence()
+        let firstLaunch = AppState(persistence: persistence, startBackgroundServices: false)
+        let launch = ACPClientSpec.LaunchKind.binary(path: "/usr/local/bin/agy", args: ["acp"], env: [:])
+        let antigravity = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: launch,
+            models: ["gemini-2.5-pro", "gemini-2.5-flash"]
+        )
+        firstLaunch.acpClients = [antigravity]
+        firstLaunch.recordACPThinkingLevels(.levels(["low", "high"]), clientId: "antigravity", model: "gemini-2.5-pro")
+        firstLaunch.recordACPThinkingLevels(.levels(["low"]), clientId: "antigravity", model: "gemini-2.5-flash")
+        await firstLaunch.acpClientsSaveTask?.value
+
+        // Toggling enabled preserves stored thinking levels; changing launch clears them.
+        var toggled = try XCTUnwrap(firstLaunch.acpClients.first)
+        toggled.enabled = false
+        firstLaunch.updateACPClient(toggled)
+        XCTAssertEqual(firstLaunch.acpClients.first?.thinkingLevelsByModel?["gemini-2.5-pro"]?.map(\.id), ["low", "high"])
+        toggled.enabled = true
+        firstLaunch.updateACPClient(toggled)
+        await firstLaunch.acpClientsSaveTask?.value
+
+        let reopened = AppState(persistence: persistence, startBackgroundServices: false)
+        await reopened.loadACPClientsFromDisk()
+        XCTAssertTrue(reopened.hasLoadedReasoningLevels(for: .acp, model: "antigravity::gemini-2.5-pro"))
+        XCTAssertEqual(reopened.reasoningLevels(for: .acp, model: "antigravity::gemini-2.5-pro").map(\.id), ["low", "high"])
+        XCTAssertEqual(reopened.reasoningLevels(for: .acp, model: "antigravity::gemini-2.5-flash").map(\.id), ["low"])
+
+        let snapshot = reopened.mobileSettingsSnapshot()
+        XCTAssertEqual(
+            snapshot.reasoningLevelsByModel?[AgentModel.key(for: "antigravity::gemini-2.5-pro", provider: .acp)]?.map(\.id),
+            ["low", "high"]
+        )
+    }
+
     /// The Settings default is picked before any provider is known, so it is
     /// the only place the union belongs — and it must actually be the union.
     func testGlobalDefaultListIsTheUnionWithoutDuplicates() async {

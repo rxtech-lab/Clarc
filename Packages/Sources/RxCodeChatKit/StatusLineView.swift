@@ -148,7 +148,7 @@ struct StatusLineView: View {
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
-                .navigationTitle("ACP usage limits")
+                .navigationTitle(isGoogleAntigravity ? "Google usage limits" : "ACP usage limits")
                 .toolbar {
                     ToolbarItem(placement: .automatic) {
                         Button {
@@ -194,11 +194,19 @@ struct StatusLineView: View {
         }
     }
 
+    private var isGoogleAntigravity: Bool {
+        chatBridge.agentProvider == .acp && chatBridge.isGoogleAntigravity
+    }
+
+    private var currentProviderDisplayName: String {
+        isGoogleAntigravity ? "Google" : chatBridge.agentProvider.displayNameText
+    }
+
     private var currentRuntimeShortName: String {
         switch chatBridge.agentProvider {
         case .claudeCode: return "CC"
         case .codex: return "Codex"
-        case .acp: return "ACP"
+        case .acp: return isGoogleAntigravity ? "Google" : "ACP"
         case .localAgent: return "Local"
         case .flowcy: return "Flowcy"
         }
@@ -209,11 +217,21 @@ struct StatusLineView: View {
     private func providerMenuSegment() -> some View {
         Menu {
             ForEach(AgentProvider.allCases, id: \.self) { provider in
+                if provider == .acp && (chatBridge.hasGoogleAntigravity || isGoogleAntigravity) {
+                    Button {
+                        chatBridge.selectGoogleAntigravity()
+                    } label: {
+                        Text("Google")
+                        if isGoogleAntigravity {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
                 Button {
                     chatBridge.setSessionProvider(provider)
                 } label: {
                     Text(provider.displayName)
-                    if chatBridge.agentProvider == provider {
+                    if chatBridge.agentProvider == provider && !(provider == .acp && isGoogleAntigravity) {
                         Image(systemName: "checkmark")
                     }
                 }
@@ -222,7 +240,7 @@ struct StatusLineView: View {
             HStack(spacing: 4) {
                 Image(systemName: chatBridge.agentProvider == .codex ? "chevron.left.forwardslash.chevron.right" : "cpu")
                     .font(.system(size: ClaudeTheme.size(10)))
-                Text(chatBridge.agentProvider.displayName)
+                Text(currentProviderDisplayName)
                 Image(systemName: "chevron.down")
                     .font(.system(size: ClaudeTheme.size(8), weight: .semibold))
                     .foregroundStyle(ClaudeTheme.textTertiary)
@@ -233,7 +251,7 @@ struct StatusLineView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Client: \(chatBridge.agentProvider.displayNameText)")
+        .help("Client: \(currentProviderDisplayName)")
     }
 
     // MARK: - Usage Segments

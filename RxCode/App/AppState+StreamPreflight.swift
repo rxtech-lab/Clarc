@@ -418,15 +418,22 @@ extension AppState {
                 ?? selectedACPClientId
             resolvedModel = split?.model ?? model
             resolvedSendMode = registerMode
-            if let spec = acpClients.first(where: { $0.id == resolvedClientId && $0.enabled }) {
+            let spec = acpClients.first { $0.id == resolvedClientId && $0.enabled }
+            let isUninstalling = antigravityUninstallInProgress && spec.map(Self.isOfficialAntigravityClient) == true
+            if let spec, !isUninstalling {
                 acpSpec = spec
                 sessionStates[sessionKey]?.acpClientId = spec.id
             } else {
-                logger.error("[ACP] no enabled client for id=\(resolvedClientId, privacy: .public)")
+                if spec == nil {
+                    logger.error("[ACP] no enabled client for id=\(resolvedClientId, privacy: .public)")
+                }
+                let message = isUninstalling
+                    ? "Antigravity CLI is being uninstalled."
+                    : "No ACP client configured. Add one in Settings → Agent."
                 earlyStream = AsyncStream<StreamEvent> { c in
                     c.yield(.user(UserMessage(
                         toolUseId: nil,
-                        content: "No ACP client configured. Add one in Settings → Agent.",
+                        content: message,
                         isError: true
                     )))
                     c.yield(.result(ResultEvent(

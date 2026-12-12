@@ -187,6 +187,14 @@ final class ExtensionBroker {
                       slots.contains(slot) || slots.contains("acp:" + provider.rawValue) else {
                     throw ExtensionCallError.permissionDenied
                 }
+                if provider == .antigravity {
+                    let operation = provider.request(token: "")
+                    guard operation.url == outbound.url, operation.httpMethod == outbound.httpMethod else {
+                        throw ExtensionCallError.permissionDenied
+                    }
+                    let response = try await ACPUsageService.shared.fetchAntigravityExtensionResponse(client: client)
+                    return try ExtensionResponse(replyingTo: request, value: response)
+                }
                 outbound = try await ACPUsageService.shared.authorizedExtensionRequest(outbound, client: client, integration: integration, domains: domains)
             } else {
                 guard slots.contains(slot) else { throw ExtensionCallError.permissionDenied }
@@ -214,9 +222,6 @@ final class ExtensionBroker {
         }
         try Task.checkCancellation()
         let response = try await fetch(outbound, domains)
-        if response.status == 401, let integration, integration.pluginID == "acp-antigravity", input.credentialSlot != nil {
-            await ACPUsageService.shared.invalidateExtensionSession(clientID: integration.resource, request: outbound)
-        }
         return try ExtensionResponse(replyingTo: request, value: response)
     }
 

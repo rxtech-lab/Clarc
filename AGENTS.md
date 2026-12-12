@@ -93,7 +93,7 @@ Project notes:
 | `RunService` / `RunProfileDetector` | Run profile execution and detection for Xcode, npm, make, and shell workflows. |
 | `GitHubService` | OAuth device flow, Keychain token storage, SSH key management, repository browsing, and cloning. |
 | `MarketplaceService` | Skill/plugin catalog fetching and installation support. |
-| `RateLimitService` | Claude usage API polling, OAuth token refresh, and usage tracking. |
+| `RateLimitService` | Claude Code CLI usage polling via stream-json `get_usage` control requests and usage tracking. |
 | `UpdateService` | Sparkle-based update manager. |
 | `BashSafety` | Read-only command validation for agent-exposed shell helpers. |
 

@@ -1,6 +1,18 @@
 import Foundation
 import RxCodeCore
 
+/// Preserved state when restoring a persisted ACP session fails so the user can
+/// keep reading the saved transcript and choose Retry or Start fresh without
+/// losing their unsent prompt.
+struct ACPRestoreFailureState {
+    let sessionId: String
+    let clientId: String
+    let message: String
+    let unsentPrompt: String
+    let unsentDisplayText: String
+    let unsentAttachments: [Attachment]
+}
+
 /// Encapsulates all independent state per session.
 /// Stored in the `AppState.sessionStates` dictionary keyed by session ID.
 struct SessionStreamState {
@@ -14,6 +26,9 @@ struct SessionStreamState {
     /// `cancelStreaming` can restore them into the input bar alongside the
     /// rolled-back user text.
     var inFlightUserAttachments: [Attachment] = []
+    var inFlightUserMessageID: UUID?
+    var inFlightUserPrompt: String?
+    var inFlightUserDisplayText: String?
 
     /// True while persisted messages are being loaded from disk into this session.
     /// MessageListView keeps the ScrollView hidden while this is true to avoid the
@@ -29,6 +44,16 @@ struct SessionStreamState {
     var checkoutLookupStreamID: UUID?
     /// Bound to the stream that negotiated experimental ACP steering.
     var acpSteeringStreamId: UUID?
+    /// Live permission-mode state confirmed by the active ACP session.
+    var acpAvailablePermissionModes: [PermissionMode]?
+    var acpConfirmedPermissionMode: PermissionMode?
+    var acpHasNativeAutoMode: Bool = false
+    var acpNativeAutoName: String?
+    var acpIsAntigravity: Bool = false
+    var acpModeSwitchError: String?
+    var acpHoldNextPromptForManualConfirmation: Bool = false
+    var acpForceFreshSessionOnNextSend: Bool = false
+    var acpRestoreFailure: ACPRestoreFailureState?
     /// A queued send owns its messages until the wire acknowledges the action.
     var queueDispatchInProgress = false
     var queueFlushDeferred = false

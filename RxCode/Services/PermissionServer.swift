@@ -573,35 +573,10 @@ actor PermissionServer {
         return token
     }
 
-    /// Generate the hook settings JSON that should be passed to `claude --settings`.
-    private func generateHookSettings(runToken: String) -> String {
-        let url = "http://127.0.0.1:\(port)/hook/pre-tool-use/\(appSecret)/\(runToken)"
-        let settings: [String: Any] = [
-            "hooks": [
-                "PreToolUse": [
-                    [
-                        "matcher": "^(Bash|Edit|Write|MultiEdit|AskUserQuestion|ExitPlanMode|exit_plan_mode|mcp__.*)$",
-                        "hooks": [
-                            [
-                                "type": "http",
-                                "url": url,
-                                "timeout": 300
-                            ]
-                        ]
-                    ]
-                ]
-            ]
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys]),
-              let json = String(data: data, encoding: .utf8) else {
-            return "{}"
-        }
-        return json
-    }
-
     /// Mint a fresh run token, write hook settings to a temporary file, return its path.
     func writeHookSettingsFile() throws -> String {
-        let json = generateHookSettings(runToken: mintRunToken())
+        let url = "http://127.0.0.1:\(port)/hook/pre-tool-use/\(appSecret)/\(mintRunToken())"
+        let json = Self.generateHookSettings(url: url)
         let tempDir = FileManager.default.temporaryDirectory
         let filePath = tempDir.appendingPathComponent("claudework-hooks-\(UUID().uuidString).json")
         try json.write(to: filePath, atomically: true, encoding: .utf8)

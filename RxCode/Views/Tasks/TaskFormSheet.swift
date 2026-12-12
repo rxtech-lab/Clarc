@@ -338,7 +338,8 @@ struct TaskFormSheet: View {
             await appState.loadReasoningLevels(for: selection.provider, model: selection.model)
             guard !Task.isCancelled, let effort = task.agent.effort else { return }
             let levels = appState.reasoningLevels(for: selection.provider, model: selection.model)
-            if appState.reasoningLevelsByProvider[selection.provider] != nil, !levels.contains(where: { $0.id == effort }) {
+            if appState.hasLoadedReasoningLevels(for: selection.provider, model: selection.model),
+               !levels.contains(where: { $0.id == effort }) {
                 task.agent.effort = nil
             }
         }

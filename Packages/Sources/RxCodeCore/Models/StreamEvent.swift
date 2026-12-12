@@ -14,6 +14,8 @@ public enum StreamEvent: Sendable {
     case acpThinkingLevelsDiscovered(clientId: String, model: String, levels: [ReasoningLevel])
     case acpSteeringAvailable(Bool)
     case acpSteeredMessage(ChatMessage, confirmed: Bool)
+    case acpModeStateChanged(ACPModeStateEvent)
+    case acpRestoreFailed(ACPRestoreFailureEvent)
 
     // MARK: Incremental blocks
 
@@ -33,6 +35,59 @@ public enum StreamEvent: Sendable {
     /// A wire frame the backend did not decode. Only the legacy CLI backends
     /// produce this; `AppState.handlePartialEvent(_:for:)` parses it.
     case unknown(String)
+}
+
+// MARK: - ACP Mode State
+
+/// Live-confirmed permission-mode state reported by an ACP session.
+public struct ACPModeStateEvent: Sendable, Equatable {
+    public let clientId: String
+    public let availableModes: [PermissionMode]
+    public let confirmedMode: PermissionMode?
+    public let hasNativeAuto: Bool
+    public let nativeAutoName: String?
+    public let isAntigravity: Bool
+    public let modeSwitchFailed: Bool
+    public let failureMessage: String?
+    public let holdNextPromptForManualConfirmation: Bool
+
+    public init(
+        clientId: String,
+        availableModes: [PermissionMode],
+        confirmedMode: PermissionMode?,
+        hasNativeAuto: Bool,
+        nativeAutoName: String? = nil,
+        isAntigravity: Bool = false,
+        modeSwitchFailed: Bool = false,
+        failureMessage: String? = nil,
+        holdNextPromptForManualConfirmation: Bool = false
+    ) {
+        self.clientId = clientId
+        self.availableModes = availableModes
+        self.confirmedMode = confirmedMode
+        self.hasNativeAuto = hasNativeAuto
+        self.nativeAutoName = nativeAutoName
+        self.isAntigravity = isAntigravity
+        self.modeSwitchFailed = modeSwitchFailed
+        self.failureMessage = failureMessage
+        self.holdNextPromptForManualConfirmation = holdNextPromptForManualConfirmation
+    }
+}
+
+// MARK: - ACP Session Restore Failure
+
+/// Emitted when resuming/loading a persisted ACP session fails so the UI can
+/// keep the saved transcript and unsent prompt and offer Retry / Start fresh.
+public struct ACPRestoreFailureEvent: Sendable, Equatable {
+    public let sessionId: String
+    public let clientId: String
+    public let message: String
+
+    public init(sessionId: String, clientId: String, message: String) {
+        self.sessionId = sessionId
+        self.clientId = clientId
+        self.message = message
+    }
 }
 
 // MARK: - ACP Models Discovered

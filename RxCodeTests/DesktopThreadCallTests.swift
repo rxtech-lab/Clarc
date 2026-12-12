@@ -386,6 +386,11 @@ final class DesktopThreadCallTests: XCTestCase {
                                     voiceCalls: .init(outgoing: true, incoming: true), pairedAt: .now)]
         pet.configuration.voiceMode = .localPipeline
         pet.configuration.speechLocaleIdentifier = "en-US"
+        pet.configuration.agentProfileId = nil
+        // The call test starts the pipeline without submitting an agent turn.
+        // An enabled fixture keeps readiness independent of installed CLIs.
+        pet.configuration.customAgent = .init(provider: .acp)
+        app.acpClients = [.init(displayName: "Voice test", launch: .binary(path: "/usr/bin/true", args: [], env: [:]))]
         let (utterances, input) = AsyncStream<String>.makeStream()
         defer { input.finish() }
         let recognizer = LocalSpeechRecognizerAdapter(inputFormat: .init(sampleRate: 16_000, channels: 1),

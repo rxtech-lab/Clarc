@@ -9,8 +9,22 @@ struct AgentTeamOverview: View {
     @Binding var sidebarVisible: Bool
     let onSelect: (UUID) -> Void
     let onNew: () -> Void
+    let cloud: DesktopCloudAgentDirectory?
+    let onNewCloud: () -> Void
+    let onNewGroup: () -> Void
+    let onSignIn: () -> Void
+    let onSelectCloud: (CloudAgentContact) -> Void
+    let onEditCloud: (CloudAgentContact) -> Void
+    let onRetryAvatar: (CloudAgentContact) -> Void
+    let onSelectGroup: (CloudConversation) -> Void
 
     private let columns = [GridItem(.adaptive(minimum: 210, maximum: 280), spacing: 14)]
+
+    private var showsEmptyTeam: Bool {
+        guard state.agentProfiles.isEmpty else { return false }
+        guard let cloud else { return true }
+        return cloud.hasLoaded && cloud.error == nil && cloud.contacts.isEmpty && cloud.groups.isEmpty
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,18 +33,39 @@ struct AgentTeamOverview: View {
                     .font(.system(size: ClaudeTheme.size(14), weight: .semibold))
                     .foregroundStyle(ClaudeTheme.textPrimary)
             } trailing: {
-                Button("New Agent", systemImage: "plus", action: onNew)
-                    .buttonStyle(.borderless)
+                if let cloud {
+                    Button("New Group", systemImage: "person.2.badge.plus", action: onNewGroup)
+                        .buttonStyle(.borderless)
+                        .disabled(cloud.contacts.allSatisfy { $0.status == "archived" })
+                    Menu {
+                        Button("Cloud Agent", systemImage: "cloud", action: onNewCloud)
+                        Button("Workspace Agent", systemImage: "desktopcomputer", action: onNew)
+                    } label: {
+                        Label("New Agent", systemImage: "plus")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                } else {
+                    Button("New Agent", systemImage: "plus", action: onNew)
+                        .buttonStyle(.borderless)
+                }
             }
             ClaudeThemeDivider()
-            if state.agentProfiles.isEmpty {
+            if showsEmptyTeam {
                 ContentUnavailableView {
                     Label("No Agents Yet", systemImage: "person.3.sequence")
                 } description: {
-                    Text("Agents are long-lived helpers with their own look, personality, memory and schedules. They can ask each other for help.")
+                    Text("Create an agent with its own appearance, instructions, memory, and schedules.")
                 } actions: {
-                    Button("New Agent", action: onNew)
-                        .buttonStyle(.borderedProminent)
+                    if cloud != nil {
+                        Button("New Cloud Agent", action: onNewCloud)
+                            .buttonStyle(.borderedProminent)
+                        Button("New Workspace Agent", action: onNew)
+                    } else {
+                        Button("New Agent", action: onNew)
+                            .buttonStyle(.borderedProminent)
+                        Button("Sign In to Flowcy", action: onSignIn)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -40,12 +75,71 @@ struct AgentTeamOverview: View {
                             ForEach(state.agentProfiles) { agent in
                                 AgentCard(agent: agent) { onSelect(agent.id) }
                             }
+                            if let cloud, let api = cloud.api {
+                                ForEach(cloud.contacts) { contact in
+                                    DesktopCloudAgentCard(
+                                        contact: contact, api: api,
+                                        onChat: { onSelectCloud(contact) },
+                                        onEdit: { onEditCloud(contact) },
+                                        onRetryAvatar: { onRetryAvatar(contact) }
+                                    )
+                                }
+                            }
                         }
-                        collaborationFeed
+                        if let cloud {
+                            cloudGroups(cloud)
+                            if !cloud.hasLoaded {
+                                ProgressView("Loading Cloud Agents…")
+                                    .controlSize(.small)
+                            }
+                            if let error = cloud.error {
+                                HStack {
+                                    Label(error, systemImage: "exclamationmark.icloud")
+                                        .foregroundStyle(.secondary)
+                                    Button("Retry") { Task { await cloud.refresh() } }
+                                }
+                            }
+                        } else {
+                            Button("Sign In to Flowcy", systemImage: "cloud", action: onSignIn)
+                        }
+                        if !state.agentProfiles.isEmpty { collaborationFeed }
                     }
                     .padding(22)
                     .frame(maxWidth: 1100, alignment: .leading)
                     .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func cloudGroups(_ cloud: DesktopCloudAgentDirectory) -> some View {
+        if !cloud.groups.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Groups", systemImage: "person.2")
+                    .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
+                    .foregroundStyle(ClaudeTheme.textPrimary)
+                ForEach(cloud.groups) { group in
+                    Button { onSelectGroup(group) } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(group.desktopDisplayName)
+                                    .font(.headline)
+                                Text(group.members.filter { $0.memberType == "agent" }.map(\.name).joined(separator: ", "))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            DesktopCloudTag()
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(12)
+                        .background(ClaudeTheme.surfacePrimary, in: .rect(cornerRadius: ClaudeTheme.cornerRadiusMedium))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }

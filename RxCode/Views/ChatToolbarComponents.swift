@@ -45,6 +45,10 @@ struct ChatModelControls: View {
 
     var body: some View {
         let (provider, model) = modelSelection
+        let acpClientReady = provider != .acp
+            || appState.acpSelectionParts(for: model).map { parts in
+                appState.acpClients.contains { $0.id == parts.clientId && $0.enabled }
+            } ?? false
         HStack(spacing: 6) {
             modelMenu(provider: provider, model: model)
             if !reasoningLevels.isEmpty {
@@ -52,7 +56,7 @@ struct ChatModelControls: View {
                     .layoutPriority(1)
             }
         }
-        .task(id: AgentModel.key(for: model, provider: provider)) {
+        .task(id: "\(AgentModel.key(for: model, provider: provider))|\(acpClientReady)") {
             await appState.loadReasoningLevels(for: provider, model: model,
                                                cwd: windowState.selectedProject?.path ?? NSHomeDirectory())
             guard !Task.isCancelled else { return }
@@ -117,29 +121,131 @@ struct ChatPermissionMenu: View {
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var windowState
 
-    private var mode: PermissionMode { windowState.sessionPermissionMode ?? appState.permissionMode }
+    private var sessionKey: String {
+        windowState.currentSessionId.map(appState.resolveCurrentSessionId) ?? windowState.newSessionKey
+    }
+
+    private var sessionState: SessionStreamState? {
+        appState.sessionStates[sessionKey]
+    }
+
+    private var selectedMode: PermissionMode {
+        sessionState?.permissionMode ?? windowState.sessionPermissionMode ?? appState.permissionMode
+    }
+
+    private var activeProvider: AgentProvider {
+        sessionState?.agentProvider ?? appState.effectiveModelSelection(in: windowState).provider
+    }
+
+    private var activeACPSpec: ACPClientSpec? {
+        guard activeProvider == .acp else { return nil }
+        let model = sessionState?.model ?? appState.effectiveModelSelection(in: windowState).model
+        let clientId = appState.acpSelectionParts(for: model)?.clientId
+            ?? sessionState?.acpClientId
+            ?? appState.selectedACPClientId
+        return appState.acpClients.first { $0.id == clientId }
+    }
+
+    private var isAntigravity: Bool {
+        if sessionState?.acpIsAntigravity == true { return true }
+        return activeACPSpec.map { AppState.isAntigravityClient($0) } ?? false
+    }
+
+    private var hasNativeAuto: Bool {
+        guard activeProvider == .acp else { return true }
+        if sessionState?.acpAvailablePermissionModes != nil {
+            return sessionState?.acpHasNativeAutoMode == true
+        }
+        if isAntigravity {
+            return PermissionReviewSettings.load().reviewer != .threadModel
+        }
+        return false
+    }
+
+    private var availableModes: [PermissionMode] {
+        guard activeProvider == .acp else {
+            return PermissionMode.allCases.filter { $0 != .plan }
+        }
+        if let liveModes = sessionState?.acpAvailablePermissionModes, !liveModes.isEmpty {
+            return liveModes.filter { $0 != .plan }
+        }
+        if isAntigravity {
+            return [.default, .acceptEdits, .auto]
+        }
+        return PermissionMode.allCases.filter { $0 != .plan }
+    }
+
+    private var activeDisplayedMode: PermissionMode {
+        if activeProvider == .acp, let confirmed = sessionState?.acpConfirmedPermissionMode {
+            return confirmed
+        }
+        if availableModes.contains(selectedMode) {
+            return selectedMode
+        }
+        return availableModes.first ?? .default
+    }
+
+    private var isSwitchingMode: Bool {
+        guard activeProvider == .acp,
+              sessionState?.isStreaming == true,
+              let confirmed = sessionState?.acpConfirmedPermissionMode else { return false }
+        return confirmed != selectedMode
+    }
+
+    private func label(for option: PermissionMode) -> String {
+        if option == .auto, activeProvider == .acp {
+            if isAntigravity && hasNativeAuto {
+                return String(localized: "Antigravity Auto")
+            }
+            if !hasNativeAuto {
+                return String(localized: "RxCode Auto Review")
+            }
+        }
+        return option.displayNameText
+    }
+
+    private var buttonTitle: String {
+        if isSwitchingMode {
+            return String(localized: "Switching…")
+        }
+        return label(for: activeDisplayedMode)
+    }
+
+    private var helpText: String {
+        if let error = sessionState?.acpModeSwitchError {
+            return "Permission mode: \(label(for: activeDisplayedMode)) — \(error)"
+        }
+        if isSwitchingMode {
+            return "Switching permission mode to \(label(for: selectedMode)) (currently \(label(for: activeDisplayedMode)))"
+        }
+        return "Permission mode: \(label(for: activeDisplayedMode))"
+    }
 
     var body: some View {
         Menu {
             Section("Permission Mode") {
-                ForEach(PermissionMode.allCases.filter { $0 != .plan }, id: \.self) { option in
+                ForEach(availableModes, id: \.self) { option in
                     Button {
                         appState.setSessionPermissionMode(option, in: windowState)
                     } label: {
-                        Text(option.displayName)
-                        if mode == option { Image(systemName: "checkmark") }
+                        Text(label(for: option))
+                        if activeDisplayedMode == option { Image(systemName: "checkmark") }
                     }
                 }
             }
         } label: {
-            ComposerControlLabel(title: mode.displayNameText, isAccent: false)
+            ComposerControlLabel(
+                title: buttonTitle,
+                icon: sessionState?.acpModeSwitchError != nil ? "exclamationmark.triangle.fill" : nil,
+                isAccent: sessionState?.acpModeSwitchError != nil
+            )
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
         .layoutPriority(1)
-        .help("Permission mode: \(mode.displayNameText)")
+        .help(helpText)
         .accessibilityLabel("Permission mode")
-        .accessibilityValue(mode.displayNameText)
+        .accessibilityValue(buttonTitle)
         .accessibilityIdentifier("permission-mode-menu")
     }
 }
@@ -373,6 +479,10 @@ struct ChatDetailModifiers: ViewModifier {
                 ModelPickerSheet()
                     .environment(appState)
                     .environment(windowState)
+            }
+            .sheet(isPresented: Bindable(windowState).showAntigravitySetup) {
+                AntigravitySetupSheet(targetWindow: windowState)
+                    .environment(appState)
             }
             .sheet(isPresented: Bindable(windowState).showEffortPicker) {
                 EffortPickerSheet()

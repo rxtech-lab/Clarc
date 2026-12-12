@@ -172,17 +172,22 @@ final class FlowcyProductionUITests: XCTestCase {
         let agentTab = app.buttons["Agent"].firstMatch
         XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
         agentTab.tap()
-        XCTAssertTrue(app.textViews["flowcy-agent-composer"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["flowcy-cloud-group-cloud-group-studio"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Contacts"].exists)
+        XCTAssertTrue(app.staticTexts["Groups"].exists)
+        XCTAssertFalse(app.textViews["flowcy-agent-composer"].exists)
         XCTAssertFalse(app.buttons["Flowcy Tools"].exists)
-        capture("Flowcy Agent")
+        capture("Cloud Agents")
         app.buttons["flowcy-remote-menu"].firstMatch.tap()
-        app.buttons["Connect New Remote"].tap()
-        XCTAssertTrue(app.navigationBars["Connect New Remote"].waitForExistence(timeout: 5))
+        let connect = app.buttons["Connect New Remote"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 5))
+        connect.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        XCTAssertTrue(app.staticTexts["Pair with your Mac"].waitForExistence(timeout: 5))
         capture("Flowcy Pairing Sheet")
     }
 
     @MainActor
-    func testProjectMentionSearchWithoutPairedDesktop() {
+    func testCloudGroupMentionsWithoutPairedDesktop() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-uitest-cloud", "-uitest-flowcy"]
@@ -190,16 +195,19 @@ final class FlowcyProductionUITests: XCTestCase {
         let agent = app.buttons["Agent"].firstMatch
         XCTAssertTrue(agent.waitForExistence(timeout: 15))
         agent.tap()
+        let group = app.buttons["flowcy-cloud-group-cloud-group-studio"]
+        XCTAssertTrue(group.waitForExistence(timeout: 10))
+        group.tap()
         let composer = app.textViews["flowcy-agent-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
-        composer.tap()
-        composer.typeText("@cloud Work")
 
-        let suggestion = app.buttons["project-mention-row-quick-search-project"]
-        XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
-        suggestion.tap()
-        XCTAssertEqual(composer.value as? String, "@Cloud Workspace ")
-        XCTAssertTrue(suggestion.waitForNonExistence(timeout: 2))
+        app.buttons["Mention Agent"].tap()
+        let nova = app.buttons["Nova"]
+        XCTAssertTrue(nova.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Sage"].exists)
+        nova.tap()
+        XCTAssertEqual(composer.value as? String, "@nova ")
+        XCTAssertTrue(app.buttons["flowcy-agent-send"].exists)
     }
 
     @MainActor

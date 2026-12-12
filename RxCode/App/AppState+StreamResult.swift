@@ -95,9 +95,12 @@ extension AppState {
             backendError = errText
             flushPendingUpdates(for: sessionKey, forceText: true)
             failureText = stateForSession(sessionKey).messages.suffix(2).map(\.content).joined(separator: "\n") + "\n" + errText
+            let hasACPRestoreFailure = stateForSession(sessionKey).acpRestoreFailure != nil
             updateState(sessionKey) {
                 $0.lastTurnError = errText
-                $0.messages.append(ChatMessage(role: .assistant, content: errText, isError: true))
+                if !hasACPRestoreFailure {
+                    $0.messages.append(ChatMessage(role: .assistant, content: errText, isError: true))
+                }
             }
             await checkpointTurn(sessionID: sessionKey, streamID: streamId)
             guard stateForSession(sessionKey).activeStreamId == streamId else { return sessionKey }

@@ -109,8 +109,33 @@ extension ACPService {
 
     // MARK: - Capability Helpers
 
+    nonisolated static func agentSupportsResumeSession(_ initResult: JSONValue) -> Bool {
+        let caps = initResult.objectValue?["agentCapabilities"]?.objectValue
+        let sessionCaps = caps?["sessionCapabilities"]?.objectValue ?? caps?["session_capabilities"]?.objectValue
+        guard let resume = sessionCaps?["resume"] else { return false }
+        switch resume {
+        case .null: return false
+        case .bool(let flag): return flag
+        case .object, .array, .string, .number: return true
+        }
+    }
+
+    nonisolated static func agentSupportsLoadSession(_ initResult: JSONValue) -> Bool {
+        let caps = initResult.objectValue?["agentCapabilities"]?.objectValue
+        if caps?["loadSession"]?.boolValue == true || caps?["load_session"]?.boolValue == true {
+            return true
+        }
+        let sessionCaps = caps?["sessionCapabilities"]?.objectValue ?? caps?["session_capabilities"]?.objectValue
+        guard let load = sessionCaps?["load"] else { return false }
+        switch load {
+        case .null: return false
+        case .bool(let flag): return flag
+        case .object, .array, .string, .number: return true
+        }
+    }
+
     func agentSupportsLoadSession(_ initResult: JSONValue) -> Bool {
-        initResult.objectValue?["agentCapabilities"]?.objectValue?["loadSession"]?.boolValue ?? false
+        Self.agentSupportsLoadSession(initResult)
     }
 
     func agentSupportsMCPTransport(_ transport: String, initResult: JSONValue) -> Bool {

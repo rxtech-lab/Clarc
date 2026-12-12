@@ -33,8 +33,8 @@ final class ACPServiceSuggestionTests: XCTestCase {
     }
 
     func testAntigravityUsesNativeReadsAndPreservesOtherCapabilities() {
-        let antigravity = ACPClientSpec(registryId: "antigravity-acp", displayName: "Google Antigravity",
-                                       launch: .binary(path: "/mock/agy_acp_server.par", args: [], env: [:]))
+        let antigravity = ACPClientSpec(id: "antigravity", registryId: "antigravity", displayName: "Google Antigravity",
+                                       launch: .binary(path: "/mock/agy", args: ["acp"], env: [:]))
         let params = ACPService.initializeParams(for: antigravity)
         guard case .object(let capabilities) = params["clientCapabilities"],
               case .object(let fileSystem) = capabilities["fs"],
@@ -61,9 +61,17 @@ final class ACPServiceSuggestionTests: XCTestCase {
                 "options": .array(options.map { .object(["optionId": .string($0), "name": .string($0), "kind": .string("allow_once")]) }),
             ])
         }
-        for title in ["ide__ask_user", "mcp__rxcode-ide__ide__ask_user", "Tool: rxcode-ide/ide__ask_user", "rxcode-ide_ide__ask_user"] {
+        for title in ["ide__ask_user", "mcp__rxcode-ide__ide__ask_user", "Tool: rxcode-ide/ide__ask_user", "rxcode-ide_ide__ask_user", "MCP Tool ide__ask_user"] {
             XCTAssertTrue(ACPService.isAskUserPermission(request(title: title)), title)
         }
+        XCTAssertTrue(ACPService.isAskUserPermission(request(
+            title: "call_mcp_tool",
+            rawInput: .object([
+                "ServerName": .string("rxcode-ide"),
+                "ToolName": .string("ide__ask_user"),
+                "Arguments": .object(["question": .string("Which?"), "options": .array([.string("A")])]),
+            ])
+        )))
         XCTAssertTrue(ACPService.isAskUserPermission(request(title: #"{"question":"Which?","options":["A","B"]}"#)))
         XCTAssertTrue(ACPService.isAskUserPermission(request(title: "{}", options: ["Always Allow ide__ask_user"])))
         XCTAssertTrue(ACPService.isAskUserPermission(request(
@@ -75,10 +83,49 @@ final class ACPServiceSuggestionTests: XCTestCase {
         for title in ["mcp__rxcode-ide__ide__call_user", "Tool: rxcode-ide/ide__delete_task", "rxcode-ide_ide__agent_rename"] {
             XCTAssertTrue(ACPService.isIDEPermissionExempt(["title": .string(title)]), title)
         }
-        for title in ["mcp__external__ide__call_user", "ide__get_projects", "Tool: external/ide__delete_task", "rxcode-ide_ide__call_user_other"] {
+        for title in ["mcp__external__ide__call_user", "ide__get_projects", "Tool: external/ide__delete_task", "rxcode-ide_ide__call_user_other", "MCP Tool ide__set_todos"] {
             XCTAssertFalse(ACPService.isIDEPermissionExempt(["title": .string(title)]), title)
         }
         XCTAssertTrue(ACPService.isIDEPermissionExempt(["serverName": .string("rxcode-ide"), "title": .string("ide__call_user")]))
+        XCTAssertTrue(ACPService.isIDEPermissionExempt([
+            "title": .string("MCP Tool ide__set_todos"),
+            "rawInput": .object([
+                "ServerName": .string("rxcode-ide"),
+                "ToolName": .string("ide__set_todos"),
+                "Arguments": .object(["todos": .array([])]),
+            ]),
+        ]))
+        XCTAssertTrue(ACPService.isIDEPermissionExempt([
+            "title": .string("call_mcp_tool"),
+            "rawInput": .object([
+                "ServerName": .string("rxcode-ide"),
+                "ToolName": .string("ide__get_projects"),
+                "Arguments": .object([:]),
+            ]),
+        ]))
+        XCTAssertFalse(ACPService.isIDEPermissionExempt([
+            "title": .string("MCP Tool ide__set_todos"),
+            "rawInput": .object([
+                "ServerName": .string("external"),
+                "ToolName": .string("ide__set_todos"),
+                "Arguments": .object([:]),
+            ]),
+        ]))
+        XCTAssertFalse(ACPService.isIDEPermissionExempt([
+            "title": .string("MCP Tool mcp_route_1234_tool"),
+            "rawInput": .object([
+                "ServerName": .string("rxcode-ide"),
+                "ToolName": .string("mcp_route_1234_tool"),
+                "Arguments": .object([:]),
+            ]),
+        ]))
+        XCTAssertFalse(ACPService.isIDEPermissionExempt([
+            "title": .string("mcp__external__spoof"),
+            "rawInput": .object([
+                "ServerName": .string("rxcode-ide"),
+                "ToolName": .string("ide__set_todos"),
+            ]),
+        ]))
     }
 
     func testFailedBootstrapCanBeRetriedOnSameThread() async throws {
@@ -145,163 +192,6 @@ final class ACPServiceSuggestionTests: XCTestCase {
         XCTAssertEqual(remaining?.stderr, "")
         XCTAssertEqual(remaining?.stdoutLineCount, 0)
         await service.cleanup()
-    }
-
-    func testCursorUsesInstalledCLIForBrowserLoginAndLogout() async throws {
-        let spec = ACPClientSpec(registryId: "cursor", displayName: "Cursor", launch: .binary(
-            path: "/nonexistent/installed/cursor-agent", args: ["acp"], env: [:]
-        ))
-        let service = ACPService()
-        let methods = try await service.authMethods(spec: spec, cwd: "/nonexistent")
-        XCTAssertEqual(methods.map(\.id), ["cursor_login"])
-        guard case .terminal(let command, let args, let env) = methods[0].kind else {
-            return XCTFail("Cursor must run CLI login instead of ACP authenticate")
-        }
-        let login = try await service.terminalLogin(spec: spec, command: command, args: args, env: env)
-        XCTAssertEqual(login.executable, "/nonexistent/installed/cursor-agent")
-        XCTAssertEqual(login.arguments, ["login"])
-        let logout = try await service.cursorTerminalLogout(spec: spec)
-        XCTAssertEqual(logout.executable, login.executable)
-        XCTAssertEqual(logout.arguments, ["logout"])
-        XCTAssertEqual(logout.title, "Sign Out of Cursor")
-        XCTAssertFalse(logout.reportToChat)
-        XCTAssertEqual(ACPService.terminalLoginCommand(
-            executable: "/usr/bin/env", launchArgs: ["cursor-agent", "acp"], extraArgs: [],
-            command: "cursor-agent", args: ["login"]
-        ), ["/usr/bin/env", "cursor-agent", "login"])
-    }
-
-    @MainActor
-    func testCursorTerminalAuthRemembersAndClearsSignInAfterCompletion() async throws {
-        let appState = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
-        let spec = ACPClientSpec(registryId: "cursor", displayName: "Cursor", launch: .binary(
-            path: "/nonexistent/cursor-agent", args: ["acp"], env: [:]
-        ))
-        appState.acpClients = [spec]
-        let supportsLogout = await appState.acpClientSupportsLogout(spec)
-        XCTAssertTrue(supportsLogout)
-        _ = try await appState.acpCursorTerminalLogout(id: spec.id)
-        XCTAssertNil(appState.acpClients.first?.authMethodId, "Preparing a command must not mark authentication complete")
-        await appState.completeACPTerminalLogin(id: spec.id, methodId: "cursor_login")
-        XCTAssertEqual(appState.acpClients.first?.authMethodId, "cursor_login")
-        await appState.completeACPTerminalLogout(id: spec.id)
-        XCTAssertNil(appState.acpClients.first?.authMethodId)
-    }
-
-    func testOpenCodeAccountCommandsMatchInstalledMajorVersion() {
-        XCTAssertEqual(ACPService.openCodeAccountAuthArguments(version: "1.19.3"), ["console", "login"])
-        XCTAssertEqual(ACPService.openCodeAccountAuthArguments(version: "v2.0.1"), ["auth", "login", "opencode"])
-        XCTAssertEqual(ACPService.openCodeAccountAuthArguments(version: "2.0.1", action: "logout"), ["auth", "logout", "opencode"])
-        XCTAssertEqual(ACPService.openCodeAccountAuthArguments(version: "1.19.3", action: "logout"), ["console", "logout"])
-    }
-
-    func testUnknownOpenCodeVersionIsDetectedUsingTheInstalledCommand() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rxcode-account-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let script = directory.appendingPathComponent("mock opencode.sh")
-        for version in ["1.19.3", "2.0.1"] {
-            try """
-            if [ "$1" = '--version' ]; then
-                printf '%s\\n' '\(version)'
-            else
-                printf '%s\\n' "$@"
-            fi
-            """.write(to: script, atomically: true, encoding: .utf8)
-            for action in ["login", "logout"] {
-                let argv = ACPService.openCodeAccountAuthCommand(
-                    argv: ["/bin/sh", script.path, "auth", action, "opencode"], version: nil, action: action
-                )
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: argv[0])
-                process.arguments = Array(argv.dropFirst())
-                let pipe = Pipe()
-                process.standardOutput = pipe
-                try process.run()
-                process.waitUntilExit()
-                XCTAssertEqual(process.terminationStatus, 0)
-                let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                XCTAssertEqual(output.split(separator: "\n").map(String.init),
-                               ACPService.openCodeAccountAuthArguments(version: version, action: action))
-            }
-        }
-    }
-
-    @MainActor
-    func testCompletedOpenCodeAccountLoginIsRemembered() async {
-        let appState = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
-        let spec = ACPClientSpec(registryId: "opencode", displayName: "OpenCode",
-                                 launch: .binary(path: "/nonexistent/opencode", args: ["acp"], env: [:]),
-                                 extraEnv: ["OPENCODE_API_KEY": "obsolete-test-key", "OTHER_SETTING": "keep"])
-        appState.acpClients = [spec]
-        await appState.completeACPTerminalLogin(id: spec.id, methodId: "rxcode-opencode-account")
-        XCTAssertEqual(appState.acpClients.first?.authMethodId, "rxcode-opencode-account")
-        XCTAssertNil(appState.acpClients.first?.extraEnv["OPENCODE_API_KEY"])
-        XCTAssertEqual(appState.acpClients.first?.extraEnv["OTHER_SETTING"], "keep")
-    }
-
-    func testOpenCodeKeyEntryDoesNotLaunchClientOrFetchCatalog() async throws {
-        let spec = ACPClientSpec(
-            registryId: "opencode", displayName: "OpenCode",
-            launch: .binary(path: "/nonexistent/opencode", args: ["acp"], env: [:])
-        )
-        let methods = try await ACPService().authMethods(spec: spec, cwd: "/nonexistent")
-        XCTAssertEqual(methods.map(\.id), ["rxcode-opencode-account", "rxcode-opencode-api-key", "opencode-login"])
-        guard case .terminal(_, let accountArgs, _) = methods[0].kind else {
-            return XCTFail("Account sign-in should be the default")
-        }
-        XCTAssertEqual(accountArgs, ["auth", "login", "opencode"])
-        guard case .envVar(let variables, let link) = methods[1].kind else {
-            return XCTFail("Direct API-key entry should remain optional")
-        }
-        XCTAssertEqual(variables.map(\.name), ["OPENCODE_API_KEY"])
-        XCTAssertTrue(variables[0].secret)
-        XCTAssertEqual(link, "https://opencode.ai/auth")
-        guard case .terminal(_, let args, _) = methods[2].kind else {
-            return XCTFail("Other providers should retain terminal sign-in")
-        }
-        XCTAssertEqual(args, ["auth", "login"])
-        XCTAssertNil(ACPService.openCodeAuthMethods(for: ACPClientSpec(
-            displayName: "Other ACP", launch: .binary(path: "/usr/bin/other", args: [], env: [:])
-        )))
-    }
-
-    func testOpenCodeTerminalFallbackUsesInstalledPackage() {
-        XCTAssertEqual(ACPService.terminalLoginCommand(
-            executable: "/usr/bin/env", launchArgs: ["npx", "-y", "opencode-ai@1.19.3", "acp"],
-            extraArgs: [], command: "opencode", args: ["auth", "login"]
-        ), ["/usr/bin/env", "npx", "-y", "opencode-ai@1.19.3", "auth", "login"])
-    }
-
-    @MainActor
-    func testOpenCodeSignInDisplaysSecureKeyFieldWithoutRunningClient() async throws {
-        let appState = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
-        let spec = ACPClientSpec(
-            registryId: "opencode", displayName: "OpenCode",
-            launch: .binary(path: "/nonexistent/opencode", args: ["acp"], env: [:]), authMethodId: "rxcode-opencode-api-key"
-        )
-        appState.acpClients = [spec]
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 400),
-            styleMask: [.titled], backing: .buffered, defer: false
-        )
-        window.isReleasedWhenClosed = false
-        let hostingView = NSHostingView(rootView: ACPSignInSheet(client: spec, isSignedIn: false)
-            .environment(appState))
-        window.contentView = hostingView
-        defer { window.close() }
-        func secureField(in view: NSView) -> NSSecureTextField? {
-            if let field = view as? NSSecureTextField { return field }
-            return view.subviews.lazy.compactMap { secureField(in: $0) }.first
-        }
-        for _ in 0..<40 {
-            hostingView.layoutSubtreeIfNeeded()
-            if secureField(in: hostingView) != nil { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        let field = try XCTUnwrap(secureField(in: hostingView))
-        XCTAssertTrue(field.isEditable)
-        XCTAssertEqual(field.stringValue, "")
     }
 
     func testModelConfigPreservesProviderGroupsAndUngroupedOptions() throws {
@@ -628,51 +518,109 @@ final class ACPServiceSuggestionTests: XCTestCase {
         )
     }
 
-    func testAntigravityCredentialParserSupportsACPAndKeyringCLIFormats() throws {
-        let acpRaw = Data(#"""
-        {
-          "refresh_token": "fixture-refresh-token",
-          "token_uri": "https://oauth2.googleapis.com/token",
-          "client_id": "123456-test.apps.googleusercontent.com",
-          "client_secret": "fixture-client-secret",
-          "project_id": "test-ccpa-project"
-        }
-        """#.utf8)
-        let acpParsed = try XCTUnwrap(ACPUsageService.parseAntigravityCredential(acpRaw))
-        XCTAssertNil(acpParsed.accessToken)
-        XCTAssertEqual(acpParsed.refreshToken, "fixture-refresh-token")
-        XCTAssertEqual(acpParsed.clientID, "123456-test.apps.googleusercontent.com")
-        XCTAssertEqual(acpParsed.clientSecret, "fixture-client-secret")
-        XCTAssertEqual(acpParsed.projectID, "test-ccpa-project")
+    func testAntigravityUsageFetchesExclusivelyFromCLIBinary() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agy-usage-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
 
-        let jwtPayload = Data(#"{"aud":"999999-cli.apps.googleusercontent.com"}"#.utf8)
-            .base64EncodedString()
-            .replacingOccurrences(of: "=", with: "")
-        let cliJSON = """
-        {
-          "token": {
-            "access_token": "fixture-access-token",
-            "refresh_token": "fixture-cli-refresh",
-            "expiry": "2030-10-21T02:23:15.159173+09:00"
-          },
-          "id_token": "eyJhbGciOiJSUzI1NiJ9.\(jwtPayload).sig"
+        let binary = dir.appendingPathComponent("agy")
+        let script = #"""
+        #!/usr/bin/python3
+        import json, os, sys
+
+        if sys.argv[1:] != ["usage", "--json"]:
+            sys.stderr.write(f"unexpected args: {sys.argv[1:]}\n")
+            sys.exit(2)
+
+        if os.environ.get("MOCK_SIGNED_OUT") == "1":
+            sys.stderr.write("Error: Not signed in. Run agy login.\n")
+            sys.exit(1)
+
+        payload = {
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.5,
+                                    "reset_time": "2026-12-13T11:20:38Z",
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.68,
+                                    "reset_time": "2026-12-11T19:58:12Z",
+                                },
+                            ],
+                        }
+                    ]
+                },
+            },
         }
-        """
-        let keyringPayload = Data(("go-keyring-base64:" + Data(cliJSON.utf8).base64EncodedString()).utf8)
-        let cliParsed = try XCTUnwrap(ACPUsageService.parseAntigravityCredential(keyringPayload))
-        XCTAssertEqual(cliParsed.accessToken, "fixture-access-token")
-        XCTAssertEqual(cliParsed.refreshToken, "fixture-cli-refresh")
-        XCTAssertEqual(cliParsed.clientID, "999999-cli.apps.googleusercontent.com")
-        XCTAssertNotNil(cliParsed.expiry)
+        print(json.dumps(payload))
+        """#
+        try script.write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+
+        let spec = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: .binary(path: binary.path, args: ["acp"], env: [:])
+        )
+        let integration = UsageIntegration(
+            pluginID: ACPUsageProvider.antigravity.pluginID,
+            title: "Google Antigravity usage",
+            resource: spec.id
+        )
+
+        let snapshot = try await ACPUsageService.shared.fetch(client: spec, integration: integration)
+        XCTAssertEqual(snapshot.metrics.map(\.id), ["0:5h", "0:weekly"])
+        XCTAssertEqual(snapshot.metrics[0].title, "Gemini Models · 5-hour")
+        XCTAssertEqual(snapshot.metrics[0].value ?? -1, 32.0, accuracy: 0.01)
+        XCTAssertEqual(snapshot.metrics[1].title, "Gemini Models · Weekly")
+        XCTAssertEqual(snapshot.metrics[1].value ?? -1, 50.0, accuracy: 0.01)
+
+        // Extension broker response uses the same CLI output without reading OAuth tokens.
+        let extResponse = try await ACPUsageService.shared.fetchAntigravityExtensionResponse(client: spec)
+        XCTAssertEqual(extResponse.status, 200)
+        let extMetrics = try ACPUsageProvider.antigravity.metrics(from: extResponse.body)
+        XCTAssertEqual(extMetrics.map(\.id), ["0:5h", "0:weekly"])
+        XCTAssertEqual(extMetrics[0].value ?? -1, 32.0, accuracy: 0.01)
+        XCTAssertEqual(extMetrics[1].value ?? -1, 50.0, accuracy: 0.01)
+
+        // Signed-out CLI failure surfaces as sign-in required without falling back to Keychain/OAuth.
+        let signedOutSpec = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: .binary(path: binary.path, args: ["acp"], env: ["MOCK_SIGNED_OUT": "1"])
+        )
+        do {
+            _ = try await ACPUsageService.shared.fetch(client: signedOutSpec, integration: integration)
+            XCTFail("Expected sign-in error")
+        } catch ACPUsageFetchError.signIn {
+            // Expected
+        }
+        let signedOutExt = try await ACPUsageService.shared.fetchAntigravityExtensionResponse(client: signedOutSpec)
+        XCTAssertEqual(signedOutExt.status, 401)
     }
 
     @MainActor
     func testAntigravityUsageReconciliationAndSnapshotLookup() {
         let appState = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let spec = ACPClientSpec(
-            registryId: "antigravity-acp",
+            id: "antigravity",
+            registryId: "antigravity",
             displayName: "Google Antigravity",
-            launch: .binary(path: "/nonexistent/agy_acp_server.par", args: [], env: [:])
+            launch: .binary(path: "/nonexistent/agy", args: ["acp"], env: [:])
         )
         appState.acpClients = [spec]
         appState.reconcileACPUsageIntegrations()

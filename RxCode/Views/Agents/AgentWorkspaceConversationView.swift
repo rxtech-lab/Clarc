@@ -6,6 +6,7 @@ struct AgentWorkspaceConversationView: View {
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var window
     @Binding var sidebarVisible: Bool
+    var cloud: DesktopCloudConversationContext? = nil
 
     private var project: Project? { window.selectedProject }
     private var namedConversation: Bool {
@@ -14,6 +15,18 @@ struct AgentWorkspaceConversationView: View {
     }
 
     var body: some View {
+        Group {
+            if let cloud {
+                DesktopCloudConversationView(sidebarVisible: $sidebarVisible, context: cloud)
+            } else {
+                workspaceConversation
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agents-conversation-view")
+    }
+
+    private var workspaceConversation: some View {
         let sessionID = window.currentSessionId
         return VStack(spacing: 0) {
             AgentPageHeader(sidebarVisible: $sidebarVisible) {
@@ -56,8 +69,6 @@ struct AgentWorkspaceConversationView: View {
             }
             .modifier(ChatDetailModifiers())
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("agents-conversation-view")
     }
 }
 

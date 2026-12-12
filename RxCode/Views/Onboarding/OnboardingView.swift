@@ -17,6 +17,9 @@ struct OnboardingView: View {
     @State private var codexVersion: String?
     @State private var codexError: String?
     @State private var installingRuntime: AgentRuntimeInstaller.Runtime?
+    @State private var isInstallingAntigravity = false
+    @State private var antigravityError: String?
+    @State private var showAntigravitySetupSheet = false
     @State private var cliInstallError: String?
     @State private var signingInRuntime: AgentRuntimeInstaller.Runtime?
     @State private var cliSignInMessage: String?
@@ -87,6 +90,12 @@ struct OnboardingView: View {
             if selectedRelayServerID == nil {
                 selectedRelayServerID = mobileSync.savedRelayServers.first?.id
             }
+        }
+        .sheet(isPresented: $showAntigravitySetupSheet, onDismiss: {
+            Task { await appState.refreshAntigravityInstallation() }
+        }) {
+            AntigravitySetupSheet()
+                .environment(appState)
         }
         .sheet(isPresented: $showAddRelayServerSheet, onDismiss: {
             if selectedRelayServerID == nil || !mobileSync.savedRelayServers.contains(where: { $0.id == selectedRelayServerID }) {
@@ -251,6 +260,13 @@ struct OnboardingView: View {
                 codexSignedIn: appState.codexSignedIn,
                 codexVersion: codexVersion,
                 codexError: codexError,
+                antigravityInstalled: appState.antigravityInstalled,
+                antigravitySignedIn: appState.antigravitySignedIn,
+                antigravityVersion: appState.antigravityVersion,
+                antigravityError: antigravityError,
+                isInstallingAntigravity: isInstallingAntigravity,
+                onInstallAntigravity: installAntigravity,
+                onSignInAntigravity: { showAntigravitySetupSheet = true },
                 onCheckAgain: { Task { await checkCLI() } },
                 installingRuntime: installingRuntime,
                 installError: cliInstallError,
@@ -364,6 +380,22 @@ struct OnboardingView: View {
 
     // MARK: - CLI
 
+    private func installAntigravity() {
+        isInstallingAntigravity = true
+        antigravityError = nil
+        cliInstallError = nil
+        Task {
+            defer { isInstallingAntigravity = false }
+            do {
+                _ = try await appState.installAntigravityOfficialCLI()
+                await checkCLI()
+            } catch {
+                antigravityError = error.localizedDescription
+                cliInstallError = error.localizedDescription
+            }
+        }
+    }
+
     private func installRuntime(_ runtime: AgentRuntimeInstaller.Runtime) {
         installingRuntime = runtime
         cliInstallError = nil
@@ -461,6 +493,8 @@ struct OnboardingView: View {
             }
         }
 
+        antigravityError = nil
+        await appState.refreshAntigravityInstallation()
         await appState.refreshAgentSignInStatus()
         isCheckingCLI = false
     }

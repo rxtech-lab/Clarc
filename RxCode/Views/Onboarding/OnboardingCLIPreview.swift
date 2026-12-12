@@ -1,3 +1,4 @@
+import RxAgentClients
 import RxCodeCore
 import SwiftUI
 
@@ -11,6 +12,13 @@ struct CLISetupPreview: View {
     let codexSignedIn: Bool
     let codexVersion: String?
     let codexError: String?
+    let antigravityInstalled: Bool
+    let antigravitySignedIn: Bool
+    let antigravityVersion: String?
+    let antigravityError: String?
+    let isInstallingAntigravity: Bool
+    let onInstallAntigravity: () -> Void
+    let onSignInAntigravity: () -> Void
     let onCheckAgain: () -> Void
     let installingRuntime: AgentRuntimeInstaller.Runtime?
     let installError: String?
@@ -64,6 +72,20 @@ struct CLISetupPreview: View {
                     signInDisabled: signingInRuntime != nil,
                     onSignIn: { onSignIn(.codex) }
                 )
+                CLIStatusRow(
+                    title: "Google Antigravity",
+                    installed: antigravityInstalled,
+                    signedIn: antigravitySignedIn,
+                    version: antigravityVersion,
+                    error: antigravityError,
+                    installCommand: AntigravityRuntime.manualInstallShellCommand,
+                    isInstalling: isInstallingAntigravity,
+                    installDisabled: installingRuntime != nil || isInstallingAntigravity,
+                    onInstall: onInstallAntigravity,
+                    isSigningIn: false,
+                    signInDisabled: signingInRuntime != nil || isInstallingAntigravity,
+                    onSignIn: onSignInAntigravity
+                )
             }
             if let signInMessage {
                 Text(signInMessage)
@@ -77,7 +99,7 @@ struct CLISetupPreview: View {
             }
 
             HStack {
-                Text(claudeInstalled || codexInstalled ? LocalizedStringKey("Ready to start.") : LocalizedStringKey("You can continue without installing either CLI."))
+                Text(claudeInstalled || codexInstalled || antigravityInstalled ? LocalizedStringKey("Ready to start.") : LocalizedStringKey("You can continue without installing a CLI."))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ClaudeTheme.textSecondary)
                 Spacer()

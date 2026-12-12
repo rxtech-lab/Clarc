@@ -11,6 +11,9 @@ final class MobileVoiceInputUITests: XCTestCase {
         let agent = app.buttons["Agent"].firstMatch
         XCTAssertTrue(agent.waitForExistence(timeout: 20))
         agent.tap()
+        let group = app.buttons["flowcy-cloud-group-cloud-group-studio"]
+        XCTAssertTrue(group.waitForExistence(timeout: 10))
+        group.tap()
         let call = app.navigationBars.buttons["mobile-voice-call"].firstMatch
         XCTAssertTrue(app.textViews["flowcy-agent-composer"].waitForExistence(timeout: 10))
         XCTAssertFalse(call.exists)
@@ -24,6 +27,9 @@ final class MobileVoiceInputUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Agent"].firstMatch.waitForExistence(timeout: 20))
         app.buttons["Agent"].firstMatch.tap()
+        let group = app.buttons["flowcy-cloud-group-cloud-group-studio"]
+        XCTAssertTrue(group.waitForExistence(timeout: 10))
+        group.tap()
         let composer = app.textViews["flowcy-agent-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         // iMessage layout: Mic and Send share the trailing slot.

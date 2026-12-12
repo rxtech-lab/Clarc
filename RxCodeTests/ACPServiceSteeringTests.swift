@@ -7,6 +7,11 @@ import RxCodeCore
 final class ACPServiceSteeringTests: XCTestCase {
     func testACPThinkingLevelsFollowTheModelAndResetOnTheSameSession() async throws {
         let (service, spec, directory) = try fixture(mode: "thinking")
+        let catalog = try await service.probeModelCatalog(spec: spec, cwd: directory.path)
+        XCTAssertEqual(catalog.model?.options.map(\.value), ["default", "expert"])
+        XCTAssertEqual(catalog.thinkingLevelsByModel["default"]?.map(\.id), ["quick"])
+        XCTAssertEqual(catalog.thinkingLevelsByModel["expert"]?.map(\.id), ["quick", "deep"])
+
         let levels = try await service.probeThinkingLevels(spec: spec, cwd: directory.path, model: "expert")
         XCTAssertEqual(levels.map(\.id), ["quick", "deep"])
         let defaultLevels = try await service.probeThinkingLevels(spec: spec, cwd: directory.path, model: "")
@@ -216,6 +221,110 @@ final class ACPServiceSteeringTests: XCTestCase {
         XCTAssertTrue(appState.threadStore.loadQueue(sessionKey: sessionID).isEmpty)
     }
 
+    // MARK: - Google Antigravity (`agy acp`) Overlapping-Prompt Steering
+
+    func testAntigravitySteeringModeRequiresVersion150OrLater() {
+        let agySpec = ACPClientSpec(
+            id: "antigravity",
+            registryId: "antigravity",
+            displayName: "Google Antigravity",
+            launch: .binary(path: "/Users/test/.local/bin/agy", args: ["acp"], env: [:])
+        )
+        let genericSpec = ACPClientSpec(
+            id: "opencode",
+            registryId: "opencode",
+            displayName: "OpenCode",
+            launch: .binary(path: "/usr/local/bin/opencode", args: ["acp"], env: [:])
+        )
+        func initResult(version: String) -> JSONValue {
+            .object([
+                "protocolVersion": .number(1),
+                "agentInfo": .object(["name": .string("Antigravity ACP Server"), "version": .string(version)])
+            ])
+        }
+
+        XCTAssertEqual(ACPService.steeringMode(for: initResult(version: "1.5.29"), spec: agySpec), .overlappingPrompt)
+        XCTAssertEqual(ACPService.steeringMode(for: initResult(version: "1.5.0"), spec: agySpec), .overlappingPrompt)
+        XCTAssertEqual(ACPService.steeringMode(for: initResult(version: "1.4.9"), spec: agySpec), .none)
+        XCTAssertEqual(ACPService.steeringMode(for: initResult(version: "1.5.29"), spec: genericSpec), .none)
+    }
+
+    func testAntigravityOverlappingPromptSteerContinuesSameTurnWhenFirstPromptResolves() async throws {
+        let (service, spec, cwd) = try fixture(mode: "agy-steer", antigravity: true)
+        let (streamId, consumer) = await beginTurn(service, spec: spec, cwd: cwd)
+        let message = ChatMessage(role: .user, content: "redirect")
+        let receipt = await service.steer(streamId: streamId, prompt: message.content, message: message)
+        XCTAssertEqual(receipt, .injected)
+        let events = await consumer.value
+        XCTAssertEqual(eventNames(events), ["steer available", "before cancellation", "user: redirect", "after steer", "result"])
+    }
+
+    func testAntigravityOverlappingPromptSteerDeclinesOnImmediateRPCErrorWithoutBreakingActiveTurn() async throws {
+        let (service, spec, cwd) = try fixture(mode: "agy-steer-reject", antigravity: true)
+        let (streamId, consumer) = await beginTurn(service, spec: spec, cwd: cwd)
+        let message = ChatMessage(role: .user, content: "redirect")
+        let receipt = await service.steer(streamId: streamId, prompt: message.content, message: message)
+        XCTAssertEqual(receipt, .declined)
+        let events = await consumer.value
+        XCTAssertEqual(eventNames(events), ["steer available", "before cancellation", "finished original", "result"])
+    }
+
+    func testAntigravitySteeringPausesDuringPermissionRequestAndResumesAfterApproval() async throws {
+        let (service, spec, cwd) = try fixture(mode: "agy-permission", antigravity: true)
+        let permissions = PermissionServer()
+        await service.setPermissionServer(permissions)
+        let subscription = await permissions.subscribe()
+        let permissionRequested = expectation(description: "Antigravity requested permission")
+        var pendingRequest: PermissionRequest?
+        let permissionConsumer = Task {
+            for await request in subscription.stream {
+                pendingRequest = request
+                permissionRequested.fulfill()
+                break
+            }
+        }
+        defer { permissionConsumer.cancel() }
+
+        let (streamId, consumer) = await beginTurn(service, spec: spec, cwd: cwd)
+        await fulfillment(of: [permissionRequested], timeout: 5)
+        try await Task.sleep(for: .milliseconds(50))
+
+        let blocked = await service.steer(streamId: streamId, prompt: "too early", message: ChatMessage(role: .user, content: "too early"))
+        XCTAssertEqual(blocked, .declined, "Steering must decline while agy acp is waiting on permission")
+
+        let request = try XCTUnwrap(pendingRequest)
+        _ = await permissions.respond(to: request, decision: .allow)
+        try await Task.sleep(for: .milliseconds(100))
+
+        let message = ChatMessage(role: .user, content: "redirect")
+        let accepted = await service.steer(streamId: streamId, prompt: message.content, message: message)
+        XCTAssertEqual(accepted, .injected)
+        let events = await consumer.value
+        XCTAssertEqual(
+            eventNames(events),
+            ["steer available", "before cancellation", "steer unavailable", "steer available", "user: redirect", "after steer", "result"]
+        )
+    }
+
+    func testAppSteersQueuedMessageOnGoogleAntigravityEndToEnd() async throws {
+        let (service, spec, cwd) = try fixture(mode: "agy-steer", antigravity: true)
+        let sessionID = cwd.lastPathComponent
+        let (appState, window, streamId) = try await beginChat(service, spec: spec, cwd: cwd)
+        XCTAssertTrue(appState.canSteer(in: window))
+        appState.enqueueMessage(text: "redirect", attachments: [], in: window)
+        let queued = try XCTUnwrap(window.messageQueue.first)
+        let accepted = await appState.steerQueuedMessage(id: queued.id, in: window)
+        XCTAssertTrue(accepted)
+        let result = await appState.awaitStreamCompletion(streamId: streamId, timeout: 5, acceptsPartial: false)
+        XCTAssertEqual(result?.sessionId, sessionID)
+        XCTAssertEqual(
+            appState.stateForSession(sessionID).messages.map(\.content),
+            ["original instruction", "before cancellation", "redirect", "after steer"]
+        )
+        XCTAssertTrue(window.messageQueue.isEmpty)
+        XCTAssertTrue(appState.threadStore.loadQueue(sessionKey: sessionID).isEmpty)
+    }
+
     private func beginTurn(_ service: ACPService, spec: ACPClientSpec, cwd: URL) async -> (UUID, Task<[StreamEvent], Never>) {
         let id = UUID()
         let stream = await service.send(
@@ -274,7 +383,7 @@ final class ACPServiceSteeringTests: XCTestCase {
         throw ACPError.streamClosed
     }
 
-    private func fixture(mode: String) throws -> (ACPService, ACPClientSpec, URL) {
+    private func fixture(mode: String, antigravity: Bool = false) throws -> (ACPService, ACPClientSpec, URL) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("acp-steer-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let service = ACPService()
@@ -331,6 +440,8 @@ final class ACPServiceSteeringTests: XCTestCase {
                     init["_meta"] = {"steering": {"supported": True}}
                     init["agentInfo"] = {"name": "@agentclientprotocol/codex-acp",
                                          "version": "2.3.0" if mode == "legacy" else "2.4.0"}
+                elif mode in ("agy-steer", "agy-steer-reject", "agy-permission"):
+                    init["agentInfo"] = {"name": "Antigravity ACP Server", "version": "1.5.29"}
                 reply(id, **init)
             elif method == "session/new":
                 assert initial is None, "Expected same ACP session"
@@ -358,8 +469,11 @@ final class ACPServiceSteeringTests: XCTestCase {
                 if current is not None and mode != "permission":
                     threading.Timer(0.3, finish_cancel).start()
             elif id == "pending-permission":
-                assert cancelling and request["result"]["outcome"]["outcome"] == "cancelled"
-                threading.Timer(0.3, finish_cancel).start()
+                if mode == "agy-permission":
+                    assert request["result"]["outcome"]["outcome"] == "selected"
+                else:
+                    assert cancelling and request["result"]["outcome"]["outcome"] == "cancelled"
+                    threading.Timer(0.3, finish_cancel).start()
             elif method == "_session/steering":
                 assert mode in ("steer", "idle-race", "no-receipt") and current is not None
                 assert request["params"]["sessionId"] == sid
@@ -384,11 +498,32 @@ final class ACPServiceSteeringTests: XCTestCase {
                 assert request["params"]["sessionId"] == sid
                 text = request["params"]["prompt"][0]["text"].rsplit("\nUser request:\n", 1)[-1].strip()
                 if current is not None:
-                    emit(id=id, error={"code": -32600, "message": "Previous prompt is still active"})
+                    if mode in ("agy-steer", "agy-permission"):
+                        first_id = current
+                        current = id
+                        reply(first_id, stopReason="end_turn")
+                        def finish_agy_steer(steer_id=id):
+                            global current
+                            chunk("after steer")
+                            if current == steer_id:
+                                current = None
+                            reply(steer_id, stopReason="end_turn")
+                        threading.Timer(0.3, finish_agy_steer).start()
+                    elif mode == "agy-steer-reject":
+                        emit(id=id, error={"code": -32603, "message": "Can't add this prompt to session"})
+                        def finish_original(orig_id=current):
+                            global current
+                            chunk("finished original")
+                            if current == orig_id:
+                                current = None
+                            reply(orig_id, stopReason="end_turn")
+                        threading.Timer(0.2, finish_original).start()
+                    else:
+                        emit(id=id, error={"code": -32600, "message": "Previous prompt is still active"})
                 elif initial is None:
                     initial, current = text, id
                     chunk("before cancellation")
-                    if mode == "permission":
+                    if mode in ("permission", "agy-permission"):
                         emit(id="pending-permission", method="session/request_permission", params={
                             "sessionId": sid, "toolCall": {"toolCallId": "tool-id", "title": "Bash"},
                             "options": [{"optionId": "allow", "kind": "allow_once", "name": "Allow"}]
@@ -397,8 +532,16 @@ final class ACPServiceSteeringTests: XCTestCase {
                     chunk("remembered " + initial + ", then " + text)
                     reply(id, stopReason="end_turn")
         """#.write(to: script, atomically: true, encoding: .utf8)
-        return (service, ACPClientSpec(
-            displayName: "ACP fixture", launch: .binary(path: "/usr/bin/python3", args: ["-u", script.path, mode], env: [:])
-        ), directory)
+        let spec = antigravity
+            ? ACPClientSpec(
+                id: "antigravity",
+                registryId: "antigravity",
+                displayName: "Google Antigravity",
+                launch: .binary(path: "/usr/bin/python3", args: ["-u", script.path, mode], env: [:])
+            )
+            : ACPClientSpec(
+                displayName: "ACP fixture", launch: .binary(path: "/usr/bin/python3", args: ["-u", script.path, mode], env: [:])
+            )
+        return (service, spec, directory)
     }
 }

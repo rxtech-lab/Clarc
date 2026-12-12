@@ -37,11 +37,15 @@ struct RootView: View {
         .environment(tools)
         .environment(agent)
         .task(id: cloud.accountID) {
-            agent.restore(accountID: cloud.accountID)
+            agent.restore(accountID: cloud.isSignedIn ? cloud.accountID : nil)
             if cloud.isSignedIn {
                 state.usesCloudTasks = true
                 if state.pendingDeepLink != nil && state.isPaired { openLinkedThread() }
             }
+        }
+        .onChange(of: cloud.accountID) {
+            agentChatPath = NavigationPath()
+            agent.restore(accountID: cloud.isSignedIn ? cloud.accountID : nil)
         }
         .onReceive(NotificationCenter.default.publisher(for: .rxAuthSessionExpired)) { _ in
             Task {
@@ -54,8 +58,8 @@ struct RootView: View {
         }
         .onChange(of: cloud.isSignedIn) { _, signedIn in
             if !signedIn {
-                agent.cancel()
                 agent.restore(accountID: nil)
+                agentChatPath = NavigationPath()
                 showingRemote = false
                 showingPairing = false
                 state.clearCloudTasks()

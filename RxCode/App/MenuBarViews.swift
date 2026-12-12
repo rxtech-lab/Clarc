@@ -2,6 +2,53 @@ import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
 
+// MARK: - Menu Bar Agent Selection
+
+enum MenuBarAgentSelection: Hashable {
+    case claudeCode
+    case codex
+    case google
+    case other(AgentProvider)
+
+    static let pickerChoices: [MenuBarAgentSelection] = [.claudeCode, .codex, .google]
+
+    var pickerTitle: String {
+        switch self {
+        case .claudeCode: return AgentProvider.claudeCode.displayNameText
+        case .codex: return AgentProvider.codex.displayNameText
+        case .google: return "Google"
+        case .other(let provider): return provider.displayNameText
+        }
+    }
+
+    var headerTitle: String {
+        "\(pickerTitle) Usage"
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .claudeCode: return "CC"
+        case .codex: return "CODEX"
+        case .google: return "GOOGLE"
+        case .other(.claudeCode): return "CC"
+        case .other(.codex): return "CODEX"
+        case .other(.acp): return "ACP"
+        case .other(.localAgent): return "LOCAL"
+        case .other(.flowcy): return "FLOWCY"
+        }
+    }
+
+    @MainActor
+    static func current(in appState: AppState) -> MenuBarAgentSelection {
+        switch appState.selectedAgentProvider {
+        case .claudeCode: return .claudeCode
+        case .codex: return .codex
+        case .acp where appState.isSelectedProviderGoogleAntigravity: return .google
+        case let other: return .other(other)
+        }
+    }
+}
+
 // MARK: - Menu Bar Label
 
 struct MenuBarLabel: View {
@@ -10,23 +57,23 @@ struct MenuBarLabel: View {
 
     var body: some View {
         let inProgress = appState.inProgressSessionCount
-        let provider = appState.selectedAgentProvider
-        let metric = metric(for: provider)
+        let selection = MenuBarAgentSelection.current(in: appState)
+        let metric = metric(for: selection)
         let _ = appState.ciStatusRevision
         let ciFailing = appState.anyCIFailing
 
         Group {
-            if let image = Self.renderLabelImage(agentText: Self.agentText(for: provider), metricText: metric.text, metricLabel: metric.label, inProgress: inProgress, ciFailing: ciFailing) {
+            if let image = Self.renderLabelImage(agentText: selection.shortLabel, metricText: metric.text, metricLabel: metric.label, inProgress: inProgress, ciFailing: ciFailing) {
                 Image(nsImage: image)
             } else {
                 Image(systemName: "message")
             }
         }
-        .accessibilityLabel("\(provider.displayNameText), \(metric.text) \(metric.label), \(inProgress) active jobs")
+        .accessibilityLabel("\(selection.pickerTitle), \(metric.text) \(metric.label), \(inProgress) active jobs")
         .help(metric.help)
-        .task(id: provider) {
+        .task(id: selection) {
             memoryText = "—"
-            guard provider == .localAgent else { return }
+            guard selection == .other(.localAgent) else { return }
             while !Task.isCancelled {
                 let bytes = await appState.localModels.manager.loadedModelMemoryBytes()
                 guard !Task.isCancelled else { return }
@@ -42,21 +89,38 @@ struct MenuBarLabel: View {
         }
     }
 
-    private func metric(for provider: AgentProvider) -> (text: String, label: String, help: String) {
-        switch provider {
-        case .localAgent:
-            return (memoryText, "Model RAM",
-                    "Local model process memory: \(memoryText). Includes model weights, cache, and runtime overhead; excludes other apps and system memory.")
-        case .claudeCode, .codex:
-            let usage = appState.cachedRateLimitUsage(for: provider)
-            let usesFiveHour = provider == .claudeCode || (usage?.hasFiveHourLimit ?? true)
-            let percent = usesFiveHour ? usage?.fiveHourPercent : usage?.sevenDayPercent
+    private func metric(for selection: MenuBarAgentSelection) -> (text: String, label: String, help: String) {
+        switch selection {
+        case .claudeCode:
+            return rateLimitMetric(for: .claudeCode)
+        case .codex:
+            return rateLimitMetric(for: .codex)
+        case .google:
+            let windows = appState.googleAntigravityQuotaWindows()
+            let usesFiveHour = windows == nil || windows?.fiveHour != nil
+            let percent = usesFiveHour ? windows?.fiveHour?.value : windows?.weekly?.value
             let label = usesFiveHour ? "5h" : "7d"
             let text = percent.map(RateLimitUsage.formattedPercent) ?? "—%"
-            return (text, label, "\(provider.displayNameText) \(label) usage limit: \(text)")
-        case .acp, .flowcy:
+            return (text, label, "Google \(label) usage limit: \(text)")
+        case .other(.localAgent):
+            return (memoryText, "Model RAM",
+                    "Local model process memory: \(memoryText). Includes model weights, cache, and runtime overhead; excludes other apps and system memory.")
+        case .other(.claudeCode):
+            return rateLimitMetric(for: .claudeCode)
+        case .other(.codex):
+            return rateLimitMetric(for: .codex)
+        case .other(let provider):
             return ("", "", "\(provider.displayNameText) activity")
         }
+    }
+
+    private func rateLimitMetric(for provider: AgentProvider) -> (text: String, label: String, help: String) {
+        let usage = appState.cachedRateLimitUsage(for: provider)
+        let usesFiveHour = provider == .claudeCode || (usage?.hasFiveHourLimit ?? true)
+        let percent = usesFiveHour ? usage?.fiveHourPercent : usage?.sevenDayPercent
+        let label = usesFiveHour ? "5h" : "7d"
+        let text = percent.map(RateLimitUsage.formattedPercent) ?? "—%"
+        return (text, label, "\(provider.displayNameText) \(label) usage limit: \(text)")
     }
 
     @MainActor
@@ -76,16 +140,6 @@ struct MenuBarLabel: View {
         let image = NSImage(cgImage: cgImage, size: size)
         image.isTemplate = true
         return image
-    }
-
-    private static func agentText(for provider: AgentProvider) -> String {
-        switch provider {
-        case .claudeCode: return "CC"
-        case .codex: return "CODEX"
-        case .acp: return "ACP"
-        case .localAgent: return "LOCAL"
-        case .flowcy: return "FLOWCY"
-        }
     }
 }
 
@@ -151,39 +205,78 @@ private struct MenuBarLabelContent: View {
 struct MenuBarContentView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openWindow) private var openWindow
-    @State private var refreshingProviders: Set<AgentProvider> = []
+    @State private var refreshingSelections: Set<MenuBarAgentSelection> = []
     @State private var showCreateWorkspaceSheet = false
     @State private var showManageWorkspaceSheet = false
+
+    private var selection: MenuBarAgentSelection {
+        MenuBarAgentSelection.current(in: appState)
+    }
 
     private var selectedUsage: RateLimitUsage? {
         appState.cachedRateLimitUsage(for: appState.selectedAgentProvider)
     }
 
+    private var googleSnapshot: UsagePluginSnapshot? {
+        selection == .google ? appState.googleAntigravityUsageSnapshot() : nil
+    }
+
+    private var googleWindows: ACPQuotaWindowPair? {
+        googleSnapshot?.acpQuotaWindows()
+    }
+
     private var isRefreshing: Bool {
-        refreshingProviders.contains(appState.selectedAgentProvider)
+        refreshingSelections.contains(selection)
+    }
+
+    private var hasFiveHourLimit: Bool {
+        switch selection {
+        case .google: return googleWindows == nil || googleWindows?.fiveHour != nil
+        default: return selectedUsage?.hasFiveHourLimit ?? true
+        }
+    }
+
+    private var fiveHourPercent: Double? {
+        switch selection {
+        case .google: return googleWindows?.fiveHour?.value
+        default: return selectedUsage?.fiveHourPercent
+        }
+    }
+
+    private var fiveHourResetsAt: Date? {
+        switch selection {
+        case .google: return googleWindows?.fiveHour?.resetsAt
+        default: return selectedUsage?.fiveHourResetsAt
+        }
     }
 
     private var secondaryLimitLabel: String {
-        switch appState.selectedAgentProvider {
-        case .claudeCode: return "7-day limit"
-        case .codex: return "7-day limit"
-        case .acp, .localAgent, .flowcy: return "Usage"
+        switch selection {
+        case .claudeCode, .codex, .google: return "7-day limit"
+        case .other: return "Usage"
         }
     }
 
     private var secondaryLimitPercent: Double? {
-        switch appState.selectedAgentProvider {
-        case .claudeCode: return selectedUsage?.sevenDayPercent
-        case .codex: return selectedUsage?.sevenDayPercent
-        case .acp, .localAgent, .flowcy: return nil
+        switch selection {
+        case .claudeCode, .codex: return selectedUsage?.sevenDayPercent
+        case .google: return googleWindows?.weekly?.value
+        case .other: return nil
         }
     }
 
     private var secondaryLimitResetsAt: Date? {
-        switch appState.selectedAgentProvider {
-        case .claudeCode: return selectedUsage?.sevenDayResetsAt
-        case .codex: return selectedUsage?.sevenDayResetsAt
-        case .acp, .localAgent, .flowcy: return nil
+        switch selection {
+        case .claudeCode, .codex: return selectedUsage?.sevenDayResetsAt
+        case .google: return googleWindows?.weekly?.resetsAt
+        case .other: return nil
+        }
+    }
+
+    private var hasUsageData: Bool {
+        switch selection {
+        case .google: return googleWindows != nil
+        default: return selectedUsage != nil
         }
     }
 
@@ -197,11 +290,11 @@ struct MenuBarContentView: View {
             agentPicker
 
             VStack(alignment: .leading, spacing: 12) {
-                if selectedUsage?.hasFiveHourLimit ?? true {
+                if hasFiveHourLimit {
                     MenuBarUsageBar(
                         label: "5-hour limit",
-                        percent: selectedUsage?.fiveHourPercent,
-                        resetsAt: selectedUsage?.fiveHourResetsAt
+                        percent: fiveHourPercent,
+                        resetsAt: fiveHourResetsAt
                     )
                 }
 
@@ -211,7 +304,7 @@ struct MenuBarContentView: View {
                     resetsAt: secondaryLimitResetsAt
                 )
 
-                if selectedUsage == nil {
+                if !hasUsageData {
                     Text(emptyUsageText)
                         .font(.system(size: ClaudeTheme.size(10)))
                         .foregroundStyle(ClaudeTheme.textTertiary)
@@ -246,7 +339,7 @@ struct MenuBarContentView: View {
             footer
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 300)
         .background(ClaudeTheme.background)
         .sheet(isPresented: $showCreateWorkspaceSheet) {
             CreateWorkspaceSheet()
@@ -256,21 +349,21 @@ struct MenuBarContentView: View {
             ManageWorkspacesSheet()
                 .environment(appState)
         }
-        .task(id: appState.selectedAgentProvider) {
+        .task(id: selection) {
             await refreshUsage()
         }
     }
 
     private func refreshUsage(forceRefresh: Bool = false) async {
-        let provider = appState.selectedAgentProvider
-        guard refreshingProviders.insert(provider).inserted else { return }
-        defer { refreshingProviders.remove(provider) }
+        let current = selection
+        guard refreshingSelections.insert(current).inserted else { return }
+        defer { refreshingSelections.remove(current) }
         await appState.refreshSelectedAgentRateLimitUsage(forceRefresh: forceRefresh)
     }
 
     private var header: some View {
         HStack {
-            Text("\(appState.selectedAgentProvider.displayNameText) Usage")
+            Text(selection.headerTitle)
                 .font(.system(size: ClaudeTheme.size(12), weight: .semibold))
                 .foregroundStyle(ClaudeTheme.textSecondary)
                 .textCase(.uppercase)
@@ -378,30 +471,58 @@ struct MenuBarContentView: View {
     }
 
     private var agentPicker: some View {
-        Picker("Client", selection: Binding(
-            get: { appState.selectedAgentProvider },
-            set: { appState.setDefaultAgentProvider($0) }
+        Picker("Agent", selection: Binding(
+            get: { selection },
+            set: { newValue in
+                switch newValue {
+                case .claudeCode:
+                    appState.setDefaultAgentProvider(.claudeCode)
+                case .codex:
+                    appState.setDefaultAgentProvider(.codex)
+                case .google:
+                    appState.setDefaultGoogleAntigravity()
+                case .other(let provider):
+                    appState.setDefaultAgentProvider(provider)
+                }
+            }
         )) {
             // These clients report the quota windows shown in this menu.
-            ForEach(AppState.rateLimitedProviders, id: \.self) { provider in
-                Text(provider.displayName)
-                    .tag(provider)
+            ForEach(MenuBarAgentSelection.pickerChoices, id: \.self) { choice in
+                Text(choice.pickerTitle)
+                    .tag(choice)
+            }
+            if !MenuBarAgentSelection.pickerChoices.contains(selection) {
+                Text(selection.pickerTitle)
+                    .tag(selection)
             }
         }
-        .pickerStyle(.segmented)
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .accessibilityLabel("Agent")
     }
 
     private var emptyUsageText: String {
         if isRefreshing { return String(localized: "Loading usage…") }
-        switch appState.selectedAgentProvider {
+        switch selection {
         case .claudeCode: return "Sign in to Claude Code to see usage"
         case .codex:
             return appState.codexSignedIn
                 ? String(localized: "Codex usage is unavailable. Try refreshing.")
                 : String(localized: "Check your Codex sign-in and refresh.")
-        case .acp: return "Usage tracking not supported by ACP"
-        case .localAgent: return "Local models have no usage limits"
-        case .flowcy: return "Flowcy usage is unavailable here"
+        case .google:
+            if let error = googleSnapshot?.error, !error.isEmpty {
+                return error
+            }
+            if !appState.antigravityInstalled {
+                return String(localized: "Install Google Antigravity in Settings to see usage.")
+            }
+            return appState.antigravitySignedIn
+                ? String(localized: "Google usage is unavailable. Try refreshing.")
+                : String(localized: "Sign in to Google Antigravity to see usage.")
+        case .other(.acp): return "Usage tracking not supported by ACP"
+        case .other(.localAgent): return "Local models have no usage limits"
+        case .other(.flowcy): return "Flowcy usage is unavailable here"
+        case .other(.claudeCode), .other(.codex): return ""
         }
     }
 

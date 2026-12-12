@@ -21,7 +21,7 @@ extension AppState {
         let fetch: @MainActor () async -> RateLimitUsage?
         switch provider {
         case .claudeCode:
-            fetch = { await RateLimitService.shared.fetchUsage(forceRefresh: forceRefresh) }
+            fetch = { [claude] in await RateLimitService.shared.fetchUsage(using: claude, forceRefresh: forceRefresh) }
         case .codex:
             // The menu can open before startup finishes discovering the installed agents.
             fetch = { [codex] in await codex.fetchRateLimits() }
