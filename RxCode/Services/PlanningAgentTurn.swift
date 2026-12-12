@@ -134,6 +134,7 @@ extension AppState {
     func planningTurn(
         model: AgentModel, prompt: String, cwd: String,
         effort: String? = nil,
+        images: [BackendSendRequest.Image] = [],
         inactivityTimeout: Duration = .seconds(300),
         questions: CodingPlanQuestions? = nil,
         validateText: (@Sendable (String) throws -> Void)? = nil,
@@ -159,24 +160,26 @@ extension AppState {
             if bridge != nil { Task { [ideMCPServer] in await ideMCPServer.release(sessionKey: id.uuidString) } }
         }
         let servers: [RxAgentCore.MCPServerSpec] = bridge.map { [.ideBridge($0)] } ?? []
-        let storyboardApproval = "mcp_servers.rxcode-ide.tools.\(IDEToolRegistry.createPlanStoryboard.name).approval_mode=\"approve\""
+        let presentationApprovals = DebateTools.presentations.flatMap { tool in
+            ["-c", "mcp_servers.rxcode-ide.tools.\(tool.name).approval_mode=\"approve\""]
+        }
         let codexOverrides = model.provider == .codex
             ? await mcp.codexConfigOverrides(projectPath: cwd, disableAllServers: true)
                 + MCPConfigRenderer.codexOverrides(servers: servers, toolServer: nil)
-                + (bridge == nil ? [] : ["-c", storyboardApproval]) + ["--disable", "plugins"]
+                + (bridge == nil ? [] : presentationApprovals) + ["--disable", "plugins"]
             : []
         let askUser: BackendSendRequest.AskUser? = if let questions {
             { arguments in try await questions.ask(arguments) }
         } else { nil }
         let localTools: BackendSendRequest.InProcessTools? = if let questions, model.provider == .localAgent || model.provider == .flowcy {
-            .init(tools: [IDEToolRegistry.createPlanStoryboard]) { name, arguments in
+            .init(tools: DebateTools.presentations) { name, arguments in
                 try await questions.ideHandleToolCall(name: name, arguments: arguments, sessionKey: id.uuidString)
             }
         } else { nil }
         let acceptedEffort = await sanitizedEffort(effort, for: model.provider, model: model.id)
         try Task.checkCancellation()
         let request = BackendSendRequest(
-            streamId: id, prompt: prompt, cwd: cwd, sessionId: nil,
+            streamId: id, prompt: prompt, images: images, cwd: cwd, sessionId: nil,
             model: parts.map { $0.model.isEmpty ? nil : $0.model } ?? model.id, effort: acceptedEffort,
             permissionMode: .plan, planMode: true, isEphemeral: true,
             mcpClaudeConfigPath: model.provider == .claudeCode && bridge != nil

@@ -114,10 +114,8 @@ final class MobileVoiceInputUITests: XCTestCase {
         XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
         XCTAssertFalse(call.exists)
         agentTab.tap()
-        let picker = app.buttons["assistant-picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons[agent.name].waitForExistence(timeout: 10))
         XCTAssertFalse(call.exists)
-        picker.tap()
         app.buttons[agent.name].tap()
         XCTAssertTrue(call.waitForExistence(timeout: 10))
         XCTAssertEqual(call.label, "Call \(agent.name)")
@@ -165,9 +163,7 @@ final class MobileVoiceInputUITests: XCTestCase {
         let agentTab = app.buttons["Agent"].firstMatch
         XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
         agentTab.tap()
-        let picker = app.buttons["assistant-picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 10))
-        picker.tap()
+        XCTAssertTrue(app.buttons[agent.name].waitForExistence(timeout: 10))
         app.buttons[agent.name].tap()
         let call = app.navigationBars.buttons["mobile-voice-call"].firstMatch
         XCTAssertTrue(call.waitForExistence(timeout: 10))

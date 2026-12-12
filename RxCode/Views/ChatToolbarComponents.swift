@@ -385,7 +385,7 @@ struct ChatDetailModifiers: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        CodingPlanChatSurface(chat: content)
+        CodingPlanChatSurface(chat: content, sessionID: windowState.currentSessionId)
             .onChange(of: controlActiveState == .key ? (windowState.currentSessionId ?? windowState.newSessionKey) : nil, initial: true) { _, id in
                 appState.setViewedChat(id, for: chatViewID)
             }

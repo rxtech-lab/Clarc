@@ -413,14 +413,20 @@ public enum GitWorkflow {
     }
 
     public static func deleteWorktree(
-        _ worktree: GitWorktreeService.WorktreeInfo, alsoDelete branch: GitLocalBranch?, at root: String
+        _ worktree: GitWorktreeService.WorktreeInfo, alsoDelete branch: GitLocalBranch?, at root: String,
+        force: Bool = false, reviewedStatus: String? = nil,
+        didRemove: (@MainActor @Sendable () async -> Void)? = nil
     ) async -> String? {
         if let branch {
             guard branch.name == worktree.branch, await matchesReviewedTip(branch, at: root) else {
                 return String(localized: "The branch changed or was removed. Refresh and review it again.")
             }
         }
-        if let failure = await GitWorktreeService.shared.removeWorktree(worktree, from: root) { return failure }
+        if let failure = await GitWorktreeService.shared.removeWorktree(
+            worktree, from: root, force: force, reviewedStatus: reviewedStatus
+        ) { return failure }
+        // Detach chats even if the optional branch deletion fails afterwards.
+        await didRemove?()
         guard let branch else { return nil }
         if let failure = await deleteBranches([branch], alsoDelete: [], at: root) {
             return String(localized: "Removed the worktree at “\(worktree.path.path)”.\n\n\(failure)")

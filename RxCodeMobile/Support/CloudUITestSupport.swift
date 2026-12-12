@@ -7,12 +7,31 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
     /// Signed-in fixture account; it owns the board so cards stay editable.
     static let userID = "ui-test-user"
     private static let lock = NSLock()
+    private static let agents = [
+        (name: "Nova", slug: "nova", bio: "Research and source review", avatarStatus: "none"),
+        (name: "Sage", slug: "sage", bio: "Planning and follow-up", avatarStatus: "failed")
+    ]
+    nonisolated(unsafe) private static var createdAgents: [[String: Any]] = []
     nonisolated(unsafe) private static var tasks: [[String: Any]] = []
     nonisolated(unsafe) private static var stories: [[String: Any]] = []
     nonisolated(unsafe) private static var interruptedActivityReads = 0
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "cloud-ui.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
+    private func requestBody() -> [String: Any] {
+        var data = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&bytes, maxLength: bytes.count)
+                if count <= 0 { break }
+                data.append(contentsOf: bytes.prefix(count))
+            }
+        }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
     override func startLoading() {
         Self.lock.lock()
         defer { Self.lock.unlock() }
@@ -21,10 +40,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
         var object: Any
         var status = 200
         if path == "/api/v1/agent/cloud/contacts" {
-            let agents = [
-                (name: "Nova", slug: "nova", bio: "Research and source review", avatarStatus: "none"),
-                (name: "Sage", slug: "sage", bio: "Planning and follow-up", avatarStatus: "failed")
-            ]
+            let agents = Self.agents
             let contacts: [[String: Any]] = agents.map { agent in
                 var contact: [String: Any] = [
                     "id": agent.slug, "name": agent.name, "slug": agent.slug, "initials": String(agent.name.prefix(1)),
@@ -32,6 +48,8 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                     "avatarStatus": agent.avatarStatus
                 ]
                 if agent.slug == "nova" {
+                    contact["capacities"] = ["chat", "editAgent", "memory", "schedules", "notebook", "email",
+                                             "mcp", "stop", "clearMessages", "archiveAgent", "futureFeature"]
                     contact["mailbox"] = ["address": "nova@assistant.rxlab.app", "status": "active"]
                 }
                 return contact
@@ -40,11 +58,35 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                 "memberType": "agent", "memberId": agent.slug, "name": agent.name,
                 "memberKey": "agent:\(agent.slug)", "role": "member", "slug": agent.slug, "status": "active"
             ] }
-            object = ["contacts": contacts, "directConversations": [], "groups": [[
+            object = ["contacts": contacts + Self.createdAgents, "directConversations": [], "groups": [[
                 "id": "cloud-group-studio", "kind": "group", "title": "Studio Planning",
                 "members": members, "lastSeq": 2, "lastReadSeq": 0, "maxExchangeTurns": 6,
                 "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
             ]]]
+        } else if path == "/api/v1/agent/cloud/agents", request.httpMethod == "POST" {
+            var agent = requestBody()
+            let name = agent["name"] as? String ?? ""
+            agent["id"] = "created"
+            agent["slug"] = name.lowercased()
+            agent["initials"] = String(name.prefix(1))
+            agent["avatarStatus"] = "none"
+            agent["status"] = "active"
+            agent["tag"] = "Cloud"
+            Self.createdAgents.append(agent)
+            status = 201
+            object = ["agent": agent]
+        } else if path == "/api/v1/agent/cloud/conversations/direct",
+                  let id = requestBody()["agentId"] as? String,
+                  let name = Self.agents.first(where: { $0.slug == id })?.name
+                    ?? (Self.createdAgents.first(where: { $0["id"] as? String == id })?["name"] as? String) {
+            object = ["conversation": [
+                "id": "direct-\(id)", "kind": "direct", "lastSeq": 0, "lastReadSeq": 0,
+                "maxExchangeTurns": 6, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+                "members": [["memberType": "agent", "memberId": id, "name": name,
+                             "memberKey": "agent:\(id)", "role": "member"]]
+            ]]
+        } else if path.hasPrefix("/api/v1/agent/cloud/conversations/direct-"), path.hasSuffix("/messages") {
+            object = ["messages": [], "lastSeq": 0]
         } else if path == "/api/v1/agent/models" {
             object = ["models": [
                 ["modelId": "anthropic/claude-sonnet-4.6", "alias": "Claude Sonnet 4.6", "provider": "gateway"],
@@ -119,17 +161,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                 object = ["items": [project]]
             }
         } else if request.httpMethod == "POST" || request.httpMethod == "PATCH" {
-            var data = request.httpBody ?? Data()
-            if let stream = request.httpBodyStream {
-                stream.open(); defer { stream.close() }
-                var bytes = [UInt8](repeating: 0, count: 4096)
-                while stream.hasBytesAvailable {
-                    let count = stream.read(&bytes, maxLength: bytes.count)
-                    if count <= 0 { break }
-                    data.append(contentsOf: bytes.prefix(count))
-                }
-            }
-            let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            let body = requestBody()
             let id = request.httpMethod == "POST" ? UUID().uuidString : request.url!.lastPathComponent
             let isStory = path.contains("/stories")
             // PATCH bodies carry only changed fields; merge them like the real API instead of

@@ -1,3 +1,5 @@
+import AgentManagementUI
+import RxAgentManagement
 import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
@@ -18,8 +20,6 @@ struct AgentDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            ClaudeThemeDivider()
-            tabBar
             ClaudeThemeDivider()
             Group {
                 switch tab {
@@ -62,50 +62,38 @@ struct AgentDetailView: View {
 
     // MARK: Header
 
+    private var managed: LocalAgent {
+        var ops = AgentOperations()
+        ops.register(.editAgent) { onEdit() }
+        ops.register(.clearMessages) { confirmsClear = true }
+        ops.register(.deleteAgent) { onDelete() }
+        ops.register(.events) { showsEvents = true }
+        for item in AgentDetailTab.allCases {
+            if let feature = AgentCapacity(rawValue: item.rawValue) {
+                ops.register(feature) { tab = item }
+            }
+        }
+        if let id = state.agentConversationSummary(agent)?.id,
+           let target = DesktopThreadCall.shared.target(for: id, app: state) {
+            ops.register(.voiceChat) { AgentCallButton(target: target, app: state).start() }
+        }
+        return agent.managedAgent(operations: ops)
+    }
+
     private var header: some View {
         let activity = state.agentActivity(agent.id)
-        return AgentPageHeader(sidebarVisible: $sidebarVisible) {
-            HStack(spacing: 10) {
-                AgentAvatarView(agent: agent, activity: activity, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text(agent.displayName)
-                            .font(.system(size: ClaudeTheme.size(15), weight: .semibold))
-                            .foregroundStyle(ClaudeTheme.textPrimary)
-                            .lineLimit(1)
-                        AgentActivityPill(activity: activity)
-                    }
-                    Text(modelLine)
-                        .font(.system(size: ClaudeTheme.size(11)))
-                        .foregroundStyle(ClaudeTheme.textSecondary)
-                        .lineLimit(1)
-                }
-            }
-        } trailing: {
-            HStack(spacing: 4) {
-                if let id = state.agentConversationSummary(agent)?.id,
-                   let target = DesktopThreadCall.shared.target(for: id, app: state) {
-                    AgentCallButton(target: target)
-                        .labelStyle(.iconOnly)
-                }
-                Menu {
-                    Button("Edit Agent…", systemImage: "slider.horizontal.3", action: onEdit)
-                    AgentMemorySettingsLink()
-                    Divider()
-                    Button("Clear All Messages…", systemImage: "trash", role: .destructive) { confirmsClear = true }
-                    Button("Delete Agent…", systemImage: "trash", role: .destructive, action: onDelete)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("Agent actions")
-            }
-            .buttonStyle(.borderless)
-            .font(.system(size: ClaudeTheme.size(14)))
-            .foregroundStyle(ClaudeTheme.textSecondary)
+        return DesktopAgentHeader(agent: managed, sidebarVisible: $sidebarVisible,
+                                  subtitle: modelLine, pose: activity.avatarPose,
+                                  tint: Color(hex: agent.colorHex), status: activity.avatarStatus,
+                                  selection: AgentCapacity(rawValue: tab.rawValue),
+                                  showsMemorySettings: true,
+                                  count: { feature in
+                                      if feature == .events { return state.followedEventCount(agent.id) }
+                                      return AgentDetailTab(rawValue: feature.rawValue).flatMap(badge) ?? 0
+                                  }) {
+            AgentActivityPill(activity: activity)
         }
+        .sheet(isPresented: $showsEvents) { AgentEventsSheet(agentID: agent.id) }
     }
 
     private var modelLine: String {
@@ -114,62 +102,6 @@ struct AgentDetailView: View {
             .first { $0.provider == config.provider && $0.id == config.model }?.displayName
             ?? config.model ?? String(localized: "Workspace default model")
         return "\(model) · \(agent.tone.displayNameText)"
-    }
-
-    private var tabBar: some View {
-        ViewThatFits(in: .horizontal) {
-            tabBarContent
-            ScrollView(.horizontal) {
-                tabBarContent
-            }
-        }
-        .sheet(isPresented: $showsEvents) { AgentEventsSheet(agentID: agent.id) }
-    }
-
-    private var tabBarContent: some View {
-        HStack(spacing: 4) {
-            ForEach(AgentDetailTab.allCases) { item in
-                Button { tab = item } label: {
-                    tabLabel(item.title, systemImage: item.systemImage, count: badge(for: item) ?? 0)
-                        .fontWeight(tab == item ? .semibold : .regular)
-                    .foregroundStyle(tab == item ? ClaudeTheme.textPrimary : ClaudeTheme.textSecondary)
-                    .background(Capsule().fill(tab == item ? ClaudeTheme.surfaceSecondary : .clear))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("agent-\(item.rawValue)")
-            }
-            Spacer(minLength: 0)
-            Button { showsEvents = true } label: {
-                tabLabel("Events", systemImage: "bell", count: state.followedEventCount(agent.id))
-                    .foregroundStyle(ClaudeTheme.textSecondary)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .help("Choose the events \(agent.displayName) follows")
-            .accessibilityIdentifier("agent-events")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-    }
-
-    private func tabLabel(_ title: LocalizedStringKey, systemImage: String, count: Int) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: systemImage)
-            Text(title)
-            if count > 0 {
-                Text("\(count)")
-                    .font(.system(size: ClaudeTheme.size(10), weight: .semibold).monospacedDigit())
-                    .padding(.horizontal, 5)
-                    .background(Capsule().fill(ClaudeTheme.accent.opacity(0.18)))
-            }
-        }
-        .font(.system(size: ClaudeTheme.size(12)))
-        .lineLimit(1)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .frame(minWidth: 64)
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func badge(for tab: AgentDetailTab) -> Int? {
@@ -211,7 +143,7 @@ struct AgentDetailView: View {
             // threads keep the full transcript of their tool work.
             .environment(\.isAgentConversation, !isSubagentThread)
             .environment(\.agentConversationActions, isSubagentThread ? nil : conversationActions)
-            .agentMessageDeletion(enabled: !isSubagentThread && sessionID != nil) { deletion in
+            .agentMessageDeletion(conversationID: sessionID, enabled: !isSubagentThread && sessionID != nil) { deletion in
                 guard let sessionID else { return }
                 try await state.deleteAgentConversationMessage(deletion, in: sessionID)
             }
@@ -254,30 +186,8 @@ struct AgentDetailView: View {
     }
 }
 
-enum AgentDetailTab: String, CaseIterable, Identifiable {
+enum AgentDetailTab: String, CaseIterable {
     case chat, subagents, activity, memory, schedules
-
-    var id: String { rawValue }
-
-    var title: LocalizedStringKey {
-        switch self {
-        case .chat: "Chat"
-        case .subagents: "Subagents"
-        case .activity: "Activity"
-        case .memory: "Memory"
-        case .schedules: "Schedules"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .chat: "bubble.left.and.text.bubble.right"
-        case .subagents: "person.2"
-        case .activity: "waveform.path.ecg"
-        case .memory: "brain"
-        case .schedules: "calendar.badge.clock"
-        }
-    }
 }
 
 /// Explains which of the agent's threads is open when it isn't a plain
@@ -650,4 +560,122 @@ struct AgentDefaultMemoryView: View {
             Text("\(agent.displayName) will no longer remember it.")
         }
     }
+}
+
+/// Direct chats share one navigation surface. Group conversations have a separate membership menu.
+struct DesktopAgentHeader<Badge: View>: View {
+    let agent: any AgentInterface
+    @Binding var sidebarVisible: Bool
+    let subtitle: String?
+    let pose: AvatarPose
+    let tint: Color
+    var status: Color?
+    var selection: AgentCapacity? = .chat
+    var showsMemorySettings = false
+    var reconnecting = false
+    var count: (AgentCapacity) -> Int = { _ in 0 }
+    @ViewBuilder let badge: () -> Badge
+
+    var body: some View {
+        AgentPageHeader(sidebarVisible: $sidebarVisible) {
+            HStack(spacing: 10) {
+                AgentEditAvatar(agent, size: 40, pose: pose, tint: tint, status: status)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(agent.name)
+                            .font(.system(size: ClaudeTheme.size(15), weight: .semibold))
+                            .foregroundStyle(ClaudeTheme.textPrimary)
+                            .lineLimit(1)
+                        badge()
+                    }
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: ClaudeTheme.size(11)))
+                            .foregroundStyle(ClaudeTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        } trailing: {
+            HStack(spacing: 6) {
+                if reconnecting {
+                    Label("Reconnecting…", systemImage: "arrow.trianglehead.clockwise").font(.caption)
+                }
+                if agent.supports(.voiceChat) {
+                    Button("Voice Chat", systemImage: "phone", action: agent.startVoiceChat)
+                        .disabled(!agent.enabled(.voiceChat))
+                        .labelStyle(.iconOnly)
+                        .accessibilityIdentifier("agent-voice-call")
+                }
+                if pose == .working && agent.supports(.stop) {
+                    Button("Stop", systemImage: "stop.circle", action: agent.stopExchange)
+                        .disabled(!agent.enabled(.stop))
+                }
+                let sections: [AgentSection] = [.agent, .resources, .conversation, .management]
+                if sections.contains(where: { !agent.actions(in: $0).isEmpty }) {
+                    Menu {
+                        AgentActionList(agent, sections: [.agent])
+                        if showsMemorySettings && agent.supports(.memory) { AgentMemorySettingsLink() }
+                        AgentActionList(agent, sections: [.resources, .conversation, .management])
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel("Agent actions")
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: ClaudeTheme.size(14)))
+            .foregroundStyle(ClaudeTheme.textSecondary)
+        }
+        if agent.actions(in: .workspace).contains(where: { $0 != .chat }) {
+            ClaudeThemeDivider()
+            ViewThatFits(in: .horizontal) {
+                tabs
+                ScrollView(.horizontal) { tabs }
+            }
+        }
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 4) {
+            ForEach(agent.actions(in: .workspace)) { feature in
+                if feature == .events { Spacer(minLength: 0) }
+                Button { agent.perform(feature) } label: {
+                    tabLabel(LocalizedStringKey(feature.presentation.title),
+                             systemImage: feature.presentation.symbol, count: count(feature))
+                        .fontWeight(selection == feature ? .semibold : .regular)
+                        .foregroundStyle(selection == feature ? ClaudeTheme.textPrimary : ClaudeTheme.textSecondary)
+                        .background(Capsule().fill(selection == feature ? ClaudeTheme.surfaceSecondary : .clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!agent.enabled(feature))
+                .accessibilityIdentifier("agent-\(feature.rawValue)")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func tabLabel(_ title: LocalizedStringKey, systemImage: String, count: Int) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+            Text(title)
+            if count > 0 {
+                Text("\(count)")
+                    .font(.system(size: ClaudeTheme.size(10), weight: .semibold).monospacedDigit())
+                    .padding(.horizontal, 5)
+                    .background(Capsule().fill(ClaudeTheme.accent.opacity(0.18)))
+            }
+        }
+        .font(.system(size: ClaudeTheme.size(12)))
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .frame(minWidth: 64)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
 }

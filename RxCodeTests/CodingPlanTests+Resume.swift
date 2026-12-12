@@ -3,6 +3,36 @@ import RxCodeCore
 @testable import RxCode
 
 extension CodingPlanTests {
+    func testProjectPlanRestoresInterruptedReviewBeforeLoadingGoalTranscript() async throws {
+        let config = CodingPlan.Configuration(planner: planner, reviewers: [.init(model: reviewer, prompt: "Check backups")])
+        var plan = CodingPlan(id: UUID(), goal: "Plan backups", source: "", configuration: config)
+        plan.finish(.draft, text: "Save a backup.")
+        plan.finish(.moderate, text: "Review the backup.")
+        plan.lastError = "Reviewer disconnected."
+        var session = ChatSession(id: plan.id.uuidString, projectId: project.id, title: plan.goal,
+                                  messages: [.init(role: .user, content: plan.goal)], isPinned: true,
+                                  agentProvider: .codex, origin: .legacyRxCode)
+        await persistence.stubFullSession(session)
+        session.threadLabel = ChatSession.codingPlanLabel
+        state.threadStore.upsert(session.summary)
+        try state.threadStore.saveCodingPlan(plan)
+        state.allSessionSummaries = [session.summary]
+        window.isInitialized = true
+
+        state.selectSession(id: session.id, in: window)
+
+        XCTAssertEqual(window.currentSessionId, session.id)
+        XCTAssertFalse(window.showsWorkspaceConversation)
+        XCTAssertNil(window.conversationOpening)
+        let room = try XCTUnwrap(state.codingPlanRooms[plan.id])
+        XCTAssertEqual(room.plan.nextStep, .review(0))
+        XCTAssertEqual(room.plan.lastError, plan.lastError)
+        XCTAssertNil(room.runID)
+        XCTAssertEqual(state.sessionStates[session.id]?.isLoadingFromDisk, false)
+        let loaded = await persistence.beganLoadingSession(session.id)
+        XCTAssertFalse(loaded)
+    }
+
     func testOpenSavedPlanWithoutChatTranscript() throws {
         var plan = CodingPlan(id: UUID(), goal: "Plan backups", source: "",
                               configuration: .init(planner: planner, reviewers: []))
@@ -22,6 +52,29 @@ extension CodingPlanTests {
         XCTAssertNil(window.conversationOpening)
         let room = try XCTUnwrap(state.codingPlanRoom(for: session.id))
         XCTAssertEqual(room.plan.versions.last?.markdown, "Save and verify a backup.")
+    }
+
+    func testPlanRoutingUsesStoredSourceAndKeepsImplementationInChat() throws {
+        let plan = CodingPlan(id: UUID(), goal: "Plan backups", source: "",
+                              configuration: .init(planner: planner, reviewers: []))
+        let source = ChatSession(id: plan.id.uuidString, projectId: project.id)
+        let child = ChatSession(id: UUID().uuidString, projectId: project.id, parentThreadId: source.id,
+                                threadLabel: ChatSession.implementationLabel)
+        state.threadStore.upsert(source.summary)
+        try state.threadStore.saveCodingPlan(plan, implementation: child.summary)
+        state.allSessionSummaries = [source.summary, child.summary]
+        window.isInitialized = true
+
+        state.selectSession(id: source.id, in: window)
+
+        XCTAssertEqual(window.currentSessionId, source.id)
+        XCTAssertNil(window.conversationOpening)
+        let room = try XCTUnwrap(state.codingPlanRooms[plan.id])
+        guard case .workspace(let cached) = state.codingPlanSource(for: source.id, thread: nil, label: nil) else {
+            return XCTFail("The open plan should survive a missing thread snapshot")
+        }
+        XCTAssertTrue(cached === room)
+        XCTAssertNil(state.codingPlanSource(for: child.id, thread: state.threadStore.fetch(id: child.id), label: nil))
     }
 
     func testCodexMessageBoundariesKeepProgressOutOfTheFinalPlan() async throws {

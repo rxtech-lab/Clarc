@@ -372,6 +372,7 @@ struct ProjectChatRow: View {
                 .background(ClaudeTheme.accentSubtle, in: Capsule())
                 .lineLimit(1)
                 .help(label)
+                .accessibilityIdentifier(summary.benchmarkID == nil ? label : "benchmark-history-row")
         }
 
         if let reviewPassed {

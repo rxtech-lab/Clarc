@@ -129,6 +129,10 @@ extension AppState {
                                    resolvedModel: model, resolvedSendMode: permissionMode)
         }
         #endif
+        let isGroupTurn = assignment(forTurn: streamId)?.job.projectGroupID != nil
+        let groupTools = isGroupTurn ? GroupTurnTools(state: self, attempt: streamId) : nil
+        let includeIDEMCP = includeIDEMCP && !isGroupTurn
+        let includePriorContext = includePriorContext && !isGroupTurn
         // Chat and agent projects have no repository; their folder may not exist yet.
         if projectId == Project.globalChatID || isAgentProject(projectId) {
             do {
@@ -172,7 +176,7 @@ extension AppState {
             }
             return StreamPreflight(
                 mcpCodexOverrides: [], acpMCPServers: [], resolvedPrompt: prompt, resolvedModel: model,
-                resolvedEffort: nil, resolvedSendMode: permissionMode, inProcessTools: bridge
+                resolvedEffort: nil, resolvedSendMode: permissionMode, inProcessTools: groupTools?.inProcess ?? bridge
             )
         }
 
@@ -218,6 +222,7 @@ extension AppState {
         let marketplace = self.marketplace
         let ideMCPServer = self.ideMCPServer
         let shouldIncludeIDEMCP = includeIDEMCP
+        let useGroupBridge = isGroupTurn && agentProvider != .flowcy && agentProvider != .localAgent
 
         func logPreflight(_ label: String, detail: String = "") {
             let elapsed = Date().timeIntervalSince(streamStart)
@@ -236,10 +241,11 @@ extension AppState {
                 minScore: memoryMinScore
             )
             : []
-        async let idePortAsync: UInt16? = shouldIncludeIDEMCP && agentProvider != .localAgent
+        async let idePortAsync: UInt16? = useGroupBridge || (shouldIncludeIDEMCP && agentProvider != .localAgent)
             ? ideMCPServer.allocate(
                 sessionKey: ideAllocationKey ?? capturedSessionKey,
                 capabilities: agentProvider.staticCapabilities,
+                handler: groupTools,
                 toolSessionKey: ideAllocationKey == nil ? nil : capturedSessionKey
             )
             : nil
@@ -268,7 +274,7 @@ extension AppState {
             project: projects.first(where: { $0.id == projectId })?.customPrompt
         )
         // Identity, personality, memory, jobs and tools of an Agents-tab agent.
-        let agentContext = agentPromptContext(
+        let agentContext = isGroupTurn ? "" : agentPromptContext(
             projectId: projectId, sessionKey: sessionKey, provider: agentProvider,
             model: model, hasIDETools: shouldIncludeIDEMCP,
             // A thread whose model or provider changed starts a fresh native
@@ -286,7 +292,7 @@ extension AppState {
             "ideMCP",
             detail: "enabled=\(shouldIncludeIDEMCP) port=\(idePort.map(String.init) ?? "<nil>")"
         )
-        if shouldIncludeIDEMCP, agentProvider == .codex, bridge == nil {
+        if (shouldIncludeIDEMCP && agentProvider == .codex || useGroupBridge), bridge == nil {
             return StreamPreflight(
                 mcpCodexOverrides: [], acpMCPServers: [], resolvedPrompt: prompt, resolvedModel: model,
                 resolvedSendMode: permissionMode,
@@ -316,7 +322,7 @@ extension AppState {
         let mcpClaudeConfigPath = agentProvider == .claudeCode
             ? await mcp.writeClaudeConfig(projectPath: cwd, bridgeCommand: bridge, role: toolRole)
             : nil
-        let taskProgressContext = Self.taskProgressPromptContext(
+        let taskProgressContext = isGroupTurn ? "" : Self.taskProgressPromptContext(
             for: agentProvider,
             hasIDEBridge: bridge != nil && (agentProvider != .claudeCode || mcpClaudeConfigPath != nil),
             planMode: permissionMode == .plan
@@ -327,7 +333,7 @@ extension AppState {
         let scope = managedMCPScope(sessionKey: sessionKey)
         let records = if let scope { await mcp.agentRecords(agentID: scope.agentID, projectPath: scope.projectPath) } else { [MCPServerRecord]() }
         let toolPolicy = BackendToolPolicy(role: toolRole)
-        let assignmentContext = assignmentPromptContext(turnID: streamId, provider: agentProvider)
+        let assignmentContext = isGroupTurn ? "" : assignmentPromptContext(turnID: streamId, provider: agentProvider)
         let mentionNames = records.map(\.name) + (bridge == nil ? [] : ["rxcode-ide"])
         let mentionContext = agentProvider == .codex && !shouldIncludeIDEMCP
             ? "" : Self.mcpMentionContext(in: prompt, names: mentionNames)
@@ -353,7 +359,7 @@ extension AppState {
             mcpCodexOverrides = await mcp.codexConfigOverrides(
                 projectPath: cwd,
                 bridgeCommand: bridge,
-                disableAllServers: !shouldIncludeIDEMCP,
+                disableAllServers: !shouldIncludeIDEMCP && !useGroupBridge,
                 role: toolRole
             )
             if !shouldIncludeIDEMCP {
@@ -464,8 +470,8 @@ extension AppState {
             earlyStream: earlyStream,
             ideBridgeCommand: bridge.map { MCPBridgeCommand(command: $0.command, args: $0.args) },
             toolPolicy: toolPolicy,
-            inProcessTools: agentProvider == .localAgent && shouldIncludeIDEMCP
-                ? await inProcessAgentTools(sessionKey: sessionKey, role: toolRole) : nil
+            inProcessTools: groupTools == nil && agentProvider == .localAgent && shouldIncludeIDEMCP
+                ? await inProcessAgentTools(sessionKey: sessionKey, role: toolRole) : groupTools?.inProcess
         )
     }
 }

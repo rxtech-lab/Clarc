@@ -91,6 +91,7 @@ extension AppState {
             finishDesignRun(room)
             return
         }
+        room.prepareDesignSettings()
         let plan = room.plan
         let storageRoot = threadStore.storageRootURL
         room.designProgress = String(localized: "Checking Bun…")
@@ -120,7 +121,7 @@ extension AppState {
                 if let baseWeb {
                     let sourceURL = URL(fileURLWithPath: baseWeb.sourceFolderPath, isDirectory: true)
                     baseSourceURL = sourceURL
-                    let comments = room.designComments.filter { commentIDs.contains($0.id) }
+                    let comments = room.lastDesignReworkRequest?.comments ?? room.designComments.filter { commentIDs.contains($0.id) }
                     let carried = WebDesignVersionMetadata.carryForward(comments: comments, to: baseWeb)
                     var feedbackLines = carried.map { note in
                         let origin = note.webOriginSummary.map { " [\($0)]" } ?? ""

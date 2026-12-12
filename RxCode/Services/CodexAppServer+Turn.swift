@@ -6,6 +6,7 @@ extension CodexAppServer {
     nonisolated func runTurn(
         streamId: UUID,
         prompt: String,
+        images: [BackendSendRequest.Image] = [],
         cwd: String,
         threadId: String?,
         model: String?,
@@ -25,9 +26,32 @@ extension CodexAppServer {
             let isolateMCP = hasIDEBridge || isEphemeral || mcpConfigOverrides.contains("plugins") || toolRole == .mainAgent
             let isolation = isolateMCP ? try await mcpLaunchOverrides(binary: binary, cwd: cwd, overrides: mcpConfigOverrides) : []
             try Task.checkCancellation()
-            let handles = try await spawnAppServer(binary: binary, streamId: streamId, cwd: cwd,
-                                                   configOverrides: mcpConfigOverrides + isolation)
-            try Self.writeJSONLine(Self.request(id: 1, method: "initialize", params: initializeParams()), to: handles.stdin)
+            let overrides = mcpConfigOverrides + isolation
+            let reusable = toolRole == .mainAgent && !isEphemeral && !planMode
+            let configuration = AgentConfiguration(
+                binary: binary, cwd: cwd, model: model, permissionMode: permissionMode,
+                overrides: overrides, accountGeneration: await accountGeneration
+            )
+            let cached: AgentConnection?
+            if reusable, let threadId {
+                cached = try await checkoutAgentConnection(streamId: streamId, threadId: threadId,
+                                                           configuration: configuration, hasIDEBridge: hasIDEBridge)
+            } else {
+                if let threadId { await discardAgentConnection(threadId) }
+                cached = nil
+            }
+            try Task.checkCancellation()
+            let stdin: FileHandle
+            let lines: AsyncStream<String>
+            if let cached {
+                stdin = cached.handles.stdin
+                lines = cached.lines
+            } else {
+                let handles = try await spawnAppServer(binary: binary, streamId: streamId, cwd: cwd, configOverrides: overrides)
+                stdin = handles.stdin
+                lines = handles.stdout.fileHandleForReading.lineStream()
+                try Self.writeJSONLine(Self.request(id: 1, method: "initialize", params: initializeParams()), to: stdin)
+            }
 
             // Surface the IDE tools blurb as developer instructions only when
             // the `rxcode-ide` MCP bridge is wired into this turn's overrides.
@@ -63,10 +87,25 @@ extension CodexAppServer {
                     : threadParams(threadId: activeThreadId, cwd: cwd)
                 if toolRole == .mainAgent { params["sandbox"] = .string("read-only") }
                 if let config { params["config"] = .object(config) }
-                try Self.writeJSONLine(Self.request(id: 2, method: method, params: params), to: handles.stdin)
+                try Self.writeJSONLine(Self.request(id: 2, method: method, params: params), to: stdin)
             }
 
-            for await line in handles.stdout.fileHandleForReading.lineStream() {
+            func startTurn(_ resolvedID: String) throws {
+                var params = turnParams(threadId: resolvedID, prompt: prompt, images: images, cwd: cwd,
+                                        model: model, permissionMode: permissionMode, planMode: planMode)
+                if isEphemeral { params["approvalPolicy"] = .string("never") }
+                if toolRole == .mainAgent { Self.restrictToMainAgent(&params) }
+                try Self.writeJSONLine(Self.request(id: 3, method: "turn/start", params: params), to: stdin)
+                turnStarted = true
+            }
+
+            if cached != nil, let threadId {
+                continuation.yield(.system(SystemEvent(subtype: "init", sessionId: threadId, tools: nil,
+                                                      model: model, claudeCodeVersion: nil)))
+                try startTurn(threadId)
+            }
+
+            for await line in lines {
                 guard !Task.isCancelled else { break }
                 rawLineCount += 1
                 if rawLineCount == 1 {
@@ -89,9 +128,9 @@ extension CodexAppServer {
                     switch id {
                     case "1":
                         _ = try result(for: "initialize")
-                        try Self.writeJSONLine(Self.notification(method: "initialized", params: [:]), to: handles.stdin)
+                        try Self.writeJSONLine(Self.notification(method: "initialized", params: [:]), to: stdin)
                         if isolateMCP {
-                            try Self.writeJSONLine(Self.request(id: 4, method: "config/read", params: ["cwd": .string(cwd)]), to: handles.stdin)
+                            try Self.writeJSONLine(Self.request(id: 4, method: "config/read", params: ["cwd": .string(cwd)]), to: stdin)
                         } else {
                             try openThread()
                         }
@@ -124,7 +163,7 @@ extension CodexAppServer {
                         if isolateMCP {
                             try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: [
                                 "threadId": .string(resolvedID), "detail": .string("toolsAndAuthOnly")
-                            ]), to: handles.stdin)
+                            ]), to: stdin)
                             continue
                         }
                         fallthrough
@@ -136,25 +175,19 @@ extension CodexAppServer {
                             switch try inventoryCheck.advance(after: inventory, cwd: cwd) {
                             case .nextPage(let cursor):
                                 params["cursor"] = .string(cursor)
-                                try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: params), to: handles.stdin)
+                                try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: params), to: stdin)
                                 continue
                             case .retry:
                                 // Codex connects MCP servers asynchronously after
                                 // thread/start; poll until the bridge settles.
                                 try await Task.sleep(for: BridgedMCPInventory.retryDelay)
-                                try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: params), to: handles.stdin)
+                                try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: params), to: stdin)
                                 continue
                             case .ready:
                                 break
                             }
                         }
-                        if !turnStarted {
-                            var params = turnParams(threadId: resolvedID, prompt: prompt, cwd: cwd, model: model, permissionMode: permissionMode, planMode: planMode)
-                            if isEphemeral { params["approvalPolicy"] = .string("never") }
-                            if toolRole == .mainAgent { Self.restrictToMainAgent(&params) }
-                            try Self.writeJSONLine(Self.request(id: 3, method: "turn/start", params: params), to: handles.stdin)
-                            turnStarted = true
-                        }
+                        if !turnStarted { try startTurn(resolvedID) }
                     case "3":
                         _ = try result(for: "turn/start")
                     default:
@@ -175,7 +208,7 @@ extension CodexAppServer {
                             toolRole: toolRole,
                             hasIDEBridge: hasIDEBridge && !isEphemeral,
                             permissionServer: permissionServer,
-                            stdin: handles.stdin
+                            stdin: stdin
                         )
                     } else {
                         let params = object["params"]?.objectValue ?? [:]
@@ -226,6 +259,11 @@ extension CodexAppServer {
                             await clearActiveTurn(streamId: streamId)
                             finalUsage = Self.usageInfo(from: object) ?? finalUsage
                             turnCompleted = method == "turn/completed"
+                            if reusable, turnCompleted, turnStarted, let activeThreadId,
+                               params["turn"]?["status"]?.stringValue == "completed" {
+                                await keepAgentConnection(streamId: streamId, threadId: activeThreadId,
+                                                          configuration: configuration, lines: lines)
+                            }
                             if turnCompleted, planMode {
                                 emitSynthesizedExitPlanMode(
                                     planItems: planItems,

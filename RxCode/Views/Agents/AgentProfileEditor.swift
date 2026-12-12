@@ -1,5 +1,38 @@
+import AgentManagementUI
+import RxCodeChatKit
+import RxAgentManagement
 import RxCodeCore
 import SwiftUI
+
+private struct AgentIdentitySection: View {
+    @Binding var name: String
+    let avatar: any AgentAvatar
+    let tint: Color
+    let previewsMotion: Bool
+    @State private var pose: AvatarPose = .idle
+
+    var body: some View {
+        Section {
+            VStack(spacing: 12) {
+                AgentManagementUI.AgentAvatarView(avatar: avatar, activity: pose, size: 110, tint: tint)
+                if previewsMotion {
+                    Picker("Preview", selection: $pose) {
+                        Text("Idle").tag(AvatarPose.idle)
+                        Text("Working").tag(AvatarPose.working)
+                        Text("Done").tag(AvatarPose.celebrating)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            TextField("Name", text: $name, prompt: Text("Researcher, Planner, Inbox Helper…"))
+                .accessibilityIdentifier("agent-profile-name")
+        }
+    }
+}
 
 /// Creates or edits an agent: its look, behavior and capabilities.
 struct AgentProfileEditor: View {
@@ -7,7 +40,7 @@ struct AgentProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var profile: AgentProfile
     @State private var creatingPet: PetLookCreationSession?
-    @State private var previewActivity: AgentActivity = .idle
+    @State private var avatarSession: PetLookCreationSession?
 
     private var isNew: Bool { state.agentProfile(id: profile.id) == nil }
     private var looks: [PetLook] { PetController.shared.looks.looks }
@@ -15,24 +48,8 @@ struct AgentProfileEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    VStack(spacing: 12) {
-                        AgentAvatarView(agent: profile, activity: previewActivity, size: 110, showsStatus: false)
-                            .id("\(profile.petLookId ?? profile.symbol)-\(profile.colorHex)")
-                        Picker("Preview", selection: $previewActivity) {
-                            Text("Idle").tag(AgentActivity.idle)
-                            Text("Working").tag(AgentActivity.working)
-                            Text("Done").tag(AgentActivity.celebrating)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(maxWidth: 260)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    TextField("Name", text: $profile.name, prompt: Text("Researcher, Planner, Inbox Helper…"))
-                        .accessibilityIdentifier("agent-profile-name")
-                }
+                AgentIdentitySection(name: $profile.name, avatar: profile.managedAgent().avatar,
+                                     tint: Color(hex: profile.colorHex), previewsMotion: true)
 
                 Section {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 10)], spacing: 10) {
@@ -98,6 +115,10 @@ struct AgentProfileEditor: View {
                         Spacer()
                         Button("Create New Pet…", systemImage: "plus") {
                             creatingPet = PetLookCreationSession()
+                        }
+                        .buttonStyle(.borderless)
+                        Button("Avatar Studio…", systemImage: "person.crop.square") {
+                            avatarSession = PetLookCreationSession(base: looks.first { $0.id == profile.petLookId })
                         }
                         .buttonStyle(.borderless)
                     }
@@ -168,11 +189,16 @@ struct AgentProfileEditor: View {
         }
         .frame(minWidth: 540, idealWidth: 580, minHeight: 680, idealHeight: 760, maxHeight: .infinity)
         .sheet(item: $creatingPet) { session in
-            PetLookCreationSheet(session: session, controller: .shared) { look in
-                try PetController.shared.looks.save(look, selectForDesktop: false)
-                profile.petLookId = look.id
-            }
+            PetLookCreationSheet(session: session, controller: .shared, save: saveLook)
         }
+        .sheet(item: $avatarSession) { session in
+            AgentAvatarStudio(local: profile, session: session, save: saveLook)
+        }
+    }
+
+    private func saveLook(_ look: PetLook) throws {
+        try PetController.shared.looks.save(look, selectForDesktop: false)
+        profile.petLookId = look.id
     }
 
     /// Every coding model: Claude, Codex and the ACP and local clients.
@@ -269,6 +295,8 @@ struct CloudAgentProfileEditor: View {
     @State private var status: String
     @State private var avatarPrompt: String
     @State private var generateOnCreate = true
+    @State private var flowcyTools = true
+    @State private var studio = false
     @State private var models: [CloudAgentModelOption] = []
     @State private var modelLoadError: String?
     @State private var section: ManagementSection?
@@ -278,14 +306,27 @@ struct CloudAgentProfileEditor: View {
     let api: CloudAgentClient
     let onSaved: () async -> Void
 
+    let fromSetup: Bool
+    let onCreated: ((CloudAgentContact) -> Void)?
+
     private enum ManagementSection: String, Identifiable, CaseIterable {
         case email = "Email"
-        case mcp = "MCP Connections"
+        case mcp = "Tools & MCP"
         case memory = "Memory"
         case notebook = "Notebook"
         case schedules = "Schedules"
 
         var id: Self { self }
+
+        var capacity: AgentCapacity {
+            switch self {
+            case .email: .email
+            case .mcp: .mcp
+            case .memory: .memory
+            case .notebook: .notebook
+            case .schedules: .schedules
+            }
+        }
 
         var icon: String {
             switch self {
@@ -298,7 +339,10 @@ struct CloudAgentProfileEditor: View {
         }
     }
 
-    init(agent: CloudAgentContact?, api: CloudAgentClient, onSaved: @escaping () async -> Void) {
+    init(agent: CloudAgentContact?, api: CloudAgentClient, onSaved: @escaping () async -> Void,
+         fromSetup: Bool = false, onCreated: ((CloudAgentContact) -> Void)? = nil) {
+        self.fromSetup = fromSetup
+        self.onCreated = onCreated
         _agent = State(initialValue: agent)
         _name = State(initialValue: agent?.name ?? "")
         _bio = State(initialValue: agent?.bio ?? "")
@@ -311,14 +355,29 @@ struct CloudAgentProfileEditor: View {
     }
 
     var body: some View {
-        CloudProfileSheet(title: agent == nil ? "New Agent" : "Edit Cloud Agent", action: action) {
+        CloudProfileSheet(title: agent == nil ? "New Agent" : "Edit Agent", action: action, idealWidth: 580,
+                          minHeight: agent == nil ? 560 : 680) {
             Form {
-                Section("Profile") {
-                    TextField("Name", text: $name)
-                    TextField("Bio", text: $bio, axis: .vertical)
-                        .lineLimit(2...4)
-                    TextField("Instructions", text: $instructions, axis: .vertical)
-                        .lineLimit(3...8)
+                if let agent {
+                    AgentIdentitySection(name: $name, avatar: agent.managedAgent(api: api).avatar,
+                                         tint: ClaudeTheme.accent, previewsMotion: agent.avatarSticker != nil)
+                    Section {
+                        LabeledContent("Portrait", value: agent.avatarStatus.replacingOccurrences(of: "_", with: " ").capitalized)
+                        if let error = agent.avatarError, agent.avatarStatus == "failed" {
+                            Text(error).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        HStack {
+                            Text("Appearance")
+                            Spacer()
+                            Button("Avatar Studio…", systemImage: "person.crop.square") { studio = true }
+                                .buttonStyle(.borderless)
+                        }
+                    }
+                } else {
+                    Section("Profile") { TextField("Name", text: $name) }
+                }
+                Section("Behavior") {
                     modelPicker
                     if agent != nil {
                         Picker("Status", selection: $status) {
@@ -326,28 +385,12 @@ struct CloudAgentProfileEditor: View {
                             Text("Paused").tag("paused")
                         }
                     }
+                    TextField("Bio", text: $bio, axis: .vertical).lineLimit(2...4)
+                    TextField("Instructions", text: $instructions, axis: .vertical).lineLimit(3...8)
                 }
-
-                Section("Portrait") {
-                    if let agent {
-                        HStack(spacing: 16) {
-                            DesktopCloudAgentAvatar(contact: agent, api: api, size: 74)
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(agent.avatarStatus.replacingOccurrences(of: "_", with: " ").capitalized)
-                                if let error = agent.avatarError, agent.avatarStatus == "failed" {
-                                    Text(error).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        TextField("Portrait prompt", text: $avatarPrompt, axis: .vertical)
-                        Button(agent.avatarStatus == "failed" ? "Retry Portrait" : "Generate Portrait") {
-                            action.perform("Queuing portrait…") {
-                                self.agent = try await api.generateAvatar(agentId: agent.id, prompt: cloudOptional(avatarPrompt))
-                                await onSaved()
-                            }
-                        }
-                        .disabled(isGenerating)
-                    } else {
+                if agent == nil {
+                    FlowcyToolsSection(enabled: $flowcyTools, api: api)
+                    Section("Portrait") {
                         Toggle("Generate a Live2D-style portrait", isOn: $generateOnCreate)
                         if generateOnCreate {
                             TextField("Portrait prompt", text: $avatarPrompt, axis: .vertical)
@@ -355,9 +398,9 @@ struct CloudAgentProfileEditor: View {
                     }
                 }
 
-                if agent != nil {
+                if agent != nil && !fromSetup {
                     Section("Manage") {
-                        ForEach(ManagementSection.allCases) { item in
+                        ForEach(ManagementSection.allCases.filter { agent?.allows($0.capacity) == true }) { item in
                             Button {
                                 section = item
                             } label: {
@@ -372,8 +415,10 @@ struct CloudAgentProfileEditor: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    Section {
-                        Button("Delete Agent…", role: .destructive) { confirmsDeletion = true }
+                    if agent?.allows(.archiveAgent) == true || agent?.capacities == nil {
+                        Section {
+                            Button("Archive Agent…", role: .destructive) { confirmsDeletion = true }
+                        }
                     }
                 }
             }
@@ -407,21 +452,24 @@ struct CloudAgentProfileEditor: View {
                 }
             }
         }
+        .sheet(isPresented: $studio) {
+            if let agent { AgentAvatarStudio(cloud: agent, api: api, onUpdated: refreshContact) }
+        }
         .sheet(item: $section) { section in
             if let agent {
                 switch section {
                 case .email: CloudAgentMailboxView(agent: agent, api: api, onUpdated: onSaved)
-                case .mcp: CloudAgentMCPView(agent: agent, api: api)
+                case .mcp: CloudAgentMCPView(agent: agent, api: api, onUpdated: refreshContact)
                 case .memory: CloudAgentMemoryView(agent: agent, api: api)
                 case .notebook: CloudAgentNotebookView(agent: agent, api: api)
                 case .schedules: CloudAgentSchedulesView(agent: agent, api: api)
                 }
             }
         }
-        .confirmationDialog("Delete \(agent?.name ?? "agent")?", isPresented: $confirmsDeletion) {
-            Button("Delete Agent", role: .destructive) {
+        .confirmationDialog("Archive \(agent?.name ?? "agent")?", isPresented: $confirmsDeletion) {
+            Button("Archive Agent", role: .destructive) {
                 guard let agent else { return }
-                action.perform("Deleting agent…") {
+                action.perform("Archiving agent…") {
                     try await api.deleteAgent(agentId: agent.id)
                     await onSaved()
                     dismiss()
@@ -430,6 +478,11 @@ struct CloudAgentProfileEditor: View {
         } message: {
             Text("The agent will be removed from your contacts.")
         }
+    }
+
+    private func refreshContact() async {
+        if let id = agent?.id, let updated = try? await api.getAgent(agentId: id) { agent = updated }
+        await onSaved()
     }
 
     private var isGenerating: Bool {
@@ -473,12 +526,17 @@ struct CloudAgentProfileEditor: View {
                     instructions: instructions, modelId: cloudOptional(modelID), status: status
                 )
             } else {
-                _ = try await api.createAgent(
+                let created = try await api.createAgent(
                     name: name, bio: cloudOptional(bio), instructions: instructions,
                     modelId: cloudOptional(modelID),
                     avatarPrompt: generateOnCreate ? cloudOptional(avatarPrompt) : nil,
-                    generateAvatar: generateOnCreate
+                    generateAvatar: generateOnCreate, flowcyToolsEnabled: flowcyTools
                 )
+                if let onCreated {
+                    await onSaved()
+                    onCreated(created)
+                    return
+                }
             }
             await onSaved()
             dismiss()

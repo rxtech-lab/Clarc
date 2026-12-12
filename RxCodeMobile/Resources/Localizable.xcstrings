@@ -1391,16 +1391,10 @@
         }
       }
     },
-    "Allow %@?" : {
-
-    },
     "Allow Computer Use" : {
 
     },
     "Allowances for automation and release tools." : {
-
-    },
-    "An administrator must enable models in Flowcy settings." : {
 
     },
     "Another call is already in progress on your Mac." : {
@@ -1640,9 +1634,6 @@
       }
     },
     "Arranging Graph…" : {
-
-    },
-    "Ask about your projects, issues, and builds. Flowcy uses your signed-in account to access tools." : {
 
     },
     "Ask the agent to change something…" : {
@@ -1903,6 +1894,9 @@
 
     },
     "Being written on your Mac" : {
+
+    },
+    "Bio" : {
 
     },
     "Branch" : {
@@ -2294,7 +2288,7 @@
     "Channel" : {
 
     },
-    "Chats" : {
+    "Chat Access Removed" : {
 
     },
     "Chats and review feedback appear here after this task runs on your Mac." : {
@@ -2325,6 +2319,9 @@
     "Checks %@'s GitHub Actions for outdated versions and opens a pull request when updates are needed." : {
 
     },
+    "Choose a Cloud Agent" : {
+
+    },
     "Choose a model" : {
 
     },
@@ -2335,12 +2332,6 @@
 
     },
     "Choose a thread from the sidebar to open its chat." : {
-
-    },
-    "Choose assistant" : {
-
-    },
-    "Choose Assistant" : {
 
     },
     "Choose Display" : {
@@ -2656,7 +2647,10 @@
     "Closing pull request…" : {
 
     },
-    "Cloud Model" : {
+    "Cloud" : {
+
+    },
+    "Cloud Chat" : {
 
     },
     "Code review" : {
@@ -2873,9 +2867,6 @@
     "Configure Planner and Reviewers…" : {
 
     },
-    "Confirm Tool Action" : {
-
-    },
     "Confirmation needed: %@. Tap to review." : {
 
     },
@@ -2966,9 +2957,6 @@
           }
         }
       }
-    },
-    "Connect a Mac to Use Agents" : {
-
     },
     "Connect an online Mac to use Flowcy." : {
       "localizations" : {
@@ -3274,7 +3262,7 @@
     "Could Not Close Pull Request" : {
 
     },
-    "Could Not Complete Chat" : {
+    "Could Not Complete Action" : {
 
     },
     "Could Not Complete Request" : {
@@ -3295,6 +3283,9 @@
     "Could Not Install Token" : {
 
     },
+    "Could Not Load Cloud Agents" : {
+
+    },
     "Could Not Load Documents" : {
 
     },
@@ -3308,6 +3299,9 @@
 
     },
     "Could Not Save Automation" : {
+
+    },
+    "Could not save this conversation on the device." : {
 
     },
     "Could Not Save Webhook" : {
@@ -3471,6 +3465,9 @@
         }
       }
     },
+    "Couldn’t React" : {
+
+    },
     "Couldn't read the selected image." : {
       "localizations" : {
         "en" : {
@@ -3552,6 +3549,9 @@
         }
       }
     },
+    "Create a cloud agent in the Agent tab." : {
+
+    },
     "Create a profile to run a command on your Mac." : {
       "localizations" : {
         "en" : {
@@ -3591,6 +3591,9 @@
 
     },
     "Create an agent in the Agent tab to choose the events it follows." : {
+
+    },
+    "Create an agent to start a conversation." : {
 
     },
     "Create branch" : {
@@ -3774,6 +3777,9 @@
         }
       }
     },
+    "Creating agent…" : {
+
+    },
     "Creating environment…" : {
       "localizations" : {
         "ko" : {
@@ -3805,6 +3811,9 @@
           }
         }
       }
+    },
+    "Creating group…" : {
+
     },
     "Creating project…" : {
 
@@ -4807,13 +4816,22 @@
         }
       }
     },
+    "Discard" : {
+
+    },
     "Discard Changes" : {
 
     },
     "Discard changes?" : {
 
     },
+    "Discard Message" : {
+
+    },
     "Discard Recording" : {
+
+    },
+    "Discard the unsent message?" : {
 
     },
     "Discard Voice Message" : {
@@ -5061,6 +5079,9 @@
       }
     },
     "Each directory can only be configured once." : {
+
+    },
+    "Earlier chats" : {
 
     },
     "Edit" : {
@@ -6137,13 +6158,7 @@
         }
       }
     },
-    "Flowcy Agent" : {
-
-    },
     "Flowcy can send notifications to this device without a paired Mac." : {
-
-    },
-    "Flowcy Cloud Models" : {
 
     },
     "Flowcy currently syncs one Starts after task per cloud task." : {
@@ -6165,9 +6180,6 @@
           }
         }
       }
-    },
-    "Flowcy is rate limited" : {
-
     },
     "Flowcy stops managing releases for this repository. Existing GitHub releases are not affected." : {
 
@@ -6326,6 +6338,9 @@
     "Generate" : {
 
     },
+    "Generate Portrait" : {
+
+    },
     "Generating draft…" : {
 
     },
@@ -6459,6 +6474,12 @@
 
     },
     "Graph Memory" : {
+
+    },
+    "Group Chats" : {
+
+    },
+    "Group name" : {
 
     },
     "Hang Up" : {
@@ -6901,6 +6922,9 @@
         }
       }
     },
+    "Instructions" : {
+
+    },
     "Integrations" : {
 
     },
@@ -7166,7 +7190,13 @@
         }
       }
     },
+    "Loading chat…" : {
+
+    },
     "Loading CI…" : {
+
+    },
+    "Loading cloud agents…" : {
 
     },
     "Loading conversation…" : {
@@ -7734,6 +7764,9 @@
         }
       }
     },
+    "Maximum agent turns: %lld" : {
+
+    },
     "MCP operation failed." : {
       "localizations" : {
         "en" : {
@@ -7825,6 +7858,9 @@
     "Memory Type" : {
 
     },
+    "Mention Agent" : {
+
+    },
     "Merge Settings" : {
       "localizations" : {
         "ko" : {
@@ -7845,9 +7881,6 @@
 
     },
     "Message %@…" : {
-
-    },
-    "Message Flowcy…" : {
 
     },
     "Message the debate…" : {
@@ -8100,10 +8133,7 @@
     "New Agent" : {
 
     },
-    "New Agent…" : {
-
-    },
-    "New Chat" : {
+    "New Cloud Agent" : {
 
     },
     "New environment" : {
@@ -8123,6 +8153,15 @@
       }
     },
     "New findings go to your account email. Delivery failures appear in scan history and retry on the next scan." : {
+
+    },
+    "New Group" : {
+
+    },
+    "New Group Chat" : {
+
+    },
+    "New Mac Agent" : {
 
     },
     "New Project" : {
@@ -8430,9 +8469,6 @@
         }
       }
     },
-    "No Chats" : {
-
-    },
     "No CI Activity" : {
 
     },
@@ -8445,7 +8481,7 @@
     "No CI Update Pull Requests" : {
 
     },
-    "No Cloud Models" : {
+    "No Cloud Agents" : {
 
     },
     "No coding models are available on the Mac." : {
@@ -8904,9 +8940,6 @@
           }
         }
       }
-    },
-    "No retry time was provided. Wait before retrying." : {
-
     },
     "No Run Profiles" : {
       "localizations" : {
@@ -9764,6 +9797,9 @@
     "Opened" : {
 
     },
+    "Opening chat…" : {
+
+    },
     "Opening notification…" : {
 
     },
@@ -10228,6 +10264,12 @@
     "Planning request" : {
 
     },
+    "Portrait" : {
+
+    },
+    "Portrait description (optional)" : {
+
+    },
     "Preparing attachment" : {
 
     },
@@ -10353,6 +10395,9 @@
 
     },
     "Project Directories" : {
+
+    },
+    "Project Groups" : {
 
     },
     "Project name" : {
@@ -10541,6 +10586,9 @@
     "Queuing dependency scan…" : {
 
     },
+    "Queuing portrait…" : {
+
+    },
     "Quick Actions" : {
 
     },
@@ -10553,6 +10601,9 @@
           }
         }
       }
+    },
+    "Read-only" : {
+
     },
     "Recent Messages" : {
 
@@ -11221,13 +11272,16 @@
         }
       }
     },
-    "Retry available at %@" : {
-
-    },
     "Retry image" : {
 
     },
-    "Retry Response" : {
+    "Retry Loading Cloud Agents" : {
+
+    },
+    "Retry Loading Models" : {
+
+    },
+    "Retry portrait for %@" : {
 
     },
     "Retry Task Refresh" : {
@@ -11986,6 +12040,9 @@
         }
       }
     },
+    "Search agents and chats" : {
+
+    },
     "Search models" : {
 
     },
@@ -12297,6 +12354,9 @@
           }
         }
       }
+    },
+    "Send a message to start the conversation." : {
+
     },
     "Send Again" : {
 
@@ -12859,6 +12919,9 @@
     "Start %@?" : {
 
     },
+    "Start a Cloud Chat" : {
+
+    },
     "Start a conversation from your Mac" : {
       "localizations" : {
         "en" : {
@@ -12903,9 +12966,6 @@
         }
       }
     },
-    "Start a new chat?" : {
-
-    },
     "Start a new conversation to get help with your project." : {
       "localizations" : {
         "en" : {
@@ -12927,9 +12987,6 @@
           }
         }
       }
-    },
-    "Start a new conversation with Flowcy." : {
-
     },
     "Start Debate" : {
 
@@ -13080,7 +13137,13 @@
         }
       }
     },
+    "Stop Exchange" : {
+
+    },
     "Stop Recording" : {
+
+    },
+    "Stop this exchange?" : {
 
     },
     "Stop watching %@?" : {
@@ -13102,6 +13165,9 @@
           }
         }
       }
+    },
+    "Stopping exchange…" : {
+
     },
     "Stopping…" : {
 
@@ -13235,6 +13301,9 @@
       }
     },
     "Swift Filter" : {
+
+    },
+    "Switch Agent" : {
 
     },
     "Switch branch" : {
@@ -14635,9 +14704,6 @@
     "Unable to Load Log" : {
 
     },
-    "Unable to Load Models" : {
-
-    },
     "Unable to Load Projects" : {
 
     },
@@ -14887,6 +14953,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上传进度"
+          }
+        }
+      }
+    },
+    "Uploading %lld of %lld attachments" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Uploading %1$lld of %2$lld attachments"
           }
         }
       }
@@ -15282,6 +15358,9 @@
     "Vulnerabilities (%lld)" : {
 
     },
+    "Wait for the agent to finish this message." : {
+
+    },
     "Waiting for %@" : {
 
     },
@@ -15341,6 +15420,9 @@
 
     },
     "What should the plan cover?" : {
+
+    },
+    "What should this agent do?" : {
 
     },
     "What should we build in %@?" : {
@@ -15563,6 +15645,9 @@
 
     },
     "You" : {
+
+    },
+    "You no longer have access to this conversation." : {
 
     },
     "Your draft is saved in the composer. Reconnect to your Mac to send it." : {

@@ -76,8 +76,8 @@ actor FlowcyCloudBackend: AgentBackend {
 
     /// One-shot cloudChat MCP requests have no workspace or local execution authority.
     func reply(model: String?, prompt: String) async throws -> String {
-        let messages = try transcript(history: [], prompt: prompt)
-        return try await modelStep(model: model, messages: messages, terminalEnabled: false) { _ in }.text
+        var messages = try transcript(history: [], prompt: prompt)
+        return try await modelStep(model: model, messages: &messages, terminalEnabled: false) { _ in }.text
     }
 
     private struct ModelStep {
@@ -126,22 +126,44 @@ actor FlowcyCloudBackend: AgentBackend {
         return messages
     }
 
-    private func modelStep(model: String?, messages: [JSONValue], terminalEnabled: Bool, questionEnabled: Bool = false, storyboardEnabled: Bool = false,
+    /// Keep the native API's limits local to each request. The saved chat and the
+    /// set of executed call IDs still span the entire turn.
+    private func chatBody(model: String?, messages: inout [JSONValue], tools: [JSONValue]) throws -> Data {
+        let encoder = JSONEncoder()
+        var fields: [String: JSONValue] = ["tools": .array(tools)]
+        if let model, model != AgentModel.flowcyDefaultID { fields["modelId"] = .string(model) }
+        while true {
+            try Task.checkCancellation()
+            if messages.count <= 100 {
+                fields["messages"] = .array(messages)
+                let body = try encoder.encode(fields)
+                if body.count <= 1_000_000 { return body }
+                fields["messages"] = nil
+            }
+
+            // Evict complete past turns first. After the current user prompt,
+            // every model step is an assistant call batch and its matching results.
+            if let nextPrompt = messages.indices.dropFirst().first(where: { messages[$0]["role"] == .string("user") }) {
+                messages.removeFirst(nextPrompt)
+            } else if messages.count > 3 {
+                messages.removeSubrange(1...2)
+            } else {
+                throw IDEToolError.handlerFailed("The current prompt, tools and latest results exceed Flowcy’s request size limit.")
+            }
+        }
+    }
+
+    private func modelStep(model: String?, messages: inout [JSONValue], terminalEnabled: Bool, questionEnabled: Bool = false, presentationEnabled: Bool = false,
                            managedTools: [IDETool] = [], onText: @Sendable (String) -> Void) async throws -> ModelStep {
         var tools = terminalEnabled ? [FlowcyToolCall.terminalDefinition] : []
-        if storyboardEnabled { tools.append(FlowcyToolCall.storyboardDefinition) }
+        if presentationEnabled { tools.append(FlowcyToolCall.presentationDefinition) }
         if questionEnabled { tools.append(FlowcyToolCall.questionDefinition) }
         tools += managedTools.map {
             .object(["name": .string($0.name), "description": .string(String($0.description.prefix(10_000))),
                      "inputSchema": $0.inputSchema])
         }
         let managedNames = Set(managedTools.map(\.name))
-        var fields: [String: JSONValue] = ["messages": .array(messages), "tools": .array(tools)]
-        if let model, model != AgentModel.flowcyDefaultID { fields["modelId"] = .string(model) }
-        let body = try JSONEncoder().encode(fields)
-        guard messages.count <= 100, body.count <= 1_000_000 else {
-            throw IDEToolError.handlerFailed("This conversation exceeds Flowcy’s request limit. Start a new chat or shorten your prompt.")
-        }
+        let body = try chatBody(model: model, messages: &messages, tools: tools)
         let (bytes, response) = try await request("agent/chat", body: body)
         guard response.mimeType == "application/x-ndjson" else { throw IDEToolError.handlerFailed("Invalid Flowcy stream.") }
         var step = ModelStep()
@@ -163,7 +185,7 @@ actor FlowcyCloudBackend: AgentBackend {
                 step.text += text
                 onText(text)
             case "tool-call":
-                guard let call = FlowcyToolCall(event: event, terminalEnabled: terminalEnabled, questionEnabled: questionEnabled, storyboardEnabled: storyboardEnabled, managedNames: managedNames) else {
+                guard let call = FlowcyToolCall(event: event, terminalEnabled: terminalEnabled, questionEnabled: questionEnabled, presentationEnabled: presentationEnabled, managedNames: managedNames) else {
                     throw IDEToolError.handlerFailed("Flowcy requested an unavailable or invalid tool.")
                 }
                 try countPayload(line.utf8.count)
@@ -184,7 +206,7 @@ actor FlowcyCloudBackend: AgentBackend {
         var round = 1
         var questionEnabled = request.askUser != nil
         let availableMCPTools = request.isEphemeral || request.planMode ? [] : (request.inProcessTools?.tools ?? []).filter {
-            $0.name.hasPrefix("mcp_route_") && $0.inputSchema["type"]?.stringValue == "object"
+            ($0.name.hasPrefix("mcp_route_") || $0.name == GroupTurnTools.name) && $0.inputSchema["type"]?.stringValue == "object"
         }
         let slots = 32 - (terminalEnabled ? 1 : 0) - (questionEnabled ? 1 : 0)
         let offersMCPSearch = availableMCPTools.count > slots
@@ -194,8 +216,8 @@ actor FlowcyCloudBackend: AgentBackend {
             let managedTools = matchingTools + (offersMCPSearch ? [FlowcyToolCall.searchMCPTools] : [])
             let step: ModelStep
             do {
-                step = try await modelStep(model: request.model, messages: messages, terminalEnabled: terminalEnabled,
-                                           questionEnabled: questionEnabled, storyboardEnabled: Self.offersStoryboard(request),
+                step = try await modelStep(model: request.model, messages: &messages, terminalEnabled: terminalEnabled,
+                                           questionEnabled: questionEnabled, presentationEnabled: Self.offersPlanPresentation(request),
                                            managedTools: managedTools) { continuation.yield(.textDelta($0)) }
             } catch RequestError.invalidChatRequest where questionEnabled && round == 1 {
                 // Older deployments reject new tool declarations before starting inference.
@@ -203,12 +225,6 @@ actor FlowcyCloudBackend: AgentBackend {
                 continue
             }
             if step.calls.isEmpty { return round }
-            guard round < 8, seen.count + step.calls.count <= 32 else {
-                throw IDEToolError.handlerFailed("Flowcy reached its tool-call limit. Send another message to continue.")
-            }
-            guard messages.count + 2 <= 100 else {
-                throw IDEToolError.handlerFailed("This chat is too long to return a tool result to Flowcy. Start a new chat to continue.")
-            }
             guard step.calls.allSatisfy({ seen.insert($0.id).inserted }) else {
                 throw IDEToolError.handlerFailed("Flowcy returned a duplicate tool call.")
             }
@@ -244,8 +260,10 @@ actor FlowcyCloudBackend: AgentBackend {
         }
     }
 
-    private static func offersStoryboard(_ request: BackendSendRequest) -> Bool {
-        request.isEphemeral && request.inProcessTools?.tools.contains { $0.name == IDEToolRegistry.createPlanStoryboard.name } == true
+    private static func offersPlanPresentation(_ request: BackendSendRequest) -> Bool {
+        request.isEphemeral && request.inProcessTools?.tools.contains { tool in
+            DebateTools.presentations.contains { $0.name == tool.name }
+        } == true
     }
 
     func send(_ request: BackendSendRequest) -> AsyncStream<StreamEvent> {
@@ -264,7 +282,7 @@ actor FlowcyCloudBackend: AgentBackend {
                 await permission.registerSession(sid: permissionSessionID, projectKey: request.cwd, mode: request.permissionMode)
             }
             var tools = terminalEnabled ? ["Bash"] : []
-            if Self.offersStoryboard(request) { tools.append("show_ui") }
+            if Self.offersPlanPresentation(request) { tools.append(JSONUITool.flowcyName) }
             if request.askUser != nil { tools.append(IDEToolRegistry.askUser.name) }
             continuation.yield(.system(SystemEvent(subtype: "init", sessionId: sessionId, tools: tools,
                                                     model: request.model, claudeCodeVersion: nil)))

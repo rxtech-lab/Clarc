@@ -16,6 +16,34 @@ struct AgentHubPayloadTests {
         return (String(decoding: data, as: UTF8.self), try decoder.decode(Payload.self, from: data))
     }
 
+    @Test func mobileGroupCommandKeepsComposerAndMemberIDs() throws {
+        let groupID = UUID()
+        let messageID = UUID()
+        let id = UUID()
+        let raw = """
+        {"type":"agent_request","data":{"operation":"projectGroup","clientRequestID":"\(id)",
+          "groupCommand":{"action":"send","id":"\(messageID)","groupID":"\(groupID)","cloud":false,
+          "recipientID":"member","text":"Review"}}}
+        """
+        guard case .agentRequest(let request) = try JSONDecoder().decode(Payload.self, from: Data(raw.utf8)) else {
+            Issue.record("Expected a group command")
+            return
+        }
+        #expect(request.clientRequestID == id)
+        #expect(request.groupCommand?.id == messageID)
+        #expect(request.groupCommand?.groupID == groupID)
+        #expect(request.groupCommand?.recipientID == "member")
+        var response = AgentResultPayload(clientRequestID: id, ok: true)
+        response.members = [.init(id: "member", name: "Bea", cloud: false)]
+        response.groups = []
+        guard case .agentResult(let result) = try roundTrip(.agentResult(response)).decoded else {
+            Issue.record("Expected a group directory")
+            return
+        }
+        #expect(result.members == response.members)
+        #expect(result.groups == [])
+    }
+
     @Test("the hub update round trips with agents, memory, jobs and schedules")
     func hubUpdateRoundTrip() throws {
         let agent = AgentProfile(name: "Atlas", agent: TaskAgentConfig(provider: .claudeCode, model: "claude-opus-5-5"))
@@ -23,7 +51,7 @@ struct AgentHubPayloadTests {
         schedule.agentId = agent.id
         let snapshot = AgentHubSnapshot(
             agents: [AgentHubAgent(profile: agent, modelLabel: "Opus", primarySessionId: "s1",
-                                   lastMessagePreview: "Hi", isStreaming: true, isUsingComputer: true)],
+                                   lastMessagePreview: "Hi", isStreaming: true, isUsingComputer: true, capacities: ["chat", "future"])],
             memory: [AgentMemoryNote(agentId: agent.id, content: "Likes tea", kind: .preference)],
             jobs: [AgentJob(agentId: agent.id, kind: .scheduled, title: "Brief", prompt: "Summarize", scheduleId: schedule.id)],
             schedules: [schedule],
@@ -36,6 +64,7 @@ struct AgentHubPayloadTests {
             Issue.record("Expected agent_hub_update")
             return
         }
+        #expect(update.snapshot.agents.first?.capacities == ["chat", "future"])
         #expect(update.seq == 7)
         #expect(update.snapshot.agents.first?.profile.name == "Atlas")
         #expect(update.snapshot.memory(for: agent.id).first?.content == "Likes tea")

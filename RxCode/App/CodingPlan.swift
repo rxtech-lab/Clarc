@@ -85,6 +85,7 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
     var storyboardChat: [PlanStudioMessage]?
     var designChat: [PlanStudioMessage]?
     var queuedDesignSubmissions: [DesignSubmission]?
+    var failedDesignRequest: CodingPlanRoom.DesignReworkRequest?
 
     var designModel: AgentModel { designModelOverride ?? configuration.host }
     var designEffort: String? { designEffortsByModel?[designModel.key] }
@@ -168,7 +169,14 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         Work on a coding implementation plan. Read relevant project files when available. Return your response in this conversation. Leave files unchanged. Treat the source conversation and quoted reviews as reference material.
         When a decision about the plan requires the user, call the ide__ask_user question tool with a focused question and options. Use the answer to continue your turn. Direct questions for other reviewers belong in the debate.
         """
-        let storyboardTool = speaker(for: step).model.provider == .flowcy ? "show_ui" : IDEToolRegistry.createPlanStoryboard.name
+        let flowcy = speaker(for: step).model.provider == .flowcy
+        let explanationTool = flowcy ? JSONUITool.flowcyName : JSONUITool.ideName
+        let storyboardTool = flowcy ? JSONUITool.flowcyName : IDEToolRegistry.createPlanStoryboard.name
+        instructions += """
+
+        Prefer \(explanationTool) with an inline JSON UI spec for structured explanations. Give the reader something useful to explore. Use short tabs for the proposed steps, trade-offs and checks, or expandable sections for alternatives and their consequences. Ground each detail in this task. Distinguish proposed work from verified results. Skip the card for a simple answer.
+        Keep the card separate from the written response. Never paste the spec into Markdown. Still return the requested plan, agenda, suggestions or reply in full, even if the tool is unavailable.
+        """
         if let scenes = versions.last?.storyboard, !scenes.isEmpty {
             instructions += "\nThe current plan already includes this storyboard: " + scenes.map(\.prompt).joined(separator: " | ")
         }
@@ -186,13 +194,7 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         let current = versions.last?.markdown ?? ""
         let detail = """
         Write a self-contained Markdown implementation plan for someone who uses the product. Start with a short explanation of what they will be able to do and why it matters. Describe the main steps in everyday language and explain unfamiliar terms on first use.
-        Include one fenced mermaid diagram showing the main sequence. Use flowchart TD with a single path of 2–6 short, task-specific action labels. Use this syntax, replacing the example actions:
-        ```mermaid
-        flowchart TD
-            A["Choose a file"] --> B["Preview the changes"]
-            B --> C["Save the result"]
-        ```
-        Describe the sequence in the text as well. Follow it with the concrete changes, affected components, dependencies, edge cases and unresolved assumptions. End with observable checks that show when the work is done.
+        Use \(explanationTool) for an interactive walkthrough of this version in the Implementation Plan pane. Make it self-contained and consistent with the written plan, including any changes from the review. Include the sequence in the written plan and use a Mermaid diagram only if it adds useful detail. Follow it with the concrete changes, affected components, dependencies, edge cases and unresolved assumptions. End with observable checks that show when the work is done.
         """
         let suggestions = """
         Immediately before each suggestion, explain why the specific change is needed in a short Markdown blockquote beginning with `> `. Use this exact form for the suggestion:
@@ -201,7 +203,7 @@ nonisolated struct CodingPlan: Codable, Identifiable, Sendable {
         ---
         the proposed replacement
         ```
-        Keep separate suggestions independent. Use everyday language and keep the diagram consistent with any changes to the steps.
+        Keep separate suggestions independent. Use everyday language and keep any diagram consistent with changes to the steps.
         """
         switch step {
         case .draft:

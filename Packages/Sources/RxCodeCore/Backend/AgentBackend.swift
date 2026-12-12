@@ -4,6 +4,26 @@ import Foundation
 /// of parameters the three current backends need; each adapter consumes only
 /// the fields it cares about.
 public struct BackendSendRequest: Sendable {
+    public struct Image: Sendable, Equatable {
+        public let data: Data
+        public let mimeType: String
+        public let name: String
+
+        public init(data: Data, mimeType: String, name: String) {
+            self.data = data
+            self.mimeType = mimeType
+            self.name = name
+        }
+
+        public var codexInput: JSONValue {
+            .object(["type": .string("image"), "url": .string("data:\(mimeType);base64,\(data.base64EncodedString())")])
+        }
+
+        public var claudeInput: [String: Any] {
+            ["type": "image", "source": ["type": "base64", "media_type": mimeType, "data": data.base64EncodedString()]]
+        }
+    }
+    public let images: [Image]
     public let streamId: UUID
     public let prompt: String
     public let cwd: String
@@ -68,6 +88,7 @@ public struct BackendSendRequest: Sendable {
     public init(
         streamId: UUID,
         prompt: String,
+        images: [Image] = [],
         cwd: String,
         sessionId: String?,
         model: String?,
@@ -93,6 +114,7 @@ public struct BackendSendRequest: Sendable {
         self.toolPolicy = toolPolicy
         self.streamId = streamId
         self.prompt = prompt
+        self.images = images
         self.cwd = cwd
         self.sessionId = sessionId
         self.model = model

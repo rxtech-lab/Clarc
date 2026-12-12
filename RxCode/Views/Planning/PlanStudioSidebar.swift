@@ -87,6 +87,9 @@ struct PlanStudioSidebar: View {
     let isEnabled: Bool
     var modelControl: ModelControl? = nil
     var effortControl: EffortControl? = nil
+    var fileRoom: CodingPlanRoom?
+    @State private var pickingFiles = false
+    @State private var importing = false
     var queueControl: QueueControl? = nil
     let openItem: (UUID) -> Void
     let removeItem: (UUID) -> Void
@@ -100,7 +103,7 @@ struct PlanStudioSidebar: View {
     @FocusState private var focused: Bool
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { isEnabled && (progress == nil || queueControl != nil) && (!text.isEmpty || !queued.isEmpty) }
+    private var canSend: Bool { isEnabled && (progress == nil || queueControl != nil) && (!text.isEmpty || !queued.isEmpty || fileRoom?.designFiles.isEmpty == false) && !importing }
 
     var body: some View {
         // Like the debate room, the composer floats over the transcript, which scrolls beneath it.
@@ -194,7 +197,7 @@ struct PlanStudioSidebar: View {
             if let tools = message.toolCalls, !tools.isEmpty {
                 ChatTransientToolSummaryView(tools: tools)
             }
-            if message.isUser && !message.items.isEmpty {
+            if message.isUser && (!message.items.isEmpty || message.settings != nil) {
                 designRefinementBubble(message)
             } else if !message.text.isEmpty {
                 ChatMessageBubble(message: ChatMessage(id: message.id, role: message.isUser ? .user : .assistant, content: message.text))
@@ -206,6 +209,13 @@ struct PlanStudioSidebar: View {
 
     private func designRefinementBubble(_ message: PlanStudioMessage) -> some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let settings = message.settings {
+                Label(settings.label, systemImage: "person.crop.circle").font(.caption.bold())
+                ForEach(settings.files, id: \.id) { file in
+                    Label(file.name, systemImage: "paperclip").font(.callout).lineLimit(2)
+                        .accessibilityIdentifier("studio-chat-sent-file")
+                }
+            }
             if !message.text.isEmpty {
                 MarkdownContentView(text: message.text, style: .rxCodeChatUser, expandsHorizontally: false)
             }
@@ -264,9 +274,21 @@ struct PlanStudioSidebar: View {
                 .scrollIndicators(.never)
                 .disabled(!isEnabled && progress == nil)
             }
+            if let room = fileRoom, !room.designFiles.isEmpty || room.designFileError != nil {
+                designFiles(room)
+            }
             if let modelControl {
                 composerInput
                 HStack(spacing: 8) {
+                    if let room = fileRoom {
+                        Button("Attach files", systemImage: "paperclip") { pickingFiles = true }
+                            .buttonStyle(.borderless).labelStyle(.iconOnly)
+                            .disabled(importing || !isEnabled)
+                            .accessibilityIdentifier("studio-chat-attach")
+                            .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) {
+                                importFiles($0, room: room)
+                            }
+                    }
                     modelControl
                     if let effortControl { effortControl }
                     Spacer(minLength: 0)
@@ -283,6 +305,52 @@ struct PlanStudioSidebar: View {
         .padding(.trailing, 10)
         .padding(.vertical, 10)
         .glassEffect(.regular, in: .rect(cornerRadius: ClaudeTheme.cornerRadiusPill))
+        .overlay { if importing { ProgressView().controlSize(.small) } }
+    }
+
+    private func designFiles(_ room: CodingPlanRoom) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let error = room.designFileError {
+                Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            if !room.designFiles.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(room.designFiles, id: \.id) { file in
+                            Button {
+                                room.designFiles.removeAll { $0.id == file.id }
+                                room.designFileError = nil
+                            } label: {
+                                HStack { Text(file.name); Image(systemName: "xmark.circle.fill") }
+                            }
+                            .font(.caption).buttonStyle(.plain)
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .foregroundStyle(ClaudeTheme.accentText)
+                            .background(ClaudeTheme.accent.opacity(0.14), in: .capsule)
+                            .help("Remove \(file.name)")
+                        }
+                    }
+                }.scrollIndicators(.never)
+            }
+        }
+    }
+
+    private func importFiles(_ result: Result<[URL], Error>, room: CodingPlanRoom) {
+        importing = true
+        Task {
+            defer { importing = false }
+            do {
+                let urls = try result.get()
+                let files = try await Task.detached(priority: .userInitiated) {
+                    try urls.map(DesignRequestSettings.load)
+                }.value
+                let settings = DesignRequestSettings(model: room.plan.designModel, effort: room.plan.designEffort,
+                                                     baseID: nil, files: room.designFiles + files)
+                try settings.validate()
+                room.designFiles = settings.files
+                room.designFileError = nil
+            } catch { room.designFileError = error.localizedDescription }
+        }
     }
 
     private var composerInput: some View {
@@ -321,7 +389,7 @@ struct PlanStudioSidebar: View {
                 ForEach(control.messages) { message in
                     HStack(spacing: 8) {
                         Label {
-                            Text(([message.text] + message.items.map(\.title)).filter { !$0.isEmpty }.joined(separator: " · "))
+                            Text(([message.text, message.settings?.label ?? ""] + message.items.map(\.title) + (message.settings?.files.map(\.name) ?? [])).filter { !$0.isEmpty }.joined(separator: " · "))
                                 .foregroundStyle(ClaudeTheme.textPrimary)
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)

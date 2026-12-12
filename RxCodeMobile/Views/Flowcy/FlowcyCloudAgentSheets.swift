@@ -1,7 +1,12 @@
+import AgentManagementUI
+import RxAgentManagement
+import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
 
 struct FlowcyNewCloudAgentSheet: View {
+    var editing: CloudAgentContact?
+    let onCreate: (CloudAgentContact) -> Void
     @Environment(FlowcyAgentState.self) private var agent
     @Environment(\.dismiss) private var dismiss
     @State private var action = FlowcyCloudAction()
@@ -18,8 +23,16 @@ struct FlowcyNewCloudAgentSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let editing {
+                    MobileAgentIdentitySection(name: $name) {
+                        AgentManagementUI.AgentAvatarView(
+                            avatar: editing.managedAgent(api: agent.cloudTransport as? CloudAgentClient).avatar,
+                            size: 76
+                        )
+                    }
+                }
                 Section {
-                    TextField("Name", text: $name)
+                    if editing == nil { TextField("Name", text: $name) }
                     TextField("Bio", text: $bio, axis: .vertical)
                         .lineLimit(2...4)
                 }
@@ -44,29 +57,40 @@ struct FlowcyNewCloudAgentSheet: View {
                         }
                     }
                 }
-                Section("Portrait") {
-                    Toggle("Generate Portrait", isOn: $generatesPortrait)
-                    if generatesPortrait {
-                        TextField("Portrait description (optional)", text: $portraitPrompt, axis: .vertical)
-                            .lineLimit(2...5)
+                if editing == nil {
+                    Section("Portrait") {
+                        Toggle("Generate Portrait", isOn: $generatesPortrait)
+                        if generatesPortrait {
+                            TextField("Portrait description (optional)", text: $portraitPrompt, axis: .vertical)
+                                .lineLimit(2...5)
+                        }
                     }
                 }
             }
-            .navigationTitle("New Agent")
+            .navigationTitle(editing == nil ? "New Cloud Agent" : "Edit Agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { MobileHaptics.buttonTap(); dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
+                    Button(editing == nil ? "Create" : "Save") {
+                        if let editing {
+                            action.run("Saving agent…") {
+                                try await agent.editCloudAgent(editing, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                               bio: nonEmpty(bio), instructions: instructions, modelID: modelID)
+                                dismiss()
+                            }
+                            return
+                        }
                         action.run("Creating agent…") {
-                            try await agent.createCloudAgent(
+                            let contact = try await agent.createCloudAgent(
                                 name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                                 bio: nonEmpty(bio), instructions: instructions, modelID: modelID,
                                 avatarPrompt: generatesPortrait ? nonEmpty(portraitPrompt) : nil,
                                 generateAvatar: generatesPortrait
                             )
+                            onCreate(contact)
                             dismiss()
                         }
                     }
@@ -74,7 +98,15 @@ struct FlowcyNewCloudAgentSheet: View {
                 }
             }
         }
-        .task { await loadModels() }
+        .task {
+            if let editing {
+                name = editing.name
+                bio = editing.bio ?? ""
+                instructions = editing.instructions
+                modelID = editing.modelId
+            }
+            await loadModels()
+        }
         .interactiveDismissDisabled(action.status != nil)
         .flowcyCloudFeedback(action)
     }

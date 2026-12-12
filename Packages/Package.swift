@@ -24,6 +24,10 @@ let package = Package(
         .package(url: "https://github.com/SDWebImage/libwebp-Xcode", from: "1.5.0"),
     ],
     targets: [
+        // RxAgentSDK management sources vendored until the first SDK release exporting these modules.
+        .target(name: "RxAgentManagement"),
+        .target(name: "AgentManagementUI", dependencies: ["RxAgentManagement"]),
+        .testTarget(name: "RxAgentManagementTests", dependencies: ["RxAgentManagement"]),
         .target(name: "RxCodeExtensionSDK", resources: [.process("Resources")]),
         .target(name: "CExternalDataReader"),
         .target(name: "RxCodeDesignKit", dependencies: ["RxCodeCore"]),
@@ -51,6 +55,8 @@ let package = Package(
             name: "RxCodeChatKit",
             dependencies: [
                 .product(name: "RxAttachmentField", package: "RxAttachmentField"),
+                "AgentManagementUI",
+                "RxAgentManagement",
                 "DiffView",
                 "RxCodeCore",
                 "RxCodeExtensionSDK",

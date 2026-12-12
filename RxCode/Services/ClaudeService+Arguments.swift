@@ -158,7 +158,7 @@ extension ClaudeCodeServer {
         if isEphemeral {
             args += ["--no-session-persistence", "--tools", "Read,Glob,Grep"]
             if mcpConfigPath != nil {
-                args += ["--allowedTools", IDEToolRegistry.qualifiedAskUserName, IDEToolRegistry.mcpToolPrefix + IDEToolRegistry.createPlanStoryboard.name]
+                args += ["--allowedTools"] + DebateTools.names.map { IDEToolRegistry.mcpToolPrefix + $0 }
             }
         } else if toolPolicy.role == .mainAgent {
             // The CLI leaves every other built-in tool out of the session, in all

@@ -29,37 +29,27 @@ struct CloudAgentMailboxView: View {
     }
 
     var body: some View {
-        CloudProfileSheet(title: "Email", action: action) {
-            Form {
-                Section("Mailbox") {
-                    if let record = mailbox?.mailbox {
-                        LabeledContent("Address", value: record.address)
-                        LabeledContent("Status", value: record.status.replacingOccurrences(of: "_", with: " ").capitalized)
-                        if let reason = record.moderationReason { Text(reason) }
-                    }
-                    if mailbox != nil {
-                        Button(mailbox?.mailbox == nil ? "Claim Address…" : "Edit Address…") { sheet = .claim }
-                    }
-                }
-                Section("Inbox and Sent") {
-                    if !loaded { ProgressView() }
-                    if loaded && emails.isEmpty { Text("No emails yet").foregroundStyle(.secondary) }
-                    ForEach(emails, id: \.id) { email in
-                        Button {
-                            sheet = .email(email)
-                        } label: {
-                            LabeledContent(email.subject.isEmpty ? "No subject" : email.subject, value: email.direction.capitalized)
+        VStack(spacing: 0) {
+            if let mailbox, mailbox.mailbox == nil, emails.isEmpty {
+                CloudMailboxClaimSheet(agent: agent, mailbox: mailbox, api: api, onSaved: addressSaved)
+            } else {
+                CloudProfileSheet(title: "Email", action: action) {
+                    Group {
+                        if let mailbox {
+                            mailboxContent(mailbox)
+                        } else if loaded {
+                            ContentUnavailableView {
+                                Label("Mailbox unavailable", systemImage: "icloud.slash")
+                            } actions: {
+                                Button("Retry") { Task { await load() } }
+                            }
+                        } else {
+                            ProgressView("Loading mailbox…")
                         }
-                        .buttonStyle(.plain)
                     }
-                }
-            }
-            .formStyle(.grouped)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItem {
-                    Button("Compose Email", systemImage: "square.and.pencil") { sheet = .compose }
-                        .disabled(mailbox?.mailbox?.status != "active")
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    }
                 }
             }
         }
@@ -68,10 +58,7 @@ struct CloudAgentMailboxView: View {
             switch item {
             case .claim:
                 if let mailbox {
-                    CloudMailboxClaimSheet(agent: agent, mailbox: mailbox, api: api) {
-                        await onUpdated()
-                        await load()
-                    }
+                    CloudMailboxClaimSheet(agent: agent, mailbox: mailbox, api: api, onSaved: addressSaved)
                 }
             case .compose:
                 CloudMailboxComposeSheet(agentID: agent.id, api: api, onSent: load)
@@ -81,7 +68,88 @@ struct CloudAgentMailboxView: View {
         }
     }
 
+    private func mailboxContent(_ info: CloudMailboxInfo) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            CloudAgentSettingsHeader(agent: agent, api: api, subtitle: "Manage this agent’s address and messages.")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Image(systemName: "envelope").font(.title2).foregroundStyle(ClaudeTheme.accentText)
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let record = info.mailbox {
+                            Text(record.address).font(.headline).textSelection(.enabled)
+                            Text(record.status.replacingOccurrences(of: "_", with: " ").capitalized)
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(record.status == "active" ? ClaudeTheme.statusSuccess : ClaudeTheme.statusWarning)
+                        } else {
+                            Text("No email address").font(.headline)
+                        }
+                    }
+                    Spacer()
+                    Button(info.mailbox == nil ? "Claim Address…" : "Edit Address…") { sheet = .claim }
+                }
+                if let reason = info.mailbox?.moderationReason {
+                    Text(reason).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .cloudSettingsCard()
+            HStack {
+                Text("Inbox and Sent").font(.title3.weight(.semibold))
+                Spacer()
+                Button("Compose Email", systemImage: "square.and.pencil") { sheet = .compose }
+                    .buttonStyle(ClaudeAccentButtonStyle())
+                    .disabled(info.mailbox?.status != "active")
+                    .opacity(info.mailbox?.status == "active" ? 1 : 0.45)
+            }
+            if emails.isEmpty {
+                ContentUnavailableView("No emails yet", systemImage: "tray",
+                                       description: Text("Incoming and sent messages will appear here."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(emails) { email in messageRow(email) }
+                    }
+                }
+            }
+        }
+        .padding(22)
+    }
+
+    private func messageRow(_ email: CloudAgentEmailRecord) -> some View {
+        let sent = email.direction == "outbound"
+        return Button {
+            sheet = .email(email)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: sent ? "paperplane" : "tray")
+                    .font(.title3).foregroundStyle(.secondary).frame(width: 28)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(email.subject.isEmpty ? "No subject" : email.subject)
+                        .font(.headline).lineLimit(2)
+                    Text(sent ? "To \(email.toAddresses.joined(separator: ", "))" : "From \(email.fromAddress)")
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Text(email.status.capitalized)
+                    .font(.callout)
+                    .foregroundStyle(email.errorMessage == nil ? Color.secondary : ClaudeTheme.statusError)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .cloudSettingsCard()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func addressSaved() async {
+        await onUpdated()
+        mailbox = nil
+        sheet = nil
+        await load()
+    }
+
     private func load() async {
+        loaded = false
         do {
             async let mailbox = api.mailbox(agentId: agent.id)
             async let emails = api.emails(agentId: agent.id)
@@ -98,38 +166,75 @@ private struct CloudMailboxClaimSheet: View {
     @State private var action = CloudProfileAction()
     @State private var localPart: String
 
-    let agentID: String
-    let domain: String
+    let agent: CloudAgentContact
+    let mailbox: CloudMailboxInfo
     let api: CloudAgentClient
     let onSaved: () async -> Void
 
     init(agent: CloudAgentContact, mailbox: CloudMailboxInfo, api: CloudAgentClient, onSaved: @escaping () async -> Void) {
         _localPart = State(initialValue: mailbox.mailbox?.localPart ?? agent.slug)
-        agentID = agent.id
-        domain = mailbox.domain
+        self.agent = agent
+        self.mailbox = mailbox
         self.api = api
         self.onSaved = onSaved
     }
 
+    private var isNew: Bool { mailbox.mailbox == nil }
+
     var body: some View {
-        CloudProfileSheet(title: "Mailbox Address", action: action) {
-            Form {
-                TextField("Address name", text: $localPart)
-                LabeledContent("Domain", value: domain)
+        CloudProfileSheet(title: isNew ? "Email Address" : "Edit Email Address", action: action) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    CloudAgentSettingsHeader(agent: agent, api: api,
+                                             subtitle: "Choose how people and services can reach this agent.")
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Address name").font(.headline)
+                        HStack(spacing: 8) {
+                            TextField("Address name", text: $localPart)
+                                .textFieldStyle(.roundedBorder)
+                                .controlSize(.large)
+                            Text("@\(mailbox.domain)")
+                                .font(.body.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                        Text("Enter only the part before the @ sign. The domain is fixed.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    .cloudSettingsCard()
+                    HStack(spacing: 14) {
+                        Image(systemName: "envelope")
+                            .font(.title2)
+                            .foregroundStyle(ClaudeTheme.accentText)
+                            .frame(width: 42, height: 42)
+                            .background(ClaudeTheme.accentSubtle, in: RoundedRectangle(cornerRadius: 12))
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Address preview").font(.callout).foregroundStyle(.secondary)
+                            if localPart.contains("@") {
+                                Text("Remove the @ sign and domain.").foregroundStyle(ClaudeTheme.statusWarning)
+                            } else if let name = cloudOptional(localPart) {
+                                Text("\(name)@\(mailbox.domain)").font(.headline).textSelection(.enabled)
+                            } else {
+                                Text("Enter an address name").foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .cloudSettingsCard(highlighted: true)
+                }
+                .padding(22)
             }
-            .formStyle(.grouped)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    Button(isNew ? "Claim Address" : "Save") {
                         guard let localPart = cloudOptional(localPart) else { return }
                         action.perform("Saving email address…") {
-                            _ = try await api.claimMailbox(agentId: agentID, localPart: localPart)
+                            _ = try await api.claimMailbox(agentId: agent.id, localPart: localPart)
                             await onSaved()
-                            dismiss()
                         }
                     }
-                    .disabled(cloudOptional(localPart) == nil)
+                    .disabled(cloudOptional(localPart) == nil || localPart.contains("@"))
                 }
             }
         }

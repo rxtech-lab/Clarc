@@ -8,6 +8,7 @@ import UIKit
 #endif
 
 struct AgentTextBubble: View {
+    @Environment(\.agentMessageSelection) private var selection
     let text: String
     let isOutgoing: Bool
     let isError: Bool
@@ -21,9 +22,11 @@ struct AgentTextBubble: View {
         AgentBubbleInteraction(text: text, isImage: false, ownMessageID: ownMessageID, reactions: reactions, actions: actions, deletion: deletion) {
             bubble
         }
-        .modifier(AgentSwipeToReply(isEnabled: actions != nil) { actions?.reply(text) })
+        .modifier(AgentSwipeToReply(isEnabled: actions != nil && selection?.selected == nil) { actions?.reply(text) })
         .frame(maxWidth: AgentBubbleMetrics.maxWidth, alignment: isOutgoing ? .trailing : .leading)
+        #if os(iOS)
         .accessibilityIdentifier(isOutgoing ? "agent-bubble-outgoing" : "agent-bubble-incoming")
+        #endif
     }
 
     private var bubble: some View {
@@ -47,7 +50,7 @@ struct AgentTextBubble: View {
 
 struct AgentBubbleInteraction<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.requestAgentMessageDeletion) private var requestDeletion
+    @Environment(\.agentMessageSelection) private var selection
     #if os(iOS)
     @Environment(\.presentTapbackPicker) private var presentPicker
     #endif
@@ -59,8 +62,13 @@ struct AgentBubbleInteraction<Content: View>: View {
     var deletion: AgentMessageDeletion? = nil
 
     private var delete: (() -> Void)? {
-        guard let deletion, let requestDeletion else { return nil }
-        return { requestDeletion(deletion) }
+        guard let deletion, let selection, !selection.isDeleting else { return nil }
+        return { selection.requestDeletion(deletion) }
+    }
+
+    private var select: (() -> Void)? {
+        guard let deletion, let selection, !selection.isDeleting else { return nil }
+        return { selection.toggle(deletion) }
     }
 
     @ViewBuilder let content: () -> Content
@@ -82,10 +90,40 @@ struct AgentBubbleInteraction<Content: View>: View {
             }
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0.25), value: reactions)
 
-        interactiveBubble(decoratedBubble)
+        if let deletion, let selection, selection.selected != nil {
+            AgentSelectionRow(selection: selection, deletion: deletion) { decoratedBubble }
+                .accessibilityIdentifier(isImage ? "agent-bubble-image" : ownMessageID == nil ? "agent-bubble-incoming" : "agent-bubble-outgoing")
+        } else {
+            normalBubble(decoratedBubble)
+        }
+    }
+
+    @ViewBuilder private func normalBubble(_ decoratedBubble: some View) -> some View {
+        let accessibleBubble = interactiveBubble(decoratedBubble)
             .accessibilityElement(children: .combine)
             .accessibilityValue(Text(reactions.accessibilityDescription))
             .accessibilityActions { accessibilityButtons }
+
+        #if os(macOS)
+        if isImage {
+            accessibleBubble
+        } else {
+            let bubble = accessibleBubble
+                .accessibilityIdentifier(ownMessageID == nil ? "agent-bubble-incoming" : "agent-bubble-outgoing")
+            if let react = actions?.react {
+                bubble.modifier(DesktopTapback(
+                    isOutgoing: ownMessageID != nil,
+                    selected: reactions.user,
+                    react: { react($0, text, ownMessageID) },
+                    makeMenu: { NSHostingMenu(rootView: menu) }
+                ))
+            } else {
+                bubble
+            }
+        }
+        #else
+        accessibleBubble
+        #endif
     }
 
     @ViewBuilder private func interactiveBubble(_ decoratedBubble: some View) -> some View {
@@ -95,7 +133,7 @@ struct AgentBubbleInteraction<Content: View>: View {
                 .contentShape(Rectangle())
                 .highPriorityGesture(LongPressGesture(minimumDuration: 0.35).onEnded { _ in
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    presentPicker(AgentTapbackSelection(text: text, preview: AnyView(decoratedBubble), isImage: isImage, ownMessageID: ownMessageID, reactions: reactions, actions: actions, delete: delete))
+                    presentPicker(AgentTapbackSelection(text: text, preview: AnyView(decoratedBubble), isImage: isImage, ownMessageID: ownMessageID, reactions: reactions, actions: actions, select: select, delete: delete))
                 })
         } else {
             decoratedBubble.contextMenu { menu }
@@ -106,6 +144,7 @@ struct AgentBubbleInteraction<Content: View>: View {
     }
 
     @ViewBuilder private var accessibilityButtons: some View {
+        if let select { Button("Select Messages", action: select) }
         if let delete { Button("Delete", role: .destructive, action: delete) }
         if let actions {
             if !isImage { Button("Reply") { actions.reply(text) } }
@@ -148,11 +187,148 @@ struct AgentBubbleInteraction<Content: View>: View {
             }
             Button("Copy", systemImage: "doc.on.doc") { copyToPasteboard(text) }
         }
+        if let select { Button("Select Messages", systemImage: "checkmark.circle", action: select) }
         if let delete { Button("Delete", systemImage: "trash", role: .destructive, action: delete) }
     }
 }
 
 #if os(macOS)
+private struct DesktopTapback: ViewModifier {
+    let isOutgoing: Bool
+    let selected: AgentTapback?
+    let react: (AgentTapback?) -> Void
+    let makeMenu: () -> NSMenu
+    @State private var hovering = false
+    @State private var showingPicker = false
+    @State private var hoveredReaction: AgentTapback?
+    @State private var escapeMonitor: Any?
+
+    func body(content: Content) -> some View {
+        let edge: Edge.Set = isOutgoing ? .leading : .trailing
+        let width: CGFloat = 38
+        content
+            .contentShape(.rect)
+            .background {
+                BubbleClicks(makeMenu: makeMenu) { showingPicker = true }
+            }
+            // Use the row's opposite inset for a continuous hover target without reflowing the text.
+            .padding(edge, width)
+            .overlay(alignment: isOutgoing ? .leading : .trailing) {
+                Button {
+                    showingPicker.toggle()
+                } label: {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(showingPicker ? AgentBubblePalette.outgoing : ClaudeTheme.textSecondary)
+                        .frame(width: 30, height: 30)
+                        .background(ClaudeTheme.surfaceSecondary, in: Circle())
+                        .frame(width: width, height: width)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("Tapback")
+                .accessibilityLabel("Tapback")
+                .accessibilityIdentifier("agent-tapback-button")
+                .opacity(hovering || showingPicker ? 1 : 0)
+                .popover(isPresented: $showingPicker, arrowEdge: .bottom) {
+                    picker
+                }
+            }
+            .contentShape(.rect)
+            .onHover { hovering = $0 }
+            .padding(edge, -width)
+    }
+
+    private var picker: some View {
+        HStack(spacing: 2) {
+            ForEach(AgentTapback.allCases) { tapback in
+                let isSelected = selected == tapback
+                Button {
+                    showingPicker = false
+                    react(isSelected ? nil : tapback)
+                } label: {
+                    Text(tapback.emoji)
+                        .font(.system(size: 22))
+                        .frame(width: 38, height: 38)
+                        .background {
+                            if isSelected {
+                                Circle().fill(AgentBubblePalette.outgoing)
+                            } else if hoveredReaction == tapback {
+                                Circle().fill(.primary.opacity(0.09))
+                            }
+                        }
+                        .contentShape(.rect)
+                }
+                .help(Text(tapback.accessibilityName))
+                .accessibilityLabel(Text(tapback.accessibilityName))
+                .accessibilityIdentifier("agent-tapback-\(tapback.rawValue)")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .onHover { inside in
+                    if inside { hoveredReaction = tapback }
+                    else if hoveredReaction == tapback { hoveredReaction = nil }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(6)
+        .onAppear {
+            // The composer can keep keyboard focus while the popover is open.
+            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 53 else { return event }
+                showingPicker = false
+                return nil
+            }
+        }
+        .onDisappear {
+            if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+            escapeMonitor = nil
+            hoveredReaction = nil
+        }
+    }
+}
+
+/// Selectable Markdown handles mouse events before a parent SwiftUI gesture.
+/// Use the visible bubble bounds even when a fast click arrives before hover.
+private struct BubbleClicks: NSViewRepresentable {
+    let makeMenu: () -> NSMenu
+    let open: () -> Void
+
+    func makeNSView(context: Context) -> Observer { Observer() }
+
+    func updateNSView(_ view: Observer, context: Context) {
+        view.clicks = self
+    }
+
+    static func dismantleNSView(_ view: Observer, coordinator: ()) {
+        if let monitor = view.monitor { NSEvent.removeMonitor(monitor) }
+    }
+
+    final class Observer: NSView {
+        var clicks: BubbleClicks?
+        var monitor: Any?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                let contextual = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
+                guard contextual || event.clickCount == 2,
+                      let self, let clicks, let window, event.window === window, !isHiddenOrHasHiddenAncestor,
+                      visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return event }
+                if contextual {
+                    NSMenu.popUpContextMenu(clicks.makeMenu(), with: event, for: self)
+                } else {
+                    clicks.open()
+                }
+                return nil
+            }
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
 private extension AgentTapback {
     /// A native menu palette uses the button's image for its icon.
     var menuImage: NSImage {
@@ -190,6 +366,7 @@ struct AgentTapbackSelection {
     let ownMessageID: UUID?
     let reactions: AgentBubbleReactions
     let actions: AgentConversationActions
+    let select: (() -> Void)?
     let delete: (() -> Void)?
 }
 
@@ -262,8 +439,12 @@ struct AgentTapbackPicker: View {
                         Divider()
                         menuButton("Copy", icon: "doc.on.doc") { copyToPasteboard(selection.text) }
                     }
-                    if let delete = selection.delete {
+                    if let select = selection.select {
                         if !selection.isImage { Divider() }
+                        menuButton("Select Messages", icon: "checkmark.circle", action: select)
+                    }
+                    if let delete = selection.delete {
+                        Divider()
                         menuButton("Delete", icon: "trash", role: .destructive, action: delete)
                     }
                 }

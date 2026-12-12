@@ -18,6 +18,7 @@ extension ClaudeCodeServer {
     func send(
         streamId: UUID,
         prompt: String,
+        images: [BackendSendRequest.Image] = [],
         cwd: String,
         sessionId: String? = nil,
         model: String? = nil,
@@ -51,6 +52,7 @@ extension ClaudeCodeServer {
                     try await self.spawnProcess(
                         streamId: streamId,
                         prompt: prompt,
+                        images: images,
                         cwd: cwd,
                         sessionId: sessionId,
                         model: model,
@@ -199,7 +201,7 @@ extension ClaudeCodeServer {
                 }
                 // 500ms is a balance: short enough to catch transient ppid links before
                 // an intermediate parent dies and reparenting hides the child, while not
-                // burning measurable CPU on the `ps` invocation (~5ms per snapshot).
+                // burning measurable CPU on the libproc process-table snapshot.
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }
@@ -283,7 +285,7 @@ extension ClaudeCodeServer {
     /// Find every descendant pid of `root` (not including `root`). Combines two
     /// strategies for maximum coverage:
     ///
-    /// 1. **Parent walk** — BFS via `ps -Ao pid,ppid`. Catches everything reachable
+    /// 1. **Parent walk** — BFS over libproc ppid links. Catches everything reachable
     ///    through ppid links from `root`. Works for live, non-reparented trees but
     ///    breaks once an intermediate parent dies and its children are reparented
     ///    to launchd (ppid=1).
@@ -297,31 +299,11 @@ extension ClaudeCodeServer {
     /// returned an error). Callers should capture `sid` while the root is alive,
     /// since `getsid()` on a reaped pid returns -1.
     static func descendantPids(of root: pid_t, sid: pid_t) -> [pid_t] {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/ps")
-        proc.arguments = ["-Ao", "pid,ppid"]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-            proc.waitUntilExit()
-        } catch {
-            return []
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        guard let text = String(data: data, encoding: .utf8) else { return [] }
-
-        var childrenByParent: [pid_t: [pid_t]] = [:]
-        var allPids: [pid_t] = []
-        for line in text.split(separator: "\n").dropFirst() {
-            let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            guard parts.count >= 2,
-                  let pid = pid_t(parts[0]),
-                  let ppid = pid_t(parts[1]) else { continue }
-            childrenByParent[ppid, default: []].append(pid)
-            allPids.append(pid)
-        }
+        // Read the process table in-process. Spawning `ps` and waiting for it
+        // before draining its pipe deadlocked once the table exceeded the 64 KB
+        // pipe buffer (~5k processes), parking a concurrency thread per stream.
+        let childrenByParent = ProcessTreeProbe.buildProcessChildrenMap()
+        let allPids = childrenByParent.values.flatMap { $0 }
 
         var result = Set<pid_t>()
 
@@ -361,6 +343,7 @@ extension ClaudeCodeServer {
     func spawnProcess(
         streamId: UUID,
         prompt: String,
+        images: [BackendSendRequest.Image] = [],
         cwd: String,
         sessionId: String?,
         model: String?,
@@ -435,9 +418,7 @@ extension ClaudeCodeServer {
             "type": "user",
             "message": [
                 "role": "user",
-                "content": [
-                    ["type": "text", "text": prompt]
-                ]
+                "content": images.map(\.claudeInput) + [["type": "text", "text": prompt]]
             ]
         ]
         try Self.writeJSONLine(userMessage, to: stdinHandle)

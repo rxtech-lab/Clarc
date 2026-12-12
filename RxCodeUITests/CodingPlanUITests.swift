@@ -49,11 +49,12 @@ final class CodingPlanUITests: XCTestCase {
         paste(text as NSString, in: field, matching: NSPredicate(format: "value == %@", text))
     }
 
-    func launchFixture(holdImplementationProbe: Bool = false, environment: [String: String] = [:]) throws {
+    func launchFixture(holdImplementationProbe: Bool = false, benchmark: Bool = false, projectID: String = UUID().uuidString,
+                       environment: [String: String] = [:]) throws {
         continueAfterFailure = false
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
-        let projectID = UUID().uuidString
+        if benchmark { try initializeBenchmarkProject(at: repo) }
         var clientArguments = ["-u", "-c", Self.acpClient, finishDraft.path]
         if holdImplementationProbe {
             clientArguments.append(implementationProbeGate.path)
@@ -64,7 +65,7 @@ final class CodingPlanUITests: XCTestCase {
             "launch": ["binary": ["path": "/usr/bin/python3", "args": clientArguments, "env": [:]]],
             "models": ["fixture-model", "alternate-model"], "extraArgs": [], "extraEnv": [:]
         ]
-        if holdImplementationProbe { config["modelEnvVar"] = "RXCODE_PLAN_FIXTURE_MODEL" }
+        if holdImplementationProbe || benchmark { config["modelEnvVar"] = "RXCODE_PLAN_FIXTURE_MODEL" }
         try JSONSerialization.data(withJSONObject: [config]).write(to: support.appendingPathComponent("acp_clients.json"))
         try JSONSerialization.data(withJSONObject: [["id": projectID, "name": "Test Repository", "path": repo.path]])
             .write(to: support.appendingPathComponent("projects.json"))
@@ -430,6 +431,36 @@ final class CodingPlanUITests: XCTestCase {
         XCTAssertTrue(historyRow.exists)
         XCTAssertTrue(text(title, in: projects).exists)
         XCTAssertFalse(text("Interrupted", in: app).exists)
+    }
+
+    func testReopenInterruptedPlanFromProjectSidebarWithGoalTranscript() throws {
+        let projectID = UUID().uuidString
+        try launchFixture(projectID: projectID, environment: [
+            "RXCODE_DESIGN_PLAN": UUID().uuidString,
+            "RXCODE_INTERRUPTED_PLAN_PROJECT": projectID
+        ])
+        app.terminate()
+        app.launch()
+        app.activate()
+        let expand = app.buttons["Expand chats in Test Repository"]
+        let collapse = app.buttons["Collapse chats in Test Repository"]
+        XCTAssertTrue(app.buttons["general-route-agents"].waitForExistence(timeout: 25))
+        if expand.exists { expand.click() }
+        XCTAssertTrue(collapse.waitForExistence(timeout: 5))
+        let projects = app.scrollViews.containing(.button, identifier: "Collapse chats in Test Repository").firstMatch
+        let row = text("Plan backups", in: projects)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let ok = app.buttons["OK"].firstMatch
+        if ok.waitForExistence(timeout: 3) { ok.click() }
+        XCTAssertTrue(control("coding-plan-workspace").waitForExistence(timeout: 10))
+        XCTAssertTrue(control("coding-plan-versions").exists)
+        XCTAssertTrue(app.buttons["coding-plan-resume"].exists)
+        XCTAssertFalse(app.textViews["chat-input-text-view"].exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Reopened interrupted project plan"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 
     func testReopenSavedPlanFromHistoryWithoutChatTranscript() throws {

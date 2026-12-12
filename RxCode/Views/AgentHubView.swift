@@ -1,3 +1,5 @@
+import AgentManagementUI
+import RxAgentManagement
 import RxAuthSwift
 import RxCodeChatKit
 import RxCodeCore
@@ -19,16 +21,26 @@ struct AgentHubView: View {
     @State private var cloud = DesktopCloudAgentDirectory()
     @State private var cloudSheet: CloudSheet?
     @State private var cloudError: String?
+    @State private var projectGroupSheet: GroupDestination?
+    @State private var needsProject = false
+
+    private struct GroupDestination: Identifiable {
+        let projectID: UUID
+        let groupID: UUID?
+        var id: UUID { groupID ?? projectID }
+    }
 
     private enum CloudSheet: Identifiable {
         case newAgent, newGroup, signIn
         case edit(CloudAgentContact)
+        case setup(CloudAgentContact)
 
         var id: String {
             switch self {
             case .newAgent: "new-agent"
             case .newGroup: "new-group"
             case .signIn: "sign-in"
+            case .setup(let contact): "setup-\(contact.id)"
             case .edit(let contact): "edit-\(contact.id)"
             }
         }
@@ -51,6 +63,7 @@ struct AgentHubView: View {
                     page: selection,
                     onNew: newAgent,
                     onNewCloud: { cloudSheet = .newAgent },
+                    onGroup: openProjectGroup,
                     onEdit: { draft = $0 },
                     onDelete: { deleting = $0 },
                     onRemoteAccess: { showsRemoteAccess = true },
@@ -106,6 +119,17 @@ struct AgentHubView: View {
         }
         .sheet(item: $draft) { profile in AgentProfileEditor(profile: profile) }
         .sheet(isPresented: $showsRemoteAccess) { AgentRemoteAccessView() }
+        .sheet(item: $projectGroupSheet) { target in
+            ProjectGroupView(projectID: target.projectID, projects: state.projects,
+                             members: state.localGroupMembers + state.groupContacts,
+                             groups: state.localGroups + state.cloudGroups,
+                             creating: target.groupID == nil, opening: target.groupID, submit: state.performGroupCommand)
+        }
+        .alert("Open a project first", isPresented: $needsProject) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Open a project to create a group for its agents.")
+        }
         .sheet(item: $cloudSheet) { sheet in cloudSheetContent(sheet) }
         .confirmationDialog(
             "Delete agent and its schedules, memory, and jobs?",
@@ -156,7 +180,8 @@ struct AgentHubView: View {
                 onSelectCloud: openCloudConversation,
                 onEditCloud: { cloudSheet = .edit($0) },
                 onRetryAvatar: retryAvatar,
-                onSelectGroup: { selectPage(.cloudConversation($0.id)) }
+                onSelectGroup: { selectPage(.cloudConversation($0.id)) },
+                onEditLocal: { draft = $0 }
             )
         case .cloudConversation(let id):
             if let api = cloudAPI, let conversation = cloud.conversation(id) {
@@ -237,7 +262,12 @@ struct AgentHubView: View {
         } else if let api = cloudAPI {
             switch sheet {
             case .newAgent:
-                CloudAgentProfileEditor(agent: nil, api: api, onSaved: { await cloud.refresh() })
+                CloudAgentProfileEditor(agent: nil, api: api, onSaved: { await cloud.refresh() },
+                                        onCreated: { [account = cloudAccountID] agent in
+                    if account == cloudAccountID { cloudSheet = .setup(agent) }
+                })
+            case .setup(let agent):
+                CloudAgentSetupView(agent: agent, api: api, onUpdated: { await cloud.refresh() })
             case .edit(let contact):
                 CloudAgentProfileEditor(agent: contact, api: api, onSaved: { await cloud.refresh() })
             case .newGroup:
@@ -250,6 +280,15 @@ struct AgentHubView: View {
                 EmptyView()
             }
         }
+    }
+
+    private func openProjectGroup(_ group: ProjectGroup?) {
+        let current = state.projects.first { $0.id == window.selectedProject?.id }
+        guard let projectID = group?.projectID ?? current?.id ?? state.projects.first?.id else {
+            if cloudAPI != nil { cloudSheet = .newGroup } else { needsProject = true }
+            return
+        }
+        projectGroupSheet = GroupDestination(projectID: projectID, groupID: group?.id)
     }
 
     private func openCloudConversation(_ contact: CloudAgentContact) {
@@ -393,6 +432,7 @@ struct AgentHubSidebar: View {
     @Binding var page: AgentHubPage
     let onNew: () -> Void
     let onNewCloud: () -> Void
+    let onGroup: (ProjectGroup?) -> Void
     let onEdit: (AgentProfile) -> Void
     let onDelete: (AgentProfile) -> Void
     let onRemoteAccess: () -> Void
@@ -434,30 +474,25 @@ struct AgentHubSidebar: View {
                     .font(.system(size: ClaudeTheme.size(14), weight: .semibold))
                     .foregroundStyle(ClaudeTheme.textPrimary)
                 Spacer()
-                if cloud != nil {
-                    Menu {
+                Menu {
+                    if cloud != nil {
                         Button("Cloud Agent", systemImage: "cloud", action: onNewCloud)
-                        Button("Local Agent", systemImage: "desktopcomputer", action: onNew)
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: ClaudeTheme.size(13), weight: .medium))
-                            .foregroundStyle(ClaudeTheme.textSecondary)
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("New Agent")
-                    .accessibilityLabel("New Agent")
-                } else {
-                    Button(action: onNew) {
-                        Image(systemName: "plus")
-                            .font(.system(size: ClaudeTheme.size(13), weight: .medium))
-                            .foregroundStyle(ClaudeTheme.textSecondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("New Agent")
-                    .accessibilityLabel("New Agent")
+                    Button("Local Agent", systemImage: "desktopcomputer", action: onNew)
+                    Divider()
+                    Button("New Group", systemImage: "person.2.badge.plus") { onGroup(nil) }
+                        .accessibilityIdentifier("agents-new-group")
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: ClaudeTheme.size(13), weight: .medium))
+                        .foregroundStyle(ClaudeTheme.textSecondary)
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("New Agent or Group")
+                .accessibilityLabel("New Agent or Group")
+                .accessibilityIdentifier("agents-add-menu")
             }
             .padding(.horizontal, 14)
             .frame(height: AgentHubLayout.headerHeight)
@@ -467,8 +502,6 @@ struct AgentHubSidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     navigationRow(.team, title: "Team", systemImage: "person.3.sequence.fill", badge: activeCollaborations)
-                    navigationRow(.conversations, title: "Conversations", systemImage: "bubble.left.and.bubble.right", badge: 0)
-                        .accessibilityIdentifier("agents-conversations")
 
                     sectionHeader("Agents")
                     if state.agentProfiles.isEmpty && cloudContacts.isEmpty && unmatchedCloudDirect.isEmpty {
@@ -494,8 +527,17 @@ struct AgentHubSidebar: View {
                         cloudConversationRow(conversation, systemImage: "bubble.left")
                     }
 
-                    if !cloudGroups.isEmpty {
+                    let projectGroups = state.localGroups + state.cloudGroups
+                    if !cloudGroups.isEmpty || !projectGroups.isEmpty {
                         sectionHeader("Groups")
+                        ForEach(projectGroups) { group in
+                            Button { onGroup(group) } label: {
+                                rowLabel(title: LocalizedStringKey(group.title), systemImage: "person.2.fill", badge: 0, selected: false)
+                            }
+                            .buttonStyle(.plain)
+                            .help(state.projects.first { $0.id == group.projectID }?.name ?? group.title)
+                            .accessibilityIdentifier("agents-project-group-\(group.id)")
+                        }
                         ForEach(cloudGroups) { conversation in
                             cloudGroupRow(conversation)
                         }
@@ -514,40 +556,61 @@ struct AgentHubSidebar: View {
     }
 
     private func cloudAgentRow(_ contact: CloudAgentContact, api: CloudAgentClient) -> some View {
-        let selected = isSelected(cloudContact: contact)
-        let subtitle = cloudSubtitle(contact)
-        return Button { onSelectCloud(contact) } label: {
-            HStack(spacing: 10) {
-                DesktopCloudAgentAvatar(contact: contact, api: api, size: 34)
+        var operations = AgentOperations()
+        operations.register(.editAgent) { onEditCloud(contact) }
+        return profileRow(contact.managedAgent(api: api, operations: operations),
+                          subtitle: cloudSubtitle(contact), selected: isSelected(cloudContact: contact),
+                          identifier: "cloud-agent-profile-\(contact.name)", select: { onSelectCloud(contact) }) {
+            DesktopCloudTag()
+        } extraActions: {
+            if contact.avatarStatus == "failed" && contact.allows(.editAgent) {
+                Button("Retry Portrait") { onRetryAvatar(contact) }
+            }
+        }
+    }
+
+    private func profileRow<Tag: View, Extra: View>(
+        _ agent: any AgentInterface, subtitle: String?, selected: Bool, identifier: String,
+        activity: AgentActivity = .idle, tint: Color? = nil, jobs: Int = 0,
+        select: @escaping () -> Void, @ViewBuilder tag: () -> Tag, @ViewBuilder extraActions: () -> Extra
+    ) -> some View {
+        HStack(spacing: 10) {
+            AgentEditAvatar(agent, size: 34, pose: activity.avatarPose, tint: tint ?? ClaudeTheme.accent,
+                            status: activity.avatarStatus, animated: selected || activity != .idle)
+            Button(action: select) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(contact.name)
+                        Text(agent.name)
                             .font(.system(size: ClaudeTheme.size(13), weight: .medium))
                             .foregroundStyle(ClaudeTheme.textPrimary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        DesktopCloudTag()
+                        tag()
                     }
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.system(size: ClaudeTheme.size(11)))
-                            .foregroundStyle(ClaudeTheme.textTertiary)
-                            .lineLimit(1)
+                    HStack(spacing: 6) {
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.system(size: ClaudeTheme.size(11)))
+                                .foregroundStyle(activity == .idle ? ClaudeTheme.textTertiary : ClaudeTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+                        if jobs > 0 {
+                            Spacer(minLength: 4)
+                            countBadge(jobs)
+                        }
                     }
                 }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall).fill(selected ? ClaudeTheme.sidebarItemSelected : .clear))
-            .contentShape(Rectangle())
+            .accessibilityIdentifier(identifier)
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall).fill(selected ? ClaudeTheme.sidebarItemSelected : .clear))
         .buttonStyle(.plain)
-        .accessibilityIdentifier("cloud-agent-profile-\(contact.name)")
         .contextMenu {
-            Button("Edit Agent…") { onEditCloud(contact) }
-            if contact.avatarStatus == "failed" {
-                Button("Retry Portrait") { onRetryAvatar(contact) }
-            }
+            AgentActionList(agent)
+            extraActions()
         }
     }
 
@@ -698,45 +761,17 @@ struct AgentHubSidebar: View {
     }
 
     private func agentRow(_ agent: AgentProfile) -> some View {
-        let selected = page == .agent(agent.id)
         let activity = state.agentActivity(agent.id)
-        let activeJobs = state.agentJobs(for: agent.id).filter(\.status.isActive).count
-        return Button { page = .agent(agent.id) } label: {
-            HStack(spacing: 10) {
-                AgentAvatarView(agent: agent, activity: activity, size: 34, animated: selected || activity != .idle)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(agent.displayName)
-                            .font(.system(size: ClaudeTheme.size(13), weight: .medium))
-                            .foregroundStyle(ClaudeTheme.textPrimary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        DesktopLocalTag()
-                    }
-                    HStack(spacing: 6) {
-                        Text(subtitle(agent, activity: activity))
-                            .font(.system(size: ClaudeTheme.size(11)))
-                            .foregroundStyle(activity == .idle ? ClaudeTheme.textTertiary : ClaudeTheme.textSecondary)
-                            .lineLimit(1)
-                        if activeJobs > 0 {
-                            Spacer(minLength: 4)
-                            countBadge(activeJobs)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall).fill(selected ? ClaudeTheme.sidebarItemSelected : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("agent-profile-\(agent.displayName)")
-        .contextMenu {
-            Button("Edit Agent…") { onEdit(agent) }
-            Divider()
-            Button("Delete Agent…", role: .destructive) { onDelete(agent) }
-        }
+        var operations = AgentOperations()
+        operations.register(.editAgent) { onEdit(agent) }
+        operations.register(.deleteAgent) { onDelete(agent) }
+        return profileRow(agent.managedAgent(operations: operations), subtitle: subtitle(agent, activity: activity),
+                          selected: page == .agent(agent.id), identifier: "agent-profile-\(agent.displayName)",
+                          activity: activity, tint: Color(hex: agent.colorHex),
+                          jobs: state.agentJobs(for: agent.id).filter(\.status.isActive).count,
+                          select: { page = .agent(agent.id) }) {
+            DesktopLocalTag()
+        } extraActions: { EmptyView() }
     }
 
     private func subtitle(_ agent: AgentProfile, activity: AgentActivity) -> String {

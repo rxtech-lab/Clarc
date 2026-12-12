@@ -1,10 +1,12 @@
+import AgentManagementUI
+import RxAgentManagement
 import RxCodeCore
 import RxCodeChatKit
 import SwiftUI
 
 struct FlowcyAgentView: View {
-    private enum Destination: Hashable {
-        case conversation(String)
+    enum Destination: Hashable {
+        case conversation(CloudConversation)
         case earlier(UUID)
     }
 
@@ -15,63 +17,96 @@ struct FlowcyAgentView: View {
 
     @Environment(FlowcyAgentState.self) private var agent
     @Environment(\.scenePhase) private var scenePhase
-    @State private var destination: Destination?
+    let macAgents: [MobileAssistantPicker.Item]
+    let desktopName: String?
+    let selectedID: UUID?
+    let onSelectMac: (UUID) -> Void
+    let onNewMac: () -> Void
+    let onOpen: (Destination) -> Void
+
+    private var matchingMacAgents: [MobileAssistantPicker.Item] {
+        macAgents.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
+    }
+
     @State private var creation: Creation?
-    @State private var createdGroup: String?
+    @State private var afterCreation: (() -> Void)?
+    @State private var search = ""
     @State private var action = FlowcyCloudAction()
 
     private var needsAvatarRefresh: Bool {
         scenePhase == .active && agent.cloudContacts.contains { ["queued", "generating"].contains($0.avatarStatus) }
     }
 
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var contacts: [CloudAgentContact] {
+        agent.cloudContacts.filter { contact in
+            query.isEmpty || [contact.name, contact.slug, contact.bio, contact.mailbox?.address]
+                .contains { $0?.localizedStandardContains(query) == true }
+        }
+    }
+
+    private var groups: [CloudConversation] {
+        agent.cloudGroups.filter { group in
+            query.isEmpty || group.mobileTitle.localizedStandardContains(query)
+                || group.agentMembers.contains { $0.name.localizedStandardContains(query) }
+        }
+    }
+
+    private var earlierChats: [FlowcyConversation] {
+        agent.earlierChats.filter { query.isEmpty || $0.displayTitle.localizedStandardContains(query) }
+    }
+
     var body: some View {
         Group {
-            if agent.cloudContacts.isEmpty && agent.cloudGroups.isEmpty && agent.earlierChats.isEmpty {
+            if macAgents.isEmpty && agent.cloudContacts.isEmpty && agent.cloudGroups.isEmpty && agent.earlierChats.isEmpty {
                 emptyDirectory
+            } else if matchingMacAgents.isEmpty && contacts.isEmpty && groups.isEmpty && earlierChats.isEmpty {
+                ContentUnavailableView.search(text: query)
             } else {
                 directory
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle("Cloud Agents")
+        .navigationTitle("Agents")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "Search agents and chats")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("New Agent", systemImage: "person.badge.plus") { startCreation(.agent) }
-                    Button("New Group", systemImage: "person.2.badge.plus") { startCreation(.group) }
-                        .disabled(agent.cloudContacts.isEmpty)
-                } label: {
-                    Label("Create", systemImage: "plus")
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("New Group Chat", systemImage: "person.3") { startCreation(.group) }
+                    .disabled(agent.cloudContacts.isEmpty)
+                if desktopName != nil {
+                    Menu("New Agent", systemImage: "plus") {
+                        Button("New Mac Agent", systemImage: "desktopcomputer") {
+                            MobileHaptics.buttonTap()
+                            onNewMac()
+                        }
+                        Button("New Cloud Agent", systemImage: "cloud") { startCreation(.agent) }
+                            .accessibilityIdentifier("new-cloud-agent")
+                    }
+                } else {
+                    Button("New Cloud Agent", systemImage: "plus") { startCreation(.agent) }
+                        .accessibilityIdentifier("new-cloud-agent")
                 }
             }
         }
         .sheet(item: $creation, onDismiss: {
-            if let createdGroup {
-                self.createdGroup = nil
-                destination = .conversation(createdGroup)
-            }
+            let next = afterCreation
+            afterCreation = nil
+            next?()
         }) { creation in
             switch creation {
             case .agent:
-                FlowcyNewCloudAgentSheet()
-                    .mobileSheetPresentation([.large])
+                FlowcyNewCloudAgentSheet { contact in
+                    afterCreation = { open(contact) }
+                }
+                .mobileSheetPresentation([.large])
             case .group:
-                FlowcyNewCloudGroupSheet { createdGroup = $0.id }
-                    .mobileSheetPresentation([.large])
-            }
-        }
-        .navigationDestination(item: $destination) { destination in
-            switch destination {
-            case .conversation(let id):
-                if let conversation = (agent.cloudGroups + agent.cloudDirectConversations).first(where: { $0.id == id }) {
-                    FlowcyCloudChatView(conversation: conversation)
-                        .id(id)
+                FlowcyNewCloudGroupSheet { group in
+                    afterCreation = { onOpen(.conversation(group)) }
                 }
-            case .earlier(let id):
-                if let conversation = agent.earlierChat(id: id) {
-                    FlowcyEarlierChatView(conversation: conversation)
-                        .id(id)
-                }
+                .mobileSheetPresentation([.large])
             }
         }
         .task(id: agent.activeAccountID) {
@@ -85,9 +120,9 @@ struct FlowcyAgentView: View {
             }
         }
         .onChange(of: agent.activeAccountID) {
-            destination = nil
             creation = nil
-            createdGroup = nil
+            search = ""
+            afterCreation = nil
             action = FlowcyCloudAction()
         }
         .flowcyCloudFeedback(action)
@@ -107,11 +142,11 @@ struct FlowcyAgentView: View {
             }
         } else {
             ContentUnavailableView {
-                Label("No Cloud Agents", systemImage: "person.crop.circle.badge.plus")
+                Label("No Agents", systemImage: "person.crop.circle.badge.plus")
             } description: {
-                Text("Create an agent to start a cloud conversation.")
+                Text("Create an agent to start a conversation.")
             } actions: {
-                Button("New Agent") { startCreation(.agent) }
+                Button("New Cloud Agent") { startCreation(.agent) }
             }
         }
     }
@@ -126,64 +161,69 @@ struct FlowcyAgentView: View {
                     Text(error).font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            Section("Contacts") {
-                if agent.cloudContacts.isEmpty {
-                    Text("No cloud contacts").foregroundStyle(.secondary)
-                }
-                ForEach(agent.cloudContacts) { contact in
-                    HStack {
-                        Button {
-                            action.run("Opening chat…") {
-                                let conversation = try await agent.openCloudContact(contact)
-                                destination = .conversation(conversation.id)
+            if !matchingMacAgents.isEmpty || !contacts.isEmpty {
+                Section {
+                    ForEach(matchingMacAgents) { item in
+                        macAgentRow(item)
+                    }
+                    ForEach(contacts) { contact in
+                        HStack {
+                            Button {
+                                open(contact)
+                            } label: {
+                                FlowcyCloudContactRow(contact: contact, conversation: agent.directConversation(for: contact))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
-                        } label: {
-                            FlowcyCloudContactRow(contact: contact)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        if contact.avatarStatus == "failed" {
-                            Button("Retry", systemImage: "arrow.clockwise") {
-                                action.run("Queuing portrait…") { try await agent.retryCloudAvatar(for: contact) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("cloud-agent-\(contact.id)")
+                            if contact.avatarStatus == "failed" && contact.allows(.editAgent) {
+                                Button("Retry", systemImage: "arrow.clockwise") {
+                                    action.run("Queuing portrait…") { try await agent.retryCloudAvatar(for: contact) }
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Retry portrait for \(contact.name)")
                             }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Retry portrait for \(contact.name)")
                         }
                     }
                 }
             }
-            Section("Groups") {
-                if agent.cloudGroups.isEmpty {
-                    Text("No group chats").foregroundStyle(.secondary)
-                }
-                ForEach(agent.cloudGroups) { group in
-                    Button {
-                        MobileHaptics.buttonTap()
-                        destination = .conversation(group.id)
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(group.mobileTitle)
-                                Text(group.agentMembers.map(\.name).joined(separator: ", "))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        } icon: {
-                            Image(systemName: "person.2")
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                    .accessibilityIdentifier("flowcy-cloud-group-\(group.id)")
-                }
-            }
-            if !agent.earlierChats.isEmpty {
-                Section("Earlier chats") {
-                    ForEach(agent.earlierChats) { conversation in
+            if !groups.isEmpty {
+                Section("Group Chats") {
+                    ForEach(groups) { group in
                         Button {
                             MobileHaptics.buttonTap()
-                            destination = .earlier(conversation.id)
+                            onOpen(.conversation(group))
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "person.2")
+                                    .foregroundStyle(.tint)
+                                    .frame(width: 44, height: 44)
+                                    .background(.tint.opacity(0.12), in: Circle())
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(group.mobileTitle).font(.headline)
+                                    Text(group.agentMembers.map(\.name).joined(separator: ", "))
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .padding(.vertical, 3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("flowcy-cloud-group-\(group.id)")
+                    }
+                }
+            }
+            if !earlierChats.isEmpty {
+                Section("Earlier chats") {
+                    ForEach(earlierChats) { conversation in
+                        Button {
+                            MobileHaptics.buttonTap()
+                            onOpen(.earlier(conversation.id))
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(conversation.displayTitle).foregroundStyle(.primary)
@@ -198,7 +238,34 @@ struct FlowcyAgentView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .accessibilityIdentifier("assistant-picker-list")
         .refreshable { await agent.loadCloudDirectory() }
+    }
+
+    private func macAgentRow(_ item: MobileAssistantPicker.Item) -> some View {
+        Button {
+            onSelectMac(item.id)
+        } label: {
+            MobileAgentDirectoryRow(name: item.name, origin: "Local", subtitle: desktopName) {
+                item.avatar(size: 44)
+            } trailing: {
+                if selectedID == item.id {
+                    Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true)
+                }
+            } detail: { EmptyView() }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.name)
+        .accessibilityValue(desktopName ?? "")
+        .accessibilityAddTraits(selectedID == item.id ? .isSelected : [])
+    }
+
+    private func open(_ contact: CloudAgentContact) {
+        action.run("Opening chat…") {
+            let conversation = try await agent.openCloudContact(contact)
+            onOpen(.conversation(conversation))
+        }
     }
 
     private func reload() {
@@ -208,6 +275,7 @@ struct FlowcyAgentView: View {
 
     private func startCreation(_ type: Creation) {
         MobileHaptics.buttonTap()
+        search = ""
         creation = type
     }
 }
@@ -215,64 +283,70 @@ struct FlowcyAgentView: View {
 struct FlowcyCloudContactRow: View {
     @Environment(FlowcyAgentState.self) private var agent
     let contact: CloudAgentContact
-    @State private var avatar: UIImage?
+    var conversation: CloudConversation?
+
+    private var lastMessageDate: Date? {
+        guard let timestamp = conversation?.lastMessageAt else { return nil }
+        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        return (try? fractional.parse(timestamp)) ?? (try? Date.ISO8601FormatStyle().parse(timestamp))
+    }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Group {
-                if let avatar {
-                    Image(uiImage: avatar)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Text(contact.initials)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.tint)
-                }
+        MobileAgentDirectoryRow(name: contact.name, origin: "Cloud",
+                                subtitle: contact.mailbox?.address ?? contact.bio ?? "@\(contact.slug)") {
+            AgentManagementUI.AgentAvatarView(
+                avatar: contact.managedAgent(api: agent.cloudTransport as? CloudAgentClient).avatar,
+                size: 44, animated: false, status: contact.status == "active" ? .green : nil
+            )
+        } trailing: {
+            if let date = lastMessageDate {
+                Text(Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened)
+                     : date.formatted(date: .abbreviated, time: .omitted))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .frame(width: 44, height: 44)
-            .background(.tint.opacity(0.12), in: Circle())
-            .clipShape(Circle())
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(contact.name).font(.headline)
-                    Text("Cloud")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(.tint.opacity(0.12), in: Capsule())
-                        .foregroundStyle(.tint)
-                }
-                if let mailbox = contact.mailbox {
-                    Text(mailbox.address)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    if mailbox.status != "active" {
-                        Text(mailbox.status.replacingOccurrences(of: "_", with: " ").capitalized)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text("Email unavailable")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .task(id: avatarKey) {
-            avatar = nil
-            guard contact.avatarStatus == "ready" else { return }
-            if let bytes = try? await agent.cloudAvatar(for: contact), !Task.isCancelled {
-                avatar = UIImage(data: bytes)
+        } detail: {
+            if contact.status == "paused" { Text("Paused").font(.caption).foregroundStyle(.secondary) }
+            if let mailbox = contact.mailbox, mailbox.status != "active" {
+                Text(mailbox.status.replacingOccurrences(of: "_", with: " ").capitalized)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }
+}
 
-    private var avatarKey: String {
-        [contact.id, contact.avatarStatus, contact.avatarUrl ?? "", contact.avatarUpdatedAt ?? ""].joined(separator: ":")
+private struct MobileAgentDirectoryRow<Face: View, Trailing: View, Detail: View>: View {
+    let name: String
+    let origin: LocalizedStringKey
+    let subtitle: String?
+    @ViewBuilder let face: () -> Face
+    @ViewBuilder let trailing: () -> Trailing
+    @ViewBuilder let detail: () -> Detail
+
+    var body: some View {
+        HStack(spacing: 12) {
+            face()
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(name).font(.headline).lineLimit(1)
+                    Text(origin)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.tint.opacity(0.12), in: Capsule())
+                        .fixedSize()
+                    Spacer(minLength: 4)
+                    trailing()
+                }
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                detail()
+            }
+        }
+        .padding(.vertical, 3)
     }
 }
 

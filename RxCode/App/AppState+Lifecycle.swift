@@ -320,6 +320,7 @@ extension AppState {
         await loadScheduledTasksFromDisk()
         // Before the timer, which would otherwise deliver checks of unsettled work.
         await recoverAssignments()
+        startGroupMonitor()
         await recoverAgentMessages()
         startScheduledTaskTimer()
         await loadBriefingNotificationSettings()

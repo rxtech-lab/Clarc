@@ -39,13 +39,13 @@ extension CodexAppServer {
         return params
     }
 
-    nonisolated func turnParams(threadId: String, prompt: String, cwd: String, model: String?, permissionMode: PermissionMode, planMode: Bool) -> [String: JSONValue] {
+    nonisolated func turnParams(threadId: String, prompt: String, images: [BackendSendRequest.Image] = [], cwd: String, model: String?, permissionMode: PermissionMode, planMode: Bool) -> [String: JSONValue] {
         var params: [String: JSONValue] = [
             "threadId": .string(threadId),
             "cwd": .string(cwd),
             "input": .array([
                 .object(["type": .string("text"), "text": .string(prompt)])
-            ])
+            ] + images.map(\.codexInput))
         ]
         if let model { params["model"] = .string(model) }
         params["approvalPolicy"] = .string(Self.codexApprovalPolicy(permissionMode: permissionMode, planMode: planMode))

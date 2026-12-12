@@ -1,3 +1,5 @@
+import AgentManagementUI
+import RxAgentManagement
 import QuickLook
 import RxCodeCore
 import RxCodeChatKit
@@ -15,6 +17,12 @@ struct FlowcyCloudChatView: View {
     @State private var draft = MobileAgentAttachmentDraft()
     @State private var composerFocused = false
     @State private var showingMentions = false
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+    @State private var showingActions = false
+    @State private var pendingAction: AgentCapacity?
+    @State private var editing: CloudAgentContact?
+    @State private var confirmingArchive = false
     @State private var confirmingStop = false
     @State private var confirmingDiscard = false
     @State private var confirmingClear = false
@@ -35,11 +43,58 @@ struct FlowcyCloudChatView: View {
             && !agent.cloudStoppedConversations.contains(conversation.id)
     }
     private var canSend: Bool {
-        !draft.isPreparing && pending == nil && connection != .revoked
+        (conversation.kind == "group" || contact?.allows(.chat) == true) && !draft.isPreparing && pending == nil && connection != .revoked
             && draft.files.count <= 10 && prompt.utf16.count <= 32_000
     }
     private var hasDraft: Bool {
         !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.files.isEmpty
+    }
+
+    private var contact: CloudAgentContact? {
+        guard conversation.kind == "direct", let id = conversation.agentMembers.first?.memberId else { return nil }
+        return agent.cloudContacts.first { $0.id == id }
+    }
+
+    private func managed(_ contact: CloudAgentContact) -> CloudAgent {
+        var ops = AgentOperations()
+        let available = connection != .revoked
+        for feature in [AgentCapacity.editAgent, .archiveAgent, .clearMessages, .stop] {
+            let enabled = available && (feature != .stop || !agent.cloudStoppedConversations.contains(conversation.id))
+                && (feature != .clearMessages || !messages.isEmpty)
+            ops.register(feature, enabled: enabled) {
+                pendingAction = feature
+                showingActions = false
+            }
+        }
+        if available {
+            ops.registerCloudSessions { feature in
+                if feature == .remoteDesktop {
+                    pendingAction = .remoteDesktop
+                    showingActions = false
+                } else { startSession(feature, for: contact) }
+            }
+        }
+        return contact.managedAgent(api: agent.cloudTransport as? CloudAgentClient, operations: ops)
+    }
+
+    private func startSession(_ feature: CloudAgentClient.LiveFeature, for contact: CloudAgentContact) {
+        action.run("Opening session…") {
+            let url = try await agent.manageCloudAgent { try await $0.liveSession(agentId: contact.id, feature: feature) }
+            openURL(url)
+        }
+    }
+
+    private func finishAction() {
+        defer { pendingAction = nil }
+        guard let pendingAction, let contact, managed(contact).enabled(pendingAction) else { return }
+        switch pendingAction {
+        case .editAgent: editing = contact
+        case .clearMessages: confirmingClear = true
+        case .archiveAgent: confirmingArchive = true
+        case .stop: confirmingStop = true
+        case .remoteDesktop: startSession(.remoteDesktop, for: contact)
+        default: break
+        }
     }
 
     var body: some View {
@@ -68,22 +123,60 @@ struct FlowcyCloudChatView: View {
         .navigationTitle(conversation.mobileTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Stop Exchange", systemImage: "stop.circle") {
-                        MobileHaptics.buttonTap()
-                        confirmingStop = true
+            if let contact {
+                ToolbarItem(placement: .principal) {
+                    HStack {
+                        AgentManagementUI.AgentAvatarView(avatar: managed(contact).avatar,
+                                                          activity: isTyping ? .working : .idle, size: 30)
+                        Text(contact.name).font(.headline).lineLimit(1)
                     }
-                    .disabled(connection == .revoked || agent.cloudStoppedConversations.contains(conversation.id))
-                    Button("Clear All Messages…", systemImage: "trash", role: .destructive) {
-                        MobileHaptics.buttonTap()
-                        confirmingClear = true
-                    }
-                    .disabled(connection == .revoked || messages.isEmpty)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityIdentifier("flowcy-stop-exchange")
+                if managed(contact).supports(.voiceChat) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Voice Chat", systemImage: "phone", action: managed(contact).startVoiceChat)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Agent actions", systemImage: "ellipsis") {
+                        MobileHaptics.buttonTap()
+                        showingActions = true
+                    }
+                    .accessibilityIdentifier("agent-actions-menu")
+                }
+            } else if conversation.kind == "group" {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Stop Exchange", systemImage: "stop.circle") {
+                            MobileHaptics.buttonTap()
+                            confirmingStop = true
+                        }
+                        .disabled(connection == .revoked || agent.cloudStoppedConversations.contains(conversation.id))
+                        Button("Clear All Messages…", systemImage: "trash", role: .destructive) {
+                            MobileHaptics.buttonTap()
+                            confirmingClear = true
+                        }
+                        .disabled(connection == .revoked || messages.isEmpty)
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityIdentifier("flowcy-stop-exchange")
+                }
+            }
+        }
+        .sheet(isPresented: $showingActions, onDismiss: finishAction) {
+            if let contact {
+                CloudAgentActionsSheet(contact: contact, base: managed(contact), close: { showingActions = false })
+            }
+        }
+        .sheet(item: $editing) { contact in
+            FlowcyNewCloudAgentSheet(editing: contact) { _ in }
+        }
+        .confirmationDialog("Archive Agent?", isPresented: $confirmingArchive) {
+            Button("Archive Agent", role: .destructive) {
+                guard let contact, contact.allows(.archiveAgent) else { return }
+                action.run("Archiving agent…") {
+                    try await agent.manageCloudAgent { try await $0.deleteAgent(agentId: contact.id) }
+                    await agent.loadCloudDirectory()
+                    dismiss()
+                }
             }
         }
         .safeAreaBar(edge: .bottom) {
@@ -178,7 +271,7 @@ struct FlowcyCloudChatView: View {
             previewedFile = try await agent.downloadCloudAttachment(attachment)
             MobileHaptics.connected()
         })
-        .agentMessageDeletion(enabled: connection != .revoked) { deletion in
+        .agentMessageDeletion(conversationID: conversation.id, wholeMessages: true, enabled: connection != .revoked) { deletion in
             guard let cloud = projection.messageByChatID[deletion.messageID] else { return }
             try await agent.deleteCloudMessage(cloud.id, in: conversation.id)
         }
@@ -263,7 +356,7 @@ struct FlowcyCloudChatView: View {
                 }
                 .frame(maxWidth: 200)
             case .sending:
-                ProgressView("Sending…").controlSize(.small)
+                EmptyView()
             case .failed(let error):
                 Text(error).foregroundStyle(.red)
                 HStack {
@@ -471,5 +564,105 @@ extension CloudConversationMember {
             return text.range(of: "(?<![\\p{L}\\p{N}_.+-])@\(escaped)(?![\\p{L}\\p{N}_-])",
                               options: [.regularExpression, .caseInsensitive]) != nil
         }
+    }
+}
+
+private struct CloudAgentActionsSheet: View {
+    @Environment(FlowcyAgentState.self) private var state
+    let contact: CloudAgentContact
+    let base: CloudAgent
+    let close: () -> Void
+    @State private var path: [AgentCapacity] = []
+
+    private var managed: CloudAgent {
+        var ops = base.operations
+        for feature in [AgentCapacity.setup, .memory, .schedules, .notebook, .email, .mcp] {
+            ops.register(feature) { path.append(feature) }
+        }
+        return contact.managedAgent(api: state.cloudTransport as? CloudAgentClient, operations: ops)
+    }
+
+    var body: some View {
+        AgentActionsSheet(agent: managed, path: $path, close: close) {
+            EmptyView()
+        } destination: { feature in
+            CloudAgentResourcePage(contact: contact, feature: feature)
+        }
+    }
+}
+
+private struct CloudAgentResourcePage: View {
+    struct Entry: Identifiable {
+        let id: String
+        let title: String
+        let detail: String
+    }
+
+    @Environment(FlowcyAgentState.self) private var state
+    let contact: CloudAgentContact
+    let feature: AgentCapacity
+    @State private var entries: [Entry]?
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let error {
+                ContentUnavailableView {
+                    Label("Couldn’t Load Data", systemImage: "exclamationmark.triangle")
+                } description: { Text(error) } actions: {
+                    Button("Retry") { MobileHaptics.buttonTap(); Task { await load() } }
+                }
+            } else if let entries, !entries.isEmpty {
+                List(entries) { entry in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(entry.title).font(.headline)
+                        MarkdownContentView(text: entry.detail)
+                    }
+                }
+                .refreshable { await load() }
+            } else if entries != nil {
+                ContentUnavailableView("No Items", systemImage: feature.presentation.symbol)
+            } else { ProgressView() }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle(LocalizedStringKey(feature.presentation.title))
+        .task(id: contact.id) { await load() }
+    }
+
+    private func load() async {
+        error = nil
+        let id = contact.id
+        do {
+            entries = try await state.manageCloudAgent { api -> [Entry] in
+                switch feature {
+                case .setup:
+                    return try await api.setup(agentId: id).steps.map {
+                        Entry(id: $0.id, title: $0.title, detail: $0.statusLabel + "\n\n" + $0.description)
+                    }
+                case .memory:
+                    return try await api.memories(agentId: id).map {
+                        Entry(id: $0.id, title: $0.key ?? $0.scope, detail: $0.content)
+                    }
+                case .schedules:
+                    return try await api.schedules(agentId: id).map {
+                        Entry(id: $0.id, title: $0.title, detail: $0.prompt)
+                    }
+                case .notebook:
+                    return try await api.notebookCollections(agentId: id).map {
+                        Entry(id: $0.id, title: $0.collection, detail: String(localized: "\($0.count) documents"))
+                    }
+                case .email:
+                    return try await api.emails(agentId: id).map {
+                        Entry(id: $0.id, title: $0.subject, detail: $0.textBody ?? $0.status)
+                    }
+                case .mcp:
+                    return try await api.mcpGrants(agentId: id).map {
+                        Entry(id: $0.id, title: $0.entry.title, detail: $0.connection.label + " · " + $0.connection.status)
+                    }
+                default: throw CloudAgentClientError.invalidResponse
+                }
+            }
+        } catch is CancellationError {
+        } catch { self.error = error.localizedDescription }
     }
 }

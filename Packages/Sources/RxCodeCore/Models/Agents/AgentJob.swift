@@ -41,6 +41,8 @@ public struct AgentJob: Identifiable, Codable, Sendable, Hashable {
     /// Whether the agent has been told how the job ended.
     public var parentNotified: Bool
     /// Project of the worker thread. `nil` in records older than assignments.
+    public var projectGroupID: UUID?
+    public var groupHandoff: GroupHandoff?
     public var workerProjectId: UUID?
     /// When the work counts as done, in the main agent's words.
     public var completionCondition: String?
@@ -195,7 +197,7 @@ public struct AgentJob: Identifiable, Codable, Sendable, Hashable {
         case id, agentId, kind, title, prompt, status, sessionKey, parentSessionId, scheduleId, workingDirectory, agent
         case targetAgentId, targetAgentName, hopCount
         case createdAt, startedAt, finishedAt, resultSummary, errorMessage, exitCode, parentNotified
-        case workerProjectId, completionCondition, originMessageId, parentJobId, deliveries, reports, approvals, presentation
+        case projectGroupID, groupHandoff, workerProjectId, completionCondition, originMessageId, parentJobId, deliveries, reports, approvals, presentation
     }
 
     public init(from decoder: Decoder) throws {
@@ -221,6 +223,8 @@ public struct AgentJob: Identifiable, Codable, Sendable, Hashable {
         errorMessage = try? c.decodeIfPresent(String.self, forKey: .errorMessage)
         exitCode = try? c.decodeIfPresent(Int32.self, forKey: .exitCode)
         parentNotified = (try? c.decodeIfPresent(Bool.self, forKey: .parentNotified)) ?? true
+        groupHandoff = try? c.decodeIfPresent(GroupHandoff.self, forKey: .groupHandoff)
+        projectGroupID = try? c.decodeIfPresent(UUID.self, forKey: .projectGroupID)
         workerProjectId = try? c.decodeIfPresent(UUID.self, forKey: .workerProjectId)
         completionCondition = try? c.decodeIfPresent(String.self, forKey: .completionCondition)
         originMessageId = try? c.decodeIfPresent(UUID.self, forKey: .originMessageId)

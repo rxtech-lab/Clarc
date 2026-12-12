@@ -472,6 +472,7 @@ public struct ChatTranscriptList<AccessoryContent: View>: View {
                 .transition(messageFadeTransition(role: .assistant))
         case .accessory(let accessory):
             accessoryContent(accessory)
+                .environment(\.agentMessageSelection, nil)
         }
     }
 

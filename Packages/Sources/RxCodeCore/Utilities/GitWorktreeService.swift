@@ -72,14 +72,40 @@ public actor GitWorktreeService {
         return await GitHelper.runWithError(["worktree", "add", "--", destination.path, branch], at: root)
     }
 
+    /// Include ignored files because removing a checkout can discard them even when Git reports it clean.
+    public func removalStatus(for worktree: WorktreeInfo) async throws -> String {
+        if worktree.isPrunable && !FileManager.default.fileExists(atPath: worktree.path.path) { return "" }
+        return try await GitHelper.readOutput(
+            ["status", "--porcelain", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none"],
+            at: worktree.path.path, timeout: 15
+        )
+    }
+
     /// Recheck the reviewed checkout before removing it, including its branch and HEAD.
-    public func removeWorktree(_ worktree: WorktreeInfo, from root: String) async -> String? {
+    public func removeWorktree(
+        _ worktree: WorktreeInfo, from root: String, force: Bool = false, reviewedStatus: String? = nil
+    ) async -> String? {
         do {
+            if let reviewedStatus {
+                let latest = try await removalStatus(for: worktree)
+                guard latest == reviewedStatus else {
+                    return String(localized: "The files in this worktree changed. Review the changes again before deleting it.")
+                }
+                guard latest.isEmpty || force else {
+                    return String(localized: "Confirm force deletion to discard local files.")
+                }
+            } else if force {
+                return String(localized: "Review the worktree files before forcing deletion.")
+            }
+            // Status can take time in large checkouts. Verify the branch, tip
+            // and lock state immediately before handing removal to Git.
             let worktrees = try await listWorktrees(baseRepo: URL(fileURLWithPath: root))
             guard worktrees.contains(worktree), worktree.canRemove(from: root) else {
                 return String(localized: "The worktree at “\(worktree.path.path)” changed or cannot be removed from this checkout.")
             }
-            return await GitHelper.runWithError(["worktree", "remove", "--", worktree.path.path], at: root)
+            var args = ["worktree", "remove"]
+            if force { args.append("--force") }
+            return await GitHelper.runWithError(args + ["--", worktree.path.path], at: root)
         } catch {
             return error.localizedDescription
         }

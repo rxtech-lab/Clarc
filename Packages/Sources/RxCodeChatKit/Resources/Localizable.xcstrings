@@ -75,6 +75,9 @@
         }
       }
     },
+    "@%@" : {
+
+    },
     "/" : {
       "localizations" : {
         "ko" : {
@@ -145,6 +148,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ %2$@"
+          }
+        }
+      }
+    },
+    "%@ → %@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ → %2$@ · %3$@"
           }
         }
       }
@@ -281,6 +294,9 @@
           }
         }
       }
+    },
+    "%lld Selected" : {
+
     },
     "%lld shortcuts" : {
       "localizations" : {
@@ -731,6 +747,9 @@
         }
       }
     },
+    "Add a named agent in Agents to get started." : {
+
+    },
     "Add an option, e.g. billing: payments and refunds" : {
 
     },
@@ -1056,6 +1075,9 @@
         }
       }
     },
+    "Approve" : {
+
+    },
     "Ask a question to decide…" : {
 
     },
@@ -1063,6 +1085,12 @@
 
     },
     "Aspect Ratio" : {
+
+    },
+    "Assign a task" : {
+
+    },
+    "Assign work with @" : {
 
     },
     "Assigned" : {
@@ -1164,6 +1192,9 @@
           }
         }
       }
+    },
+    "Benchmark Mode…" : {
+
     },
     "Built-in command names are ignored on import and are never exported." : {
       "localizations" : {
@@ -1740,6 +1771,9 @@
     "Confirm for This Session" : {
 
     },
+    "Confirm group change" : {
+
+    },
     "Connect GitHub account to Claude Code on the web" : {
       "localizations" : {
         "en" : {
@@ -2009,6 +2043,9 @@
     "Couldn't Continue from Video" : {
 
     },
+    "Couldn’t create group" : {
+
+    },
     "Couldn't Decide" : {
 
     },
@@ -2054,6 +2091,9 @@
 
     },
     "Couldn't show image" : {
+
+    },
+    "Create" : {
 
     },
     "Create a branch of current conversation" : {
@@ -2102,6 +2142,9 @@
       }
     },
     "Create Value" : {
+
+    },
+    "Creating group…" : {
 
     },
     "Current host" : {
@@ -2176,6 +2219,9 @@
     "Decisions" : {
 
     },
+    "Decline" : {
+
+    },
     "Deep multi-agent cloud code review" : {
       "localizations" : {
         "en" : {
@@ -2220,6 +2266,9 @@
         }
       }
     },
+    "Default agent" : {
+
+    },
     "Delete" : {
       "localizations" : {
         "en" : {
@@ -2242,6 +2291,9 @@
         }
       }
     },
+    "Delete %lld Messages?" : {
+
+    },
     "Delete from Disk…" : {
 
     },
@@ -2258,6 +2310,9 @@
 
     },
     "Deleting Message…" : {
+
+    },
+    "Deleting Messages…" : {
 
     },
     "Deleting…" : {
@@ -2579,6 +2634,9 @@
         }
       }
     },
+    "Earlier work may have started. Check for side effects before retrying." : {
+
+    },
     "Edit CLAUDE.md memory file" : {
       "localizations" : {
         "en" : {
@@ -2844,6 +2902,9 @@
           }
         }
       }
+    },
+    "End attempt" : {
+
     },
     "Engine and setup agent" : {
 
@@ -3144,6 +3205,12 @@
     "First Page" : {
 
     },
+    "Flowcy" : {
+
+    },
+    "Flowcy can access the group transcript, shared notes and any files sent to this group." : {
+
+    },
     "Frame Rate (fps)" : {
 
     },
@@ -3251,10 +3318,22 @@
     "Google usage limits" : {
 
     },
+    "Group name" : {
+
+    },
+    "Group unavailable" : {
+
+    },
+    "Group update failed" : {
+
+    },
     "Guidance: %@" : {
 
     },
     "Ha ha" : {
+
+    },
+    "Handoff to %@" : {
 
     },
     "Height (px)" : {
@@ -3884,6 +3963,9 @@
     "Loading model…" : {
 
     },
+    "Local" : {
+
+    },
     "Log in to Anthropic account" : {
       "localizations" : {
         "en" : {
@@ -4138,6 +4220,12 @@
     "MCP" : {
 
     },
+    "Members" : {
+
+    },
+    "Members can hand off work using a structured reply. Plain messages go to the default agent." : {
+
+    },
     "Memory of the local model process, including model weights, cache, and runtime overhead. Excludes other apps and system memory." : {
 
     },
@@ -4370,6 +4458,9 @@
         }
       }
     },
+    "New Group" : {
+
+    },
     "New Shortcut" : {
       "localizations" : {
         "en" : {
@@ -4444,6 +4535,9 @@
           }
         }
       }
+    },
+    "No groups yet" : {
+
     },
     "No Hidden Views" : {
 
@@ -4997,6 +5091,12 @@
         }
       }
     },
+    "Project" : {
+
+    },
+    "Project Groups" : {
+
+    },
     "Projects" : {
 
     },
@@ -5064,6 +5164,9 @@
 
     },
     "Reading the model card…" : {
+
+    },
+    "Reassign" : {
 
     },
     "Reduce permission prompts by scanning transcripts" : {
@@ -5243,6 +5346,12 @@
           }
         }
       }
+    },
+    "Remove %@" : {
+
+    },
+    "Remove member" : {
+
     },
     "Remove option" : {
 
@@ -5461,6 +5570,12 @@
 
     },
     "Resume the interrupted conversation" : {
+
+    },
+    "Retry" : {
+
+    },
+    "Retry with a new attempt" : {
 
     },
     "Reuse prompt" : {
@@ -5794,6 +5909,9 @@
     "seed %lld" : {
 
     },
+    "Select Messages" : {
+
+    },
     "Select/change AI model" : {
       "localizations" : {
         "en" : {
@@ -6101,6 +6219,9 @@
         }
       }
     },
+    "Shared notes" : {
+
+    },
     "Short description" : {
       "localizations" : {
         "en" : {
@@ -6378,6 +6499,9 @@
         }
       }
     },
+    "Some messages were deleted. The remaining messages are still selected." : {
+
+    },
     "Speech" : {
 
     },
@@ -6575,6 +6699,9 @@
     "Takes" : {
 
     },
+    "Tapback" : {
+
+    },
     "Tell Claude what to change" : {
       "localizations" : {
         "en" : {
@@ -6650,6 +6777,9 @@
         }
       }
     },
+    "The member will lose access to this group." : {
+
+    },
     "The model will load again when you send the next message." : {
 
     },
@@ -6682,6 +6812,9 @@
 
     },
     "The video file is no longer on this device." : {
+
+    },
+    "These messages will be removed from the conversation." : {
 
     },
     "These values apply to every generation with this model and override the quality preset." : {
@@ -6759,6 +6892,9 @@
 
     },
     "This view could not be displayed." : {
+
+    },
+    "To %@" : {
 
     },
     "Today %@" : {
@@ -7056,6 +7192,9 @@
         }
       }
     },
+    "Type @ to choose a member." : {
+
+    },
     "Type a message..." : {
       "localizations" : {
         "en" : {
@@ -7181,6 +7320,9 @@
       }
     },
     "Use Add to create a project value." : {
+
+    },
+    "Use default" : {
 
     },
     "Use planner as host" : {

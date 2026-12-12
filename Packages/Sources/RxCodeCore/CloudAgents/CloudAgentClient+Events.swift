@@ -300,3 +300,75 @@ private extension CloudAgentClient {
         continuation.yield(.messages(messages, lastReceivedSeq: reconciler.lastReceivedSeq))
     }
 }
+
+public extension CloudAgentClient {
+    /// Socket notifications and reconnects wake the same ordered catch-up.
+    /// Only a complete, authorized response advances the local checkpoint.
+    func groupSnapshots() -> AsyncStream<[ProjectGroup]> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { output in
+            let task = Task {
+                let (wakeups, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+                let timer = Task {
+                    while !Task.isCancelled {
+                        signal.yield()
+                        try? await Task.sleep(for: .seconds(10))
+                    }
+                }
+                var subscription: Task<Void, Never>?
+                var subscribed = Set<UUID>()
+                var cache: [UUID: ProjectGroup] = [:]
+                defer {
+                    timer.cancel()
+                    subscription?.cancel()
+                    signal.finish()
+                    output.finish()
+                }
+                for await _ in wakeups {
+                    guard !Task.isCancelled else { return }
+                    do {
+                        cache = try await projectUpdates(cache)
+                        let snapshot = cache.values.sorted { $0.id.uuidString < $1.id.uuidString }
+                        try Task.checkCancellation()
+                        output.yield(snapshot)
+                        let ids = Set(snapshot.map(\.id))
+                        guard subscribed != ids else { continue }
+                        subscribed = ids
+                        subscription?.cancel()
+                        subscription = Task {
+                            guard !ids.isEmpty else { return }
+                            while !Task.isCancelled {
+                                do {
+                                    let socket = try await openSocket()
+                                    try await withTaskCancellationHandler {
+                                        socket.resume()
+                                        defer { socket.cancel(with: .goingAway, reason: nil) }
+                                        for id in ids {
+                                            let data = try JSONEncoder().encode(["type": "subscribe", "conversationId": id.uuidString])
+                                            try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+                                        }
+                                        while !Task.isCancelled {
+                                            if case .frame(let frame) = try await Self.receiveFrame(socket),
+                                               ["subscribed", "project_revision", "revoked", "error"].contains(frame.type) {
+                                                signal.yield()
+                                            }
+                                        }
+                                    } onCancel: { socket.cancel(with: .goingAway, reason: nil) }
+                                } catch {
+                                    try? await Task.sleep(for: .seconds(10))
+                                }
+                            }
+                        }
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        // Retain the checkpoint across transport loss, never across revocation.
+                        if !(error is URLError) { cache.removeAll() }
+                        output.yield([])
+                        subscription?.cancel()
+                        subscribed.removeAll()
+                    }
+                }
+            }
+            output.onTermination = { _ in task.cancel() }
+        }
+    }
+}

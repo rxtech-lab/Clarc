@@ -1,8 +1,164 @@
 import XCTest
 import RxCodeCore
+import RxCodeSync
+import RxCodeChatKit
+import SwiftUI
 @testable import RxCode
 
 extension CodingPlanTests {
+    func testDebateExplanationSurvivesReplayAndSyncOutsideThePlan() async throws {
+        let model = AgentModel(provider: .flowcy, id: "test", displayName: "Test host")
+        let writer = backend(.codex)
+        let moderator = backend(.flowcy)
+        await answer("Save a local copy before importing settings.", using: writer)
+        let input: JSONValue = [
+            "title": "How settings recovery works",
+            "summary": "Keep the last working settings until the import succeeds.",
+            "spec": ["root": "tabs", "elements": [
+                "tabs": ["type": "Tabs", "props": ["tabs": ["Flow", "Trade-offs", "Checks"]],
+                         "children": ["flow", "choice", "checks"]],
+                "flow": ["type": "Steps", "props": ["items": [
+                    ["title": "Save a copy", "detail": "Keep the current settings on this Mac."],
+                    ["title": "Validate the import", "detail": "Check the file before applying changes."],
+                    ["title": "Restore on failure", "detail": "Reopen the last working settings."]
+                ]]],
+                "choice": ["type": "Disclosure", "props": ["title": "Why keep one backup?"], "children": ["why"]],
+                "why": ["type": "Text", "props": ["text": "One backup limits disk use but only undoes the latest import."]],
+                "checks": ["type": "List", "props": ["items": ["Import a valid file.", "Try a damaged file and verify recovery."]]]
+            ]]
+        ]
+        let plan = """
+        ## Recover settings after a failed import
+
+        Save a local copy before importing settings. If an import fails, restore the previous settings automatically.
+
+        ### Import
+
+        1. Copy the current settings to a temporary file.
+        2. Validate the new file before replacing the settings.
+        3. Restore the copy if the replacement fails.
+
+        ### Verification
+
+        Import a valid file and reopen the app. Then try a damaged file and confirm the previous settings are still available.
+        """
+        let event: JSONValue = ["id": "view", "name": "show_ui", "arguments": input]
+        let call = try XCTUnwrap(FlowcyToolCall(event: event, terminalEnabled: false, questionEnabled: true, presentationEnabled: true))
+        XCTAssertEqual(call.callPart["toolName"], "show_ui")
+        XCTAssertEqual(call.displayName, JSONUITool.ideName)
+        let permission = state.permission
+        await moderator.enqueueScript([
+            .init(delay: 0, event: .toolCallStarted(id: "view", name: call.displayName), sideEffect: {
+                let requests = await moderator.receivedRequests
+                let turn = try XCTUnwrap(requests.last)
+                XCTAssertTrue(turn.prompt.contains("Prefer show_ui"))
+                XCTAssertTrue(turn.inProcessTools?.tools.contains { $0.name == JSONUITool.ideName } == true)
+                let result = try await call.execute(request: turn, sessionID: "test", permission: permission)
+                XCTAssertFalse(result.isError)
+            }),
+            .assistantText("On air: Keep a backup so a failed import is reversible.\n" + plan),
+            .result(sessionId: "host")
+        ], forCwd: repo.path)
+        let id = try await state.startCodingPlan(goal: "Make settings imports recoverable.", source: "",
+            configuration: .init(planner: planner, hostOverride: model, reviewers: []), project: project,
+            worktreePath: nil, worktreeBranch: nil, in: window)
+        let active = try XCTUnwrap(state.codingPlanRoom(for: id))
+        await active.task?.value
+        XCTAssertNil(active.plan.lastError)
+        let requests = await writer.receivedRequests
+        XCTAssertTrue(requests.first?.prompt.contains("Prefer ide__show_ui") == true)
+        state.codingPlanRooms.removeAll()
+        let room = try XCTUnwrap(state.codingPlanRoom(for: id))
+        let version = try XCTUnwrap(room.plan.versions.last)
+        XCTAssertEqual(version.portableMarkdown, plan)
+        XCTAssertFalse(CodingPlan.implementationPrompt(for: version).contains("How settings recovery works"))
+        let message = try XCTUnwrap(room.plan.contributions.last)
+        XCTAssertEqual(message.versionID, version.id)
+        XCTAssertEqual(message.toolCalls?.count, 1)
+        XCTAssertEqual(message.toolCalls?.first?.input, input.objectValue)
+        let workspace = CodingPlanWorkspace(room: room, returnToChat: nil)
+        let page = workspace.documentPage(for: version, followsLive: false)
+        XCTAssertEqual(page.explanations.map(\.id), message.toolCalls?.map(\.id))
+        XCTAssertEqual(page.markdown, plan)
+        XCTAssertEqual(page.edits.count, version.edits.count)
+        let draft = workspace.documentPage(for: room.plan.versions.first, followsLive: false)
+        XCTAssertTrue(draft.explanations.isEmpty)
+        let data = try await state.performMobileDebate(.read(sessionID: id, knownRevision: nil))
+        let snapshot = try JSONDecoder().decode(DebateSnapshot.self, from: data)
+        XCTAssertEqual(snapshot.messages?.last?.tools, message.toolCalls)
+
+        if let path = ProcessInfo.processInfo.environment["RXCODE_DEBATE_REVIEW_PNG"] {
+            let host = NSHostingController(rootView: CodingPlanWorkspace(room: room, returnToChat: nil)
+                .environment(state).environment(window).environment(ChatBridge())
+                .frame(width: 1160, height: 760))
+            let panel = NSWindow(contentViewController: host)
+            panel.isReleasedWhenClosed = false
+            panel.orderBack(nil)
+            defer { panel.close() }
+            try await Task.sleep(for: .milliseconds(600))
+            let view = host.view
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: path))
+        }
+    }
+
+    func testPlanExplanationTracksLiveDraftAndReviewerVersions() throws {
+        let plan = CodingPlan(id: UUID(), goal: "Import settings", source: "",
+                              configuration: .init(planner: planner, reviewers: [.init(model: reviewer, prompt: "Check recovery")]))
+        let room = CodingPlanRoom(plan)
+        let workspace = CodingPlanWorkspace(room: room, returnToChat: nil)
+        let spec: JSONValue = ["root": "flow", "elements": ["flow": ["type": "Text", "props": ["text": "Save a copy"]]]]
+        let card = ToolCall(id: "draft", name: "ide__show_ui", input: ["spec": spec])
+        let ignored = [
+            ToolCall(id: "read", name: "Read"),
+            ToolCall(id: "bad", name: "show_ui", input: ["spec": ["root": "missing", "elements": [:]]]),
+            ToolCall(id: "failed", name: "show_ui", input: ["spec": spec], isError: true),
+            ToolCall(id: "dialog", name: "show_ui", input: ["spec": spec, "presentation": "dialog"])
+        ]
+        room.runID = UUID()
+        room.liveTurn = PlanningTurn(toolCalls: ignored)
+        XCTAssertEqual(workspace.documentPage(for: nil, followsLive: true).id, .waiting)
+        room.liveTurn.toolCalls.append(card)
+        XCTAssertEqual(workspace.documentPage(for: nil, followsLive: true).explanations.map(\.id), ["draft"])
+        room.plan.finish(.draft, text: "Save a copy.", toolCalls: room.liveTurn.toolCalls)
+        let draft = try XCTUnwrap(room.plan.versions.last)
+        room.plan.finish(.moderate, text: "Check failure cases.")
+        let review = ToolCall(id: "review", name: "show_ui", input: ["spec": spec])
+        room.liveTurn = PlanningTurn(text: "Checking…", toolCalls: [review])
+        XCTAssertEqual(workspace.documentPage(for: draft, followsLive: true).explanations.map(\.id), ["draft"])
+        room.liveTurn.text = "```suggestion\nSave a copy.\n---\nRestore the copy on failure.\n```"
+        XCTAssertEqual(workspace.documentPage(for: draft, followsLive: true).explanations.map(\.id), ["review"])
+        XCTAssertEqual(workspace.documentPage(for: draft, followsLive: false).explanations.map(\.id), ["draft"])
+        room.plan.finish(.review(0), text: room.liveTurn.text, toolCalls: [review])
+        let proposal = workspace.documentPage(for: room.plan.versions.last, followsLive: false)
+        XCTAssertEqual(proposal.explanations.map(\.id), ["review"])
+        XCTAssertEqual(proposal.markdown, "Restore the copy on failure.")
+        XCTAssertEqual(proposal.edits.count, 1)
+    }
+
+    func testDebateExplanationRejectsInvalidAndStaleCalls() async throws {
+        let room = CodingPlanRoom(CodingPlan(id: UUID(), goal: "Import settings", source: "",
+                                            configuration: .init(planner: planner, reviewers: [])))
+        let run = UUID()
+        room.runID = run
+        let tools = CodingPlanQuestions(appState: state, room: room, runID: run)
+        let advertised = await tools.ideAvailableTools(forSession: "draft")
+        XCTAssertEqual(Set(advertised.map(\.name)), ["ide__ask_user", "ide__create_plan_storyboard", "ide__show_ui"])
+        let invalid: JSONValue = ["spec": ["root": "missing", "elements": [:]]]
+        do {
+            _ = try await tools.ideHandleToolCall(name: JSONUITool.ideName, arguments: invalid, sessionKey: "draft")
+            XCTFail("Invalid spec accepted")
+        } catch IDEToolError.invalidArguments { }
+        tools.close()
+        do {
+            _ = try await tools.ideHandleToolCall(name: JSONUITool.ideName, arguments: invalid, sessionKey: "draft")
+            XCTFail("Closed turn accepted a tool call")
+        } catch is CancellationError { }
+        XCTAssertTrue(room.liveTurn.toolCalls.isEmpty)
+    }
+
     private func callPlanTool(_ name: String, _ args: [String: JSONValue]) async throws -> JSONValue {
         let result = try await state.ideHandleToolCall(name: name, arguments: .object(args), sessionKey: "plan-reader-test")
         let body = try XCTUnwrap(result["content"]?[0]?["text"]?.stringValue)

@@ -1,66 +1,13 @@
+import AgentManagementUI
+import RxAgentManagement
 import RxCodeCore
 import SwiftUI
 
-/// An agent's face: its pet look animated by what the agent is doing, or its
-/// SF Symbol when it has no look.
-struct AgentAvatarView: View {
-    let agent: AgentProfile
-    var activity: AgentActivity = .idle
-    var size: CGFloat = 36
-    /// Whether the sprite plays. Still frames keep long lists cheap.
-    var animated = true
-    /// Shows a small status dot on the avatar's edge.
-    var showsStatus = true
+extension AgentActivity {
+    var avatarPose: AvatarPose { AvatarPose(rawValue: rawValue) ?? .idle }
 
-    private var tint: Color { Color(hex: agent.colorHex) }
-
-    private var look: PetLook? {
-        guard let id = agent.petLookId else { return nil }
-        return PetController.shared.looks.looks.first { $0.id == id }
-    }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [tint.opacity(0.32), tint.opacity(0.12)],
-                        center: .center, startRadius: 0, endRadius: size * 0.6
-                    )
-                )
-            Circle()
-                .strokeBorder(activity == .working ? tint : tint.opacity(0.35), lineWidth: max(1, size / 28))
-            if let look {
-                PetSpriteView(
-                    character: look.character, state: Self.petState(for: activity),
-                    size: size * 0.96, isAnimationActive: animated
-                )
-                .frame(width: size, height: size)
-                .clipShape(Circle())
-                .allowsHitTesting(false)
-            } else {
-                Image(systemName: agent.symbol)
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .symbolEffect(.pulse, isActive: animated && activity == .working)
-            }
-        }
-        .frame(width: size, height: size)
-        .overlay(alignment: .bottomTrailing) {
-            if showsStatus, let color = statusColor {
-                Circle()
-                    .fill(color)
-                    .frame(width: max(7, size * 0.24), height: max(7, size * 0.24))
-                    .overlay(Circle().strokeBorder(ClaudeTheme.background, lineWidth: max(1.5, size / 24)))
-                    .offset(x: size * 0.02, y: size * 0.02)
-            }
-        }
-        .accessibilityElement()
-        .accessibilityLabel(Text("\(agent.displayName), \(String(localized: activity.label))"))
-    }
-
-    private var statusColor: Color? {
-        switch activity {
+    var avatarStatus: Color? {
+        switch self {
         case .idle: nil
         case .working: ClaudeTheme.statusRunning
         case .waiting: ClaudeTheme.statusWarning
@@ -68,17 +15,54 @@ struct AgentAvatarView: View {
         case .failed: ClaudeTheme.statusError
         }
     }
+}
 
-    static func petState(for activity: AgentActivity) -> PetState {
-        var state = PetState()
-        switch activity {
-        case .idle: state.status = .idle
-        case .working: state.status = .working
-        case .waiting: state.status = .listening
-        case .celebrating: state.status = .celebrating
-        case .failed: state.status = .failed
+@MainActor
+extension AgentProfile {
+    func managedAgent(operations: AgentOperations? = nil) -> LocalAgent {
+        let character = PetController.shared.looks.looks.first { $0.id == petLookId }?.character
+        let key = AgentKey(provider: "local", account: "mac", id: id.uuidString)
+        let appearance = AvatarAppearance(
+            hue: character?.lookHue ?? 0, saturation: character?.lookSaturation ?? 1,
+            accessory: character.flatMap { $0.lookAccessory == "none" ? nil : $0.lookAccessory + ".fill" }
+        )
+        let source = AgentAvatarSource(key: key, revision: character?.id ?? symbol,
+                                       fallback: .symbol(symbol), appearance: appearance) { pose in
+            guard let character else { return nil }
+            let atlas = await Task.detached { PetSpriteCache.shared.atlas(for: character) }.value
+            let row = switch pose {
+            case .idle: 0
+            case .working: 1
+            case .waiting: 2
+            case .celebrating: 6
+            case .failed: 7
+            }
+            guard let atlas, let frames = atlas.frames.indices.contains(row) ? atlas.frames[row] : atlas.frames.first,
+                  !frames.isEmpty else { return nil }
+            return .frames(frames, interval: character.spriteFrameDuration ?? (pose == .idle ? 0.24 : 0.12))
         }
-        return state
+        return LocalAgent(name: displayName, avatar: source, operations: operations ?? .init())
+    }
+
+    func editableAgent(_ edit: @escaping () -> Void) -> LocalAgent {
+        var ops = AgentOperations()
+        ops.register(.editAgent) { edit() }
+        return managedAgent(operations: ops)
+    }
+}
+
+struct AgentAvatarView: View {
+    let agent: AgentProfile
+    var activity: AgentActivity = .idle
+    var size: CGFloat = 36
+    var animated = true
+    var showsStatus = true
+
+    var body: some View {
+        AgentManagementUI.AgentAvatarView(avatar: agent.managedAgent().avatar, activity: activity.avatarPose,
+            size: size, tint: Color(hex: agent.colorHex), animated: animated, status: showsStatus ? activity.avatarStatus : nil)
+            .accessibilityHidden(false)
+            .accessibilityLabel(Text("\(agent.displayName), \(String(localized: activity.label))"))
     }
 }
 

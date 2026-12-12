@@ -13,7 +13,7 @@ extension AppState {
     }
 
     func agentJobs(for agentId: UUID) -> [AgentJob] {
-        agentJobs.filter { $0.agentId == agentId }.sorted { $0.createdAt > $1.createdAt }
+        agentJobs.filter { $0.projectGroupID == nil && $0.agentId == agentId }.sorted { $0.createdAt > $1.createdAt }
     }
 
     // MARK: Teammate requests
@@ -162,6 +162,11 @@ extension AppState {
         guard let job = settleAgentJob(jobId, status: status, summary: summary, error: error, exitCode: exitCode) else { return }
         agentJobTasks.removeValue(forKey: jobId)
         await closeAssignment(job)
+        if job.projectGroupID != nil {
+            closePendingReports(forJob: job.id)
+            markAgentJobsReported([job.id])
+            return
+        }
         // A helper's own command is news for that helper, not the main agent.
         if let parent = job.parentJobId {
             markAgentJobsReported([jobId])
@@ -201,7 +206,7 @@ extension AppState {
         let shellRun = agentShellRuns[jobId]
         let task = agentJobTasks.removeValue(forKey: jobId)
         closePendingReports(forJob: jobId)
-        if job.parentJobId != nil || !publishJobOutcome(job) { markAgentJobsReported([jobId]) }
+        if job.projectGroupID != nil || job.parentJobId != nil || !publishJobOutcome(job) { markAgentJobsReported([jobId]) }
         shellRun?.cancel()
         if job.isAssignment {
             await closeAssignment(job)
@@ -237,6 +242,7 @@ extension AppState {
     /// Tells the agent how a job ended in its originating conversation by reusing
     /// (or persisting once) its saved closing `AgentJob.Report`.
     func reportAgentJob(_ job: AgentJob) async {
+        guard job.projectGroupID == nil else { return }
         let current = agentJob(id: job.id) ?? job
         guard current.status != .cancelled else {
             closePendingReports(forJob: current.id)

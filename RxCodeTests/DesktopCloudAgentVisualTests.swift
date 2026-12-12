@@ -45,18 +45,7 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(150))
         try attachScreenshot(of: host.view, named: "macOS Cloud Agents Team")
 
-        presentation.isPresented = true
-        let deadline = ContinuousClock.now + .seconds(4)
-        while window.attachedSheet == nil, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(30))
-        }
-        let sheet = try XCTUnwrap(window.attachedSheet)
-        let sheetContent = try XCTUnwrap(sheet.contentView)
-        sheetContent.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThanOrEqual(sheet.contentLayoutRect.height, 560)
-        XCTAssertGreaterThanOrEqual(sheet.contentLayoutRect.width, 540)
-        try await Task.sleep(for: .milliseconds(350))
-        try attachScreenshot(of: sheetContent.superview ?? sheetContent, named: "macOS New Cloud Agent")
+        try await checkSheet(in: window, presentation: presentation, named: "macOS New Cloud Agent")
     }
 
     func testUnifiedSidebarShowsLocalAndCloudAgentsWithAvatarsAndChips() async throws {
@@ -79,18 +68,20 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
                 instructions: "Should tapback my message if needed."
             ),
         ]
+        let edits = DesktopCloudAgentSheetState()
         let selectedConversationID = try XCTUnwrap(directory.directConversations.first?.id)
         let content = HStack(spacing: 0) {
             AgentHubSidebar(
                 page: .constant(.cloudConversation(selectedConversationID)),
                 onNew: {},
                 onNewCloud: {},
-                onEdit: { _ in },
+                onGroup: { _ in },
+                onEdit: { edits.local = $0 },
                 onDelete: { _ in },
                 onRemoteAccess: {},
                 cloud: directory,
-                onSelectCloud: { _ in },
-                onEditCloud: { _ in },
+                onSelectCloud: { _ in XCTFail("Avatar opened chat") },
+                onEditCloud: { edits.cloud = $0 },
                 onRetryAvatar: { _ in }
             )
             .frame(width: 272)
@@ -99,6 +90,8 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(ClaudeTheme.background)
         }
+        .sheet(item: Bindable(edits).local) { AgentProfileEditor(profile: $0) }
+        .sheet(item: Bindable(edits).cloud) { CloudAgentProfileEditor(agent: $0, api: api, onSaved: {}) }
         .environment(state)
         .frame(width: 420, height: 560)
         .preferredColorScheme(.dark)
@@ -111,6 +104,121 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(300))
         try attachScreenshot(of: host.view, named: "macOS Unified Agents Sidebar")
+        var role: CFTypeRef?
+        AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXRoleAttribute as CFString, &role)
+        let localID = try XCTUnwrap(state.agentProfiles.first?.id)
+        for id in [localID.uuidString, "research"] {
+            var nodes: [AnyObject] = [window, host.view]
+            var visited = Set<ObjectIdentifier>()
+            var avatar: AnyObject?
+            while let node = nodes.popLast() {
+                guard visited.insert(ObjectIdentifier(node)).inserted else { continue }
+                if node.accessibilityIdentifier?() == "agent-edit-avatar-\(id)" {
+                    avatar = node
+                    break
+                }
+                nodes.append(contentsOf: (node.accessibilityChildren?() ?? []).map { $0 as AnyObject })
+                if let view = node as? NSView { nodes.append(contentsOf: view.subviews) }
+            }
+            let button = try XCTUnwrap(avatar, "Missing avatar for \(id)")
+            XCTAssertEqual(button.accessibilityPerformPress?(), true)
+            let deadline = ContinuousClock.now + .seconds(5)
+            while window.attachedSheet == nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertEqual(edits.cloud?.id ?? edits.local?.id.uuidString, id)
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            try await Task.sleep(for: .milliseconds(450))
+            let view = try XCTUnwrap(sheet.contentView)
+            let name = id == "research" ? "Cloud" : "Local"
+            try attachScreenshot(of: view.superview ?? view, named: "macOS Edit \(name) Agent")
+            edits.local = nil
+            edits.cloud = nil
+            while window.attachedSheet != nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    func testSetupAndStudioSheetsForBothAgentTypes() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DesktopCloudAgentFixtureProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let api = CloudAgentClient(baseURL: URL(string: "https://studio-fixture.example")!, session: session) { _ in "fixture" }
+        let directory = try await api.contacts()
+        let agent = try XCTUnwrap(directory.contacts.first)
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let look = try XCTUnwrap(PetLook.builtins.first)
+        let profile = AgentProfile(name: "Planner", petLookId: look.id, instructions: "Plan work.")
+        try await checkAgentSheet("Agent Setup") {
+            CloudAgentSetupView(agent: agent, api: api, onUpdated: {}).environment(state)
+        }
+        let views = [
+            ("Cloud Avatar Studio", AnyView(AgentAvatarStudio(cloud: agent, api: api, onUpdated: {}))),
+            ("Local Avatar Studio", AnyView(AgentAvatarStudio(local: profile, session: PetLookCreationSession(base: look), save: { _ in })))
+        ]
+        for (name, view) in views {
+            let host = NSHostingController(rootView: view.environment(state).frame(width: 920, height: 640))
+            let window = NSWindow(contentViewController: host)
+            window.isReleasedWhenClosed = false
+            window.orderBack(nil)
+            defer { window.close() }
+            try await Task.sleep(for: .milliseconds(550))
+            host.view.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThanOrEqual(host.view.bounds.height, 560)
+            try attachScreenshot(of: host.view, named: name)
+        }
+    }
+
+    func testToolsAndMailboxSheets() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DesktopCloudAgentFixtureProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let api = CloudAgentClient(baseURL: URL(string: "https://settings-fixture.example")!, session: session) { _ in "fixture" }
+        let directory = try await api.contacts()
+        let researcher = try XCTUnwrap(directory.contacts.first)
+        let editor = try XCTUnwrap(directory.contacts.last)
+        try await checkAgentSheet("Agent Tools") {
+            CloudAgentMCPView(agent: researcher, api: api)
+        }
+        try await checkAgentSheet("Agent Email Address") {
+            CloudAgentMailboxView(agent: researcher, api: api, onUpdated: {})
+        }
+        try await checkAgentSheet("Agent Mailbox") {
+            CloudAgentMailboxView(agent: editor, api: api, onUpdated: {})
+        }
+    }
+
+    private func checkAgentSheet(_ name: String, @ViewBuilder sheet: () -> some View) async throws {
+        let presentation = DesktopCloudAgentSheetState()
+        let view = sheet()
+        let content = Color.clear.frame(width: 1000, height: 800)
+            .sheet(isPresented: Bindable(presentation).isPresented) { view }
+        let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+        window.isReleasedWhenClosed = false
+        window.orderBack(nil)
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close()
+        }
+        try await checkSheet(in: window, presentation: presentation, named: name)
+    }
+
+    private func checkSheet(in window: NSWindow, presentation: DesktopCloudAgentSheetState, named name: String) async throws {
+        presentation.isPresented = true
+        let deadline = ContinuousClock.now + .seconds(4)
+        while window.attachedSheet == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        let sheetContent = try XCTUnwrap(sheet.contentView)
+        try await Task.sleep(for: .milliseconds(550))
+        sheetContent.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThanOrEqual(sheet.contentLayoutRect.height, 560)
+        XCTAssertGreaterThanOrEqual(sheet.contentLayoutRect.width, 540)
+        try attachScreenshot(of: sheetContent.superview ?? sheetContent, named: name)
     }
 
     private func attachScreenshot(of view: NSView, named name: String) throws {
@@ -138,6 +246,8 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
 
 @MainActor @Observable
 private final class DesktopCloudAgentSheetState {
+    var local: AgentProfile?
+    var cloud: CloudAgentContact?
     var isPresented = false
 }
 
@@ -159,7 +269,7 @@ private nonisolated final class DesktopCloudAgentFixtureProtocol: URLProtocol, @
               "contacts": [
                 {"id":"research","name":"Researcher","slug":"researcher","bio":"Finds and summarizes source material.",
                  "instructions":"Research the release.","status":"active","tag":"Cloud","initials":"RE","avatarStatus":"ready",
-                 "directConversationId":"dm-research"},
+                 "directConversationId":"dm-research","flowcyToolsEnabled":true},
                 {"id":"edit","name":"Editor","slug":"editor","bio":"Reviews drafts for clarity and consistency.",
                  "instructions":"Edit the release notes.","status":"active","tag":"Cloud","initials":"ED","avatarStatus":"failed",
                  "avatarError":"Portrait generation failed."}
@@ -180,6 +290,67 @@ private nonisolated final class DesktopCloudAgentFixtureProtocol: URLProtocol, @
             }
             """
             data = Data(body.utf8)
+        } else if url.path.hasSuffix("/mcp-connections") {
+            status = 200
+            data = Data("""
+                {"connections":[
+                  {"id":"docs","marketplaceEntryId":"documents","label":"Team documents","status":"connected",
+                   "discoveredTools":[{"name":"search"},{"name":"read"},{"name":"list"}]},
+                  {"id":"issues","marketplaceEntryId":"tracker","label":"Issue tracker","status":"connected",
+                   "discoveredTools":[{"name":"list"},{"name":"create"}]}]}
+                """.utf8)
+        } else if url.path.hasSuffix("/mcp-grants") {
+            status = 200
+            data = Data("""
+                {"grants":[{"connection":{"id":"docs","label":"Team documents","status":"connected"},
+                "entry":{"id":"documents","title":"Documents","slug":"documents"},
+                "grant":{"id":"grant","connectionId":"docs","enabled":true}}]}
+                """.utf8)
+        } else if url.path.hasSuffix("/edit/mailbox") {
+            status = 200
+            data = Data("""
+                {"domain":"agents.example","mailbox":{"agentId":"edit","id":"editor-inbox","localPart":"editor",
+                 "domain":"agents.example","address":"editor@agents.example","status":"active"}}
+                """.utf8)
+        } else if url.path.hasSuffix("/edit/emails") {
+            status = 200
+            data = Data("""
+                {"emails":[
+                  {"id":"reply","direction":"outbound","fromAddress":"editor@agents.example","toAddresses":["team@example.org"],
+                   "subject":"Re: Release notes","status":"sent","createdAt":"2026-12-11T10:30:00Z"},
+                  {"id":"draft","direction":"inbound","fromAddress":"team@example.org","toAddresses":["editor@agents.example"],
+                   "subject":"Release notes","status":"received","createdAt":"2026-12-11T10:00:00Z"}]}
+                """.utf8)
+        } else if url.path.hasSuffix("/research/mailbox") {
+            status = 200
+            data = Data(#"{"domain":"agents.example","mailbox":null}"#.utf8)
+        } else if url.path.hasSuffix("/research/emails") {
+            status = 200
+            data = Data(#"{"emails":[]}"#.utf8)
+        } else if url.path.hasSuffix("/setup") {
+            status = 200
+            data = Data("""
+                {"steps":[
+                {"id":"profile","title":"Role & instructions","description":"Tell Researcher what it's responsible for and how to work.",
+                "state":"done","statusLabel":"Done","action":"View","destination":"profile"},
+                {"id":"email","title":"Email address","description":"Give Researcher its own inbox so people and services can reach it.",
+                "state":"todo","statusLabel":"To do","action":"Claim address","destination":"mailbox","canSkip":true},
+                {"id":"tools","title":"Tools","description":"Manage built-in Flowcy tools and connected MCP servers.",
+                "state":"done","statusLabel":"Done","action":"View","destination":"tools","optional":true},
+                {"id":"portrait","title":"Portrait","description":"Create an animated avatar for Researcher.",
+                "state":"waiting","statusLabel":"Generating…","action":"View","destination":"avatar","optional":true}],
+                "summary":{"completed":2,"total":4,"remaining":1,"nextStepId":"email"}}
+                """.utf8)
+        } else if url.path.hasSuffix("/avatar/status") {
+            status = 200
+            let run = #"{"id":"job","status":"pending","stage":"generating","title":"Generating four poses","isCurrent":false,"prompt":"A friendly research assistant with a blue scarf."}"#
+            data = Data("""
+                {"agent":{"id":"research","name":"Researcher","slug":"researcher","instructions":"Research the release.",
+                "status":"active","tag":"Cloud","initials":"RE","avatarStatus":"generating"},
+                "activeGeneration":\(run),"history":[\(run)],
+                "stickerPack":{"poses":{"idle":{"sheetUrl":"/avatar?key=sample","columns":1,"rows":1,
+                "frameCount":1,"frameDurationMs":180}}}}
+                """.utf8)
         } else if url.path.hasSuffix("/avatar") {
             status = 200
             data = Self.makeFixtureAvatarPNG()

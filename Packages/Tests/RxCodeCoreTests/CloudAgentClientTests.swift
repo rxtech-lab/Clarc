@@ -57,6 +57,73 @@ struct CloudAgentClientTests {
         #expect(postBody["clientMessageId"] == .string("stable-message-id"))
     }
 
+    @Test func rendersServerSetupAndSendsOnlyTheRequestedToolChange() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CloudAgentTestURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = CloudAgentClient(baseURL: URL(string: "https://setup.example")!, session: session) { _ in "test" }
+        let setup = try await client.setup(agentId: "nova", skipped: ["future"])
+        #expect(setup.steps.map(\.id) == ["future", "profile"])
+        #expect(setup.steps.first?.statusLabel == "Deferred")
+        #expect(setup.summary.completed == 1)
+        let agent = try await client.setFlowcyTools(agentId: "nova", enabled: false)
+        #expect(agent.flowcyToolsEnabled == false)
+        #expect(agent.capacities == ["editAgent", "voiceChat", "future"])
+        let requests = CloudAgentTestURLProtocol.requests.withLock { $0.filter { $0.host == "setup.example" } }
+        #expect(requests.first?.query == "skipped=future")
+        let patch = try #require(requests.last)
+        #expect(patch.method == "PATCH")
+        let body = try JSONDecoder().decode([String: JSONValue].self, from: patch.body)
+        #expect(body == ["flowcyToolsEnabled": .bool(false)])
+    }
+
+    @Test func refinesAnimatedPosesAndReadsLiveStatus() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CloudAgentTestURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = CloudAgentClient(baseURL: URL(string: "https://studio.example")!, session: session) { _ in "test" }
+        _ = try await client.createStickerPack(agentId: "nova", poses: ["idle", "working"],
+                                                prompt: nil, refinement: "Blue scarf", transparent: true)
+        let live = try await client.avatarStatus(agentId: "nova")
+        #expect(live.isRunning)
+        #expect(live.activeGeneration?.stage == "loading_reference")
+        let sprite = try #require(live.stickerPack?.poses["working"])
+        #expect(sprite.coordinates(frame: 6).column == 2)
+        #expect(sprite.coordinates(frame: 6).row == 1)
+        _ = try await client.stickerSheet(agentId: "nova", sprite: sprite)
+        let requests = CloudAgentTestURLProtocol.requests.withLock { $0.filter { $0.host == "studio.example" } }
+        let request = try #require(requests.first)
+        let body = try JSONDecoder().decode([String: JSONValue].self, from: request.body)
+        #expect(body["mode"] == .string("refine"))
+        #expect(body["poses"] == .array([.string("idle"), .string("working")]))
+        #expect(body["animated"] == .bool(true))
+        #expect(body["refinement"] == .string("Blue scarf"))
+        #expect(requests.last?.query == "key=test.png")
+        #expect(requests.last?.authorization == "Bearer test")
+    }
+
+    @Test func wrapsSinglePoseAnimationsAcrossRows() {
+        let sprite = CloudStickerSprite(sheetUrl: "/sheet", columns: 2, rows: 2, rowIndex: nil,
+                                        frameCount: 4, frameDurationMs: 120)
+        #expect((0..<5).map { sprite.coordinates(frame: $0).row } == [0, 0, 1, 1, 0])
+        #expect((0..<5).map { sprite.coordinates(frame: $0).column } == [0, 1, 0, 1, 0])
+    }
+
+    @Test func liveSessionRespectsOriginAndFeature() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CloudAgentTestURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = CloudAgentClient(baseURL: URL(string: "https://sessions.example")!, session: session) { _ in "signed-in-token" }
+        let url = try await client.liveSession(agentId: "nova", feature: .voiceChat)
+        #expect(url.path == "/voice")
+        await #expect(throws: CloudAgentClientError.invalidResponse) {
+            try await client.liveSession(agentId: "nova", feature: .remoteDesktop)
+        }
+    }
+
     @Test func readsTheQueuedPortraitFromTheAvatarResponse() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [CloudAgentTestURLProtocol.self]
@@ -70,6 +137,7 @@ struct CloudAgentClientTests {
 
         #expect(contact.id == "nova")
         #expect(contact.avatarStatus == "queued")
+        #expect(contact.capacities == nil)
         let request = try #require(CloudAgentTestURLProtocol.requests.withLock {
             $0.first { $0.host == "profile.example" }
         })
@@ -130,6 +198,7 @@ struct CloudAgentClientTests {
 private final class CloudAgentTestURLProtocol: URLProtocol, @unchecked Sendable {
     struct Request: Sendable {
         let host: String?
+        let query: String?
         let path: String
         let method: String?
         let authorization: String?
@@ -150,6 +219,7 @@ private final class CloudAgentTestURLProtocol: URLProtocol, @unchecked Sendable 
         }
         let record = Request(
             host: url.host,
+            query: url.query,
             path: url.path,
             method: request.httpMethod,
             authorization: request.value(forHTTPHeaderField: "Authorization"),
@@ -169,6 +239,11 @@ private final class CloudAgentTestURLProtocol: URLProtocol, @unchecked Sendable 
 
     private func response(for request: Request) -> (status: Int, body: String) {
         switch request.path {
+        case "/api/v1/agent/cloud/agents/nova/sessions":
+            if String(decoding: request.body, as: UTF8.self).contains("voiceChat") {
+                return (200, #"{"url":"https://sessions.example/voice"}"#)
+            }
+            return (200, #"{"url":"https://other.example/screen"}"#)
         case "/api/v1/agent/cloud/attachments/presign":
             guard request.authorization == "Bearer refreshed-token" else { return (401, "{}") }
             return (201, """
@@ -198,6 +273,29 @@ private final class CloudAgentTestURLProtocol: URLProtocol, @unchecked Sendable 
                     "attachments": [{"id": "attachment", "filename": "note.txt", "contentType": "text/plain", "sizeBytes": 4}]
                   }
                 }
+                """)
+        case "/api/v1/agent/cloud/agents/nova/setup":
+            return (200, """
+                {"steps":[
+                  {"id":"future","title":"Future","description":"New step","action":"Open","destination":"future",
+                   "statusLabel":"Deferred","state":"deferred","fallbackPath":"/dashboard/agents"},
+                  {"id":"profile","title":"Role","description":"Setup","action":"View","destination":"profile",
+                   "statusLabel":"Done","state":"done"}],
+                 "summary":{"completed":1,"total":2,"remaining":0}}
+                """)
+        case "/api/v1/agent/cloud/agents/nova":
+            return (200, """
+                {"agent":{"id":"nova","name":"Nova","slug":"nova","instructions":"","status":"active",
+                 "tag":"Cloud","initials":"N","avatarStatus":"none","flowcyToolsEnabled":false,"capacities":["editAgent","voiceChat","future"]}}
+                """)
+        case "/api/v1/agent/cloud/agents/nova/avatar/status":
+            return (200, """
+                {"agent":{"id":"nova","name":"Nova","slug":"nova","instructions":"","status":"active",
+                 "tag":"Cloud","initials":"N","avatarStatus":"ready"},
+                 "activeGeneration":{"id":"run","stage":"loading_reference","title":"Working",
+                 "status":"pending","isCurrent":false},"history":[],
+                 "stickerPack":{"poses":{"working":{"sheetUrl":"/avatar?key=test.png","columns":4,"rows":4,
+                 "rowIndex":1,"frameCount":4,"frameDurationMs":150}}}}
                 """)
         case "/api/v1/agent/cloud/agents/nova/avatar":
             return (202, """

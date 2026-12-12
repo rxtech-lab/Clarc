@@ -527,7 +527,7 @@ extension AppState {
             agent: agent,
             role: owner.role,
             memory: agentMemory(agent.id),
-            jobs: agentJobs.filter { $0.agentId == agent.id },
+            jobs: agentJobs.filter { $0.projectGroupID == nil && $0.agentId == agent.id },
             schedules: schedules,
             teammates: agentTeammates(of: agent.id),
             continuity: continuity,

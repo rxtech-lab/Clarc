@@ -159,7 +159,9 @@ extension AppState {
             sessionKey: sessionKey
         )
 
-        if !resultEvent.isError, !hasQueuedFollowups, !wasHookInjectedTurn, turnMode != .plan,
+        // The group queue owns follow-ups. A personal auto-continuation would bypass its grant.
+        let groupTurn = assignment(forTurn: streamId)?.job.projectGroupID != nil
+        if !groupTurn, !resultEvent.isError, !hasQueuedFollowups, !wasHookInjectedTurn, turnMode != .plan,
            let project = sessionProject(id: projectId),
            !hookController.threadSkipsHooks(sessionId: sessionKey),
            !sessionEndHooksSuppressed(sessionKey: sessionKey, sessionId: sessionKey),
@@ -254,7 +256,8 @@ extension AppState {
             // commit & push turn — its last user message is the
             // commit prompt, not the user's, and would otherwise
             // leak into the thread summary and extracted memories.
-            if !wasHookInjectedTurn {
+            // Group decisions stay in the group ledger and out of personal memory extraction.
+            if !wasHookInjectedTurn && !groupTurn {
                 scheduleThreadSummaryUpdate(
                     sessionId: sessionKey,
                     projectId: projectId,

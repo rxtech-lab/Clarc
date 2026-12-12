@@ -9,14 +9,18 @@ extension AppState {
     // MARK: - Archive
 
     func archiveSession(_ session: ChatSession, in window: WindowState) async {
-        await setArchived(session, archived: true, in: window)
+        for member in historyMembers(of: session) {
+            await setArchived(member, archived: true, in: window)
+        }
     }
 
     func unarchiveSession(_ session: ChatSession, in window: WindowState? = nil) async {
-        if let window {
-            await setArchived(session, archived: false, in: window)
-        } else {
-            await setArchivedNoWindow(session, archived: false)
+        for member in historyMembers(of: session) {
+            if let window {
+                await setArchived(member, archived: false, in: window)
+            } else {
+                await setArchivedNoWindow(member, archived: false)
+            }
         }
     }
 
@@ -347,19 +351,49 @@ extension AppState {
             ?? allSessionSummaries.first(where: { $0.id == sessionId })?.worktreePath
         guard let path else { return }
         try await GitWorktreeService.shared.removeWorktree(URL(fileURLWithPath: path), force: force)
-        sessionStates[sessionId]?.worktreePath = nil
-        sessionStates[sessionId]?.worktreeBranch = nil
-        if let idx = allSessionSummaries.firstIndex(where: { $0.id == sessionId }) {
-            allSessionSummaries[idx].worktreePath = nil
-            allSessionSummaries[idx].worktreeBranch = nil
-            threadStore.upsert(allSessionSummaries[idx])
+        await clearWorktree(path: path, sessionId: sessionId)
+    }
+
+    /// Both the Git window and benchmark view can remove a checkout. Keep the
+    /// affected sessions attached until Git confirms removal.
+    func deleteReviewedWorktree(
+        _ checkout: GitWorktreeService.WorktreeInfo, at root: String, reviewedStatus: String,
+        force: Bool, alsoDelete branch: GitLocalBranch?
+    ) async -> String? {
+        let path = checkout.path.path
+        let ids = Set(allSessionSummaries.filter { $0.worktreePath == path }.map(\.id))
+        guard sessionsRemovingWorktree.isDisjoint(with: ids),
+              !ids.contains(where: { sessionStates[$0]?.isStreaming == true }),
+              !sessionStates.values.contains(where: { $0.worktreePath == path && $0.isStreaming }) else {
+            return String(localized: "This worktree is in use. Wait for the current operation to finish and try again.")
         }
-        if let snap = allSessionSummaries.first(where: { $0.id == sessionId }) {
-            await updateSessionMetadata(snap.makeSession()) { s in
-                s.worktreePath = nil
-                s.worktreeBranch = nil
+
+        sessionsRemovingWorktree.formUnion(ids)
+        defer { sessionsRemovingWorktree.subtract(ids) }
+        return await GitWorkflow.deleteWorktree(
+            checkout, alsoDelete: branch, at: root, force: force, reviewedStatus: reviewedStatus
+        ) {
+            for id in ids {
+                await self.clearWorktree(path: path, sessionId: id)
             }
         }
+    }
+
+    func clearWorktree(path: String, sessionId: String) async {
+        if sessionStates[sessionId]?.worktreePath == path {
+            sessionStates[sessionId]?.worktreePath = nil
+            sessionStates[sessionId]?.worktreeBranch = nil
+        }
+        guard let index = allSessionSummaries.firstIndex(where: { $0.id == sessionId && $0.worktreePath == path }) else { return }
+        allSessionSummaries[index].worktreePath = nil
+        allSessionSummaries[index].worktreeBranch = nil
+        let summary = allSessionSummaries[index]
+        threadStore.upsert(summary)
+        await updateSessionMetadata(summary.makeSession()) { session in
+            session.worktreePath = nil
+            session.worktreeBranch = nil
+        }
+        scheduleMobileSnapshotBroadcast()
     }
 
     /// Returns the current effective working directory for the active chat —
@@ -443,6 +477,12 @@ extension AppState {
     }
 
     func deleteSession(_ session: ChatSession, in window: WindowState) async {
+        for member in historyMembers(of: session) {
+            await deleteHistoryMember(member, in: window)
+        }
+    }
+
+    private func deleteHistoryMember(_ session: ChatSession, in window: WindowState) async {
         discardCodingPlanRun(threadID: session.id)
         if window.currentSessionId == session.id {
             detachCurrentStream(in: window)

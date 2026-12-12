@@ -189,6 +189,7 @@ extension ClaudeCodeServer: AgentBackend {
         send(
             streamId: request.streamId,
             prompt: request.prompt,
+            images: request.images,
             cwd: request.cwd,
             sessionId: request.sessionId,
             model: request.model,

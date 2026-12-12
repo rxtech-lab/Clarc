@@ -13,9 +13,11 @@ final class ThreadStore {
     /// Kept so background readers can open their own context over the same
     /// store — see `ThreadStoreReader`.
     let container: ModelContainer
+    let groupLedger: GroupLedger
     let storageRootURL: URL
 
     init(container: ModelContainer, storageRootURL: URL = AppSupport.bundleScopedURL) {
+        groupLedger = GroupLedger(root: storageRootURL)
         self.container = container
         self.storageRootURL = storageRootURL
         self.context = ModelContext(container)
@@ -230,9 +232,11 @@ final class ThreadStore {
     // MARK: - Writes
 
     /// Insert or update a thread row from a summary.
-    func upsert(_ summary: ChatSession.Summary, cliSessionId: String? = nil, finalTranscriptSaved: Bool = false) {
+    func upsert(_ summary: ChatSession.Summary, cliSessionId: String? = nil, finalTranscriptSaved: Bool = false, benchmark: BenchmarkLink? = nil) {
         var updatesPlan = false
+        let row: ChatThread
         if let existing = fetch(id: summary.id) {
+            row = existing
             updatesPlan = existing.implementationPlanID != nil || existing.readableCodingPlanData != nil
             existing.apply(summary)
             if finalTranscriptSaved {
@@ -241,7 +245,12 @@ final class ThreadStore {
             }
             if let cliSessionId { existing.cliSessionId = cliSessionId }
         } else {
-            context.insert(ChatThread.from(summary, cliSessionId: cliSessionId))
+            row = ChatThread.from(summary, cliSessionId: cliSessionId)
+            context.insert(row)
+        }
+        if let benchmark {
+            row.benchmarkID = benchmark.id
+            row.benchmarkBaseCommit = benchmark.baseCommit
         }
         save()
         if updatesPlan { onCodingPlansChanged?() }
@@ -452,6 +461,8 @@ final class ThreadStore {
                 existingAtNew.providerSessionIdsJSON = row.providerSessionIdsJSON
             }
             existingAtNew.implementationPlanID = row.implementationPlanID ?? existingAtNew.implementationPlanID
+            existingAtNew.benchmarkID = row.benchmarkID ?? existingAtNew.benchmarkID
+            existingAtNew.benchmarkBaseCommit = row.benchmarkBaseCommit ?? existingAtNew.benchmarkBaseCommit
             if let unfinished = row.hasUnfinishedTurn {
                 existingAtNew.hasUnfinishedTurn = unfinished
                 existingAtNew.unfinishedTranscript = row.unfinishedTranscript
@@ -500,13 +511,24 @@ final class ThreadStore {
         return row.toSummary()
     }
 
+    // A benchmark ages as one history. A pinned or recently used agent keeps
+    // every other participant out of automatic archival and deletion.
+    private func completeHistoryGroups(_ candidates: [ChatThread]) -> [ChatThread] {
+        guard candidates.contains(where: { $0.benchmarkID != nil }) else { return candidates }
+        let ids = Set(candidates.map(\.id))
+        let query = FetchDescriptor<ChatThread>(predicate: #Predicate { $0.benchmarkID != nil })
+        guard let members = try? context.fetch(query) else { return candidates.filter { $0.benchmarkID == nil } }
+        let protected = Set(members.compactMap { ids.contains($0.id) ? nil : $0.benchmarkID })
+        return candidates.filter { row in row.benchmarkID.map { !protected.contains($0) } ?? true }
+    }
+
     func staleArchivedIds(olderThan cutoff: Date) -> [String] {
         let descriptor = FetchDescriptor<ChatThread>(
             predicate: #Predicate { row in
                 row.isArchived == true && row.isPinned == false && row.archivedAt != nil && row.archivedAt! < cutoff
             }
         )
-        let rows = (try? context.fetch(descriptor)) ?? []
+        let rows = completeHistoryGroups((try? context.fetch(descriptor)) ?? [])
         return rows.map(\.id)
     }
 
@@ -516,7 +538,7 @@ final class ThreadStore {
                 row.isArchived == false && row.isPinned == false && row.updatedAt < cutoff
             }
         )
-        let rows = (try? context.fetch(descriptor)) ?? []
+        let rows = completeHistoryGroups((try? context.fetch(descriptor)) ?? [])
         guard !rows.isEmpty else { return [] }
         for row in rows {
             row.isArchived = true

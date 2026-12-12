@@ -31,6 +31,8 @@ struct SessionsList: View {
     /// Opens a thread when `usesSelection` is false (stack-based iPhone navigation).
     var onOpenThread: ((String) -> Void)?
     @State private var searchText = ""
+    @State private var showGroups = false
+    @State private var createGroup = false
     @State private var showingNewThread = false
     @State private var createdSessionID: String?
     @State private var showingTasks = false
@@ -115,6 +117,9 @@ struct SessionsList: View {
                 }
                 .environmentObject(state)
                 .mobileSheetPresentation()
+            }
+            .sheet(isPresented: $showGroups) {
+                MobileProjectGroups(projectID: projectID, creating: createGroup)
             }
             .sheet(isPresented: $showingTasks) {
                 NavigationStack {
@@ -358,6 +363,8 @@ struct SessionsList: View {
         if let project {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button("New Group", systemImage: "person.2.badge.plus") { createGroup = true; showGroups = true }
+                    Button("Project Groups", systemImage: "person.2") { createGroup = false; showGroups = true }
                     // The project's action items are now fetched from the Mac as
                     // serializable MenuItems (the same hook-built menu the desktop
                     // renders) and dispatched through the shared handler.

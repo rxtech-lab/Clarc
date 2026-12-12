@@ -34,6 +34,7 @@ extension AppState {
     // MARK: - Edit & Resend
 
     func editAndResend(messageId: UUID, newContent: String, in window: WindowState) async {
+        guard !isWorktreeChatReadOnly(window.currentSessionId) else { return }
         let key = window.currentSessionId ?? window.newSessionKey
         var snapshot = sessionStates[key]?.messages ?? []
         guard let index = snapshot.firstIndex(where: { $0.id == messageId }),
@@ -105,6 +106,7 @@ extension AppState {
     // MARK: - Send Message
 
     func send(in window: WindowState) async {
+        guard !isWorktreeChatReadOnly(window.currentSessionId) else { return }
         let prompt = window.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let currentAttachments = window.attachments
         guard !prompt.isEmpty || !currentAttachments.isEmpty else { return }
@@ -338,6 +340,7 @@ extension AppState {
         includeIDEMCP: Bool = true,
         useProjectEffortForNewChat: Bool = false,
         implementationPlan: CodingPlan? = nil,
+        benchmark: BenchmarkLink? = nil,
         streamId: UUID = UUID(),
         deliverToActiveTurn: Bool = false,
         newThreadSkipsHooks: Bool = false,
@@ -401,6 +404,7 @@ extension AppState {
             streamDebugLogPrefixes[streamId] = debugLogPrefix
         }
         let existingSessionId = window.currentSessionId
+        guard !isWorktreeChatReadOnly(existingSessionId) else { return nil }
         let isNewSession = existingSessionId == nil
         if let agent = agentProfile(id: project.id) {
             // Resumed threads may still carry settings from the old chat pickers.
@@ -551,7 +555,8 @@ extension AppState {
                 worktreePath: sessionStates[sessionKey]?.worktreePath,
                 worktreeBranch: sessionStates[sessionKey]?.worktreeBranch,
                 parentThreadId: implementationPlan?.id.uuidString,
-                threadLabel: implementationPlan == nil ? nil : ChatSession.implementationLabel
+                threadLabel: benchmark.map { "Benchmark · \($0.name)" } ?? (implementationPlan == nil ? nil : ChatSession.implementationLabel),
+                benchmarkID: benchmark?.id
             )
             if let implementationPlan {
                 do {
@@ -565,7 +570,7 @@ extension AppState {
                     return nil
                 }
             } else {
-                threadStore.upsert(placeholder.summary)
+                threadStore.upsert(placeholder.summary, benchmark: benchmark)
             }
             allSessionSummaries.insert(placeholder.summary, at: 0)
             if newThreadSkipsHooks { threadsCreatedWithoutHooks.insert(sessionKey) }
@@ -651,7 +656,7 @@ extension AppState {
         )
 
         let receiptMessageIDs = readMessageIDs ?? (!skipAppendingUserMessage && isAgentProject(project.id) ? [messageID] : [])
-        let includePriorContext = implementationPlan == nil
+        let includePriorContext = implementationPlan == nil && benchmark == nil
         guard sessionStates[sessionKey]?.activeStreamId == streamId else { return nil }
         let task = Task { [weak self, window] in
             guard let self else { return }

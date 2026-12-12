@@ -1,3 +1,5 @@
+import AgentManagementUI
+import RxAgentManagement
 import RxCodeCore
 import RxCodeSync
 import SwiftUI
@@ -34,8 +36,7 @@ extension MobileAppState {
 }
 
 struct MobileAgentAvatar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
+    var key: AgentKey?
     let symbol: String
     let colorHex: String
     let picture: UIImage?
@@ -45,7 +46,8 @@ struct MobileAgentAvatar: View {
     let size: CGFloat
 
     init(symbol: String, colorHex: String, picture: UIImage?, lookID: String? = nil,
-         sprite: UIImage? = nil, activity: AgentActivitySnapshot = .init(), size: CGFloat) {
+         sprite: UIImage? = nil, activity: AgentActivitySnapshot = .init(), size: CGFloat, key: AgentKey? = nil) {
+        self.key = key
         self.symbol = symbol
         self.colorHex = colorHex
         self.picture = picture
@@ -62,44 +64,41 @@ struct MobileAgentAvatar: View {
                   lookID: profile.petLookId,
                   sprite: MobileAgentPictures.image(source?.petSpritePNG, agentID: profile.id, host: state.pairedDesktopPubkey),
                   activity: agent.map { state.petActivity(for: $0) } ?? .init(), size: size)
+        key = AgentKey(provider: "paired", account: state.pairedDesktopPubkey, id: profile.id.uuidString)
     }
 
-    var body: some View {
-        Group {
-            if let lookID, let preset = MobilePetPreset(rawValue: lookID), let sheet = preset.sheet {
-                animation(sheet: sheet, columns: 6)
-            } else if let sprite, let cg = sprite.cgImage, cg.width * 8 == cg.height * 3 {
-                animation(sheet: sprite, columns: 3)
-            } else if let picture {
-                Image(uiImage: picture).resizable().scaledToFit()
-            } else {
-                Image(systemName: symbol)
-            }
-        }
-        .font(.system(size: size * 0.5, weight: .semibold))
-        .foregroundStyle(Color(hex: colorHex))
-        .frame(width: size, height: size)
-        .background(Color(hex: colorHex).opacity(0.16), in: Circle())
-        .accessibilityHidden(true)
-    }
-
-    private func animation(sheet: UIImage, columns: Int) -> some View {
-        TimelineView(.animation(minimumInterval: 0.1, paused: reduceMotion || scenePhase != .active)) { tick in
-            let motion = activity.current(at: tick.date)
-            let row: Int = switch motion {
+    var source: AgentAvatarSource {
+        let sheet = lookID.flatMap(MobilePetPreset.init(rawValue:))?.sheet
+        let revision = "\(lookID ?? "")-\(sprite?.hash ?? 0)-\(picture?.hash ?? 0)"
+        return AgentAvatarSource(key: key ?? .init(provider: "preview", account: "", id: symbol),
+                                 revision: revision, fallback: .symbol(symbol)) { pose in
+            let row = switch pose {
             case .idle: 0
             case .working: 1
             case .waiting: 2
             case .celebrating: 6
             case .failed: 7
             }
-            let interval = motion == .idle ? 0.24 : 0.12
-            let col = reduceMotion ? 0 : Int(tick.date.timeIntervalSince1970 / interval) % columns
-            Image(uiImage: sheet).resizable()
-                .frame(width: size * CGFloat(columns), height: size * 8)
-                .offset(x: -size * CGFloat(col), y: -size * CGFloat(row))
-                .frame(width: size, height: size, alignment: .topLeading)
-                .clipped()
+            let columns = sheet == nil ? 3 : 6
+            if let cg = (sheet ?? sprite)?.cgImage, sheet != nil || cg.width * 8 == cg.height * 3 {
+                return .atlas(cg, columns: columns, rows: 8, row: row, count: columns,
+                              interval: pose == .idle ? 0.24 : 0.12)
+            }
+            return picture?.cgImage.map(AvatarAsset.portrait)
         }
+    }
+
+    var body: some View {
+        TimelineView(.explicit([Date.distantPast, activity.expiresAt].compactMap { $0 })) { tick in
+            let pose = AvatarPose(rawValue: activity.current(at: max(tick.date, Date())).rawValue) ?? .idle
+            AgentManagementUI.AgentAvatarView(avatar: source, activity: pose, size: size, tint: Color(hex: colorHex))
+        }
+    }
+}
+
+extension AgentHubAgent {
+    func managedAgent(state: MobileAppState, operations: AgentOperations) -> LocalAgent {
+        let avatar = MobileAgentAvatar(profile: profile, agent: self, state: state, size: 44)
+        return LocalAgent(name: profile.displayName, avatar: avatar.source, capacities: capacities, operations: operations)
     }
 }

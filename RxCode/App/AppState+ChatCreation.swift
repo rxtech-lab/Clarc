@@ -21,7 +21,7 @@ extension AppState {
         }
         if sessionID != nil, summary == nil { throw PlanningTurnError(message: "The source chat is unavailable.") }
         guard let project = summary.flatMap({ sessionProject(id: $0.projectId) }) ?? window.selectedProject else {
-            throw PlanningTurnError(message: "Select a project to start planning.")
+            throw PlanningTurnError(message: "Select a project to continue.")
         }
         let isCurrent = window.currentSessionId == sessionID
         let selection = isCurrent ? effectiveModelSelection(in: window) : defaultModelSelection(for: project)
@@ -34,9 +34,9 @@ extension AppState {
             ?? AgentModel(provider: activeProvider, id: id, displayName: modelDisplayLabel(id, provider: activeProvider))
         let path = summary?.worktreePath ?? (isCurrent ? window.pendingWorktreePath : nil)
         let branch = summary?.worktreeBranch ?? (isCurrent ? window.pendingWorktreeBranch : nil)
-        let attachments = isCurrent && intent.kind == .plan ? window.attachments : []
+        let attachments = isCurrent && (intent.kind == .plan || intent.kind == .benchmark) ? window.attachments : []
         var transcript = ""
-        if let summary {
+        if let summary, intent.kind != .benchmark {
             let messages = await taskRunMessages(summary: summary)
             transcript = messages.filter { !$0.isCompactBoundary && !$0.isError }.compactMap { message in
                 let content = ([message.content] + message.attachmentPaths.map(\.path)).joined(separator: "\n")

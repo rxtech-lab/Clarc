@@ -123,21 +123,7 @@ struct PetLookCreationSheet: View {
 
     private var modelControls: some View {
         HStack {
-            Menu {
-                Button("General Agent Default") { session.chatAgent = nil }
-                ForEach(appState.availableAgentModelSections(), id: \.id) { section in
-                    Section(section.title) {
-                        ForEach(section.models.filter { appState.localStudioKind($0.id, provider: $0.provider) == .chat }, id: \.key) { model in
-                            Button(model.displayName) {
-                                session.chatAgent = TaskAgentConfig(provider: model.provider, model: model.id)
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Label(session.chatAgent.map { appState.taskAgentLabel($0) } ?? "General Agent", systemImage: "bubble.left.and.bubble.right")
-                    .lineLimit(1)
-            }
+            PetLookAgentMenu(session: session)
             MediaModelMenu(kind: .image, selection: $session.imageSelection, appState: appState, cloudModels: cloudModels)
         }
         .disabled(session.isRunning)
@@ -206,5 +192,28 @@ struct PetLookPreview: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct PetLookAgentMenu: View {
+    @Environment(AppState.self) private var appState
+    @Bindable var session: PetLookCreationSession
+
+    var body: some View {
+        Menu {
+            Button("General Agent Default") { session.chatAgent = nil }
+            ForEach(appState.availableAgentModelSections(), id: \.id) { section in
+                Section(section.title) {
+                    ForEach(section.models.filter { appState.localStudioKind($0.id, provider: $0.provider) == .chat }, id: \.key) { model in
+                        Button(model.displayName) {
+                            session.chatAgent = TaskAgentConfig(provider: model.provider, model: model.id)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Label(session.chatAgent.map { appState.taskAgentLabel($0) } ?? "General Agent", systemImage: "bubble.left.and.bubble.right")
+                .lineLimit(1)
+        }
     }
 }

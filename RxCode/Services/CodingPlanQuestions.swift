@@ -1,6 +1,32 @@
 import Foundation
 import RxCodeCore
 
+/// Keep the per-turn bridge, provider allowlists and local tools in sync.
+nonisolated enum DebateTools {
+    static let explanation = IDETool(
+        name: JSONUITool.ideName,
+        description: """
+        Explain a plan or review inline in the debate and any resulting plan version with a short title, plain-text summary and JSON UI spec.
+        Use {root, elements} where elements maps unique IDs to {type, props, children?}. Children are IDs.
+        Prefer Tabs {tabs: [labels]} with one child per label, Disclosure {title, expanded?} for details,
+        Steps {items: [{title, detail?}]} for a sequence, Stack for groups, Text {text} for Markdown,
+        List {items: [strings]} for checks and Callout {title?, text, tone?} for risks.
+        Interactions are local. Ask for decisions through ide__ask_user. Finish the requested written response too.
+        """,
+        visibility: .alwaysIDEOnly,
+        inputSchema: {
+            var schema = JSONUITool.inputSchema.objectValue ?? [:]
+            var properties = schema["properties"]?.objectValue ?? [:]
+            properties["presentation"] = ["type": "string", "enum": ["inline"]]
+            schema["properties"] = .object(properties)
+            return .object(schema)
+        }()
+    )
+    static let presentations = [IDEToolRegistry.createPlanStoryboard, explanation]
+    static let all = [IDEToolRegistry.askUser] + presentations
+    static let names = all.map(\.name)
+}
+
 /// One speaker's debate tools. Its calls belong to the plan thread even though
 /// every backend turn has a fresh session key.
 @MainActor
@@ -23,9 +49,36 @@ final class CodingPlanQuestions: IDEToolHandling {
     static func owns(_ toolUseID: String) -> Bool { toolUseID.hasPrefix(idPrefix) }
     func isPending(_ toolUseID: String) -> Bool { pending[toolUseID] != nil }
 
-    func ideAvailableTools(forSession sessionKey: String) async -> [IDETool] { [IDEToolRegistry.askUser, IDEToolRegistry.createPlanStoryboard] }
+    func ideAvailableTools(forSession sessionKey: String) async -> [IDETool] { DebateTools.all }
+
+    // Some providers only stream an MCP wrapper or omit the arguments. Keep the
+    // validated calls as the source of the cards for both live and saved turns.
+    private var explanations: [ToolCall] = []
+
+    func includingExplanations(_ turn: PlanningTurn) -> PlanningTurn {
+        guard !explanations.isEmpty else { return turn }
+        var turn = turn
+        turn.toolCalls.removeAll { JSONUITool.matches($0) }
+        turn.toolCalls += explanations
+        return turn
+    }
 
     func ideHandleToolCall(name: String, arguments: JSONValue, sessionKey: String) async throws -> JSONValue {
+        if name == DebateTools.explanation.name {
+            guard !closed, let room, room.runID == runID, room.plan.approvedVersionID == nil else { throw CancellationError() }
+            do {
+                let view = try JSONUITool.validated(arguments)
+                guard view.payload.presentation == .inline else {
+                    throw IDEToolError.invalidArguments("Debate explanations use inline presentation.")
+                }
+                let result = "Explanation added to the debate. Continue with the requested Markdown, including the full plan when drafting or revising."
+                explanations.append(ToolCall(id: UUID().uuidString, name: name, input: arguments.objectValue ?? [:], result: result))
+                room.liveTurn = includingExplanations(room.liveTurn)
+                return .string(result)
+            } catch let error as JSONUIToolError {
+                throw IDEToolError.invalidArguments(error.localizedDescription)
+            }
+        }
         if name == IDEToolRegistry.createPlanStoryboard.name {
             guard !closed, let room, room.runID == runID, room.plan.approvedVersionID == nil else { throw CancellationError() }
             if let fields = arguments.objectValue, fields.isEmpty {

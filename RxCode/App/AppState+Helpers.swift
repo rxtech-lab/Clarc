@@ -316,6 +316,7 @@ extension AppState {
             // the parent and making the sidebar disclosure control disappear.
             parentThreadId: summary?.parentThreadId,
             threadLabel: summary?.threadLabel,
+            benchmarkID: summary?.benchmarkID,
             skipHooks: summary?.skipHooks ?? false
         )
 
@@ -332,7 +333,13 @@ extension AppState {
         if !isCurrentlyStreaming {
             var summary = session.summary
             summary.permissionMode = sessionStates[sessionId]?.permissionMode ?? summary.permissionMode
-            summary.hasUnfinishedTurn = allSessionSummaries.first(where: { $0.id == sessionId })?.hasUnfinishedTurn
+            let current = allSessionSummaries.first(where: { $0.id == sessionId })
+            summary.hasUnfinishedTurn = current?.hasUnfinishedTurn
+            // A transcript save can finish after the user removed a checkout.
+            if let current, current.benchmarkID != nil {
+                summary.worktreePath = current.worktreePath
+                summary.worktreeBranch = current.worktreeBranch
+            }
             withAnimation(nil) {
                 while allSessionSummaries.filter({ $0.id == sessionId }).count > 1,
                       let lastIdx = allSessionSummaries.lastIndex(where: { $0.id == sessionId })

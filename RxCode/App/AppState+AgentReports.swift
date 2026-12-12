@@ -192,7 +192,7 @@ extension AppState {
 
     /// Reports the last session saved but never handed over.
     func deliverPendingReports() async {
-        for job in agentJobs {
+        for job in agentJobs where job.projectGroupID == nil {
             for report in job.undeliveredReports { await deliverReport(report.id, jobID: job.id) }
         }
     }
@@ -246,6 +246,7 @@ extension AppState {
         updateAgentJob(job.id, immediately: true) { job in
             job.approvals.append(AgentJob.Approval(id: promptID, title: title, isQuestion: isQuestion))
         }
+        if job.projectGroupID != nil { return false }
         let pending = AgentJob.Report(
             kind: isQuestion ? .question : .approval,
             text: isQuestion ? "The helper asked the user a question." : "The helper wants to use \(title).",

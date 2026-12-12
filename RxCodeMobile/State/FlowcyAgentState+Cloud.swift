@@ -56,6 +56,14 @@ extension FlowcyCloudTransport {
 }
 
 extension CloudAgentClient: FlowcyCloudTransport {
+    func createAgent(name: String, bio: String?, instructions: String, modelId: String?,
+                     avatarPrompt: String?, generateAvatar: Bool?) async throws -> CloudAgentContact {
+        try await createAgent(
+            name: name, bio: bio, instructions: instructions, modelId: modelId,
+            avatarPrompt: avatarPrompt, generateAvatar: generateAvatar, flowcyToolsEnabled: nil
+        )
+    }
+
     func postMessage(conversationId: String, text: String, attachmentIds: [String],
                      mentionedAgentIds: [String], clientMessageId: String) async throws -> CloudMessage {
         try await postMessage(
@@ -158,6 +166,7 @@ extension FlowcyAgentState {
         if let account, cloudContacts.isEmpty && cloudGroups.isEmpty && cloudDirectConversations.isEmpty {
             await hydrateCloudDirectoryCache(accountID: account, session: session)
         }
+        guard cloudSession == session, !Task.isCancelled else { return }
         cloudDirectoryRequest = requestID
         cloudDirectoryLoading = cloudContacts.isEmpty && cloudGroups.isEmpty && cloudDirectConversations.isEmpty
         cloudDirectoryError = nil
@@ -186,12 +195,31 @@ extension FlowcyAgentState {
     }
 
     func createCloudAgent(name: String, bio: String?, instructions: String, modelID: String?,
-                          avatarPrompt: String?, generateAvatar: Bool) async throws {
+                          avatarPrompt: String?, generateAvatar: Bool) async throws -> CloudAgentContact {
         let contact = try await performCloudAction {
             try await $0.createAgent(name: name, bio: bio, instructions: instructions, modelId: modelID,
                                      avatarPrompt: avatarPrompt, generateAvatar: generateAvatar)
         }
         updateCloudContact(contact)
+        return contact
+    }
+
+    func manageCloudAgent<T: Sendable>(_ action: (CloudAgentClient) async throws -> T) async throws -> T {
+        try await performCloudAction {
+            guard let client = $0 as? CloudAgentClient else { throw CloudAgentClientError.invalidResponse }
+            return try await action(client)
+        }
+    }
+
+    func editCloudAgent(_ contact: CloudAgentContact, name: String, bio: String?,
+                        instructions: String, modelID: String?) async throws {
+        guard cloudContacts.first(where: { $0.id == contact.id })?.capacities?.contains("editAgent") != false else {
+            throw CloudAgentClientError.invalidResponse
+        }
+        let updated = try await manageCloudAgent {
+            try await $0.updateAgent(agentId: contact.id, name: name, bio: bio, instructions: instructions, modelId: modelID)
+        }
+        updateCloudContact(updated)
     }
 
     func createCloudGroup(title: String, agentIDs: [String], maxExchangeTurns: Int) async throws -> CloudConversation {
@@ -203,8 +231,16 @@ extension FlowcyAgentState {
         return group
     }
 
+    func directConversation(for contact: CloudAgentContact) -> CloudConversation? {
+        cloudDirectConversations.first {
+            $0.id == contact.directConversationId || $0.members.contains {
+                $0.memberType == "agent" && $0.memberId == contact.id
+            }
+        }
+    }
+
     func openCloudContact(_ contact: CloudAgentContact) async throws -> CloudConversation {
-        if let conversation = cloudDirectConversations.first(where: { $0.id == contact.directConversationId }) {
+        if let conversation = directConversation(for: contact) {
             return conversation
         }
         let conversation = try await performCloudAction { try await $0.direct(agentId: contact.id) }
@@ -434,7 +470,7 @@ extension FlowcyAgentState {
                 clientMessageId: UUID().uuidString
             )
         }
-        mergeCloudMessages([receipt], in: conversationID, lastSeq: max(lastReceivedSeq[conversationID, default: 0], receipt.seq))
+        mergeCloudMessages([receipt], in: conversationID)
     }
 
     func deleteCloudMessage(_ messageID: String, in conversationID: String) async throws {
@@ -491,7 +527,7 @@ extension FlowcyAgentState {
                     replyToMessageId: pending.replyToMessageID, metadata: metadata
                 )
                 guard isCurrentCloudSend(sendID, in: id, session: session) else { return }
-                mergeCloudMessages([message], in: id, lastSeq: max(lastReceivedSeq[id, default: 0], message.seq))
+                mergeCloudMessages([message], in: id)
                 pendingCloudSends.removeValue(forKey: id)
                 MobileHaptics.connected()
             } catch {
@@ -519,9 +555,11 @@ extension FlowcyAgentState {
         }
         let sorted = bySeq.values.sorted { $0.seq < $1.seq }
         cloudMessages[id] = sorted
-        let resolvedSeq = max(lastReceivedSeq[id, default: 0], lastSeq ?? sorted.last?.seq ?? 0)
-        lastReceivedSeq[id] = resolvedSeq
-        persistCloudConversation(id: id, messages: sorted, lastSeq: resolvedSeq)
+        // A send receipt can arrive before earlier messages in the stream.
+        if let lastSeq {
+            lastReceivedSeq[id] = max(lastReceivedSeq[id, default: 0], lastSeq)
+        }
+        persistCloudConversation(id: id, messages: sorted, lastSeq: lastReceivedSeq[id, default: 0])
     }
 
     private func removeCloudMessages(_ messageIDs: [String], in id: String) {

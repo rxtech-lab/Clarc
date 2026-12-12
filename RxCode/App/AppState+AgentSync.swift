@@ -1,4 +1,5 @@
 import Foundation
+import RxAgentManagement
 import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
@@ -14,17 +15,26 @@ extension AppState {
                 avatarPNG: PetController.shared.looks.thumbnail(for: profile.petLookId),
                 petSpritePNG: PetController.shared.looks.mobileSprite(for: profile.petLookId),
                 petActivity: profile.petLookId == nil ? nil : agentActivitySnapshot(profile.id),
-                isUsingComputer: agentComputerUseActivity[profile.id] != nil)
+                isUsingComputer: agentComputerUseActivity[profile.id] != nil,
+                capacities: AgentCapacity.localDefaults.filter {
+                    switch $0 {
+                    case .remoteDesktop: agentRemoteAccess.allowsViewing
+                    case .messages: !profile.phoneMessages.isEmpty
+                    default: true
+                    }
+                }.map(\.rawValue))
         }
         let relayAccountID = agentRelayClient(for: peer) == nil ? nil : agentRelayAccountID
         publishAgentRelayRecovery(to: peer, sessions: agents.compactMap(\.primarySessionId), accountID: relayAccountID)
-        let hub = AgentHubSnapshot(workspaceID: activeWorkspace.id, agents: agents, memory: agentMemoryNotes,
-            jobs: agentJobs.map { $0.syncCopy(presentation: $0.isAssignment ? assignmentPresentation($0) : nil) },
+        var hub = AgentHubSnapshot(workspaceID: activeWorkspace.id, agents: agents, memory: agentMemoryNotes,
+            jobs: agentJobs.filter { $0.projectGroupID == nil }.map { $0.syncCopy(presentation: $0.isAssignment ? assignmentPresentation($0) : nil) },
             schedules: scheduledTasks.filter { $0.agentId != nil && $0.assignmentId == nil }, remoteAccess: agentRemoteAccess,
             canCaptureScreen: ComputerControl.hasScreenRecordingAccess, canControlInput: ComputerControl.hasAccessibilityAccess(),
             hooks: agentHookCatalog, recognizesRepeatedMessages: true,
             supportsAgentRelay: relayAccountID != nil,
             agentRelayAccountTag: relayAccountID.map(AgentRelayAccount.tag(for:)))
+        hub.projectGroups = localGroups
+        hub.groupContacts = groupContacts
         MobileSyncService.shared.agentHubSyncSeq &+= 1
         await MobileSyncService.shared.send(.agentHubUpdate(.init(snapshot: hub, seq: MobileSyncService.shared.agentHubSyncSeq)), toHex: peer)
     }
@@ -58,6 +68,7 @@ extension AppState {
             }
             await MobileSyncService.shared.send(.agentResult(result), toHex: peer)
             let skipsHubBroadcast: Set<AgentRequestPayload.Operation> = [
+                .groupDirectory,
                 .fetchChatImage,
                 .deleteMessage,
                 .attachmentService,
@@ -75,6 +86,19 @@ extension AppState {
     /// Applies one agent change or message from a paired phone.
     func performPhoneAgentRequest(_ request: AgentRequestPayload) async throws -> AgentResultPayload {
         switch request.operation {
+        case .groupDirectory:
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true)
+            result.members = localGroupMembers
+            result.groups = localGroups
+            if request.text != "local" {
+                result.members = localGroupMembers + groupContacts
+                result.groups = localGroups + (await authorizedCloudGroups())
+            }
+            return result
+        case .projectGroup:
+            guard let command = request.groupCommand else { throw GroupFailure("Update RxCode to use groups.") }
+            try await performGroupCommand(command)
+            return .init(clientRequestID: request.clientRequestID, ok: true)
         case .createAgent:
             guard let profile = request.agent, agentProfile(id: profile.id) == nil else {
                 throw AgentHubError.sendFailed(String(localized: "The phone sent an invalid agent."))

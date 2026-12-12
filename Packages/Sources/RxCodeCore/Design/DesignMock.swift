@@ -181,7 +181,7 @@ public struct DesignIssue: Codable, Equatable, Hashable, Identifiable, Sendable 
     public var id: String { [screenID ?? "", nodeID ?? "", message].joined(separator: "\n") }
 }
 
-public struct DesignComment: Identifiable, Equatable, Sendable {
+public struct DesignComment: Identifiable, Equatable, Codable, Sendable {
     public enum Source: String, Codable, Sendable { case canvas, tree, simulator, web }
     public enum Status: String, Codable, Sendable { case open, sent, resolved, orphaned }
     public var id: UUID

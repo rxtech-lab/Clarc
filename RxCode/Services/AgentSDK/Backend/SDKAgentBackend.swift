@@ -242,6 +242,7 @@ actor SDKAgentBackend: AgentBackend {
             threadID: Self.threadID(forSessionKey: request.clientSessionKey),
             resumeSessionID: request.sessionId,
             prompt: request.prompt,
+            attachments: request.images.map { AgentAttachment(kind: .image($0.data, mimeType: $0.mimeType), label: $0.name) },
             workingDirectory: URL(filePath: request.cwd),
             model: request.model,
             effort: request.effort,
@@ -252,7 +253,7 @@ actor SDKAgentBackend: AgentBackend {
             permissions: permissions,
             localTools: localTools,
             allowedTools: request.isEphemeral
-                ? ["Read", "Glob", "Grep"] + localTools.map(\.name) + (provider == .localAgent || request.askUser == nil ? [] : [question.name, IDEToolRegistry.createPlanStoryboard.name])
+                ? ["Read", "Glob", "Grep"] + localTools.map(\.name) + (provider == .localAgent || request.askUser == nil ? [] : DebateTools.names)
                 : (isMainAgent ? readOnlyTools : nil),
             disallowedTools: request.toolPolicy.disallowedTools
         )

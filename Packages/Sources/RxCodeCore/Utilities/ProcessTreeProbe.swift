@@ -45,7 +45,9 @@ public enum ProcessTreeProbe {
 
     // MARK: - Private Darwin libproc Helpers
 
-    private static func buildProcessChildrenMap() -> [Int32: [Int32]] {
+    /// Parent pid → child pids for every visible process, read in-process via
+    /// libproc. Unlike `ps`, this spawns nothing and cannot block on a full pipe.
+    public static func buildProcessChildrenMap() -> [Int32: [Int32]] {
         let estimatedCount = proc_listallpids(nil, 0)
         guard estimatedCount > 0 else { return [:] }
 
