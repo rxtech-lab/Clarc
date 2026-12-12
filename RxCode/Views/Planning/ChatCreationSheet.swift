@@ -48,6 +48,7 @@ struct ChatCreationSheet: View {
             if let source {
                 switch intent.kind {
                 case .plan: CodingPlanSetupSheet(source: source, goal: intent.goal)
+                case .benchmark: BenchmarkSheet(source: source, goal: intent.goal)
                 case .task, .story: ChatBoardCreationSheet(source: source, isStory: intent.kind == .story)
                 }
             } else {

@@ -1,3 +1,5 @@
+import AgentManagementUI
+import RxAgentManagement
 import AppKit
 import RxCodeChatKit
 import RxCodeCore
@@ -35,17 +37,34 @@ struct DesktopCloudConversationView: View {
     @State private var replyToMessageID: String?
     @State private var pending: Outgoing?
     @State private var acceptedSequence: Int?
-    @State private var activity: String?
+    @State private var activity: Activity?
     @State private var error: String?
     @State private var isDragOver = false
+    @Environment(\.openURL) private var openURL
+    @State private var confirmsArchive = false
     @State private var confirmsClear = false
     @State private var activeSheet: ConversationSheet?
 
     private enum Connection { case connecting, connected, reconnecting }
 
+    private enum Activity {
+        case sending, uploading, stopping, opening, archiving
+
+        var overlayMessage: String? {
+            switch self {
+            case .opening: "Opening session…"
+            case .archiving: "Archiving agent…"
+            case .sending: nil
+            case .uploading: String(localized: "Uploading attachments…")
+            case .stopping: String(localized: "Stopping exchange…")
+            }
+        }
+    }
+
     private enum ConversationSheet: Identifiable {
         case editMembers
         case editAgent(CloudAgentContact)
+        case setup(CloudAgentContact)
         case memory(CloudAgentContact)
         case notebook(CloudAgentContact)
         case schedules(CloudAgentContact)
@@ -55,6 +74,7 @@ struct DesktopCloudConversationView: View {
         var id: String {
             switch self {
             case .editMembers: "edit-members"
+            case .setup(let c): "setup-\(c.id)"
             case .editAgent(let c): "edit-\(c.id)"
             case .memory(let c): "memory-\(c.id)"
             case .notebook(let c): "notebook-\(c.id)"
@@ -91,7 +111,7 @@ struct DesktopCloudConversationView: View {
         return context.contacts.first { $0.id == member.memberId }
     }
     private var canSend: Bool {
-        activity == nil && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+        (isGroup || directContact?.allows(.chat) == true) && activity == nil && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
     }
 
     var body: some View {
@@ -120,6 +140,20 @@ struct DesktopCloudConversationView: View {
                 }
             } catch { return }
         }
+        .confirmationDialog("Archive Agent?", isPresented: $confirmsArchive) {
+            Button("Archive Agent", role: .destructive) {
+                guard let contact = directContact, contact.allows(.archiveAgent) else { return }
+                activity = .archiving
+                Task {
+                    defer { activity = nil }
+                    do {
+                        try await context.api.deleteAgent(agentId: contact.id)
+                        await context.onRefreshDirectory()
+                        context.onBack()
+                    } catch { self.error = error.localizedDescription }
+                }
+            }
+        }
         .sheet(item: $activeSheet) { sheet in sheetContent(sheet) }
         .confirmClearingAgentMessages(isPresented: $confirmsClear, agentName: conversation.desktopDisplayName) {
             let clearedSeq = try await context.api.clearMessages(conversationId: conversation.id)
@@ -129,7 +163,7 @@ struct DesktopCloudConversationView: View {
             isAgentTyping = false
         }
         .overlay {
-            if let activity { PetActionStatusOverlay(message: activity) }
+            if let message = activity?.overlayMessage { PetActionStatusOverlay(message: message) }
         }
         .alert("Cloud Conversation", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }
@@ -142,75 +176,66 @@ struct DesktopCloudConversationView: View {
 
     // MARK: - Header
 
-    private var header: some View {
-        AgentPageHeader(sidebarVisible: $sidebarVisible) {
-            HStack(spacing: 10) {
-                if let contact = directContact {
-                    DesktopCloudAgentAvatar(contact: contact, api: context.api, size: 38)
-                } else {
-                    Button(action: context.onBack) {
-                        Label("Team", systemImage: "chevron.left")
-                    }
+    private func managed(_ contact: CloudAgentContact) -> CloudAgent {
+        var ops = AgentOperations()
+        ops.register(.chat, perform: triggerScrollToBottom)
+        ops.register(.editAgent) { activeSheet = .editAgent(contact) }
+        ops.register(.setup) { activeSheet = .setup(contact) }
+        ops.register(.memory) { activeSheet = .memory(contact) }
+        ops.register(.notebook) { activeSheet = .notebook(contact) }
+        ops.register(.schedules) { activeSheet = .schedules(contact) }
+        ops.register(.email) { activeSheet = .email(contact) }
+        ops.register(.mcp) { activeSheet = .mcp(contact) }
+        if !stopped { ops.register(.stop, enabled: activity == nil, perform: stop) }
+        ops.register(.clearMessages, enabled: activity == nil) { confirmsClear = true }
+        ops.register(.archiveAgent, enabled: activity == nil) { confirmsArchive = true }
+        ops.registerCloudSessions { feature in
+            guard activity == nil else { return }
+            activity = .opening
+            Task {
+                defer { activity = nil }
+                do {
+                    let url = try await context.api.liveSession(agentId: contact.id, feature: feature)
+                    guard directContact?.id == contact.id else { return }
+                    openURL(url)
+                } catch { self.error = error.localizedDescription }
+            }
+        }
+        return contact.managedAgent(api: context.api, operations: ops)
+    }
+
+    @ViewBuilder private var header: some View {
+        if let contact = directContact {
+            DesktopAgentHeader(agent: managed(contact), sidebarVisible: $sidebarVisible, subtitle: headerSubtitle,
+                               pose: isAgentTyping && !stopped ? .working : .idle, tint: ClaudeTheme.accent,
+                               reconnecting: connection == .reconnecting) {
+                DesktopCloudTag()
+            }
+        } else {
+            AgentPageHeader(sidebarVisible: $sidebarVisible) {
+                Button(action: context.onBack) { Label("Team", systemImage: "chevron.left") }
                     .buttonStyle(.borderless)
+                VStack(alignment: .leading) {
+                    Text(conversation.desktopDisplayName).font(.headline).lineLimit(1)
+                    if let headerSubtitle { Text(headerSubtitle).font(.caption).lineLimit(1) }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text(conversation.desktopDisplayName)
-                            .font(.system(size: ClaudeTheme.size(15), weight: .semibold))
-                            .foregroundStyle(ClaudeTheme.textPrimary)
-                            .lineLimit(1)
-                        DesktopCloudTag()
+            } trailing: {
+                if connection == .reconnecting { Text("Reconnecting…").font(.caption) }
+                if isGroup {
+                    if isAgentTyping && !stopped {
+                        Button("Stop", systemImage: "stop.circle", action: stop).disabled(activity != nil)
                     }
-                    if let subtitle = headerSubtitle {
-                        Text(subtitle)
-                            .font(.system(size: ClaudeTheme.size(11)))
-                            .foregroundStyle(ClaudeTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                }
-            }
-        } trailing: {
-            HStack(spacing: 6) {
-                if connection == .reconnecting {
-                    Label("Reconnecting…", systemImage: "arrow.trianglehead.clockwise")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if isAgentTyping && !stopped {
-                    Button("Stop", systemImage: "stop.circle", action: stop)
-                        .buttonStyle(.borderless)
-                        .disabled(activity != nil)
-                        .help("Stop the agent exchange")
-                }
-                Menu {
-                    if let contact = directContact {
-                        Button("Edit Agent…", systemImage: "slider.horizontal.3") { activeSheet = .editAgent(contact) }
-                        Divider()
-                        Button("Memory…", systemImage: "brain") { activeSheet = .memory(contact) }
-                        Button("Notebook…", systemImage: "book.closed") { activeSheet = .notebook(contact) }
-                        Button("Schedules…", systemImage: "calendar.badge.clock") { activeSheet = .schedules(contact) }
-                        Button("Email…", systemImage: "envelope") { activeSheet = .email(contact) }
-                        Button("MCP Connections…", systemImage: "powerplug") { activeSheet = .mcp(contact) }
-                        Divider()
-                    } else if isGroup {
+                    Menu {
                         Button("Edit Members…", systemImage: "person.2") { activeSheet = .editMembers }
-                        Divider()
-                    }
-                    if !stopped {
-                        Button("Stop Exchange", systemImage: "stop.circle", action: stop)
-                    }
-                    Button("Clear All Messages…", systemImage: "trash", role: .destructive) { confirmsClear = true }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                        if !stopped { Button("Stop Exchange", systemImage: "stop.circle", action: stop) }
+                        Button("Clear All Messages…", systemImage: "trash", role: .destructive) { confirmsClear = true }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel("Group actions")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("Agent actions")
             }
-            .buttonStyle(.borderless)
-            .font(.system(size: ClaudeTheme.size(14)))
-            .foregroundStyle(ClaudeTheme.textSecondary)
         }
     }
 
@@ -232,6 +257,8 @@ struct DesktopCloudConversationView: View {
         switch sheet {
         case .editMembers:
             DesktopCloudGroupEditor(contacts: context.contacts, api: context.api, group: conversation, onSaved: context.onUpdate)
+        case .setup(let contact):
+            CloudAgentSetupView(agent: contact, api: context.api, onUpdated: context.onRefreshDirectory)
         case .editAgent(let contact):
             CloudAgentProfileEditor(agent: contact, api: context.api, onSaved: context.onRefreshDirectory)
         case .memory(let contact):
@@ -243,7 +270,7 @@ struct DesktopCloudConversationView: View {
         case .email(let contact):
             CloudAgentMailboxView(agent: contact, api: context.api, onUpdated: context.onRefreshDirectory)
         case .mcp(let contact):
-            CloudAgentMCPView(agent: contact, api: context.api)
+            CloudAgentMCPView(agent: contact, api: context.api, onUpdated: context.onRefreshDirectory)
         }
     }
 
@@ -252,7 +279,7 @@ struct DesktopCloudConversationView: View {
     private func transcript(projection: CloudTranscriptProjection) -> some View {
         Group {
             if projection.items.isEmpty {
-                if connection == .connecting && messages.isEmpty {
+                if connection == .connecting && messages.isEmpty && activity != .sending {
                     ProgressView("Loading conversation…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -282,7 +309,7 @@ struct DesktopCloudConversationView: View {
                     let localURL = try await context.directory.downloadAndCacheAttachment(attachment, api: context.api)
                     NSWorkspace.shared.open(localURL)
                 })
-                .agentMessageDeletion(enabled: true) { deletion in
+                .agentMessageDeletion(conversationID: conversation.id, wholeMessages: true) { deletion in
                     guard let cloud = projection.messageByChatID[deletion.messageID] else { return }
                     try await context.api.deleteMessage(conversationId: conversation.id, messageId: cloud.id)
                     let updated = context.directory.removeMessages([cloud.id], in: conversation.id)
@@ -601,7 +628,7 @@ struct DesktopCloudConversationView: View {
             )
         }
         pending = outgoing
-        activity = String(localized: "Sending message…")
+        activity = .sending
         Task {
             defer { activity = nil }
             do {
@@ -684,7 +711,7 @@ struct DesktopCloudConversationView: View {
 
     private func stop() {
         guard activity == nil else { return }
-        activity = String(localized: "Stopping exchange…")
+        activity = .stopping
         Task {
             defer { activity = nil }
             do {
@@ -767,7 +794,7 @@ struct DesktopCloudConversationView: View {
             error = String(localized: "You can attach up to 10 files per message.")
             return
         }
-        activity = String(localized: "Uploading attachments…")
+        activity = .uploading
         Task {
             defer { activity = nil }
             do {

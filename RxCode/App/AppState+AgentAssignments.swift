@@ -110,7 +110,7 @@ extension AppState {
     /// still waiting in its thread is amended in place, so one turn handles both.
     @discardableResult
     func continueAssignment(_ jobID: UUID, text: String, kind: AgentJob.Delivery.Kind = .followUp, deliveryID: UUID = UUID()) throws -> AgentJob {
-        guard let job = agentJob(id: jobID), job.isAssignment else { throw AgentHubError.unknownJob }
+        guard let job = agentJob(id: jobID), job.projectGroupID == nil, job.isAssignment else { throw AgentHubError.unknownJob }
         if let sessionKey = job.sessionKey, !sessionKey.hasPrefix("pending-") { _ = try workerThread(resolveCurrentSessionId(sessionKey)) }
         if kind == .followUp, let waiting = job.deliveries.last(where: { $0.state == .queued || $0.state == .saved }),
            !assignmentDispatchesInFlight.contains(waiting.id) {
@@ -136,7 +136,7 @@ extension AppState {
 
     /// Sends an unconfirmed message again, because the user decided it is safe.
     func retryUnconfirmedDelivery(jobID: UUID) {
-        guard let job = agentJob(id: jobID), let old = job.unconfirmedDelivery else { return }
+        guard let job = agentJob(id: jobID), job.projectGroupID == nil, let old = job.unconfirmedDelivery else { return }
         // A new id: the thread may already hold a message with the old one.
         let retry = AgentJob.Delivery(kind: old.kind, text: old.text)
         updateAgentJob(jobID, immediately: true) { job in
@@ -259,6 +259,12 @@ extension AppState {
         )
         if let error = result.error { throw AgentHubError.sendFailed(error) }
         updateAgentJob(jobID, immediately: true) { $0.sessionKey = resolveCurrentSessionId(result.threadId) }
+        if let groupID = agentJob(id: jobID)?.projectGroupID {
+            do {
+                try await threadStore.groupLedger.updateReceipt(groupID: groupID, attempt: jobID,
+                                                                 session: resolveCurrentSessionId(result.threadId))
+            } catch { groupServiceError = error.localizedDescription }
+        }
         logger.info("[Agents] job=\(jobID.uuidString, privacy: .public) turn=\(delivery.id.uuidString, privacy: .public) thread=\(result.threadId, privacy: .public)")
         // Cancelled while the thread was being opened: stop what just started.
         if agentJob(id: jobID)?.status.isActive != true { await stopAssignmentTurn(jobID: jobID, sessionKey: result.threadId) }
@@ -394,6 +400,15 @@ extension AppState {
             else if cutOff { String(localized: "RxCode quit while the helper was working. What it had started may be incomplete.") }
             else { outcome.error }
 
+        if let groupID = job.projectGroupID {
+            let result = GroupLedger.Outcome(phase: error == nil ? .complete : .failed,
+                                             text: error ?? outcome.text, handoff: outcome.handoff)
+            do {
+                try await threadStore.groupLedger.updateReceipt(groupID: groupID, attempt: jobID,
+                                                                 session: sessionKey, result: result)
+            } catch { groupServiceError = error.localizedDescription }
+            guard agentJob(id: jobID)?.status.isActive == true else { return }
+        }
         // Corrections taken by this turn end with it.
         let turns = Set(delivery.turnIDs)
         updateAgentJob(jobID) { job in
@@ -401,6 +416,7 @@ extension AppState {
                 job.deliveries[index].state = error == nil ? .finished : .failed
                 job.deliveries[index].finishedAt = .now
             }
+            job.groupHandoff = outcome.handoff
             job.resultSummary = outcome.text.map(AgentJob.trimmed) ?? job.resultSummary
         }
         let continues = agentJob(id: jobID).map { !$0.openDeliveries.isEmpty || $0.unconfirmedDelivery != nil } == true
@@ -542,6 +558,7 @@ extension AppState {
             updateAgentJob(job.id) { $0.approvals = [] }
             for delivery in job.openDeliveries {
                 guard agentJob(id: job.id)?.deliveries.first(where: { $0.id == delivery.id })?.state == delivery.state else { continue }
+                if job.projectGroupID != nil && delivery.state == .saved { continue }
                 if queue.contains(where: { $0.id == delivery.id }) {
                     updateAgentJob(job.id) { $0.updateDelivery(delivery.id) { $0.state = .queued } }
                     continue
@@ -552,7 +569,7 @@ extension AppState {
                 case .sending, .accepted:
                     if outcome.hasReply, !isUnfinished || !outcome.isLatest {
                         await settleDelivery(delivery.id, jobID: job.id)
-                    } else if outcome.hasReply || delivery.state == .accepted {
+                    } else if job.projectGroupID == nil && (outcome.hasReply || delivery.state == .accepted) {
                         await settleDelivery(delivery.id, jobID: job.id, cutOff: true)
                     } else {
                         updateAgentJob(job.id, immediately: true) { $0.updateDelivery(delivery.id) { $0.state = .unconfirmed } }
@@ -628,6 +645,7 @@ extension AppState {
 struct AgentTurnOutcome {
     /// The message is in the thread.
     var isFound = false
+    var handoff: GroupHandoff?
     /// The worker produced something after it.
     var hasReply = false
     /// No later message follows, so the thread's last turn is this one.
@@ -666,6 +684,9 @@ struct AgentTurnOutcome {
         }
         isLatest = end == nil
         let turn = messages[(start + 1) ..< (end ?? messages.endIndex)].filter { $0.role == .assistant }
+        if job.projectGroupID != nil {
+            handoff = turn.flatMap(\.toolCalls).compactMap(GroupTurnTools.completed).first
+        }
         hasReply = !turn.isEmpty
         text = turn.last { !$0.isError && !clean($0.content).isEmpty }?.content
         error = turn.last.flatMap { $0.isError ? $0.content : nil }

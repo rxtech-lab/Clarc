@@ -3,9 +3,10 @@ import RxCodeCore
 import SwiftUI
 
 extension CodingPlanWorkspace {
-    func recordedContribution(_ message: CodingPlan.Contribution) -> some View {
+    func recordedContribution(_ message: CodingPlan.Contribution, visibleExplanations: Set<String>) -> some View {
         let index = message.versionID.flatMap { id in plan.versions.firstIndex { $0.id == id } }
-        return contribution(role: message.role, model: message.model, review: message.isReview, tools: message.toolCalls ?? []) {
+        return contribution(role: message.role, model: message.model, review: message.isReview, tools: message.toolCalls ?? [],
+                            visibleExplanations: visibleExplanations) {
             if message.isReview {
                 reviewFeedback(CodingPlanReview(message.text), live: false, applied: index.map { plan.versions[$0].edits } ?? [])
             } else if index == nil {
@@ -26,10 +27,10 @@ extension CodingPlanWorkspace {
         }
     }
 
-    func liveContribution(_ step: CodingPlan.Step) -> some View {
+    func liveContribution(_ step: CodingPlan.Step, visibleExplanations: Set<String>) -> some View {
         let speaker = plan.speaker(for: step)
         return contribution(role: speaker.role, model: speaker.model, review: step.proposesEdits,
-                            tools: room.liveTurn.toolCalls, live: true) {
+                            tools: room.liveTurn.toolCalls, visibleExplanations: visibleExplanations, live: true) {
             if step.writesPlan {
                 if let briefing = room.liveBroadcast.briefing { agentFeedback(briefing) }
                 planChip(versionAt: nil)
@@ -97,8 +98,10 @@ extension CodingPlanWorkspace {
     }
 
     func contribution<Content: View>(role: String, model: AgentModel?, review: Bool = false,
-                                              tools: [ToolCall] = [], live: Bool = false, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+                                              tools: [ToolCall] = [], visibleExplanations: Set<String> = [],
+                                              live: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+        let otherTools = tools.filter { !visibleExplanations.contains($0.id) }
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: model == nil ? "person.circle" : review ? "text.bubble" : "pencil.and.outline")
                     .foregroundStyle(model == nil ? ClaudeTheme.userBubbleText : ClaudeTheme.accentText)
@@ -119,7 +122,13 @@ extension CodingPlanWorkspace {
                     }
                 }
             }
-            if !tools.isEmpty { ToolActivityGroupView(tools: tools, isStreaming: live) }
+            ForEach(tools.filter { visibleExplanations.contains($0.id) }) { call in
+                DisclosureGroup("Interactive overview") {
+                    JSONUIToolCard(toolCall: call, isStreaming: live).padding(.top, 6)
+                }
+                .font(.subheadline)
+            }
+            if !otherTools.isEmpty { ToolActivityGroupView(tools: otherTools, isStreaming: live) }
             content()
         }
         .bubbleStyle(model == nil ? .user : .assistant)

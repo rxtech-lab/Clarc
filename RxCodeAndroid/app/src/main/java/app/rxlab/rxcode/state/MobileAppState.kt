@@ -232,8 +232,42 @@ class MobileAppState @Inject constructor(
         }
     }
 
+    internal val flowcyGroups = GroupFlowcyClient(context)
+    private val groupRequests = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<kotlinx.serialization.json.JsonObject>>()
+
+    suspend fun groupRequest(command: kotlinx.serialization.json.JsonObject? = null): kotlinx.serialization.json.JsonObject {
+        if (command != null && !needsGroupHost(command)) return flowcyGroups.submit(command)
+        val id = java.util.UUID.randomUUID().toString().uppercase()
+        val response = kotlinx.coroutines.CompletableDeferred<kotlinx.serialization.json.JsonObject>()
+        val peer = _state.value.activeDesktopPubkey
+        require(peer.isNotBlank()) { "Connect to your paired Mac." }
+        groupRequests[id] = response
+        try {
+            val body = kotlinx.serialization.json.buildJsonObject {
+                put("clientRequestID", kotlinx.serialization.json.JsonPrimitive(id))
+                put("operation", kotlinx.serialization.json.JsonPrimitive(if (command == null) "groupDirectory" else "projectGroup"))
+                if (command != null) put("groupCommand", command)
+                else put("text", kotlinx.serialization.json.JsonPrimitive("local"))
+            }
+            client.send(Payload.Unknown("agent_request", body), peer)
+            val result = kotlinx.coroutines.withTimeoutOrNull(15000) { response.await() }
+                ?: error("Reconnect or update RxCode on your Mac.")
+            check(isActiveDesktop(peer) && result["ok"].toString() == "true") {
+                (result["error"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "Update RxCode on your Mac."
+            }
+            return result
+        } finally {
+            groupRequests.remove(id)
+        }
+    }
+
     private suspend fun handleInbound(fromHex: String, payload: Payload) {
         when (payload) {
+            is Payload.Unknown -> if (payload.type == "agent_result" && isActiveDesktop(fromHex)) {
+                val body = payload.raw ?: return
+                val id = (body["clientRequestID"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return
+                groupRequests[id.uppercase()]?.complete(body)
+            }
             is Payload.PairAck -> handlePairAck(fromHex, payload)
             is Payload.Unpair -> handleUnpair(fromHex)
             is Payload.Snapshot -> handleSnapshot(fromHex, payload)

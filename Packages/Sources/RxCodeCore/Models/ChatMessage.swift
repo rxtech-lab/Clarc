@@ -20,7 +20,7 @@ public struct MessageBlock: Identifiable, Codable, Sendable, Equatable {
 }
 
 /// Identifies one visible bubble, or the entire message when it renders as one row.
-public nonisolated struct AgentMessageDeletion: Codable, Sendable {
+public nonisolated struct AgentMessageDeletion: Codable, Hashable, Sendable {
     public let messageID: UUID
     public let bubbleID: String?
 

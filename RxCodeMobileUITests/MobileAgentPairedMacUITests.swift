@@ -64,8 +64,6 @@ final class MobileAgentPairedMacUITests: XCTestCase {
         agentTab.tap()
 
         let assistantPicker = app.buttons["assistant-picker"]
-        XCTAssertTrue(assistantPicker.waitForExistence(timeout: 15))
-        assistantPicker.tap()
         let deskAgent = app.buttons[first.name]
         XCTAssertTrue(deskAgent.waitForExistence(timeout: 15))
         deskAgent.tap()
@@ -93,8 +91,6 @@ final class MobileAgentPairedMacUITests: XCTestCase {
         capture("rxcode-agent-paired-workspace-after-switch", app: app)
 
         closeRemote.tap()
-        XCTAssertTrue(assistantPicker.waitForExistence(timeout: 15))
-        assistantPicker.tap()
         let studioAgent = app.buttons[second.name]
         XCTAssertTrue(studioAgent.waitForExistence(timeout: 15))
         studioAgent.tap()

@@ -63,7 +63,7 @@ struct AgentWorkspaceConversationView: View {
             .environment(\.showsTranscriptMessageSlider, false)
             .modifier(DesktopAgentPhotoRendering())
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .agentMessageDeletion(enabled: namedConversation && sessionID != nil) { deletion in
+            .agentMessageDeletion(conversationID: sessionID, enabled: namedConversation && sessionID != nil) { deletion in
                 guard let sessionID else { return }
                 try await appState.deleteAgentConversationMessage(deletion, in: sessionID)
             }

@@ -37,6 +37,27 @@ extension AppState {
               let rawID = env["RXCODE_DESIGN_PLAN"], let id = UUID(uuidString: rawID),
               threadStore.fetch(id: id.uuidString) == nil else { return }
 
+        if let projectID = env["RXCODE_INTERRUPTED_PLAN_PROJECT"].flatMap(UUID.init(uuidString:)) {
+            let model = AgentModel(provider: .codex, id: "fixture", displayName: "Fixture")
+            let config = CodingPlan.Configuration(planner: model, reviewers: [
+                .init(model: model, prompt: "Review storage"), .init(model: model, prompt: "Check recovery")
+            ])
+            var plan = CodingPlan(id: id, goal: "Plan backups", source: "", configuration: config)
+            plan.finish(.draft, text: "## Backups\n\nSave the file.")
+            plan.finish(.moderate, text: "Check for interrupted writes.")
+            plan.finish(.review(0), text: "Protect the previous copy.\n```suggestion\nSave the file.\n---\nWrite atomically.\n```")
+            plan.lastError = "Reviewer disconnected."
+            // Legacy project switches could save the goal without the sidebar label.
+            var session = ChatSession(id: id.uuidString, projectId: projectID, title: plan.goal,
+                                      messages: [.init(role: .user, content: plan.goal)], isPinned: true,
+                                      agentProvider: .codex, origin: .legacyRxCode)
+            try await persistence.saveSession(session)
+            session.threadLabel = ChatSession.codingPlanLabel
+            threadStore.upsert(session.summary)
+            try threadStore.saveCodingPlan(plan)
+            return
+        }
+
         // Optional empty plan fixture (with a design-studio block and no platform chosen) for platform-picker UI tests.
         if env["RXCODE_DESIGN_EMPTY_PLAN"] == "1" {
             let model = AgentModel(provider: .codex, id: "fixture", displayName: "Fixture")

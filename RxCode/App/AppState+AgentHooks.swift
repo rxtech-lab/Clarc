@@ -434,7 +434,8 @@ extension AppState {
 
             if let target {
                 let state = stateForSession(target)
-                if state.isStreaming || state.queueDispatchInProgress || !threadStore.loadQueue(sessionKey: target).isEmpty {
+                if state.isStreaming || state.queueDispatchInProgress || hasPendingAgentChat(in: target)
+                    || !threadStore.loadQueue(sessionKey: target).isEmpty {
                     let queued = QueuedMessage(id: notice.id, text: notice.text, attachments: [], reportedJobIDs: notice.jobIDs)
                     threadStore.appendQueued(sessionKey: target, message: queued)
                     appendToWindowQueueMirrors(sessionID: target, message: queued)

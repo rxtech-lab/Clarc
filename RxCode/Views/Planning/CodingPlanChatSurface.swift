@@ -16,6 +16,7 @@ struct CodingPlanChatSurface<Chat: View>: View {
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var window
     let chat: Chat
+    let sessionID: String?
     @State private var implementationRoom: CodingPlanRoom?
     @State private var implementationSessionID: String?
     @State private var showingReview = false
@@ -32,32 +33,23 @@ struct CodingPlanChatSurface<Chat: View>: View {
     }
 
     var body: some View {
-        let sessionID = window.currentSessionId
         let thread = sessionID.flatMap { appState.threadStore.fetch(id: $0) }
         let implementation = thread.flatMap { thread in
             thread.implementationPlanID.map { _ in
                 ImplementationSnapshot(sessionID: thread.id, data: thread.readableCodingPlanData)
             }
         }
-        let isPlan = thread?.threadLabel == ChatSession.codingPlanLabel ||
-            (thread == nil && sessionID != nil && appState.allSessionSummaries.contains {
-                $0.id == sessionID && $0.threadLabel == ChatSession.codingPlanLabel
-            })
-        // Resolve the source against the current selection, including when SwiftData
-        // supplies its snapshot after this surface first appears.
-        let sourceRoom: CodingPlanRoom? = sessionID.flatMap { id in
-            guard implementation == nil, let planID = UUID(uuidString: id),
-                  isPlan || thread?.readableCodingPlanData != nil, let room = appState.codingPlanRoom(for: id),
-                  room.plan.id == planID else { return nil }
-            return room
+        let source = sessionID.flatMap { id in
+            let label = appState.allSessionSummaries.first { $0.id == id }?.threadLabel
+            return appState.codingPlanSource(for: id, thread: thread, label: label)
         }
         let room = implementation != nil && implementationSessionID == sessionID ? implementationRoom : nil
         let showsImplementationPlan = room != nil && viewingPlan
 
         Group {
-            if let sourceRoom {
+            if case .workspace(let sourceRoom) = source {
                 CodingPlanWorkspace(room: sourceRoom, returnToChat: nil).id(sourceRoom.plan.id)
-            } else if isPlan && implementation == nil {
+            } else if case .unavailable = source {
                 ContentUnavailableView(
                     "Plan Unavailable", systemImage: "doc.text",
                     description: Text("The saved plan could not be loaded.")
@@ -67,6 +59,8 @@ struct CodingPlanChatSurface<Chat: View>: View {
             } else if let room, showsImplementationPlan {
                 CodingPlanWorkspace(room: room) { viewingPlan = false }
                     .id(room.plan.id)
+            } else if let benchmarkID = thread?.benchmarkID {
+                BenchmarkWorkspace(chat: chat, benchmarkID: benchmarkID, baseCommit: thread?.benchmarkBaseCommit)
             } else {
                 VStack(spacing: 0) {
                     if room != nil {
@@ -88,7 +82,7 @@ struct CodingPlanChatSurface<Chat: View>: View {
                 }
             }
         }
-        .onChange(of: window.currentSessionId, initial: true) { old, new in
+        .onChange(of: sessionID, initial: true) { old, new in
             // Retain the chosen pane when the implementation's placeholder
             // takes on the provider's permanent session ID.
             if old.map(appState.resolveCurrentSessionId) != new {
@@ -121,7 +115,7 @@ struct CodingPlanChatSurface<Chat: View>: View {
             .frame(minWidth: 500, idealWidth: 660, minHeight: 400, idealHeight: 560, maxHeight: .infinity)
         }
         .environment(\.offersCodingPlan, true)
-        .preference(key: CodingPlanVisibleKey.self, value: sourceRoom != nil || showsImplementationPlan)
+        .preference(key: CodingPlanVisibleKey.self, value: source != nil || showsImplementationPlan)
         .sheet(item: Bindable(window).chatCreationIntent) { intent in
             ChatCreationSheet(intent: intent)
         }

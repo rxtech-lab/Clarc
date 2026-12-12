@@ -75,7 +75,9 @@ struct HistoryListView: View {
                 sessionToDelete = nil
             }
         } message: {
-            if let session = sessionToDelete {
+            if sessionToDelete?.benchmarkID != nil {
+                Text("All agent histories in this benchmark will be deleted. This action cannot be undone.")
+            } else if let session = sessionToDelete {
                 Text("\"\(session.title)\" will be deleted. This action cannot be undone.")
             } else {
                 Text("This session will be deleted. This action cannot be undone.")
@@ -242,7 +244,7 @@ struct HistoryListView: View {
 
     private var selectedSessionBinding: Binding<String?> {
         Binding<String?>(
-            get: { appState.currentSession(in: windowState)?.id },
+            get: { appState.historyRowID(for: appState.currentSession(in: windowState)?.id) },
             set: { id in
                 // List can write its selection while leaving the conversation pane.
                 guard !opensInAgents || windowState.generalRoute == .agents && windowState.showsWorkspaceConversation else { return }
@@ -256,7 +258,7 @@ struct HistoryListView: View {
 
     private func sessionRow(_ session: DisplaySession) -> some View {
         let projectName = includesAllProjects ? session.projectName : nil
-        let subtitle = session.summary.implementationParentID == nil ? projectName : appState.linkedThreadLabel(for: session.summary)
+        let subtitle = session.summary.implementationParentID == nil && session.summary.benchmarkID == nil ? projectName : appState.linkedThreadLabel(for: session.summary)
         return HStack(spacing: 8) {
             SessionSidebarRow(
                 title: session.title,
@@ -473,11 +475,13 @@ struct HistoryListView: View {
         if let projectId {
             return summaries
                 .filter { $0.projectId == projectId && $0.isArchived == showArchived }
+                .groupingBenchmarks()
                 .sorted { sessionOrder($0, $1) }
         }
         var seen = Set<String>()
         return summaries
             .filter { $0.isArchived == showArchived }
+            .groupingBenchmarks()
             .sorted { sessionOrder($0, $1) }
             .filter { seen.insert($0.id).inserted }
     }
@@ -492,7 +496,7 @@ struct HistoryListView: View {
         ).map { summary in
             DisplaySession(
                 summary: summary,
-                isBackgroundStreaming: streamingIds.contains(summary.id),
+                isBackgroundStreaming: summary.benchmarkID == nil ? streamingIds.contains(summary.id) : appState.historyStatus(for: summary, in: windowState) == .streaming,
                 projectName: nil
             )
         }
@@ -510,7 +514,7 @@ struct HistoryListView: View {
         ).map { summary in
             DisplaySession(
                 summary: summary,
-                isBackgroundStreaming: streamingIds.contains(summary.id),
+                isBackgroundStreaming: summary.benchmarkID == nil ? streamingIds.contains(summary.id) : appState.historyStatus(for: summary, in: windowState) == .streaming,
                 projectName: projectNames[summary.projectId] ?? appState.sessionProject(id: summary.projectId)?.name
             )
         }

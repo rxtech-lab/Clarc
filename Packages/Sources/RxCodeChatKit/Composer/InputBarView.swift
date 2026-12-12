@@ -466,6 +466,13 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                     Label("Plan Mode…", systemImage: "list.bullet.rectangle")
                 }
                 .accessibilityIdentifier("composer-plan-mode")
+
+                Button {
+                    windowState.chatCreationIntent = ChatCreationIntent(.benchmark, sessionID: windowState.currentSessionId, goal: windowState.inputText)
+                } label: {
+                    Label("Benchmark Mode…", systemImage: "chart.bar.xaxis")
+                }
+                .accessibilityIdentifier("composer-benchmark-mode")
             }
         } label: {
             Image(systemName: "plus")

@@ -54,7 +54,8 @@ final class FlowcyProductionUITests: XCTestCase {
         let saved = AgentProfile(name: "History Agent")
         let missing = AgentProfile(name: "Recovery Agent")
         let savedID = "saved-thread"
-        let missingID = "missing-thread"
+        // A prior run's recovered transcript would bypass the missing-history retry.
+        let missingID = "missing-thread-\(UUID().uuidString)"
         let conversations = [(saved, savedID), (missing, missingID)]
         let agents = conversations.map { profile, id in
             AgentHubAgent(profile: profile, modelLabel: "Codex", primarySessionId: id)
@@ -63,7 +64,8 @@ final class FlowcyProductionUITests: XCTestCase {
             SessionSummary(id: id, projectId: profile.id, title: profile.name, updatedAt: .now, isPinned: false, isArchived: false)
         }
         let savedMessage = ChatMessage(role: .user, content: "Saved agent conversation")
-        let earlierMessages = (1...24).map { ChatMessage(role: .user, content: "Earlier agent message \($0)") }
+        // Keep the first message offscreen even on a 13-inch iPad.
+        let earlierMessages = (1...44).map { ChatMessage(role: .user, content: "Earlier agent message \($0)") }
         let fixtures = MockFixtures(projects: [], sessions: sessions, branchBriefings: [], briefingPlans: [],
                                     briefingDocuments: [], threadSummaries: [], messagesBySession: [savedID: earlierMessages + [savedMessage]],
                                     agentHub: AgentHubSnapshot(agents: agents))
@@ -78,8 +80,13 @@ final class FlowcyProductionUITests: XCTestCase {
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
         tab.tap()
         let picker = app.buttons["assistant-picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        picker.tap()
+        let nova = app.buttons["cloud-agent-nova"]
+        XCTAssertTrue(app.buttons[saved.name].waitForExistence(timeout: 10))
+        XCTAssertTrue(nova.waitForExistence(timeout: 5))
+        XCTAssertTrue(nova.label.contains("Cloud"))
+        XCTAssertFalse(app.buttons[saved.name].label.contains("Cloud"))
+        XCTAssertTrue(app.navigationBars["Agents"].exists)
+        capture("Unified Agents")
         app.buttons[saved.name].tap()
         XCTAssertTrue(app.staticTexts[savedMessage.content].firstMatch.waitForExistence(timeout: 10))
 
@@ -102,6 +109,20 @@ final class FlowcyProductionUITests: XCTestCase {
         retry.tap()
         XCTAssertTrue(app.staticTexts[recovered.content].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(retry.exists)
+
+        picker.tap()
+        XCTAssertTrue(nova.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons[saved.name].exists)
+        XCTAssertFalse(app.buttons["Cloud Agents"].exists)
+        capture("Switch Agent")
+        nova.tap()
+        XCTAssertTrue(app.navigationBars["Nova"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons[saved.name].waitForExistence(timeout: 5))
+        XCTAssertTrue(nova.exists)
+        app.buttons["New Agent"].tap()
+        XCTAssertTrue(app.buttons["New Mac Agent"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["new-cloud-agent"].exists)
     }
 
     @MainActor
@@ -173,17 +194,76 @@ final class FlowcyProductionUITests: XCTestCase {
         XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
         agentTab.tap()
         XCTAssertTrue(app.buttons["flowcy-cloud-group-cloud-group-studio"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Contacts"].exists)
-        XCTAssertTrue(app.staticTexts["Groups"].exists)
+        XCTAssertTrue(app.buttons["cloud-agent-nova"].exists)
+        XCTAssertTrue(app.buttons["cloud-agent-sage"].exists)
+        XCTAssertFalse(app.buttons["assistant-picker"].exists)
         XCTAssertFalse(app.textViews["flowcy-agent-composer"].exists)
         XCTAssertFalse(app.buttons["Flowcy Tools"].exists)
-        capture("Cloud Agents")
+        capture("Agents Without Pairing")
         app.buttons["flowcy-remote-menu"].firstMatch.tap()
         let connect = app.buttons["Connect New Remote"]
         XCTAssertTrue(connect.waitForExistence(timeout: 5))
         connect.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["Pair with your Mac"].waitForExistence(timeout: 5))
         capture("Flowcy Pairing Sheet")
+    }
+
+    @MainActor
+    func testCloudAgentCapacitySheetAndEditor() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        let nova = app.buttons["cloud-agent-nova"]
+        XCTAssertTrue(nova.waitForExistence(timeout: 10))
+        nova.tap()
+        let actions = app.buttons["agent-actions-menu"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 10))
+        actions.tap()
+        let edit = app.buttons["agent-editAgent"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["agent-memory"].exists)
+        XCTAssertFalse(app.buttons["agent-remoteDesktop"].exists)
+        XCTAssertFalse(app.buttons["agent-setup"].exists)
+        capture("Cloud Agent Actions")
+        edit.tap()
+        XCTAssertTrue(app.navigationBars["Edit Agent"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["agent-editor-name"].value as? String, "Nova")
+        capture("Cloud Agent Editor")
+    }
+
+    @MainActor
+    func testCreateCloudAgentWithoutPairedDesktop() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        let create = app.buttons["new-cloud-agent"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+        let name = app.textFields["Name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        capture("New Cloud Agent")
+        name.tap()
+        name.typeText("Atlas")
+        app.buttons["Create"].tap()
+        XCTAssertTrue(app.navigationBars["Atlas"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textViews["flowcy-agent-composer"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let atlas = app.buttons["cloud-agent-created"]
+        XCTAssertTrue(atlas.waitForExistence(timeout: 5))
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("atlas")
+        XCTAssertTrue(app.buttons["cloud-agent-nova"].waitForNonExistence(timeout: 5))
+        atlas.tap()
+        XCTAssertTrue(app.navigationBars["Atlas"].waitForExistence(timeout: 5))
     }
 
     @MainActor

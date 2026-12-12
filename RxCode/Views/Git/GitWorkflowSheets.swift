@@ -84,7 +84,7 @@ struct GitSheetOperation<Content: View>: View {
     }
 }
 
-private struct GitFormSheet<Content: View>: View {
+struct GitFormSheet<Content: View>: View {
     let title: LocalizedStringResource
     let confirmTitle: LocalizedStringResource
     let progressTitle: LocalizedStringResource
@@ -347,12 +347,23 @@ struct GitDeleteBranchesSheet: View {
                                 get: { selectedWorktrees.contains(worktree) },
                                 set: { if $0 { selectedWorktrees.insert(worktree) } else { selectedWorktrees.remove(worktree) } }
                             )) {
-                                LabeledContent("Also delete worktree for \(worktree.branch)", value: worktree.path.path)
+                                worktreeLabel(
+                                    worktree,
+                                    title: remaining.count == 1
+                                        ? Text("Also delete worktree")
+                                        : Text("Also delete worktree for \(worktree.branch)")
+                                )
                             }
                         } else {
-                            LabeledContent("Worktree for \(worktree.branch)", value: worktree.path.path)
-                            Text("This checkout protects its branch from deletion.")
-                                .foregroundStyle(.secondary)
+                            Label {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    worktreeLabel(worktree, title: Text("Worktree for \(worktree.branch)"))
+                                    Text("This checkout protects its branch from deletion.")
+                                        .foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: "lock")
+                            }
                         }
                     }
                 }
@@ -377,6 +388,19 @@ struct GitDeleteBranchesSheet: View {
             }
             .toggleStyle(.checkbox)
         }
+    }
+
+    private func worktreeLabel(_ worktree: GitWorktreeService.WorktreeInfo, title: Text) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            title
+            Text(verbatim: worktree.path.path)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(Text(verbatim: "\(worktree.branch)\n\(worktree.path.path)"))
     }
 }
 
@@ -409,37 +433,6 @@ struct GitAddWorktreeSheet: View {
                 TextField("New branch", text: $newBranch, prompt: Text("feature/my-change"))
             }
             TextField("Worktree path", text: $path, prompt: Text("~/Projects/my-worktree"))
-        }
-    }
-}
-
-struct GitDeleteWorktreeSheet: View {
-    let store: GitWorkflowStore
-    let worktree: GitWorktreeService.WorktreeInfo
-    let branch: GitLocalBranch?
-    @State private var deleteBranch = false
-
-    var body: some View {
-        GitFormSheet(
-            title: "Delete Worktree",
-            confirmTitle: "Delete",
-            progressTitle: "Deleting worktree…",
-            canConfirm: store.snapshot.worktrees.contains(worktree) && worktree.canRemove(from: store.root),
-            confirmRole: .destructive,
-            store: store,
-            action: {
-                await GitWorkflow.deleteWorktree(worktree, alsoDelete: deleteBranch ? branch : nil, at: store.root)
-            }
-        ) {
-            LabeledContent("Worktree", value: worktree.path.path)
-            if let branch {
-                Section {
-                    Toggle("Also delete local branch “\(branch.name)”", isOn: $deleteBranch)
-                        .toggleStyle(.checkbox)
-                } footer: {
-                    Text("Deleting a local branch can discard unmerged commits.")
-                }
-            }
         }
     }
 }

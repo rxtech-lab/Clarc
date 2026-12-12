@@ -1,4 +1,5 @@
 import RxCodeCore
+import RxCodeChatKit
 import SwiftUI
 
 enum SidebarTreeSelection: Equatable {
@@ -135,7 +136,9 @@ struct ProjectTreeView: View {
             }
             Button("Cancel", role: .cancel) { deleteSession = nil }
         } message: {
-            if let s = deleteSession {
+            if deleteSession?.benchmarkID != nil {
+                Text("All agent histories in this benchmark will be deleted. This action cannot be undone.")
+            } else if let s = deleteSession {
                 Text("\"\(s.title)\" will be deleted. This action cannot be undone.")
             } else {
                 Text("This session will be deleted. This action cannot be undone.")
@@ -306,6 +309,8 @@ private struct ProjectTreeRow: View {
     let onRename: () -> Void
     let onDelete: () -> Void
     let onNewChat: () -> Void
+    @State private var showGroups = false
+    @State private var createGroup = false
     @State private var isHovered = false
     @State private var showLocationPopover = false
     @State private var hoverTask: Task<Void, Never>?
@@ -431,6 +436,12 @@ private struct ProjectTreeRow: View {
             appState.focusProject(id: project.id, in: windowState)
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .sheet(isPresented: $showGroups) {
+            ProjectGroupView(projectID: project.id, projects: appState.projects,
+                             members: appState.localGroupMembers + appState.groupContacts,
+                             groups: appState.localGroups + appState.cloudGroups,
+                             creating: createGroup, submit: appState.performGroupCommand)
+        }
         .contextMenu {
             projectMenuItems
         }
@@ -443,6 +454,8 @@ private struct ProjectTreeRow: View {
         Button { onNewChat() } label: {
             Label("New Chat", systemImage: "square.and.pencil")
         }
+        Button("New Group", systemImage: "person.2.badge.plus") { createGroup = true; showGroups = true }
+        Button("Project Groups", systemImage: "person.2") { createGroup = false; showGroups = true }
         Button { onOpenInNewWindow() } label: {
             Label("Open in New Window", systemImage: "macwindow.badge.plus")
         }

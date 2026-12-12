@@ -10,6 +10,7 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
     /// Custom pet animation, three frames across each of the eight desktop motion rows.
     public private(set) var petSpritePNG: Data?
     public let petActivity: AgentActivitySnapshot?
+    public var capacities: [String]?
     public var profile: AgentProfile
     /// "Opus · high" style label of the agent's model.
     public var modelLabel: String
@@ -37,8 +38,10 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
         avatarPNG: Data? = nil,
         petSpritePNG: Data? = nil,
         petActivity: AgentActivitySnapshot? = nil,
-        isUsingComputer: Bool = false
+        isUsingComputer: Bool = false,
+        capacities: [String]? = nil
     ) {
+        self.capacities = capacities
         self.avatarPNG = avatarPNG.flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
         self.petActivity = petActivity
         self.petSpritePNG = petSpritePNG.flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
@@ -53,7 +56,7 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case avatarPNG, petSpritePNG, petActivity, profile, modelLabel, primarySessionId, lastMessagePreview, lastActivityAt, isStreaming, hasUnread, isUsingComputer
+        case capacities, avatarPNG, petSpritePNG, petActivity, profile, modelLabel, primarySessionId, lastMessagePreview, lastActivityAt, isStreaming, hasUnread, isUsingComputer
     }
 
     public init(from decoder: Decoder) throws {
@@ -61,6 +64,7 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
         avatarPNG = (try? c.decode(Data.self, forKey: .avatarPNG)).flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
         petActivity = try? c.decode(AgentActivitySnapshot.self, forKey: .petActivity)
         petSpritePNG = (try? c.decode(Data.self, forKey: .petSpritePNG)).flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
+        capacities = try c.decodeIfPresent([String].self, forKey: .capacities)
         profile = try c.decode(AgentProfile.self, forKey: .profile)
         modelLabel = (try? c.decodeIfPresent(String.self, forKey: .modelLabel)) ?? ""
         primarySessionId = try? c.decodeIfPresent(String.self, forKey: .primarySessionId)
@@ -93,6 +97,8 @@ public struct AgentHookInfo: Codable, Sendable, Equatable, Identifiable {
 /// Everything the phone shows about the Mac's agents.
 public struct AgentHubSnapshot: Codable, Sendable, Equatable {
     public var workspaceID: String?
+    public var projectGroups: [ProjectGroup]?
+    public var groupContacts: [GroupMember]?
     public var agents: [AgentHubAgent]
     public var memory: [AgentMemoryNote]
     public var jobs: [AgentJob]
@@ -142,12 +148,15 @@ public struct AgentHubSnapshot: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case projectGroups, groupContacts
         case workspaceID, agents, memory, jobs, schedules, remoteAccess, canCaptureScreen, canControlInput, hooks
         case recognizesRepeatedMessages, supportsAgentRelay, agentRelayAccountTag
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        projectGroups = try? c.decodeIfPresent([ProjectGroup].self, forKey: .projectGroups)
+        groupContacts = try? c.decodeIfPresent([GroupMember].self, forKey: .groupContacts)
         workspaceID = try? c.decode(String.self, forKey: .workspaceID)
         agents = (try? c.decodeIfPresent([AgentHubAgent].self, forKey: .agents)) ?? []
         memory = (try? c.decodeIfPresent([AgentMemoryNote].self, forKey: .memory)) ?? []
@@ -200,6 +209,7 @@ public struct AgentHubUpdatePayload: Codable, Sendable {
 public struct AgentRequestPayload: Codable, Sendable {
     public enum Operation: String, Codable, Sendable {
         case refresh
+        case projectGroup, groupDirectory
         case createAgent
         case updateAgent
         case clearMessages
@@ -243,6 +253,7 @@ public struct AgentRequestPayload: Codable, Sendable {
     }
 
     public let clientRequestID: UUID
+    public var groupCommand: GroupCommand?
     public let operation: Operation
     public var agent: AgentProfile?
     public var agentID: UUID?
@@ -361,6 +372,8 @@ public struct AgentResultPayload: Codable, Sendable {
     }
 
     public let clientRequestID: UUID
+    public var groups: [ProjectGroup]?
+    public var members: [GroupMember]?
     public let ok: Bool
     public let error: String?
     public let agentID: UUID?

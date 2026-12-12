@@ -34,8 +34,8 @@ struct FlowcyEarlierChatView: View {
                 NavigationStack {
                     Group {
                         if agent.cloudContacts.isEmpty {
-                            ContentUnavailableView("No Cloud Contacts", systemImage: "person.crop.circle",
-                                                   description: Text("Create a cloud agent from Contacts."))
+                            ContentUnavailableView("No Cloud Agents", systemImage: "person.crop.circle",
+                                                   description: Text("Create a cloud agent in the Agent tab."))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else {
                             List(agent.cloudContacts) { contact in

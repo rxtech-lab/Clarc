@@ -249,6 +249,13 @@ struct ProjectChatsList: View {
         .help(collapse ? "Hide up to 50 threads" : "Show the next \(min(50, hiddenThreadCount)) threads (\(hiddenThreadCount) remaining)")
     }
 
+    private func isSelected(_ summary: ChatSession.Summary) -> Bool {
+        guard case .thread(let id) = windowState.sidebarTreeSelection else { return false }
+        if id == summary.id { return true }
+        guard let group = summary.benchmarkID else { return false }
+        return appState.allSessionSummaries.first(where: { $0.id == id })?.benchmarkID == group
+    }
+
     private func chatRow(
         for summary: ChatSession.Summary,
         indentLevel: Int = 0,
@@ -259,13 +266,13 @@ struct ProjectChatsList: View {
         let start = DispatchTime.now().uptimeNanoseconds
         defer { performance.record("row-preparation", since: start, project: project.id) }
         let sessionId = summary.id
-        let status = appState.chatStatus(forSessionId: sessionId, in: windowState)
-        let progress = status == .streaming ? appState.todoProgress(forSessionId: sessionId) : nil
+        let status = appState.historyStatus(for: summary, in: windowState)
+        let progress = status == .streaming && summary.benchmarkID == nil ? appState.todoProgress(forSessionId: sessionId) : nil
         let linkedTask = appState.linkedTask(forSessionId: sessionId, projectId: summary.projectId)
 
         return ProjectChatRow(
             summary: summary,
-            isCurrent: windowState.sidebarTreeSelection == .thread(sessionId),
+            isCurrent: isSelected(summary),
             status: status,
             todoProgress: progress,
             linkedTask: linkedTask,

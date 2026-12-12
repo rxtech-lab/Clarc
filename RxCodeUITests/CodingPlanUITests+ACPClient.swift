@@ -39,6 +39,7 @@ extension CodingPlanUITests {
             result = {"protocolVersion": 1, "agentCapabilities": {}}
         elif method == "session/new":
             servers = call["params"]["mcpServers"]
+            cwd = pathlib.Path(call["params"]["cwd"])
             result = {"sessionId": str(uuid.uuid4())}
             if probe_gate is not None and model == "alternate-model":
                 if not servers:
@@ -55,7 +56,14 @@ extension CodingPlanUITests {
         elif method == "session/prompt":
             params = call["params"]
             prompt = params["prompt"][0]["text"]
-            if "Distill the requested work" in prompt:
+            if "How should we back up settings?" in prompt:
+                assert (cwd / ".git").is_file()
+                (cwd / "settings.md").write_text(model)
+                answer = {
+                    "fixture-model": "## Local snapshots\n\nSave a timestamped copy before each change.\n\n- Keep the last five copies.\n- Offer **Restore** in Settings.",
+                    "alternate-model": "## Versioned export\n\nExport a JSON file with a schema version.\n\nValidate the file before importing and keep a rollback copy."
+                }[model]
+            elif "Distill the requested work" in prompt:
                 name = "Test story" if "project story with" in prompt else "Test task"
                 answer = name + "\n\nSave settings and verify reopening."
             elif "Plan backup retention." in prompt:

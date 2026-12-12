@@ -21,12 +21,18 @@ nonisolated struct FlowcyToolCall {
         "inputSchema": IDEToolRegistry.askUser.inputSchema,
     ])
 
-    // Flowcy exposes native plan presentations under its published show_ui tool name.
-    static let storyboardDefinition: JSONValue = .object([
-        "name": .string("show_ui"),
-        "description": .string(IDEToolRegistry.createPlanStoryboard.description),
-        "inputSchema": IDEToolRegistry.createPlanStoryboard.inputSchema,
-    ])
+    // Flowcy publishes a single show_ui name for both kinds of plan presentation.
+    static let presentationDefinition: JSONValue = {
+        var properties = DebateTools.explanation.inputSchema["properties"]?.objectValue ?? [:]
+        properties["scenes"] = IDEToolRegistry.createPlanStoryboard.inputSchema["properties"]?["scenes"]
+        return .object([
+            "name": .string(JSONUITool.flowcyName),
+            "description": .string(DebateTools.explanation.description + " For a storyboard instead, pass only scenes (four ordered descriptions)."),
+            "inputSchema": .object([
+                "type": .string("object"), "properties": .object(properties), "additionalProperties": .bool(false)
+            ]),
+        ])
+    }()
 
     static let searchMCPTools = IDETool(
         name: "rxcode_search_mcp_tools",
@@ -49,7 +55,7 @@ nonisolated struct FlowcyToolCall {
     }
 
     private enum Action {
-        case storyboard([String: JSONValue])
+        case presentation(String, [String: JSONValue])
         case terminal(String)
         case question([String: JSONValue])
         case managed(String, [String: JSONValue])
@@ -60,26 +66,30 @@ nonisolated struct FlowcyToolCall {
 
     private var name: String {
         switch action {
-        case .storyboard: "show_ui"
+        case .presentation: JSONUITool.flowcyName
         case .terminal: "bash"
         case .question: IDEToolRegistry.askUser.name
         case .managed(let name, _): name
         }
     }
-    var displayName: String { name == "bash" ? "Bash" : name }
+    var displayName: String {
+        if case .presentation(let tool, _) = action { return tool }
+        return name == "bash" ? "Bash" : name
+    }
     var input: [String: JSONValue] {
         switch action {
         case .terminal(let command): ["command": .string(command)]
-        case .question(let arguments), .storyboard(let arguments), .managed(_, let arguments): arguments
+        case .question(let arguments), .presentation(_, let arguments), .managed(_, let arguments): arguments
         }
     }
 
-    init?(event: JSONValue, terminalEnabled: Bool, questionEnabled: Bool, storyboardEnabled: Bool = false, managedNames: Set<String> = []) {
+    init?(event: JSONValue, terminalEnabled: Bool, questionEnabled: Bool, presentationEnabled: Bool = false, managedNames: Set<String> = []) {
         guard let id = event["id"]?.stringValue, !id.isEmpty,
               let arguments = event["arguments"]?.objectValue else { return nil }
         switch event["name"]?.stringValue {
-        case "show_ui" where storyboardEnabled:
-            action = .storyboard(arguments)
+        case JSONUITool.flowcyName where presentationEnabled:
+            let storyboard = arguments.isEmpty || (arguments.count == 1 && arguments["scenes"] != nil)
+            action = .presentation(storyboard ? IDEToolRegistry.createPlanStoryboard.name : JSONUITool.ideName, arguments)
         case "bash" where terminalEnabled:
             guard arguments.count == 1, let command = arguments["command"]?.stringValue,
                   !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -105,7 +115,7 @@ nonisolated struct FlowcyToolCall {
         id = String(parts[2])
         if saved.name == "Bash", let command = saved.input["command"]?.stringValue {
             action = .terminal(command)
-        } else if saved.name.hasPrefix("mcp_route_") {
+        } else if saved.name.hasPrefix("mcp_route_") || saved.name == GroupTurnTools.name {
             action = .managed(saved.name, saved.input)
         } else {
             return nil
@@ -145,10 +155,12 @@ nonisolated struct FlowcyToolCall {
                 try Task.checkCancellation()
                 return UserMessage(toolUseId: localID, content: error.localizedDescription, isError: true)
             }
-        case .storyboard(let arguments):
-            guard let tools = request.inProcessTools else { throw IDEToolError.notSupported("No active debate.") }
+        case .presentation(let tool, let arguments):
+            guard let tools = request.inProcessTools, tools.tools.contains(where: { $0.name == tool }) else {
+                throw IDEToolError.notSupported("This presentation is unavailable in the current debate.")
+            }
             do {
-                let result = try await tools.call(IDEToolRegistry.createPlanStoryboard.name, .object(arguments))
+                let result = try await tools.call(tool, .object(arguments))
                 return UserMessage(toolUseId: localID, content: result.stringValue ?? "", isError: false)
             } catch {
                 try Task.checkCancellation()

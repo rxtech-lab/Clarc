@@ -10,6 +10,7 @@ public struct CloudAgentContact: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let userId: String?
     public let name: String
+    public var capacities: [String]? = nil
     public let slug: String
     public let bio: String?
     public let instructions: String
@@ -17,6 +18,8 @@ public struct CloudAgentContact: Codable, Identifiable, Hashable, Sendable {
     public let status: String
     public let tag: String
     public let initials: String
+    public let flowcyToolsEnabled: Bool?
+    public let avatarSticker: CloudStickerPack?
     public let avatarStatus: String
     public let avatarUrl: String?
     public let avatarPrompt: String?

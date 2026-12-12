@@ -8,15 +8,9 @@ struct PlanningToolPermissions: RxAgentCore.PermissionResolving {
     func resolve(_ request: RxAgentCore.PermissionRequest) async -> RxAgentCore.PermissionDecision {
         guard canAskUser else { return .deny }
         let input = request.toolInput.mapValues(AppJSON.init)
-        let allowedNames: Set<String> = [
-            IDEToolRegistry.askUser.name,
-            IDEToolRegistry.qualifiedAskUserName,
-            IDEToolRegistry.createPlanStoryboard.name,
-            IDEToolRegistry.mcpToolPrefix + IDEToolRegistry.createPlanStoryboard.name,
-        ]
-        if allowedNames.contains(request.toolName) { return .allow }
+        if DebateTools.names.contains(request.toolName) { return .allow }
         if let ideTool = ACPService.ideToolName(in: ["title": .string(request.toolName), "rawInput": .object(input)]),
-           ideTool == IDEToolRegistry.askUser.name || ideTool == IDEToolRegistry.createPlanStoryboard.name {
+           DebateTools.names.contains(ideTool) {
             return .allow
         }
         return .deny

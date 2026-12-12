@@ -6,31 +6,33 @@ import RxCodeSync
 
 struct AgentCallButton: View {
     let target: DesktopThreadCall.Target
-    @Environment(AppState.self) private var app
+    let app: AppState
     private let call = DesktopThreadCall.shared
 
     private var hasCall: Bool {
         call.target != nil || PetController.shared.hasVoiceSession || MobileSyncService.shared.voiceCalls.active != nil
     }
 
-    var body: some View {
-        Button {
-            if PetController.shared.hasVoiceSession {
-                // Pet calls have no call window; their controls live in the companion.
-                PetController.shared.openCompanionWindow()
-            } else if hasCall {
-                DesktopCallWindowPresenter.shared.show()
-            } else {
-                Task {
-                    guard !hasCall else { DesktopCallWindowPresenter.shared.show(); return }
-                    let audio = PetController.shared.makeLocalCallAudio(for: .localPipeline)
-                    await call.start(target, app: app, audio: audio) {
-                        PetController.shared.voiceCallFailure = nil
-                        DesktopCallWindowPresenter.shared.show()
-                    }
+    func start() {
+        if PetController.shared.hasVoiceSession {
+            // Pet calls have no call window; their controls live in the companion.
+            PetController.shared.openCompanionWindow()
+        } else if hasCall {
+            DesktopCallWindowPresenter.shared.show()
+        } else {
+            Task {
+                guard !hasCall else { DesktopCallWindowPresenter.shared.show(); return }
+                let audio = PetController.shared.makeLocalCallAudio(for: .localPipeline)
+                await call.start(target, app: app, audio: audio) {
+                    PetController.shared.voiceCallFailure = nil
+                    DesktopCallWindowPresenter.shared.show()
                 }
             }
-        } label: {
+        }
+    }
+
+    var body: some View {
+        Button(action: start) {
             Label(hasCall ? "Current Call" : "Call", systemImage: hasCall ? "phone.fill" : "phone")
         }
         .help(hasCall ? "Show the current call" : "Call this agent")

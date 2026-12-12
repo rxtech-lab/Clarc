@@ -61,14 +61,20 @@ extension AppState {
             return
         }
 
+        // Resolve the debate before publishing the selection. A plan's transcript
+        // contains only the goal and older copies can be missing the Plan label.
+        let sourcePlan = codingPlanSource(for: id, thread: threadStore.fetch(id: id), label: summary.threadLabel)
         if window.currentSessionId == id, window.selectedProject?.id == project.id {
             markCompletionRead(for: id)
             revealConversation(project, inAgents: inAgents, in: window)
             return
         }
-        // The planning workspace loads its debate from the thread store. Its
-        // chat transcript only contains the original goal.
-        if summary.threadLabel == ChatSession.codingPlanLabel || hasLiveConversation(id) {
+        if sourcePlan != nil {
+            // nil would start a background transcript load in switchToSession.
+            applyConversation(summary.makeSession(), messages: [], project: project, inAgents: inAgents, in: window)
+            return
+        }
+        if hasLiveConversation(id) {
             applyConversation(summary.makeSession(), project: project, inAgents: inAgents, in: window)
             return
         }

@@ -62,9 +62,9 @@ struct CodingPlanWorkspace: View {
                         }
                         .pickerStyle(.segmented).labelsHidden().padding(8)
                         if compactPane == 0 {
-                            debatePane
+                            debatePane()
                         } else {
-                            documentPane
+                            documentPane(documentPage)
                                 .safeAreaInset(edge: .bottom, spacing: 0) { composerBar }
                         }
                     }
@@ -119,6 +119,7 @@ struct CodingPlanWorkspace: View {
     }
 
     private func splitWorkspace(width: CGFloat) -> some View {
+        let page = documentPage
         let dividerWidth: CGFloat = 7
         let maximum = width - dividerWidth - 260
         let start = min(max(width * debateFraction, 180), maximum)
@@ -126,7 +127,7 @@ struct CodingPlanWorkspace: View {
             min(max(start + translation, 180), maximum)
         }
         return HStack(spacing: 0) {
-            debatePane.frame(width: debateWidth(dividerTranslation))
+            debatePane(visibleExplanations: Set(page.explanations.map(\.id))).frame(width: debateWidth(dividerTranslation))
             Color.clear
                 .frame(width: dividerWidth)
                 .overlay { Divider() }
@@ -148,12 +149,12 @@ struct CodingPlanWorkspace: View {
                     @unknown default: break
                     }
                 }
-            documentPane.frame(minWidth: 0, maxWidth: .infinity)
+            documentPane(page).frame(minWidth: 0, maxWidth: .infinity)
         }
         .frame(width: width)
     }
 
-    private var debatePane: some View {
+    private func debatePane(visibleExplanations: Set<String> = []) -> some View {
         let turnStart = room.runID == nil ? plan.contributions.endIndex : room.turnStartIndex
         let activeSpeaker = room.runID.flatMap { run in plan.nextStep.map { _ in "debate-live-\(run)-\(turnStart)" } }
         let goal = ChatTranscriptListItem.accessory(.init(id: "debate-goal", kind: .custom))
@@ -184,9 +185,9 @@ struct CodingPlanWorkspace: View {
                 if accessory.id == "debate-goal" {
                     contribution(role: "You", model: nil) { CodingPlanUserMessage(text: plan.goal) }
                 } else if accessory.id == activeSpeaker, let step = plan.nextStep {
-                    liveContribution(step)
+                    liveContribution(step, visibleExplanations: visibleExplanations)
                 } else if let message = records[accessory.id] {
-                    recordedContribution(message)
+                    recordedContribution(message, visibleExplanations: visibleExplanations)
                 }
             }
             .environment(\.isAgentConversation, false)
@@ -321,9 +322,8 @@ struct CodingPlanWorkspace: View {
         }
     }
 
-    private var documentPane: some View {
-        let page = documentPage
-        return VStack(alignment: .leading, spacing: 0) {
+    private func documentPane(_ page: DocumentPage) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Label("Implementation Plan", systemImage: "doc.text").font(.headline).lineLimit(1)
                 Spacer(minLength: 4)
@@ -360,6 +360,7 @@ struct CodingPlanWorkspace: View {
                     } else {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 16) {
+                                ForEach(page.explanations) { PlanExplanationCard($0) }
                                 if case .writing = page.id {
                                     LivePlanDocumentView(markdown: page.markdown, fadeNewText: !reduceMotion)
                                 } else {
@@ -412,12 +413,13 @@ struct CodingPlanWorkspace: View {
         }
     }
 
-    private struct DocumentPage {
+    struct DocumentPage {
         enum ID: Hashable {
             case waiting, writing(UUID, CodingPlan.Step), proposal(UUID), version(UUID)
         }
         let id: ID
         let markdown: String
+        var explanations: [PlanExplanation] = []
         var edits: [CodingPlanReview.Edit] = []
         var reviewer: String?
         var versionID: UUID?
@@ -425,15 +427,21 @@ struct CodingPlanWorkspace: View {
     }
 
     private var documentPage: DocumentPage {
-        if followsLive, let run = room.runID, let step = plan.nextStep, !room.liveText.isEmpty {
+        documentPage(for: version, followsLive: followsLive)
+    }
+
+    func documentPage(for version: CodingPlan.Version?, followsLive: Bool) -> DocumentPage {
+        if followsLive, let run = room.runID, let step = plan.nextStep {
+            let explanations = room.liveTurn.toolCalls.compactMap(PlanExplanation.init)
             if step.proposesEdits, let base = plan.versions.last {
                 let proposal = CodingPlanReview(room.liveText).applying(to: base.markdown)
                 if !proposal.edits.isEmpty {
-                    return DocumentPage(id: .proposal(base.id), markdown: proposal.markdown, edits: proposal.edits,
+                    return DocumentPage(id: .proposal(base.id), markdown: proposal.markdown,
+                                        explanations: explanations, edits: proposal.edits,
                                         reviewer: plan.speaker(for: step).role, animateEdits: true)
                 }
-            } else if step.writesPlan {
-                return DocumentPage(id: .writing(run, step), markdown: room.liveText)
+            } else if step.writesPlan, !room.liveText.isEmpty || !explanations.isEmpty {
+                return DocumentPage(id: .writing(run, step), markdown: room.liveText, explanations: explanations)
             }
         }
         guard let version else { return DocumentPage(id: .waiting, markdown: "") }
@@ -443,7 +451,9 @@ struct CodingPlanWorkspace: View {
         if author?.isReview == true, let index = plan.versions.firstIndex(where: { $0.id == version.id }), index > 0 {
             id = .proposal(plan.versions[index - 1].id)
         }
-        return DocumentPage(id: id, markdown: version.markdown, edits: version.edits, reviewer: reviewer,
+        let explanations = author?.toolCalls?.compactMap(PlanExplanation.init) ?? []
+        return DocumentPage(id: id, markdown: version.markdown, explanations: explanations,
+                            edits: version.edits, reviewer: reviewer,
                             versionID: version.id, animateEdits: selectedVersionID == nil && newestArrival == version.id)
     }
 

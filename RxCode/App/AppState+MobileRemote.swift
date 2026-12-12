@@ -558,6 +558,8 @@ extension AppState {
         }
         let queue = threadStore.loadQueue(sessionKey: sessionID)
         guard let next = queue.first else { return }
+        // A report stays in FIFO order until direct chat has had its turn.
+        if next.reportedJobIDs != nil, hasPendingAgentChat(in: sessionID) { return }
         // Agent conversations live in virtual projects; the phone queues into them too.
         guard let summary = allSessionSummaries.first(where: { $0.id == sessionID }),
               let project = sessionProject(id: summary.projectId)

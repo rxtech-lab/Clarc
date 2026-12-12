@@ -10,8 +10,22 @@ import UIKit
 struct MobileDebatePlanView: View {
     enum Page: Equatable {
         case waiting
-        case live(String)
-        case version(DebatePlanVersion, number: Int)
+        case live(String, [PlanExplanation])
+        case version(DebatePlanVersion, number: Int, [PlanExplanation])
+
+        static func resolve(selectedID: UUID?, snapshot: DebateSnapshot?, versions: [DebatePlanVersion],
+                            messages: [DebateMessage]) -> Page {
+            if selectedID == nil, let snapshot, snapshot.liveWritesPlan == true {
+                let explanations = snapshot.liveTools?.compactMap(PlanExplanation.init) ?? []
+                let text = snapshot.liveText ?? ""
+                if !text.isEmpty || !explanations.isEmpty { return .live(text, explanations) }
+            }
+            let id = selectedID ?? snapshot?.approvedVersionID ?? versions.last?.id
+            guard let index = versions.firstIndex(where: { $0.id == id }) ?? versions.indices.last else { return .waiting }
+            let version = versions[index]
+            let author = messages.first { $0.versionID == version.id }
+            return .version(version, number: index + 1, author?.tools?.compactMap(PlanExplanation.init) ?? [])
+        }
     }
 
     let sessionID: String
@@ -25,22 +39,24 @@ struct MobileDebatePlanView: View {
             ContentUnavailableView("Awaiting the Draft", systemImage: "doc.text",
                                    description: Text("The planner’s response will appear here."))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case let .live(markdown):
+        case let .live(markdown, explanations):
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     header(String(localized: "Live plan"), detail: String(localized: "Being written on your Mac"))
-                    MobilePlanMarkdown(sessionID: sessionID, text: markdown, streaming: true)
+                    ForEach(explanations) { PlanExplanationCard($0) }
+                    if !markdown.isEmpty { MobilePlanMarkdown(sessionID: sessionID, text: markdown, streaming: true) }
                 }
                 .padding()
             }
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .mobileDismissesKeyboardOnScroll(.interactively)
             .accessibilityIdentifier("debate-plan")
-        case let .version(version, number):
+        case let .version(version, number, explanations):
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     header("v\(number) · \(version.title)",
                            detail: canComment ? String(localized: "Touch and hold a passage to comment on it.") : nil)
+                    ForEach(explanations) { PlanExplanationCard($0) }
                     ForEach(PlanMarkdownBlock.split(version.markdown)) { block in
                         if let visual = PlanVisualBlock.find(in: block.markdown).first, visual.range.location == 0 {
                             visualCard(visual, in: version)

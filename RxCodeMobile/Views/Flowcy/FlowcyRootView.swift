@@ -148,8 +148,7 @@ struct RootView: View {
         .onChange(of: selected) { _, _ in MobileHaptics.buttonTap() }
     }
 
-    /// Flowcy's cloud assistant and the paired Mac's agents share this tab;
-    /// the navigation-bar dropdown switches between them.
+    /// Cloud conversations and paired Mac agents share this navigation stack.
     private var agentContent: some View {
         NavigationStack(path: $agentChatPath) {
             MobileAssistantView(onPair: { showingPairing = true }, onOpenRemote: openRemote)

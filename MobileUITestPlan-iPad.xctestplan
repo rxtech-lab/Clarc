@@ -15,6 +15,7 @@
   "testTargets" : [
     {
       "selectedTests" : [
+        "FlowcyProductionUITests/testCloudAgentCapacitySheetAndEditor()",
         "MobileAgentComposerUITests/testPhotosAndMultilineCaptionStayAboveSoftwareKeyboard()",
         "MobileAgentComposerUITests/testFirstAgentMessageSupportsProjectSuggestionsAndPhotoPaste()",
         "MobileAgentComposerUITests/testNativePhotoAndTextPasteUseTheAgentComposer()",
@@ -24,6 +25,7 @@
         "TaskDetailSheetUITests/testTaskAndStoryCardsOpenDismissibleDetailSheets()",
         "FlowcyProductionUITests/testDashboardWithoutPairingAndRootNavigation()",
         "FlowcyProductionUITests/testAgentNavigationWithoutTools()",
+        "FlowcyProductionUITests/testSelectingPairedAgentsLoadsAndRetriesTheirConversations()",
         "FlowcyProductionUITests/testAgentApprovalLinkOpensTheThreadInThePairedWorkspace()",
         "RxCodeMobileUITests\/testLaunchesPastPairingIntoMainUI()",
         "CloudWorkspaceUITests\/testIPadSyncFailureOffersRetry()",

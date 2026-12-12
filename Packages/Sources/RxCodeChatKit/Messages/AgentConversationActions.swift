@@ -1,9 +1,6 @@
 import Foundation
 import RxCodeCore
 import SwiftUI
-#if os(iOS)
-import UIKit
-#endif
 
 // MARK: - Tapbacks
 
@@ -184,94 +181,5 @@ public struct AgentReplyComposerPreview: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-reply-preview")
-    }
-}
-
-extension EnvironmentValues {
-    @Entry var requestAgentMessageDeletion: ((AgentMessageDeletion) -> Void)? = nil
-}
-
-extension View {
-    /// Presents confirmation at the transcript host, outside reusable message cells.
-    public func agentMessageDeletion(
-        enabled: Bool = true,
-        perform: @escaping (AgentMessageDeletion) async throws -> Void
-    ) -> some View {
-        modifier(AgentMessageDeletionPresentation(enabled: enabled, perform: perform))
-    }
-}
-
-private struct AgentMessageDeletionPresentation: ViewModifier {
-    let enabled: Bool
-    let perform: (AgentMessageDeletion) async throws -> Void
-    @State private var selection: AgentMessageDeletion?
-    @State private var confirmsDeletion = false
-    @State private var isDeleting = false
-    @State private var error: String?
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.requestAgentMessageDeletion, enabled && !isDeleting ? { deletion in
-                selection = deletion
-                confirmsDeletion = true
-            } : nil)
-            .alert("Delete Message?", isPresented: $confirmsDeletion, presenting: selection) { deletion in
-                Button("Delete", role: .destructive) { delete(deletion) }
-                Button("Cancel", role: .cancel) { selection = nil }
-            } message: { _ in
-                Text("This message will be removed from the conversation.")
-            }
-            .overlay(alignment: .top) {
-                if isDeleting {
-                    ProgressView("Deleting Message…")
-                        .padding(12)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                        .padding(.top, 8)
-                }
-            }
-            .alert("Couldn’t Delete Message", isPresented: Binding(
-                get: { error != nil },
-                set: { if !$0 { error = nil } }
-            )) {
-                Button("OK", role: .cancel) { error = nil }
-            } message: {
-                Text(error ?? "")
-            }
-    }
-
-    private func delete(_ deletion: AgentMessageDeletion) {
-        selection = nil
-        isDeleting = true
-        Task {
-            defer { isDeleting = false }
-            do {
-                try await perform(deletion)
-                #if os(iOS)
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                #endif
-            } catch {
-                self.error = error.localizedDescription
-                #if os(iOS)
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
-                #endif
-            }
-        }
-    }
-}
-
-struct AgentMessageDeleteMenu: ViewModifier {
-    @Environment(\.requestAgentMessageDeletion) private var requestDeletion
-    let deletion: AgentMessageDeletion?
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if let deletion, let requestDeletion {
-            content
-                .contextMenu {
-                    Button("Delete", systemImage: "trash", role: .destructive) { requestDeletion(deletion) }
-                }
-                .accessibilityAction(named: Text("Delete")) { requestDeletion(deletion) }
-        } else {
-            content
-        }
     }
 }

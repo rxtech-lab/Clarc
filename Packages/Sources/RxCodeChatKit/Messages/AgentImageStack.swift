@@ -272,6 +272,12 @@ nonisolated struct AgentConversationPhoto: Equatable, Sendable {
     let message: ChatMessage
     let attachment: AttachmentInfo
 
+    var deletion: AgentMessageDeletion? {
+        message.isStreaming ? nil : AgentMessageDeletion(
+            messageID: message.id, bubbleID: agentAttachmentBubbleID(attachment.path)
+        )
+    }
+
     var quote: String? {
         message.localChatImagePaths.firstIndex(of: attachment.path).map { message.imageQuote(at: $0) }
     }
@@ -281,6 +287,7 @@ nonisolated struct AgentConversationPhoto: Equatable, Sendable {
 /// Messages: swipe left for the next photo and right for the previous one.
 /// The count below opens every photo in a grid.
 struct AgentImageStack: View {
+    @Environment(\.agentMessageSelection) private var selection
     @Environment(\.agentImagePixelSize) private var hostPixelSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let images: [AgentConversationPhoto]
@@ -294,8 +301,24 @@ struct AgentImageStack: View {
     @State private var gallery: AgentImageGalleryRequest?
 
     var body: some View {
+        if selection?.selected != nil {
+            // A stack may span several messages. Expose every photo while selecting.
+            VStack(alignment: isOutgoing ? .trailing : .leading, spacing: AgentBubbleMetrics.runSpacing) {
+                ForEach(images.indices, id: \.self) { index in
+                    let photo = images[index]
+                    AgentSinglePhoto(message: photo.message, attachment: photo.attachment,
+                                     imagePreview: imagePreview.map { preview in { preview(photo.message, $0) } })
+                        .modifier(AgentMessageDeleteMenu(deletion: photo.deletion))
+                }
+            }
+        } else {
+            stack
+        }
+    }
+
+    private var stack: some View {
         let orientations = images.map { $0.attachment.cardOrientation(in: $0.message, hostPixelSize: hostPixelSize) }
-        VStack(alignment: isOutgoing ? .trailing : .leading, spacing: 2) {
+        return VStack(alignment: isOutgoing ? .trailing : .leading, spacing: 2) {
             interactiveDeck(orientations)
             Button {
                 gallery = AgentImageGalleryRequest(detail: nil)
@@ -340,12 +363,9 @@ struct AgentImageStack: View {
         if images.indices.contains(index) {
             let photo = images[index]
             let quote = photo.quote
-            let deletion = photo.message.isStreaming ? nil : AgentMessageDeletion(
-                messageID: photo.message.id, bubbleID: agentAttachmentBubbleID(photo.attachment.path)
-            )
             AgentBubbleInteraction(text: quote ?? "", isImage: true, ownMessageID: isOutgoing ? photo.message.id : nil,
                                    reactions: quote.flatMap { reactions[$0] } ?? .init(),
-                                   actions: quote == nil ? nil : actions, deletion: deletion) {
+                                   actions: quote == nil ? nil : actions, deletion: photo.deletion) {
                 photos(orientations)
             }
             .accessibilityIdentifier("agent-image-stack")

@@ -1,3 +1,4 @@
+import RxAgentManagement
 import AVKit
 import RxCodeCore
 import RxCodeSync
@@ -51,12 +52,21 @@ struct MobileVoiceCallButton: View {
     let target: VoiceCallTarget
     let name: String
     let desktop: PairedDesktop
+    var agent: AgentHubAgent?
+    @EnvironmentObject private var state: MobileAppState
     private let calls = MobileCallCoordinator.shared
     var body: some View {
         Button {
             MobileHaptics.buttonTap()
-            if calls.current != nil { calls.showing = true }
-            else { calls.dial(target, name: name, desktop: desktop) }
+            let dial: AgentOperations.Handler = {
+                if calls.current != nil { calls.showing = true }
+                else { calls.dial(target, name: name, desktop: desktop) }
+            }
+            if let agent {
+                var ops = AgentOperations()
+                ops.register(.voiceChat, perform: dial)
+                agent.managedAgent(state: state, operations: ops).startVoiceChat()
+            } else { dial() }
         } label: {
             Label(calls.current == nil ? "Call" : "Current Call", systemImage: calls.current == nil ? "phone" : "phone.fill")
         }

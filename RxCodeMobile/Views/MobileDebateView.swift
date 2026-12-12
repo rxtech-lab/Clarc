@@ -62,13 +62,7 @@ struct MobileDebateView: View {
     }
 
     private var planPage: MobileDebatePlanView.Page {
-        if selectedVersionID == nil, let snapshot, snapshot.liveWritesPlan == true,
-           let text = snapshot.liveText, !text.isEmpty {
-            return .live(text)
-        }
-        let id = selectedVersionID ?? snapshot?.approvedVersionID ?? versions.last?.id
-        guard let index = versions.firstIndex(where: { $0.id == id }) ?? versions.indices.last else { return .waiting }
-        return .version(versions[index], number: index + 1)
+        .resolve(selectedID: selectedVersionID, snapshot: snapshot, versions: versions, messages: messages)
     }
 
     var body: some View {
@@ -328,7 +322,7 @@ struct MobileDebateView: View {
 
     /// The version shown in the Plan tab, or the approved or latest version.
     private var implementVersionID: UUID? {
-        if case let .version(version, _) = planPage { return version.id }
+        if case let .version(version, _, _) = planPage { return version.id }
         return snapshot?.approvedVersionID ?? versions.last?.id
     }
 

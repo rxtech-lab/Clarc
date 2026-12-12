@@ -121,19 +121,25 @@ extension CodexAppServer {
 
         let stdinHandle = stdin.fileHandleForWriting
         running[streamId] = RunningProcess(process: process, stdin: stdinHandle)
-        readStderr(stderr, streamId: streamId)
+        readStderr(stderr, process: process)
         return (process, stdinHandle, stdout)
     }
 
-    func readStderr(_ stderr: Pipe, streamId: UUID) {
+    func readStderr(_ stderr: Pipe, process: Process) {
         // A blocking `readDataToEndOfFile()` here would pin a cooperative
         // thread for the whole life of the app server; with a few servers
         // alive that starves the pool and every Codex turn stalls.
         Task.detached { [weak self] in
             for await line in stderr.fileHandleForReading.lineStream() {
-                await self?.appendStderr(line + "\n", streamId: streamId)
+                await self?.appendStderr(line + "\n", process: process)
             }
         }
+    }
+
+    private func appendStderr(_ text: String, process: Process) {
+        // An Agent process can belong to a different stream on its next turn.
+        guard let streamId = running.first(where: { $0.value.process === process })?.key else { return }
+        appendStderr(text, streamId: streamId)
     }
 
     func appendStderr(_ text: String, streamId: UUID) {

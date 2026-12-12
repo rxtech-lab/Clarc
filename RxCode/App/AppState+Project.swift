@@ -142,7 +142,11 @@ extension AppState {
                 worktreePath: summary?.worktreePath,
                 worktreeBranch: summary?.worktreeBranch,
                 isArchived: summary?.isArchived ?? false,
-                archivedAt: summary?.archivedAt
+                archivedAt: summary?.archivedAt,
+                parentThreadId: summary?.parentThreadId,
+                threadLabel: summary?.threadLabel,
+                benchmarkID: summary?.benchmarkID,
+                skipHooks: summary?.skipHooks ?? false
             )
             Task {
                 do { try await self.persistence.saveSession(session) }
@@ -330,7 +334,11 @@ extension AppState {
                     worktreePath: summary?.worktreePath,
                     worktreeBranch: summary?.worktreeBranch,
                     isArchived: summary?.isArchived ?? false,
-                    archivedAt: summary?.archivedAt
+                    archivedAt: summary?.archivedAt,
+                    parentThreadId: summary?.parentThreadId,
+                    threadLabel: summary?.threadLabel,
+                    benchmarkID: summary?.benchmarkID,
+                    skipHooks: summary?.skipHooks ?? false
                 )
                 do { try await persistence.saveSession(outgoing) }
                 catch { logger.error("Failed to save outgoing session: \(error.localizedDescription)") }

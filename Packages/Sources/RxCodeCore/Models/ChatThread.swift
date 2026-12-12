@@ -36,6 +36,9 @@ public final class ChatThread {
     @Attribute(.externalStorage) public var codingPlanData: Data? = nil
 
     public var implementationPlanID: UUID? = nil
+    /// Shared by independent benchmark chats, including after a provider changes the thread ID.
+    public var benchmarkID: UUID? = nil
+    public var benchmarkBaseCommit: String? = nil
 
     public var agentProviderRaw: String?
     public var originRaw: String?
@@ -155,6 +158,7 @@ extension ChatThread {
             archivedAt: archivedAt,
             parentThreadId: implementationPlanID?.uuidString ?? parentThreadId,
             threadLabel: implementationPlanID == nil ? threadLabel : ChatSession.implementationLabel,
+            benchmarkID: benchmarkID,
             skipHooks: skipHooks
         )
         summary.hasUnfinishedTurn = hasUnfinishedTurn
@@ -176,6 +180,7 @@ extension ChatThread {
         archivedAt = summary.archivedAt
         parentThreadId = summary.parentThreadId
         threadLabel = summary.threadLabel
+        benchmarkID = summary.benchmarkID ?? benchmarkID
         skipHooks = summary.skipHooks
     }
 
@@ -201,6 +206,7 @@ extension ChatThread {
             threadLabel: summary.threadLabel,
             skipHooks: summary.skipHooks
         )
+        thread.benchmarkID = summary.benchmarkID
         thread.hasUnfinishedTurn = summary.hasUnfinishedTurn
         return thread
     }

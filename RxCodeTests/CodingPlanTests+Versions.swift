@@ -35,7 +35,7 @@ extension CodingPlanTests {
         let input: JSONValue = .object(["scenes": .array(["One", "Two", "Three", "Four"].map(JSONValue.string))])
         let event: JSONValue = .object(["id": .string("board"), "name": .string("show_ui"), "arguments": input])
         XCTAssertNil(FlowcyToolCall(event: event, terminalEnabled: false, questionEnabled: false))
-        let call = try XCTUnwrap(FlowcyToolCall(event: event, terminalEnabled: false, questionEnabled: true, storyboardEnabled: true))
+        let call = try XCTUnwrap(FlowcyToolCall(event: event, terminalEnabled: false, questionEnabled: true, presentationEnabled: true))
         let turn = BackendSendRequest(streamId: UUID(), prompt: "Story board", cwd: repo.path, sessionId: nil,
                                       model: nil, permissionMode: .plan, isEphemeral: true, clientSessionKey: "debate",
                                       inProcessTools: .init(tools: [IDEToolRegistry.createPlanStoryboard]) { name, arguments in

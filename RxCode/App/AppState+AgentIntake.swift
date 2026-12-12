@@ -182,6 +182,13 @@ extension AppState {
 
     // MARK: Delivery
 
+    /// Reserve the next turn while a chat batch is forming, being saved, or
+    /// waiting for a live turn that declined steering. The report queue can
+    /// otherwise start another turn before agentTurnEnded retries the batch.
+    func hasPendingAgentChat(in sessionID: String) -> Bool {
+        agentMessageBatches.contains { resolveCurrentSessionId($0.sessionId) == sessionID }
+    }
+
     /// Gives every closed batch to the agent as one request: into its running turn
     /// when that takes live input, else as its next turn. A running turn is never
     /// interrupted for it.
@@ -201,7 +208,7 @@ extension AppState {
             await agentHubPersistenceTask?.value
             guard agentHubSavedRevision >= revision else {
                 setAgentBatch(batch.id, dispatched: false)
-                return
+                return retryAgentBatches(agentID, after: .seconds(2))
             }
             if state.isStreaming {
                 guard await steerAgentBatch(batch, sessionID: sessionID, agent: agent, summary: summary) else {
@@ -229,6 +236,7 @@ extension AppState {
                 logger.error("[Agents] could not deliver messages to agent=\(agentID.uuidString, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 updateState(sessionID) { $0.messages.append(ChatMessage(role: .assistant, content: error.localizedDescription, isError: true)) }
                 removeAgentBatch(batch.id)
+                await flushNextQueuedMessageIfNeeded(sessionID: sessionID)
             }
             return
         }
@@ -246,9 +254,9 @@ extension AppState {
         return merged
     }
 
-    private func retryAgentBatches(_ agentID: UUID) {
+    private func retryAgentBatches(_ agentID: UUID, after delay: Duration = .milliseconds(200)) {
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(200))
+            do { try await Task.sleep(for: delay) } catch { return }
             await self?.deliverAgentBatches(agentID)
         }
     }

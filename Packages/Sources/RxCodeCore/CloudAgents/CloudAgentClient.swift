@@ -45,6 +45,20 @@ public struct CloudAgentClient: Sendable {
         self.token = token
     }
 
+    public enum LiveFeature: String, Sendable { case remoteDesktop, voiceChat }
+
+    /// Flowcy v1 returns a short-lived, same-origin session URL for the system browser.
+    public func liveSession(agentId: String, feature: LiveFeature) async throws -> URL {
+        struct Ticket: Decodable { let url: URL }
+        let ticket = try await request(["agents", agentId, "sessions"], method: "POST",
+                                       body: ["version": .string("1"), "feature": .string(feature.rawValue)],
+                                       as: Ticket.self)
+        let url = ticket.url
+        guard url.scheme == "https", url.host == baseURL.host, url.port == baseURL.port,
+              url.user == nil, url.password == nil else { throw CloudAgentClientError.invalidResponse }
+        return url
+    }
+
     public func contacts() async throws -> CloudContactsPayload {
         try await request(["contacts"], as: CloudContactsPayload.self)
     }
@@ -78,7 +92,8 @@ public struct CloudAgentClient: Sendable {
         instructions: String,
         modelId: String? = nil,
         avatarPrompt: String? = nil,
-        generateAvatar: Bool? = nil
+        generateAvatar: Bool? = nil,
+        flowcyToolsEnabled: Bool? = nil
     ) async throws -> CloudAgentContact {
         try await request(["agents"], method: "POST", body: [
             "name": .string(name),
@@ -87,6 +102,7 @@ public struct CloudAgentClient: Sendable {
             "modelId": modelId.map(JSONValue.string),
             "avatarPrompt": avatarPrompt.map(JSONValue.string),
             "generateAvatar": generateAvatar.map(JSONValue.bool),
+            "flowcyToolsEnabled": flowcyToolsEnabled.map(JSONValue.bool),
         ], as: AgentResponse.self).agent
     }
 
@@ -296,7 +312,7 @@ public struct CloudAgentClient: Sendable {
         return try await avatar(agentId: agent.id)
     }
 
-    private func storageData(url: URL, operation: String) async throws -> Data {
+    func storageData(url: URL, operation: String) async throws -> Data {
         let (data, response) = try await session.data(from: validateStorageURL(url))
         try Self.validate(response, operation: operation)
         return data
@@ -386,9 +402,12 @@ public struct CloudAgentClient: Sendable {
     }
 }
 
-private extension CloudAgentClient {
+extension CloudAgentClient {
     struct AgentResponse: Decodable { let agent: CloudAgentContact }
     struct AvatarResponse: Decodable { let profile: CloudAgentContact }
+}
+
+private extension CloudAgentClient {
     struct ConversationResponse: Decodable { let conversation: CloudConversation }
     struct MessageResponse: Decodable { let message: CloudMessage }
     struct ClearMessagesResponse: Decodable { let clearedUpToSeq: Int }

@@ -4,11 +4,16 @@ import RxCodeCore
 
 #if os(macOS)
 
+extension EnvironmentValues {
+    @Entry public var chatReadOnlyReason: String? = nil
+}
+
 public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAccessory: View>: View {
     private static var defaultEmptyStateMaxWidth: CGFloat { 720 }
 
     @Environment(WindowState.self) private var windowState
     @Environment(ChatBridge.self) private var chatBridge
+    @Environment(\.chatReadOnlyReason) private var readOnlyReason
     @State private var composerExpandedWidth: CGFloat = 0
 
     private let showsStatusLine: Bool
@@ -142,7 +147,13 @@ public struct ChatView<InputAccessory: View, BottomAccessory: View, AboveInputAc
 
     @ViewBuilder
     private var composer: some View {
-        if let request = pendingComputerUseRequest {
+        if let readOnlyReason {
+            Label(readOnlyReason, systemImage: "lock")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding()
+        } else if let request = pendingComputerUseRequest {
             // Replace the editor while approval is pending so its native text view
             // cannot retain keyboard focus behind the confirmation panel.
             VStack(alignment: .leading, spacing: 16) {

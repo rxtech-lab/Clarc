@@ -12,16 +12,17 @@ extension AppState {
     }
 
     func setDesignModel(_ model: AgentModel?, room: CodingPlanRoom) throws {
-        guard room.canRunDesign else { throw DesignFormatError("Wait for the current turn to finish.") }
+        guard room.runID == nil, !room.isHandingOff else { throw DesignFormatError("Wait for the current turn to finish.") }
         guard model?.key != room.plan.designModelOverride?.key else { return }
         var updated = room.plan
+        room.designFileError = nil
         updated.designModelOverride = model
         try threadStore.saveCodingPlan(updated, notifying: false)
         room.replacePlanKeepingRevision(updated)
     }
 
     func setDesignEffort(_ effort: String?, room: CodingPlanRoom) throws {
-        guard room.canRunDesign else { throw DesignFormatError("Wait for the current turn to finish.") }
+        guard room.runID == nil, !room.isHandingOff else { throw DesignFormatError("Wait for the current turn to finish.") }
         guard effort != room.plan.designEffort else { return }
         let model = room.plan.designModel
         if let effort, !reasoningLevels(for: model.provider, model: model.id).contains(where: { $0.id == effort }) {
@@ -138,6 +139,19 @@ extension AppState {
     }
 
     func finishDesignRun(_ room: CodingPlanRoom, advanceQueue: Bool = false) {
+        if let error = room.designError, var request = room.lastDesignReworkRequest {
+            var updated = room.plan
+            request.failure = error
+            updated.failedDesignRequest = request
+            do { try saveDesignConversation(updated, room: room) }
+            catch { room.designError = "Could not save the failed refinement. " + error.localizedDescription }
+        } else if room.plan.failedDesignRequest != nil && room.lastDesignReworkRequest == nil {
+            var updated = room.plan
+            updated.failedDesignRequest = nil
+            do { try saveDesignConversation(updated, room: room) }
+            catch { room.designError = error.localizedDescription }
+        }
+        room.activeDesignSettings = nil
         room.designRunID = nil
         room.designTask = nil
         room.designProgress = nil
@@ -200,7 +214,12 @@ extension AppState {
         guard room.canRunDesign else { return }
         loadDesigns(room)
         guard room.loadedDesigns else { return }
-        if let failedRework = room.lastDesignReworkRequest {
+        if let failedRework = room.plan.failedDesignRequest ?? room.lastDesignReworkRequest {
+            guard failedRework.baseVersionID.map({ base in room.designVersions.contains { $0.id == base } }) ?? true else {
+                room.designError = "The original design version is unavailable."
+                return
+            }
+            room.lastDesignReworkRequest = failedRework
             let platform = room.resolvedDesignPlatform ?? .iOS
             let run = UUID()
             room.designRunID = run
@@ -252,18 +271,23 @@ extension AppState {
         cwd: String
     ) -> Bool {
         let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard room.canSubmitDesign, !commentIDs.isEmpty || !issues.isEmpty || !message.isEmpty else { return false }
-        // A follow-up to the latest version should use the result of the preceding turn.
-        let pinnedBaseID = baseVersionID == room.designVersions.last?.id ? nil : baseVersionID
+        guard room.canSubmitDesign, !commentIDs.isEmpty || !issues.isEmpty || !message.isEmpty || !room.designFiles.isEmpty else { return false }
+        let settings = DesignRequestSettings(model: room.plan.designModel, effort: room.plan.designEffort,
+                                             baseID: baseVersionID ?? room.designVersions.last?.id, files: room.designFiles)
+        do { try settings.validate() } catch { room.designFileError = error.localizedDescription; return false }
+        let pinnedBaseID = settings.baseID
         let items = room.designComments.filter { commentIDs.contains($0.id) }
             .map { PlanStudioMessage.Item(id: $0.id, title: $0.nodeLabel, note: $0.text) }
             + issues.map { PlanStudioMessage.Item(id: UUID(), title: $0.message, note: "") }
         var updated = room.plan
-        let submission = DesignSubmission(baseVersionID: pinnedBaseID, message: .init(isUser: true, text: message, items: items),
-                                          commentIDs: commentIDs, issues: issues, cwd: cwd)
+        let submission = DesignSubmission(baseVersionID: pinnedBaseID, message: .init(isUser: true, text: message, items: items, settings: settings),
+                                          commentIDs: commentIDs, issues: issues, cwd: cwd,
+                                          comments: room.designComments.filter { commentIDs.contains($0.id) })
         updated.queuedDesignSubmissions = room.designQueue + [submission]
         do { try saveDesignConversation(updated, room: room) }
         catch { room.designError = error.localizedDescription; return false }
+        room.designFiles = []
+        room.designFileError = nil
         if room.designRunID != nil {
             steerQueuedDesign(room)
         } else {
@@ -309,7 +333,9 @@ extension AppState {
             commentIDs: submission.commentIDs,
             issues: submission.issues,
             message: submission.message.text,
-            history: history
+            history: history,
+            settings: submission.message.settings,
+            comments: submission.comments
         )
         let platform = room.resolvedDesignPlatform ?? .iOS
         let run = UUID()
@@ -349,7 +375,9 @@ extension AppState {
         let latest = room.designVersions.last?.id
         let activeBase = room.lastDesignReworkRequest?.baseVersionID ?? latest
         guard (submission.baseVersionID ?? latest) == activeBase else { return }
-        let backend = backend(for: room.plan.designModel.provider)
+        guard let active = room.activeDesignSettings, let selected = submission.message.settings,
+              selected.model.key == active.model.key, selected.effort == active.effort, selected.files.isEmpty else { return }
+        let backend = backend(for: active.model.provider)
         let prompt = "Apply this follow-up to the current design request. Keep the requested JSON response format.\n\n"
             + submission.feedback(in: room)
         room.designIsSteering = true
@@ -373,7 +401,9 @@ extension AppState {
                     commentIDs: (current?.commentIDs ?? []).union(submission.commentIDs),
                     issues: (current?.issues ?? []) + submission.issues,
                     message: [current?.message ?? "", submission.message.text].filter { !$0.isEmpty }.joined(separator: "\n\n"),
-                    history: current?.history ?? ""
+                    history: current?.history ?? "",
+                    settings: current?.settings ?? room.activeDesignSettings,
+                    comments: (current?.comments ?? []) + (submission.comments ?? [])
                 )
             }
             var updated = designPlanAfterDelivery(submission, in: room)
@@ -415,6 +445,7 @@ extension AppState {
             finishDesignRun(room)
             return
         }
+        room.prepareDesignSettings()
         let plan = room.plan
         let platform = room.resolvedDesignPlatform ?? .iOS
         room.designProgress = String(localized: "Writing screen outline…")
@@ -422,7 +453,7 @@ extension AppState {
         room.designTask = Task {
             defer { if room.designRunID == run { finishDesignRun(room, advanceQueue: !Task.isCancelled) } }
             do {
-                let comments = room.designComments.filter { commentIDs.contains($0.id) }
+                let comments = room.lastDesignReworkRequest?.comments ?? room.designComments.filter { commentIDs.contains($0.id) }
                 let carried = old.map { DesignMock.carryForward(comments: comments, to: $0) } ?? comments
                 var feedback = carried.map { "Screen \($0.screenID), element \($0.nodeID) (\($0.nodeLabel)): \($0.text)" }
                 feedback += issues.map { "Screen \($0.screenID ?? ""): \($0.message)" }
@@ -518,7 +549,19 @@ extension AppState {
             let streamID = UUID()
             do {
                 let earlier = room.designToolCalls
-                let reply = try await planningTurn(model: plan.designModel, prompt: prompt, cwd: cwd, effort: plan.designEffort,
+                let settings = room.activeDesignSettings
+                let images = try await Task.detached(priority: .userInitiated) {
+                    try settings?.providerImages() ?? []
+                }.value
+                let files = (settings?.files ?? []).filter { $0.type != "image" }.map { file in
+                    if let text = file.textContent {
+                        return Attachment(type: .text, name: file.name, textContent: file.name + "\n" + text)
+                    }
+                    return Attachment(dto: file)
+                }
+                let request = buildPromptWithAttachments(prompt, attachments: files)
+                let reply = try await planningTurn(model: settings?.model ?? plan.designModel, prompt: request, cwd: cwd,
+                                                   effort: settings == nil ? plan.designEffort : settings?.effort, images: images,
                                                    validateText: validateText, streamID: streamID, onSteeringAvailable: { available in
                     guard room.designRunID == run, room.designInterruptID == nil else { return }
                     room.designSteeringStreamID = available ? streamID : nil

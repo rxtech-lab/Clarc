@@ -16,12 +16,24 @@ final class CodingPlanRoom {
     @ObservationIgnored var designSteeringStreamID: UUID?
     @ObservationIgnored var designSteerTask: Task<Void, Never>?
     @ObservationIgnored var designSteeredSubmissions: [DesignSubmission] = []
-    struct DesignReworkRequest {
+    nonisolated struct DesignReworkRequest: Codable, Sendable {
         let baseVersionID: UUID?
         let commentIDs: Set<UUID>
         let issues: [DesignIssue]
         let message: String
         let history: String
+        var settings: DesignRequestSettings?
+        var comments: [DesignComment]?
+        var failure: String?
+    }
+
+    var activeDesignSettings: DesignRequestSettings?
+    var designFiles: [Attachment.DTO] = []
+    var designFileError: String?
+
+    func prepareDesignSettings() {
+        activeDesignSettings = lastDesignReworkRequest?.settings ?? DesignRequestSettings(
+            model: plan.designModel, effort: plan.designEffort, baseID: designVersions.last?.id, files: [])
     }
 
     var designVersions: [DesignVersion] = []
@@ -88,7 +100,11 @@ final class CodingPlanRoom {
     @ObservationIgnored var task: Task<Void, Never>?
     @ObservationIgnored var questions: CodingPlanQuestions?
 
-    init(_ plan: CodingPlan) { self.plan = plan }
+    init(_ plan: CodingPlan) {
+        self.plan = plan
+        lastDesignReworkRequest = plan.failedDesignRequest
+        designError = plan.failedDesignRequest?.failure
+    }
 
     func publishBriefing(_ text: String?, role: String, turnID: UUID) {
         guard dispatch?.id != turnID, let text, !text.isEmpty else { return }
@@ -106,6 +122,22 @@ final class CodingPlanRoom {
 }
 
 extension AppState {
+    enum CodingPlanSource {
+        case workspace(CodingPlanRoom)
+        case unavailable
+    }
+
+    func codingPlanSource(for id: String, thread: ChatThread?, label: String?) -> CodingPlanSource? {
+        // Implementation threads carry a copy of their source plan but open in chat.
+        guard thread?.implementationPlanID == nil, label != ChatSession.implementationLabel else { return nil }
+        let labeled = label == ChatSession.codingPlanLabel || thread?.threadLabel == ChatSession.codingPlanLabel
+        guard let planID = UUID(uuidString: id) else { return labeled ? .unavailable : nil }
+        if let room = codingPlanRooms[planID] { return .workspace(room) }
+        guard labeled || thread?.readableCodingPlanData != nil else { return nil }
+        guard let room = codingPlanRoom(for: id), room.plan.id == planID else { return .unavailable }
+        return .workspace(room)
+    }
+
     func codingPlanRoom(for threadID: String) -> CodingPlanRoom? {
         if let id = UUID(uuidString: threadID), let room = codingPlanRooms[id] { return room }
         guard let stored = threadStore.codingPlan(for: threadID) else { return nil }
@@ -219,7 +251,7 @@ extension AppState {
                         let turn = try await planningTurn(model: speaker.model, prompt: room.plan.prompt(for: step),
                                                           cwd: cwd, questions: questions) { update in
                             guard room.runID == run else { return }
-                            room.liveTurn = update
+                            room.liveTurn = questions.includingExplanations(update)
                             if room.dispatch?.id != turnID {
                                 room.publishBriefing(room.liveBroadcast.briefing, role: speaker.role, turnID: turnID)
                             }
@@ -230,7 +262,7 @@ extension AppState {
                     }
                     if try await questions.receivedAnswerAfterTurn() { continue }
                     guard room.runID == run, !Task.isCancelled else { return }
-                    var response = try result.get()
+                    var response = questions.includingExplanations(try result.get())
                     if storyboardCommand, questions.storyboardPrompts == nil {
                         _ = try await questions.ideHandleToolCall(name: IDEToolRegistry.createPlanStoryboard.name,
                                                                    arguments: .object([:]), sessionKey: planID)

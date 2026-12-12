@@ -41,7 +41,22 @@ extension AppState {
 
         let projectsByID = Dictionary(uniqueKeysWithValues: (projects + [globalChatProject]).map { ($0.id, $0) })
         let index = taskLinkedSessionIndex()
-        return statuses.keys.flatMap { index.summaries(forSessionID: $0) }.compactMap { summary -> SidebarRun? in
+        // Route the single activity row to the participant needing attention.
+        let active = statuses.keys.flatMap { index.summaries(forSessionID: $0) }
+        var selected: [UUID: ChatSession.Summary] = [:]
+        for chat in active {
+            guard let group = chat.benchmarkID else { continue }
+            if let previous = selected[group] {
+                let old = statuses[previous.id]
+                let new = statuses[chat.id]
+                if old == new {
+                    if (previous.createdAt, previous.id) < (chat.createdAt, chat.id) { continue }
+                } else if old == .needsApproval || new == .completedUnread { continue }
+            }
+            selected[group] = chat
+        }
+        return active.compactMap { summary -> SidebarRun? in
+            if let group = summary.benchmarkID, selected[group]?.id != summary.id { return nil }
             guard let status = statuses[summary.id], let project = projectsByID[summary.projectId] else { return nil }
             let isCheck = summary.threadLabel == TaskCompletionCheckLabel.inProgress
             let ownerID = resolveCurrentSessionId((isCheck ? summary.parentThreadId : nil) ?? summary.id)

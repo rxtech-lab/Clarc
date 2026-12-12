@@ -36,6 +36,11 @@ actor CodexAppServer {
     struct RunningProcess {
         let process: Process
         let stdin: FileHandle
+
+        func close() {
+            try? stdin.close()
+            if process.isRunning { process.terminate() }
+        }
     }
 
     struct ActiveTurn {
@@ -61,7 +66,9 @@ actor CodexAppServer {
     /// turn the app server has already closed.
     var activeTurns: [UUID: ActiveTurn] = [:]
     private var nextSteerRequestID = 100
-    private var pendingSteerReplies: [UUID: [String: CheckedContinuation<Bool, Never>]] = [:]
+    var accountGeneration = 0
+    var idleAgents: [String: AgentConnection] = [:]
+    var pendingSteerReplies: [UUID: [String: CheckedContinuation<Bool, Never>]] = [:]
     var stderrBuffers: [UUID: String] = [:]
     var notificationMethodCounts: [String: Int] = [:]
     /// Reference to the permission server for in-band permission requests.
@@ -73,6 +80,13 @@ actor CodexAppServer {
 
     init(executableURL: URL? = nil) {
         self.executableURL = executableURL
+    }
+
+    deinit {
+        for idle in idleAgents.values {
+            idle.expiry.cancel()
+            idle.handles.close()
+        }
     }
 
     func setPermissionServer(_ server: PermissionServer) {
@@ -199,6 +213,7 @@ actor CodexAppServer {
     func send(
         streamId: UUID,
         prompt: String,
+        images: [BackendSendRequest.Image] = [],
         cwd: String,
         threadId: String?,
         model: String?,
@@ -218,6 +233,7 @@ actor CodexAppServer {
                 await self.runTurn(
                     streamId: streamId,
                     prompt: prompt,
+                    images: images,
                     cwd: cwd,
                     threadId: threadId,
                     model: model,
@@ -242,11 +258,7 @@ actor CodexAppServer {
         if let pending = pendingSteerReplies.removeValue(forKey: streamId) {
             for reply in pending.values { reply.resume(returning: false) }
         }
-        guard let entry = running.removeValue(forKey: streamId) else { return }
-        try? entry.stdin.close()
-        if entry.process.isRunning {
-            entry.process.terminate()
-        }
+        running.removeValue(forKey: streamId)?.close()
     }
 
     func cancel(streamId: UUID) {
@@ -343,6 +355,7 @@ extension CodexAppServer: AgentBackend {
         return send(
             streamId: request.streamId,
             prompt: request.prompt,
+            images: request.images,
             cwd: request.cwd,
             threadId: request.sessionId,
             model: request.model,

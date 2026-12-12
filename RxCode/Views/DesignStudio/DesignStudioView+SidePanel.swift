@@ -70,7 +70,7 @@ extension DesignStudioView {
                 host: room.plan.configuration.host,
                 selection: room.plan.designModelOverride,
                 sections: app.codingModelSections,
-                isEnabled: room.canRunDesign
+                isEnabled: room.runID == nil && !room.isHandingOff
             ) { model in
                 do { try app.setDesignModel(model, room: room) } catch { self.error = error.localizedDescription }
             },
@@ -82,8 +82,9 @@ extension DesignStudioView {
                         do { try app.setDesignEffort(effort, room: room) } catch { self.error = error.localizedDescription }
                     }
                 ),
-                isEnabled: room.canRunDesign
+                isEnabled: room.runID == nil && !room.isHandingOff
             ),
+            fileRoom: room,
             queueControl: .init(
                 messages: room.designQueue.map(\.message),
                 isDispatching: room.designIsSteering || room.designInterruptID != nil,

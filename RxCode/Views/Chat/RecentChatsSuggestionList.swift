@@ -55,7 +55,9 @@ struct RecentChatsSuggestionList: View {
                     sessionToDelete = nil
                 }
             } message: {
-                if let session = sessionToDelete {
+                if sessionToDelete?.benchmarkID != nil {
+                    Text("All agent histories in this benchmark will be deleted. This action cannot be undone.")
+                } else if let session = sessionToDelete {
                     Text("\"\(session.title)\" will be deleted. This action cannot be undone.")
                 } else {
                     Text("This session will be deleted. This action cannot be undone.")
@@ -191,6 +193,7 @@ struct RecentChatsSuggestionList: View {
         guard let projectId = windowState.selectedProject?.id else { return [] }
         let scoped = appState.allSessionSummaries
             .filter { $0.projectId == projectId && !$0.isArchived }
+            .groupingBenchmarks()
         let pinned = scoped
             .filter { $0.isPinned }
             .sorted { $0.updatedAt > $1.updatedAt }

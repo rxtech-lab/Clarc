@@ -16,6 +16,7 @@ nonisolated struct PlanStudioMessage: Codable, Identifiable, Sendable {
     let isUser: Bool
     let text: String
     var items: [Item] = []
+    var settings: DesignRequestSettings?
     var toolCalls: [ToolCall]?
 
     /// The message as the agent reads it in later turns.
@@ -36,6 +37,7 @@ nonisolated struct DesignSubmission: Codable, Identifiable, Sendable {
     let commentIDs: Set<UUID>
     let issues: [DesignIssue]
     let cwd: String
+    var comments: [DesignComment]?
 }
 
 /// A change queued for one storyboard scene until the user sends it.

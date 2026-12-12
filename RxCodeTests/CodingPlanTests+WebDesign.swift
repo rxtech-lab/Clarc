@@ -78,6 +78,11 @@ extension CodingPlanTests {
         let studio = DesignStudioView(room: room)
         XCTAssertEqual(studio.queuedComments.map(\.id), [comment.id])
 
+        let file = repo.appending(path: "brand-guide.md")
+        try "Use the short product name.".write(to: file, atomically: true, encoding: .utf8)
+        room.designFiles = [try DesignRequestSettings.load(file)]
+        state.reasoningLevelsByProvider[.codex] = .levels(["high"])
+        try state.setDesignEffort("high", room: room)
         let request = "Simplify the hero section."
         state.reworkDesign(room: room, baseVersionID: version.id, commentIDs: [comment.id], message: request, cwd: repo.path)
         defer { state.stopDesign(room) }
@@ -85,6 +90,10 @@ extension CodingPlanTests {
         XCTAssertTrue(studio.queuedComments.isEmpty)
         let sent = try XCTUnwrap(room.plan.designChat?.last)
         XCTAssertEqual(sent.text, request)
+        XCTAssertEqual(sent.settings?.model, planner)
+        XCTAssertEqual(sent.settings?.effort, "high")
+        XCTAssertEqual(sent.settings?.files.first?.name, "brand-guide.md")
+        XCTAssertTrue(room.designFiles.isEmpty)
         XCTAssertEqual(sent.items, [.init(id: comment.id, title: title, note: note)])
         XCTAssertEqual(try state.threadStore.designComments(planID: room.plan.id).first?.status, .open)
 
@@ -92,6 +101,7 @@ extension CodingPlanTests {
             state.reworkDesign(room: room, commentIDs: [], message: "Keep the call to action visible.", cwd: repo.path)
             let queued = try XCTUnwrap(room.designQueue.first)
             defer { state.removeQueuedDesign(queued.id, room: room) }
+            room.designFiles = [try DesignRequestSettings.load(file)]
             let content = NSHostingView(rootView: studio
                 .environment(state).environment(ChatBridge())
                 .background(Color(nsColor: .windowBackgroundColor))

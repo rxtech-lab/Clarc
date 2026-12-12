@@ -1,3 +1,5 @@
+import AgentManagementUI
+import RxAgentManagement
 import Combine
 import CryptoKit
 import ImageIO
@@ -7,13 +9,13 @@ import RxCodeCore
 import RxCodeSync
 import SwiftUI
 
-/// The Agent tab: Flowcy's cloud assistant or one of the paired Mac's agents,
-/// picked from the dropdown in the navigation bar.
+/// The Agent tab and the in-chat switcher share one directory.
 struct MobileAssistantView: View {
     static let selectionKey = "flowcy.assistant.selection"
 
     @EnvironmentObject private var state: MobileAppState
-    /// The selected agent's id, or empty for Flowcy.
+    @Environment(FlowcyAgentState.self) private var cloud
+    @State private var destination: FlowcyAgentView.Destination?
     @AppStorage(Self.selectionKey) private var selection = ""
     var onPair: () -> Void
     var onOpenRemote: () -> Void
@@ -40,19 +42,28 @@ struct MobileAssistantView: View {
         return state.agentHub.agent(id: id)
     }
 
-    private var pickerItems: [MobileAssistantPicker.Item] {
-        guard state.isPaired else { return [] }
-        return state.agentHub.agents.map { agent in
-            MobileAssistantPicker.Item(
-                id: agent.id,
-                name: agent.profile.displayName,
-                symbol: agent.profile.symbol,
-                colorHex: agent.profile.colorHex,
-                lookID: agent.profile.petLookId,
-                activity: agent.profile.petLookId == nil ? .init() : state.petActivity(for: agent),
-                spritePNG: agent.petSpritePNG,
-                avatarPNG: agent.avatarPNG
-            )
+    private var directory: some View {
+        FlowcyAgentView(
+            macAgents: state.isPaired ? state.agentHub.agents.map { .init(agent: $0, state: state) } : [],
+            desktopName: state.isPaired ? state.pairedDesktopName : nil,
+            selectedID: selectedAgent?.id,
+            onSelectMac: { id in finishPicking { selection = id.uuidString } },
+            onNewMac: { finishPicking(newAgent) },
+            onOpen: { chat in
+                finishPicking {
+                    selection = ""
+                    destination = chat
+                }
+            }
+        )
+    }
+
+    private func finishPicking(_ action: @escaping () -> Void) {
+        if showingAssistantPicker {
+            afterPickerDismiss = action
+            showingAssistantPicker = false
+        } else {
+            action()
         }
     }
 
@@ -70,21 +81,38 @@ struct MobileAssistantView: View {
                 .id(agent.id)
                 .id(state.pairedDesktopPubkey)
             } else {
-                FlowcyAgentView()
+                directory
                     .toolbar { FlowcyRemoteToolbar() }
             }
         }
         .toolbar {
-            ToolbarItem(placement: selectedAgent == nil ? .principal : .topBarLeading) {
-                MobileAssistantPicker(
-                    selectedID: selectedAgent?.id,
-                    items: pickerItems,
-                    desktopKey: state.pairedDesktopPubkey,
-                    onOpen: { showingAssistantPicker = true }
-                )
-                .equatable()
+            if let selectedAgent {
+                ToolbarItem(placement: .topBarLeading) {
+                    MobileAssistantPicker(item: .init(agent: selectedAgent, state: state)) {
+                        showingAssistantPicker = true
+                    }
+                    .equatable()
+                }
+                .sharedBackgroundVisibility(.hidden)
             }
-            .sharedBackgroundVisibility(selectedAgent == nil ? .automatic : .hidden)
+        }
+        .navigationDestination(item: $destination) { chat in
+            switch chat {
+            case .conversation(let conversation):
+                FlowcyCloudChatView(conversation: conversation).id(conversation.id)
+            case .earlier(let id):
+                if let conversation = cloud.earlierChat(id: id) {
+                    FlowcyEarlierChatView(conversation: conversation).id(id)
+                }
+            }
+        }
+        .onChange(of: cloud.activeAccountID) {
+            destination = nil
+            afterPickerDismiss = nil
+            showingAssistantPicker = false
+        }
+        .onChange(of: state.isPaired) { _, paired in
+            if !paired { showingAssistantPicker = false }
         }
         .onChange(of: selection) { _, _ in MobileHaptics.buttonTap() }
         .task(id: state.pairedDesktopPubkey) {
@@ -95,24 +123,18 @@ struct MobileAssistantView: View {
             afterPickerDismiss = nil
             action?()
         }) {
-            MobileAssistantPickerSheet(
-                selectedID: selectedAgent?.id,
-                items: pickerItems,
-                isPaired: state.isPaired,
-                desktopName: state.pairedDesktopName,
-                desktopKey: state.pairedDesktopPubkey,
-                onSelect: { id in
-                    selection = id
-                    showingAssistantPicker = false
-                },
-                onAction: {
-                    afterPickerDismiss = state.isPaired ? newAgent : onPair
-                    showingAssistantPicker = false
-                },
-                onClose: { showingAssistantPicker = false }
-            )
-            .equatable()
-            .mobileSheetPresentation([.medium, .large])
+            NavigationStack {
+                directory
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                MobileHaptics.buttonTap()
+                                showingAssistantPicker = false
+                            }
+                        }
+                    }
+            }
+            .mobileSheetPresentation([.large])
         }
         // Presented from here, not from the conversation's toolbar: every
         // streamed message re-renders the conversation and its toolbar, which
@@ -127,8 +149,7 @@ struct MobileAssistantView: View {
         }) {
             if let agent = selectedAgent {
                 MobileAgentActionsSheet(
-                    agentID: agent.id,
-                    agentName: agent.profile.displayName,
+                    agent: agent,
                     allowsViewingScreen: state.agentHub.remoteAccess.allowsViewing,
                     hasEvents: state.agentHub.hooks != nil,
                     hasPhoneMessages: !agent.profile.phoneMessages.isEmpty,
@@ -211,10 +232,6 @@ struct MobileAssistantView: View {
     }
 }
 
-/// The navigation-bar button that opens the assistant picker sheet.
-/// Conforms to `Equatable` over only display fields so unrelated chat stream
-/// updates don't re-render it.
-
 @MainActor
 enum MobileAgentPictures {
     private static let cache: NSCache<NSString, UIImage> = {
@@ -247,11 +264,6 @@ enum MobileAgentPictures {
 
 // MARK: - Conversation
 
-/// Pages pushed inside the agent actions sheet.
-private enum MobileAgentPage: Hashable {
-    case subagents, activity, memory, schedules, events, messages
-}
-
 /// One agent's ongoing conversation. Like the Mac's Agents tab it never ends:
 /// every message continues the same thread, which the Mac shares too.
 private struct MobileAgentConversationView: View {
@@ -272,8 +284,8 @@ private struct MobileAgentConversationView: View {
         Group {
             if let sessionID {
                 MobileChatView(sessionID: sessionID, showsThreadToolbar: false, attachmentAgent: agent)
-                    .agentMessageDeletion(enabled: state.isPaired) { deletion in
-                        let peer = state.pairedDesktopPubkey
+                    .agentMessageDeletion(conversationID: sessionID, enabled: state.isPaired) { [peer = state.pairedDesktopPubkey] deletion in
+                        guard state.pairedDesktopPubkey == peer else { throw CancellationError() }
                         let result = try await state.performAgentRequest(.init(
                             operation: .deleteMessage, messageDeletion: deletion,
                             messageSessionID: state.resolveSessionID(sessionID)
@@ -288,7 +300,8 @@ private struct MobileAgentConversationView: View {
             }
         }
         .toolbar {
-            if let desktop = state.activePairedDesktop, desktop.voiceCalls?.supports(.phone) == true,
+            if agent.capacities?.contains("voiceChat") != false,
+               let desktop = state.activePairedDesktop, desktop.voiceCalls?.supports(.phone) == true,
                let sessionID, let session = state.sessionSummary(sessionID: sessionID),
                !session.isArchived, let provider = session.voiceProvider {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -296,7 +309,7 @@ private struct MobileAgentConversationView: View {
                         conversation: .thread(projectID: session.projectId, sessionID: session.id,
                                               provider: provider, workspaceID: session.voiceWorkspaceID),
                         title: session.title, agentProfileID: agent.id
-                    ), name: agent.profile.displayName, desktop: desktop)
+                    ), name: agent.profile.displayName, desktop: desktop, agent: agent)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -334,7 +347,10 @@ private struct MobileAgentConversationView: View {
     private func perform(_ action: MobileAgentAction) {
         switch action {
         case .edit: onEdit()
-        case .viewScreen: state.showingAgentScreen = true
+        case .viewScreen:
+            if agent.capacities?.contains("remoteDesktop") != false && state.agentHub.remoteAccess.allowsViewing {
+                state.showingAgentScreen = true
+            }
         case .clearMessages: confirmsClear = true
         case .delete: onDelete()
         case .pairedComputers: break // Presented by the Agent tab after the actions sheet closes.
@@ -352,69 +368,57 @@ private enum MobileAgentAction: Equatable {
 /// `Equatable` over its display fields so chat stream updates don't re-render
 /// the list while it's open; pushed pages observe app state themselves.
 private struct MobileAgentActionsSheet: View, Equatable {
-    let agentID: UUID
-    let agentName: String
+    @EnvironmentObject private var state: MobileAppState
+    let agent: AgentHubAgent
+    private var agentID: UUID { agent.id }
+    private var agentName: String { agent.profile.displayName }
     let allowsViewingScreen: Bool
     let hasEvents: Bool
     let hasPhoneMessages: Bool
     let onAction: (MobileAgentAction) -> Void
     let onClose: () -> Void
-    @State private var path: [MobileAgentPage] = []
-    @State private var detent: PresentationDetent = .medium
+    @State private var path: [AgentCapacity] = []
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.agentID == rhs.agentID
             && lhs.agentName == rhs.agentName
+            && lhs.agent.capacities == rhs.agent.capacities
             && lhs.allowsViewingScreen == rhs.allowsViewingScreen
             && lhs.hasEvents == rhs.hasEvents
             && lhs.hasPhoneMessages == rhs.hasPhoneMessages
     }
 
+    private var managed: LocalAgent {
+        var ops = AgentOperations()
+        ops.register(.editAgent) { onAction(.edit) }
+        ops.register(.remoteDesktop, enabled: allowsViewingScreen) { onAction(.viewScreen) }
+        ops.register(.subagents) { path.append(.subagents) }
+        ops.register(.activity) { path.append(.activity) }
+        ops.register(.memory) { path.append(.memory) }
+        ops.register(.schedules) { path.append(.schedules) }
+        if hasEvents { ops.register(.events) { path.append(.events) } }
+        if hasPhoneMessages { ops.register(.messages) { path.append(.messages) } }
+        ops.register(.clearMessages) { onAction(.clearMessages) }
+        ops.register(.deleteAgent) { onAction(.delete) }
+        return agent.managedAgent(state: state, operations: ops)
+    }
+
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                Section {
-                    actionRow("Edit Agent…", systemImage: "slider.horizontal.3", .edit)
-                    actionRow("View Mac Screen", systemImage: "display", enabled: allowsViewingScreen, .viewScreen)
-                    actionRow("Paired Macs", systemImage: "desktopcomputer", .pairedComputers)
-                        .accessibilityIdentifier("agent-paired-macs")
+        AgentActionsSheet(agent: managed, path: $path, close: onClose) {
+            Section("Devices") {
+                Button("Paired Macs", systemImage: "desktopcomputer") {
+                    MobileHaptics.buttonTap()
+                    onAction(.pairedComputers)
                 }
-                Section {
-                    pageRow("Subagents", systemImage: "person.2", .subagents)
-                    pageRow("Activity", systemImage: "waveform.path.ecg", .activity)
-                    pageRow("Memory", systemImage: "brain", .memory)
-                    pageRow("Schedules", systemImage: "calendar.badge.clock", .schedules)
-                    if hasEvents {
-                        pageRow("Events", systemImage: "bell", .events)
-                            .accessibilityIdentifier("agent-events")
-                    }
-                    if hasPhoneMessages {
-                        pageRow("Messages from Agent", systemImage: "bell.badge", .messages)
-                    }
-                }
-                Section {
-                    actionRow("Clear All Messages…", systemImage: "trash", role: .destructive, .clearMessages)
-                    actionRow("Delete Agent…", systemImage: "trash", role: .destructive, .delete)
-                }
+                .accessibilityIdentifier("agent-paired-macs")
             }
-            .accessibilityIdentifier("agent-actions-list")
-            .navigationTitle(agentName)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { doneButton }
-            .navigationDestination(for: MobileAgentPage.self) { page in
-                destination(page).toolbar { doneButton }
-            }
+        } destination: { feature in
+            destination(feature)
         }
-        .onChange(of: path) { _, path in
-            if !path.isEmpty { detent = .large }
-        }
-        .presentationDetents([.medium, .large], selection: $detent)
-        .presentationDragIndicator(.hidden)
-        .interactiveDismissDisabled(true)
     }
 
     @ViewBuilder
-    private func destination(_ page: MobileAgentPage) -> some View {
+    private func destination(_ page: AgentCapacity) -> some View {
         switch page {
         case .subagents: MobileAgentJobsView(agentID: agentID, assignments: true)
         case .activity: MobileAgentJobsView(agentID: agentID)
@@ -422,50 +426,51 @@ private struct MobileAgentActionsSheet: View, Equatable {
         case .schedules: MobileAgentSchedulesView(agentID: agentID)
         case .events: MobileAgentEventsView(agentID: agentID).navigationTitle("Events")
         case .messages: MobileAgentMessagesView(agentID: agentID)
+        default: EmptyView()
         }
+    }
+}
+
+struct AgentActionsSheet<Extra: View, Destination: View>: View {
+    let agent: any AgentInterface
+    @Binding var path: [AgentCapacity]
+    let close: () -> Void
+    @ViewBuilder let extra: () -> Extra
+    @ViewBuilder let destination: (AgentCapacity) -> Destination
+    @State private var detent: PresentationDetent = .large
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                AgentActionList(agent, sections: [.agent, .workspace, .resources, .conversation]) {
+                    MobileHaptics.buttonTap()
+                }
+                extra()
+                AgentActionList(agent, sections: [.management]) { MobileHaptics.buttonTap() }
+            }
+            .accessibilityIdentifier("agent-actions-list")
+            .navigationTitle(agent.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { doneButton }
+            .navigationDestination(for: AgentCapacity.self) { feature in
+                if agent.supports(feature) {
+                    destination(feature).toolbar { doneButton }
+                }
+            }
+        }
+        .onChange(of: path) { if !path.isEmpty { detent = .large } }
+        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationDragIndicator(.hidden)
+        .interactiveDismissDisabled(true)
     }
 
     private var doneButton: some ToolbarContent {
         ToolbarItem(placement: .confirmationAction) {
-            Button("Done") {
-                MobileHaptics.buttonTap()
-                onClose()
-            }
+            Button("Done") { MobileHaptics.buttonTap(); close() }
         }
-    }
-
-    private func pageRow(_ title: LocalizedStringKey, systemImage: String, _ page: MobileAgentPage) -> some View {
-        NavigationLink(value: page) {
-            Label(title, systemImage: systemImage)
-                .foregroundStyle(.primary)
-        }
-        .simultaneousGesture(TapGesture().onEnded { MobileHaptics.buttonTap() })
-    }
-
-    /// Plain-colored rows (no link tint); destructive rows keep the system red.
-    private func actionRow(
-        _ title: LocalizedStringKey,
-        systemImage: String,
-        role: ButtonRole? = nil,
-        enabled: Bool = true,
-        _ action: MobileAgentAction
-    ) -> some View {
-        Button(role: role) {
-            MobileHaptics.buttonTap()
-            onAction(action)
-        } label: {
-            if role == .destructive {
-                Label(title, systemImage: systemImage)
-            } else {
-                Label(title, systemImage: systemImage)
-                    .foregroundStyle(enabled ? .primary : .secondary)
-            }
-        }
-        .disabled(!enabled)
     }
 }
 
-/// Shown until the agent's conversation exists; the first message starts it.
 // MARK: - Agent pages
 
 private struct MobileAgentJobsView: View {

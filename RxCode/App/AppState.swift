@@ -121,6 +121,8 @@ final class AppState: IDEToolHandling {
 
     // MARK: - Session Summaries (shared — lightweight metadata for all projects)
 
+    var sessionsRemovingWorktree: Set<String> = []
+
     var allSessionSummaries: [ChatSession.Summary] = [] {
         didSet {
             attentionSessionIDsByProject = nil
@@ -277,6 +279,12 @@ final class AppState: IDEToolHandling {
     /// Memory notes of every agent, newest first.
     var agentMemoryNotes: [AgentMemoryNote] = []
     /// Subagents, background tasks and scheduled runs of every agent, newest first.
+    var localGroups: [ProjectGroup] = []
+    var cloudGroups: [ProjectGroup] = []
+    var groupContacts: [GroupMember] = []
+    var groupServiceError: String?
+    @ObservationIgnored var groupMonitor: Task<Void, Never>?
+    @ObservationIgnored var groupDispatches: Set<UUID> = []
     var agentJobs: [AgentJob] = []
     /// What paired phones may do with the screen. Persisted per workspace.
     let screenShareService = ScreenShareService()

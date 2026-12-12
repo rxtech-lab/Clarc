@@ -123,6 +123,12 @@ fun SessionsScreen(
     }
     var expandedParentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val branchInfo = state.projectBranches[projectId]
+    var groupsOpen by remember { mutableStateOf(false) }
+    if (groupsOpen) {
+        androidx.compose.runtime.key(state.activeDesktopPubkey) {
+            ProjectGroupsSheet(state, projectId, viewModel) { groupsOpen = false }
+        }
+    }
     var newThreadOpen by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var deleteTarget by remember { mutableStateOf<SessionSummary?>(null) }
@@ -140,6 +146,10 @@ fun SessionsScreen(
                     }
                 },
                 actions = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        haptics.play(HapticEvent.LightTap)
+                        groupsOpen = true
+                    }) { Text("Groups") }
                     IconButton(onClick = onOpenSearch) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }

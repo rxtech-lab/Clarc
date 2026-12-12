@@ -7,14 +7,25 @@ import XCTest
 final class MobileAgentConversationUITests: XCTestCase {
     @MainActor
     func testLongPressDeletesOnlyTheSelectedAgentBubble() throws {
+        try verifyDeletion(multiple: false)
+    }
+
+    @MainActor
+    func testSelectAndDeleteMultipleAgentMessages() throws {
+        try verifyDeletion(multiple: true)
+    }
+
+    @MainActor
+    private func verifyDeletion(multiple: Bool) throws {
         continueAfterFailure = false
         let agent = AgentProfile(name: "Nova")
         let sessionID = UUID().uuidString
         let session = SessionSummary(id: sessionID, projectId: agent.id, title: agent.name, updatedAt: .now,
                                      isPinned: false, isArchived: false, isStreaming: false)
+        let outgoing = ChatMessage(role: .user, content: "How did the build go?")
         let reply = ChatMessage(role: .assistant, content: "Delete this bubble.\n\nKeep this bubble.", isResponseComplete: true)
         let fixtures = MockFixtures(projects: [], sessions: [session], branchBriefings: [], briefingPlans: [],
-                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [sessionID: [reply]],
+                                    briefingDocuments: [], threadSummaries: [], messagesBySession: [sessionID: [outgoing, reply]],
                                     agentHub: .init(agents: [.init(profile: agent, modelLabel: "Codex", primarySessionId: sessionID)]))
         let server = MockRelayServer(fixtures: fixtures)
         try server.start()
@@ -33,13 +44,38 @@ final class MobileAgentConversationUITests: XCTestCase {
         XCTAssertTrue(selected.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(retained.exists)
         selected.press(forDuration: 0.6)
-        let delete = app.buttons["Delete"].firstMatch
-        XCTAssertTrue(delete.waitForExistence(timeout: 5))
-        keepScreenshot("iPhone Agent message context menu", in: app)
-        delete.tap()
-        let confirmation = app.alerts["Delete Message?"]
+        let sent = app.descendants(matching: .any)["agent-bubble-outgoing"].firstMatch
+        if multiple {
+            let select = app.buttons["Select Messages"].firstMatch
+            XCTAssertTrue(select.waitForExistence(timeout: 5))
+            select.tap()
+            let delete = app.buttons["agent-selection-delete"].firstMatch
+            XCTAssertTrue(delete.waitForExistence(timeout: 5))
+            selected.tap()
+            XCTAssertFalse(delete.isEnabled)
+            selected.tap()
+            sent.tap()
+            XCTAssertTrue(app.staticTexts["2 Selected"].waitForExistence(timeout: 5))
+            keepScreenshot("iPhone Agent multiple selection", in: app)
+            delete.tap()
+            let alert = app.alerts["Delete 2 Messages?"]
+            XCTAssertTrue(alert.waitForExistence(timeout: 5))
+            alert.buttons["Cancel"].tap()
+            XCTAssertTrue(selected.exists && sent.exists)
+            delete.tap()
+        } else {
+            let delete = app.buttons["Delete"].firstMatch
+            XCTAssertTrue(delete.waitForExistence(timeout: 5))
+            keepScreenshot("iPhone Agent message context menu", in: app)
+            delete.tap()
+        }
+        let confirmation = app.alerts[multiple ? "Delete 2 Messages?" : "Delete Message?"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         confirmation.buttons["Delete"].tap()
+        if multiple {
+            XCTAssertTrue(app.buttons["agent-selection-delete"].firstMatch.waitForNonExistence(timeout: 10))
+            XCTAssertFalse(sent.exists)
+        }
         XCTAssertTrue(selected.waitForNonExistence(timeout: 5))
         XCTAssertTrue(retained.exists)
         app.terminate()
@@ -48,6 +84,7 @@ final class MobileAgentConversationUITests: XCTestCase {
         agentTab.tap()
         XCTAssertTrue(retained.waitForExistence(timeout: 15))
         XCTAssertFalse(selected.exists)
+        XCTAssertEqual(sent.exists, !multiple)
     }
 
     @MainActor
@@ -332,9 +369,7 @@ final class MobileAgentConversationUITests: XCTestCase {
         tab.tap()
 
         let picker = app.buttons["assistant-picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        picker.tap()
-        let sheet = app.navigationBars["Choose Assistant"]
+        let sheet = app.navigationBars["Agents"]
         let first = app.buttons[agents[0].profile.displayName]
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         first.tap()

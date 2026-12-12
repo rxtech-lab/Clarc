@@ -7,7 +7,7 @@ let petAnimationLogger = Logger(subsystem: "com.claudework", category: "PetAnima
 
 // MARK: - Sprite Cache
 
-final class PetSpriteCache: @unchecked Sendable {
+nonisolated final class PetSpriteCache: @unchecked Sendable {
     static let shared = PetSpriteCache()
 
     struct DecodedAtlas: Sendable {

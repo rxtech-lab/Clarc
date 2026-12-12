@@ -15,11 +15,14 @@
   "testTargets" : [
     {
       "selectedTests" : [
+        "FlowcyProductionUITests/testCloudAgentCapacitySheetAndEditor()",
         "MobileAgentComposerUITests/testPhotosAndMultilineCaptionStayAboveSoftwareKeyboard()",
         "MobileAgentComposerUITests/testFirstAgentMessageSupportsProjectSuggestionsAndPhotoPaste()",
         "MobileAgentComposerUITests/testNativePhotoAndTextPasteUseTheAgentComposer()",
         "MobileAgentComposerUITests/testProjectSuggestionsStayAboveComposerAndKeyboard()",
         "MobileAgentComposerUITests/testProjectSuggestionsStayAboveComposerInCompactLandscape()",
+        "MobileAgentConversationUITests/testSelectAndDeleteMultipleAgentMessages()",
+        "MobileAgentConversationUITests/testLongPressDeletesOnlyTheSelectedAgentBubble()",
         "MobileAgentConversationUITests/testAssistantMenuKeepsScrollPositionDuringAgentUpdates()",
         "MobileAgentConversationUITests/testRemovingImagePreviewPreservesCaption()",
         "MobileAgentConversationUITests/testAttachButtonSharesComposerDraftBeforeAndAfterFirstMessage()",
@@ -48,6 +51,7 @@
         "FlowcyAIDraftUITests/testTaskAndStoryDraftReviewBeforeSave()",
         "FlowcyProductionUITests/testDashboardWithoutPairingAndRootNavigation()",
         "FlowcyProductionUITests/testAgentNavigationWithoutTools()",
+        "FlowcyProductionUITests/testCreateCloudAgentWithoutPairedDesktop()",
         "FlowcyProductionUITests/testCloudGroupMentionsWithoutPairedDesktop()",
         "CloudWorkspaceUITests/testDroppedTaskRefreshKeepsProjectsUsable()",
         "FlowcyProductionUITests/testSelectingPairedAgentsLoadsAndRetriesTheirConversations()",

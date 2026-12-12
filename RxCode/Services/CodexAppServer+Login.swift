@@ -12,6 +12,7 @@ extension CodexAppServer {
     /// Keep this app-server alive until its browser callback completes. The
     /// callback listener belongs to the process that started the login.
     func signIn() async throws {
+        defer { invalidateAgentConnections() }
         guard let binary = await findCodexBinary() else { throw CodexError.binaryNotFound }
         let streamId = UUID()
         let handles = try await spawnAppServer(binary: binary, streamId: streamId, cwd: nil)
@@ -57,6 +58,7 @@ extension CodexAppServer {
     }
 
     func signOut() async throws {
+        defer { invalidateAgentConnections() }
         guard let binary = await findCodexBinary() else { throw CodexError.binaryNotFound }
         let streamId = UUID()
         let handles = try await spawnAppServer(binary: binary, streamId: streamId, cwd: nil)

@@ -29,6 +29,7 @@ public struct ChatSession: Identifiable, Codable, Sendable {
     /// Short label shown as a chip in the UI (e.g. `"Code Review"`). `nil` for
     /// ordinary threads.
     public var threadLabel: String?
+    public var benchmarkID: UUID?
     /// When true, lifecycle hooks are skipped for this thread (review threads
     /// must not themselves trigger reviews/commits and loop).
     public var skipHooks: Bool
@@ -52,6 +53,7 @@ public struct ChatSession: Identifiable, Codable, Sendable {
         archivedAt: Date? = nil,
         parentThreadId: String? = nil,
         threadLabel: String? = nil,
+        benchmarkID: UUID? = nil,
         skipHooks: Bool = false
     ) {
         self.id = id
@@ -72,11 +74,12 @@ public struct ChatSession: Identifiable, Codable, Sendable {
         self.archivedAt = archivedAt
         self.parentThreadId = parentThreadId
         self.threadLabel = threadLabel
+        self.benchmarkID = benchmarkID
         self.skipHooks = skipHooks
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectId, title, messages, createdAt, updatedAt, isPinned, agentProvider, model, effort, permissionMode, origin, worktreePath, worktreeBranch, isArchived, archivedAt, parentThreadId, threadLabel, skipHooks
+        case id, projectId, title, messages, createdAt, updatedAt, isPinned, agentProvider, model, effort, permissionMode, origin, worktreePath, worktreeBranch, isArchived, archivedAt, parentThreadId, threadLabel, benchmarkID, skipHooks
     }
 
     public init(from decoder: Decoder) throws {
@@ -99,6 +102,7 @@ public struct ChatSession: Identifiable, Codable, Sendable {
         archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
         parentThreadId = try container.decodeIfPresent(String.self, forKey: .parentThreadId)
         threadLabel = try container.decodeIfPresent(String.self, forKey: .threadLabel)
+        benchmarkID = try container.decodeIfPresent(UUID.self, forKey: .benchmarkID)
         skipHooks = try container.decodeIfPresent(Bool.self, forKey: .skipHooks) ?? false
     }
 
@@ -123,6 +127,7 @@ public struct ChatSession: Identifiable, Codable, Sendable {
         public var archivedAt: Date?
         public var parentThreadId: String?
         public var threadLabel: String?
+        public var benchmarkID: UUID?
         public var skipHooks: Bool
         /// True until a turn finishes or the user stops it. Older threads have no recorded outcome.
         public var hasUnfinishedTurn: Bool?
@@ -145,6 +150,7 @@ public struct ChatSession: Identifiable, Codable, Sendable {
             archivedAt: Date? = nil,
             parentThreadId: String? = nil,
             threadLabel: String? = nil,
+            benchmarkID: UUID? = nil,
             skipHooks: Bool = false
         ) {
             self.id = id
@@ -164,11 +170,12 @@ public struct ChatSession: Identifiable, Codable, Sendable {
             self.archivedAt = archivedAt
             self.parentThreadId = parentThreadId
             self.threadLabel = threadLabel
+            self.benchmarkID = benchmarkID
             self.skipHooks = skipHooks
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, projectId, title, createdAt, updatedAt, isPinned, agentProvider, model, effort, permissionMode, origin, worktreePath, worktreeBranch, isArchived, archivedAt, parentThreadId, threadLabel, skipHooks, hasUnfinishedTurn
+            case id, projectId, title, createdAt, updatedAt, isPinned, agentProvider, model, effort, permissionMode, origin, worktreePath, worktreeBranch, isArchived, archivedAt, parentThreadId, threadLabel, benchmarkID, skipHooks, hasUnfinishedTurn
         }
 
         public init(from decoder: Decoder) throws {
@@ -190,6 +197,7 @@ public struct ChatSession: Identifiable, Codable, Sendable {
             archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
             parentThreadId = try container.decodeIfPresent(String.self, forKey: .parentThreadId)
             threadLabel = try container.decodeIfPresent(String.self, forKey: .threadLabel)
+            benchmarkID = try container.decodeIfPresent(UUID.self, forKey: .benchmarkID)
             skipHooks = try container.decodeIfPresent(Bool.self, forKey: .skipHooks) ?? false
             hasUnfinishedTurn = try container.decodeIfPresent(Bool.self, forKey: .hasUnfinishedTurn)
         }
@@ -214,6 +222,7 @@ public struct ChatSession: Identifiable, Codable, Sendable {
             archivedAt: archivedAt,
             parentThreadId: parentThreadId,
             threadLabel: threadLabel,
+            benchmarkID: benchmarkID,
             skipHooks: skipHooks
         )
     }
@@ -306,6 +315,7 @@ extension ChatSession.Summary {
                     origin: origin,
                     worktreePath: worktreePath, worktreeBranch: worktreeBranch,
                     isArchived: isArchived, archivedAt: archivedAt, parentThreadId: parentThreadId,
-                    threadLabel: threadLabel, skipHooks: skipHooks)
+                    threadLabel: threadLabel,
+                    benchmarkID: benchmarkID, skipHooks: skipHooks)
     }
 }

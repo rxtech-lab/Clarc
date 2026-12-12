@@ -34,16 +34,8 @@ struct MobileAgentEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    VStack(spacing: 10) {
-                        MobileAgentAvatar(profile: profile, agent: state.agentHub.agent(id: profile.id), state: state, size: 76)
-                        TextField("Name", text: $profile.name, prompt: Text("Researcher, Planner, Inbox Helper…"))
-                            .font(.title3.weight(.semibold))
-                            .multilineTextAlignment(.center)
-                            .accessibilityIdentifier("agent-editor-name")
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                MobileAgentIdentitySection(name: $profile.name) {
+                    MobileAgentAvatar(profile: profile, agent: state.agentHub.agent(id: profile.id), state: state, size: 76)
                 }
 
                 Section("Appearance") {
@@ -230,6 +222,25 @@ struct MobileAgentEditorSheet: View {
                 self.error = error.localizedDescription
                 MobileHaptics.connectionError()
             }
+        }
+    }
+}
+
+struct MobileAgentIdentitySection<Avatar: View>: View {
+    @Binding var name: String
+    @ViewBuilder let avatar: () -> Avatar
+
+    var body: some View {
+        Section {
+            VStack(spacing: 10) {
+                avatar()
+                TextField("Name", text: $name, prompt: Text("Researcher, Planner, Inbox Helper…"))
+                    .font(.title3.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("agent-editor-name")
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
         }
     }
 }

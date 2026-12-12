@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 import RxCodeCore
 @testable import RxCode
@@ -128,6 +129,143 @@ extension CodingPlanTests {
         XCTAssertEqual(room.designVersions.count, 3)
         XCTAssertTrue(room.designQueue.isEmpty)
         XCTAssertEqual(room.plan.designChat?.filter(\.isUser).map(\.text), ["Refine the design.", "Tighten the spacing."])
+    }
+
+    func testNativeImageQueueReopensWithClaude() async throws {
+        try await checkReopenedImage(platform: .iOS, model: host, type: .png)
+    }
+
+    func testWebImageQueueReopensWithCodex() async throws {
+        try await checkReopenedImage(platform: .web, model: planner, type: .jpeg)
+    }
+
+    private func checkReopenedImage(platform: DesignPlatform, model: AgentModel, type: NSBitmapImageRep.FileType) async throws {
+        let original = model.provider == .codex ? host : planner
+        let room = try savedDesignRoom(model: original, designPlatform: platform)
+        let web = platform == .web
+        if web {
+            let metadata = WebDesignVersionMetadata(
+                title: "Home", entryRoute: "/", routes: [.init(name: "Home", path: "/")],
+                sourceFolderPath: repo.path, snapshotPath: nil, fileFingerprints: [:], dependencyVersions: [:],
+                routeElementIDs: ["/": ["hero-heading"]], elementLabels: ["hero-heading": "Title"]
+            )
+            _ = try state.threadStore.saveWebDesignVersion(metadata: metadata, planID: room.plan.id)
+            state.loadDesigns(room)
+        } else { try state.startDesignFromScratch(room: room) }
+        let base = try XCTUnwrap(room.designVersions.last)
+        let comment = DesignComment(planID: room.plan.id, versionID: base.id, screenID: web ? "/" : "screen-1",
+                                    nodeID: web ? "hero-heading" : "screen-1-root", nodeLabel: "Title",
+                                    text: "Preserve the title", source: web ? .web : .canvas)
+        try state.addDesignComment(comment, room: room)
+        let initial = backend(original.provider)
+        let selected = backend(model.provider)
+        state.reasoningLevelsByProvider[model.provider] = .levels(["high"])
+        for _ in 0..<2 { await answer("Invalid first draft", using: initial) }
+        for _ in 0..<4 { await answer("Invalid design", using: selected) }
+
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let bytes = try XCTUnwrap(bitmap.representation(using: type, properties: [:]))
+        let path = repo.appending(path: web ? "reference.jpg" : "reference.png")
+        try bytes.write(to: path)
+        let image = try DesignRequestSettings.load(path)
+        defer { try? FileManager.default.removeItem(atPath: image.path) }
+        try FileManager.default.removeItem(at: path)
+        XCTAssertTrue(state.reworkDesign(room: room, commentIDs: [], message: "Earlier", cwd: repo.path))
+        room.designFiles = [image]
+        try state.setDesignModel(model, room: room)
+        try state.setDesignEffort("high", room: room)
+        XCTAssertTrue(state.reworkDesign(room: room, baseVersionID: base.id, commentIDs: [comment.id],
+                                          message: "Use reference", cwd: repo.path))
+        XCTAssertEqual(room.designQueue.count, 1)
+        try state.setDesignModel(nil, room: room)
+        await room.designTask?.value
+        await room.designTask?.value
+        let plan = try XCTUnwrap(state.threadStore.codingPlan(for: room.plan.id.uuidString))
+        let reopened = CodingPlanRoom(plan)
+        XCTAssertNotNil(reopened.designError)
+        XCTAssertEqual(reopened.lastDesignReworkRequest?.baseVersionID, base.id)
+        XCTAssertEqual(reopened.lastDesignReworkRequest?.commentIDs, [comment.id])
+        XCTAssertEqual(reopened.lastDesignReworkRequest?.settings?.model, model)
+        XCTAssertEqual(reopened.lastDesignReworkRequest?.settings?.files.first?.path, image.path)
+        XCTAssertEqual(reopened.plan.designModel, original)
+        state.retryDesign(room: reopened, cwd: repo.path)
+        await reopened.designTask?.value
+        let requests = await selected.receivedRequests
+        XCTAssertEqual(requests.count, 4)
+        for request in requests {
+            XCTAssertEqual(request.model, model.id)
+            XCTAssertEqual(request.effort, "high")
+            XCTAssertTrue(request.prompt.contains("Preserve the title"))
+            XCTAssertFalse(request.prompt.contains(image.path))
+            let payload = try XCTUnwrap(request.images.first)
+            XCTAssertEqual(payload.data, bytes)
+            XCTAssertEqual(payload.mimeType, web ? "image/jpeg" : "image/png")
+            XCTAssertEqual(payload.codexInput["url"]?.stringValue, "data:\(payload.mimeType);base64,\(bytes.base64EncodedString())")
+            XCTAssertEqual((payload.claudeInput["source"] as? [String: String])?["data"], bytes.base64EncodedString())
+        }
+        let firstRequests = await initial.receivedRequests
+        XCTAssertEqual(firstRequests.count, 2)
+        XCTAssertTrue(firstRequests.allSatisfy { $0.images.isEmpty })
+    }
+
+    func testUnsupportedDesignFileLeavesSubmissionUnsent() throws {
+        let file = repo.appending(path: "broken.png")
+        try Data("not a PNG".utf8).write(to: file)
+        XCTAssertThrowsError(try DesignRequestSettings.load(file))
+        let oversized = repo.appending(path: "large.txt")
+        try Data(repeating: 65, count: 4 * 1024 * 1024 + 1).write(to: oversized)
+        XCTAssertThrowsError(try DesignRequestSettings.load(oversized))
+
+        let room = try savedDesignRoom(designPlatform: .iOS)
+        try state.startDesignFromScratch(room: room)
+        let version = try XCTUnwrap(room.designVersions.last?.id)
+        let image = Attachment(type: .image, name: "brief.png", path: file.path, fileSize: 9).dto
+        room.designFiles = [image]
+        try state.setDesignModel(reviewer, room: room)
+        let before = room.plan.designChat?.count
+        XCTAssertFalse(state.reworkDesign(room: room, baseVersionID: version, commentIDs: [], message: "Keep my draft", cwd: repo.path))
+        XCTAssertTrue(room.designFileError?.contains("brief.png") == true)
+        XCTAssertEqual(room.designFiles.first?.id, image.id)
+        XCTAssertEqual(room.designVersions.last?.id, version)
+        XCTAssertEqual(room.plan.designChat?.count, before)
+        XCTAssertTrue(room.designQueue.isEmpty)
+    }
+
+    func testDesignQueuedFilesAndAgentSurviveRetry() async throws {
+        let room = try savedDesignRoom(designPlatform: .iOS)
+        try state.startDesignFromScratch(room: room)
+        let base = try XCTUnwrap(room.designVersions.last)
+        let mock = try XCTUnwrap(base.mock)
+        let writer = backend(.codex)
+        await writer.setAcceptsSteering(true)
+        let gate = await holdDesignOutline(mock, in: room, using: writer)
+        defer { gate.finish(); state.stopDesign(room) }
+        try await waitForDesignSteering(in: room)
+        let file = repo.appending(path: "brief.txt")
+        try "Use olive green".write(to: file, atomically: true, encoding: .utf8)
+        room.designFiles = [try DesignRequestSettings.load(file)]
+        try FileManager.default.removeItem(at: file)
+        XCTAssertThrowsError(try DesignRequestSettings.load(file))
+        let other = backend(.acp)
+        state.recordACPThinkingLevels(.levels(["deep"]), clientId: "test", model: "review")
+        try state.setDesignModel(reviewer, room: room)
+        try state.setDesignEffort("deep", room: room)
+        for _ in 0..<4 { await answer("Invalid", using: other) }
+        XCTAssertTrue(state.reworkDesign(room: room, baseVersionID: base.id, commentIDs: [], message: "Update", cwd: repo.path))
+        XCTAssertTrue(room.designFiles.isEmpty)
+        XCTAssertEqual(room.designQueue.first?.message.settings?.baseID, base.id)
+        try state.setDesignModel(nil, room: room)
+        gate.finish()
+        await room.designTask?.value
+        await room.designTask?.value
+        state.retryDesign(room: room, cwd: repo.path)
+        await room.designTask?.value
+        let requests = await other.receivedRequests
+        XCTAssertEqual(requests.count, 4)
+        XCTAssertTrue(requests.allSatisfy { $0.model == "review" && $0.effort == "deep" && $0.prompt.contains("Use olive green") })
+        XCTAssertEqual(room.plan.designModel, planner)
     }
 
     func testDesignInterruptSendsTheSelectedQueuedMessage() async throws {

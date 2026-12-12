@@ -102,6 +102,18 @@ final class FlowcyCloudBackendTests: XCTestCase {
         XCTAssertEqual(result?.isError, false)
     }
 
+    func testOversizedSavedTurnIsRemovedBeforeSendingRecentHistory() async throws {
+        let turn = request(history: [
+            ChatMessage(role: .user, content: "Older question"),
+            ChatMessage(role: .assistant, content: String(repeating: "x", count: 1_000_000)),
+            ChatMessage(role: .user, content: "First question"),
+            ChatMessage(role: .assistant, content: "First answer")
+        ])
+        let stream = await events(backend(token: "history"), turn)
+        guard case .result(let result) = stream.last else { return XCTFail("Missing result") }
+        XCTAssertFalse(result.isError)
+    }
+
     func testDebateSendsOnlyTheQuestionToolAndReturnsItsAnswer() async throws {
         let turn = BackendSendRequest(streamId: UUID(), prompt: "Plan backups", cwd: "/project", sessionId: nil,
             model: nil, permissionMode: .plan, planMode: true, isEphemeral: true, clientSessionKey: "speaker",
@@ -138,6 +150,41 @@ final class FlowcyCloudBackendTests: XCTestCase {
         })
         guard case .result(let result) = messages.last else { return XCTFail("Missing result") }
         XCTAssertFalse(result.isError)
+    }
+
+    private func toolLoopRequest(output: String) -> BackendSendRequest {
+        let tool = IDETool(name: "mcp_route_fixture_echo", description: "Echo", visibility: .alwaysIDEOnly,
+                           inputSchema: ["type": "object", "properties": [:]])
+        return BackendSendRequest(
+            streamId: UUID(), prompt: "Keep going", cwd: "/project", sessionId: "saved-thread",
+            model: nil, permissionMode: .bypassPermissions, clientSessionKey: "saved-thread",
+            inProcessTools: .init(tools: [tool]) { _, _ in .string(output) }
+        )
+    }
+
+    func testLongTurnContinuesPastCallRoundAndMessageLimits() async throws {
+        let turn = toolLoopRequest(output: "OK")
+        let stream = await events(backend(token: "long-turn"), turn)
+        let ids = stream.compactMap { event -> String? in
+            if case .user(let result) = event { return result.toolUseId }
+            return nil
+        }
+        XCTAssertEqual(ids, (1...84).map { "flowcy:\(turn.streamId.uuidString):\($0)" })
+        XCTAssertTrue(stream.contains { if case .textDelta("Done") = $0 { true } else { false } })
+        guard case .result(let result) = stream.last else { return XCTFail("Missing result") }
+        XCTAssertFalse(result.isError)
+        XCTAssertEqual(result.totalTurns, 53)
+    }
+
+    func testDuplicateCallIsRejectedEvenAfterItsResultLeavesTheRequest() async throws {
+        let service = backend(token: "large-results")
+        let turn = toolLoopRequest(output: String(repeating: "x", count: 510_000))
+        let stream = await events(service, turn)
+        XCTAssertEqual(stream.filter { if case .user = $0 { true } else { false } }.count, 2)
+        guard case .result(let result) = stream.last else { return XCTFail("Missing result") }
+        XCTAssertTrue(result.isError)
+        let detail = await service.consumeStderr(for: turn.streamId)
+        XCTAssertEqual(detail, "Flowcy returned a duplicate tool call.")
     }
 
     func testLargeMCPInventoryFindsToolsBeyondTheRequestLimit() async throws {
@@ -330,6 +377,10 @@ nonisolated private final class FlowcyChatFixture: URLProtocol, @unchecked Senda
                     }
                     return
                 }
+                if bearer == "Bearer long-turn" || bearer == "Bearer large-results" {
+                    try respondToToolLoop(url, messages: messages, largeResults: bearer == "Bearer large-results")
+                    return
+                }
                 if bearer == "Bearer managed-mcp" || bearer == "Bearer managed-catalog" {
                     let name = "mcp_route_fixture_echo"
                     let names = tools.compactMap { $0["name"]?.stringValue }
@@ -425,6 +476,40 @@ nonisolated private final class FlowcyChatFixture: URLProtocol, @unchecked Senda
                 client?.urlProtocol(self, didFailWithError: error)
             }
         }
+    }
+
+    private func respondToToolLoop(_ url: URL, messages: [JSONValue], largeResults: Bool) throws {
+        XCTAssertEqual(messages.first?["content"], .string("Keep going"))
+        XCTAssertLessThanOrEqual(messages.count, 100)
+        XCTAssertEqual(messages.count % 2, 1)
+        var lastID = 0
+        for index in stride(from: 1, to: messages.count - 1, by: 2) {
+            let calls = try XCTUnwrap(messages[index]["content"]?.arrayValue)
+            let results = try XCTUnwrap(messages[index + 1]["content"]?.arrayValue)
+            XCTAssertEqual(messages[index]["role"], .string("assistant"))
+            XCTAssertEqual(messages[index + 1]["role"], .string("tool"))
+            XCTAssertEqual(calls.map { $0["toolCallId"] }, results.map { $0["toolCallId"] })
+            lastID = try XCTUnwrap(results.last?["toolCallId"]?.stringValue.flatMap(Int.init))
+        }
+        var lines: [String]
+        if lastID == 84 || (largeResults && lastID >= 3) {
+            lines = [#"{"type":"text","text":"Done"}"#]
+        } else {
+            // A batch of 33 followed by 51 more tool rounds. For large outputs,
+            // repeat the first ID once its call and result have been evicted.
+            let ids: [Int]
+            if largeResults {
+                XCTAssertLessThanOrEqual(messages.count, 3)
+                ids = lastID == 2 ? [1, 3] : [lastID + 1]
+            } else {
+                ids = lastID == 0 ? Array(1...33) : [lastID + 1]
+            }
+            lines = ids.map {
+                #"{"type":"tool-call","id":"\#($0)","name":"mcp_route_fixture_echo","arguments":{}}"#
+            }
+        }
+        lines.append(#"{"type":"finish"}"#)
+        respond(url, contentType: "application/x-ndjson", body: lines.joined(separator: "\n"))
     }
 
     private func bodyJSON() throws -> JSONValue {

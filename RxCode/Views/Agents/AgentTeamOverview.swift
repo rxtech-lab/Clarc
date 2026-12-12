@@ -1,3 +1,6 @@
+import RxCodeChatKit
+import AgentManagementUI
+import RxAgentManagement
 import RxCodeCore
 import SwiftUI
 
@@ -17,6 +20,7 @@ struct AgentTeamOverview: View {
     let onEditCloud: (CloudAgentContact) -> Void
     let onRetryAvatar: (CloudAgentContact) -> Void
     let onSelectGroup: (CloudConversation) -> Void
+    var onEditLocal: (AgentProfile) -> Void = { _ in }
 
     private let columns = [GridItem(.adaptive(minimum: 210, maximum: 280), spacing: 14)]
 
@@ -73,16 +77,28 @@ struct AgentTeamOverview: View {
                     VStack(alignment: .leading, spacing: 26) {
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                             ForEach(state.agentProfiles) { agent in
-                                AgentCard(agent: agent) { onSelect(agent.id) }
+                                let activity = state.agentActivity(agent.id)
+                                let jobs = state.agentJobs(for: agent.id).filter(\.status.isActive).count
+                                AgentCard(agent: agent.editableAgent { onEditLocal(agent) },
+                                          summary: agent.roleSummary.isEmpty ? agent.tone.displayNameText : agent.roleSummary,
+                                          identifier: "agent-card-\(agent.displayName)", tint: Color(hex: agent.colorHex),
+                                          activity: activity, select: { onSelect(agent.id) }) {
+                                    AgentActivityPill(activity: activity)
+                                    if jobs > 0 { Label("\(jobs)", systemImage: "tray.full").font(.caption) }
+                                }
                             }
                             if let cloud, let api = cloud.api {
                                 ForEach(cloud.contacts) { contact in
-                                    DesktopCloudAgentCard(
-                                        contact: contact, api: api,
-                                        onChat: { onSelectCloud(contact) },
-                                        onEdit: { onEditCloud(contact) },
-                                        onRetryAvatar: { onRetryAvatar(contact) }
-                                    )
+                                    AgentCard(agent: contact.editableAgent(api: api) { onEditCloud(contact) },
+                                              summary: contact.bio ?? "", identifier: "cloud-agent-card-\(contact.name)",
+                                              select: { onSelectCloud(contact) }) {
+                                        DesktopCloudTag()
+                                        if contact.avatarStatus == "failed" && contact.allows(.editAgent) {
+                                            Button("Retry", systemImage: "arrow.clockwise") { onRetryAvatar(contact) }
+                                                .buttonStyle(.borderless)
+                                                .help(contact.avatarError ?? String(localized: "Retry portrait generation"))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -196,59 +212,52 @@ struct AgentTeamOverview: View {
     }
 }
 
-private struct AgentCard: View {
-    @Environment(AppState.self) private var state
-    let agent: AgentProfile
-    let action: () -> Void
+private struct AgentCard<Footer: View>: View {
+    let agent: any AgentInterface
+    let summary: String
+    let identifier: String
+    var tint: Color = .accentColor
+    var activity: AgentActivity = .idle
+    let select: () -> Void
+    @ViewBuilder let footer: () -> Footer
     @State private var hovering = false
 
     var body: some View {
-        let activity = state.agentActivity(agent.id)
-        let activeJobs = state.agentJobs(for: agent.id).filter(\.status.isActive).count
-        Button(action: action) {
-            VStack(spacing: 10) {
-                AgentAvatarView(agent: agent, activity: activity, size: 92)
-                    .padding(.top, 6)
+        VStack(spacing: 10) {
+            AgentEditAvatar(agent, size: 92, pose: activity.avatarPose, tint: tint, status: activity.avatarStatus)
+                .padding(.top, 6)
+            Button(action: select) {
                 VStack(spacing: 3) {
-                    Text(agent.displayName)
+                    Text(agent.name)
                         .font(.system(size: ClaudeTheme.size(14), weight: .semibold))
                         .foregroundStyle(ClaudeTheme.textPrimary)
                         .lineLimit(1)
-                    Text(agent.roleSummary.isEmpty ? agent.tone.displayNameText : agent.roleSummary)
+                    Text(summary)
                         .font(.system(size: ClaudeTheme.size(11)))
-                        .foregroundStyle(ClaudeTheme.textSecondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(2, reservesSpace: true)
                         .multilineTextAlignment(.center)
                 }
-                HStack(spacing: 6) {
-                    AgentActivityPill(activity: activity)
-                    if activeJobs > 0 {
-                        Label("\(activeJobs)", systemImage: "tray.full")
-                            .font(.system(size: ClaudeTheme.size(11), weight: .medium))
-                            .foregroundStyle(ClaudeTheme.textSecondary)
-                    }
-                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
             }
-            .padding(14)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusLarge)
-                    .fill(LinearGradient(
-                        colors: [Color(hex: agent.colorHex).opacity(hovering ? 0.16 : 0.10), ClaudeTheme.surfacePrimary],
-                        startPoint: .top, endPoint: .bottom
-                    ))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusLarge)
-                    .strokeBorder(hovering ? Color(hex: agent.colorHex).opacity(0.5) : ClaudeTheme.borderSubtle)
-            )
-            .scaleEffect(hovering ? 1.015 : 1)
-            .animation(.easeOut(duration: 0.15), value: hovering)
-            .contentShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusLarge))
+            .help("Chat with \(agent.name)")
+            .accessibilityIdentifier(identifier)
+            HStack(spacing: 6) { footer() }
         }
         .buttonStyle(.plain)
+        .padding(14)
+        .frame(maxWidth: .infinity)
+        .background(
+            LinearGradient(colors: [tint.opacity(hovering ? 0.16 : 0.10), ClaudeTheme.surfacePrimary],
+                           startPoint: .top, endPoint: .bottom),
+            in: .rect(cornerRadius: ClaudeTheme.cornerRadiusLarge)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusLarge)
+                .strokeBorder(hovering ? tint.opacity(0.5) : ClaudeTheme.borderSubtle)
+                .allowsHitTesting(false)
+        }
         .onHover { hovering = $0 }
-        .help(String(localized: "Chat with \(agent.displayName)"))
-        .accessibilityIdentifier("agent-card-\(agent.displayName)")
     }
 }

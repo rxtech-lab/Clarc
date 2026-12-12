@@ -629,10 +629,9 @@ extension ACPService {
         }
         let toolCall = params.objectValue?["toolCall"]?.objectValue ?? [:]
         if entry.isEphemeral {
-            let name = IDEToolRegistry.createPlanStoryboard.name
-            let title = toolCall["title"]?.stringValue ?? ""
-            let storyboard = title == name || Self.ideToolName(in: toolCall) == name
-            let allowed = entry.hasIDEBridge && (Self.isAskUserPermission(params) || storyboard)
+            let name = Self.ideToolName(in: toolCall) ?? toolCall["title"]?.stringValue
+            let presentation = DebateTools.presentations.contains { $0.name == name }
+            let allowed = entry.hasIDEBridge && (Self.isAskUserPermission(params) || presentation)
             logger.info("[ACP] ephemeral permission title=\(toolCall["title"]?.stringValue ?? "-", privacy: .public) allowed=\(allowed, privacy: .public)")
             let option = params.objectValue?["options"]?.arrayValue?
                 .first { $0.objectValue?["kind"]?.stringValue == (allowed ? "allow_once" : "reject_once") }?

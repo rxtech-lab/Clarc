@@ -483,6 +483,7 @@ extension AppState {
     }
 
     func linkedThreadLabel(for summary: ChatSession.Summary) -> String? {
+        if summary.benchmarkID != nil { return String(localized: "Benchmark") }
         guard summary.implementationParentID != nil, let model = summary.model else { return summary.threadLabel }
         return "\(ChatSession.implementationLabel) · \(modelDisplayLabel(model, provider: summary.agentProvider))"
     }

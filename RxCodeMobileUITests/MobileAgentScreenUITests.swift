@@ -23,11 +23,11 @@ final class MobileAgentScreenUITests: XCTestCase {
         let agentTab = app.buttons["Agent"].firstMatch
         XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
         agentTab.tap()
-        app.buttons["assistant-picker"].tap()
+        XCTAssertTrue(app.buttons[profile.name].waitForExistence(timeout: 10))
         app.buttons[profile.name].tap()
         let actions = app.buttons["agent-actions-menu"]
         actions.tap()
-        app.buttons["View Mac Screen"].tap()
+        app.buttons["agent-remoteDesktop"].tap()
 
         let sessionID = UUID()
         let displays = [
