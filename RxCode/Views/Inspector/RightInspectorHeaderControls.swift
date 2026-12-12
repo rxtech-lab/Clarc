@@ -7,6 +7,7 @@ struct InspectorTabStrip<Trailing: View>: View {
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var windowState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var tabToClose: InspectorPanelTab?
     let pane: InspectorTabLayout.Pane
     let actions: InspectorPaneTabActions<InspectorTabDrag>
     let isVisible: (InspectorTabKind) -> Bool
@@ -43,10 +44,29 @@ struct InspectorTabStrip<Trailing: View>: View {
 
             trailing
         }
+        .alert("Close Tab?", isPresented: Binding(
+            get: { tabToClose != nil },
+            set: { if !$0 { tabToClose = nil } }
+        ), presenting: tabToClose) { tab in
+            Button("Close Tab", role: .destructive) { closeTab(tab.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { tab in
+            let name = title(for: tab.kind)
+            switch tab.kind {
+            case .thread:
+                Text("Closing “\(name)” will discard any unsent draft and attachments in this tab. The thread will stay in History.")
+            case .sideChat:
+                Text("Closing “\(name)” will discard any unsent draft and attachments in this tab.")
+            case .tool(.terminal):
+                Text("Closing “\(name)” will end the terminal sessions in this tab.")
+            default:
+                Text("Close “\(name)” in the right sidebar?")
+            }
+        }
     }
 
     private func tabButton(_ tab: InspectorPanelTab, tabIDs: [UUID]) -> some View {
-        let close: (() -> Void)? = tab.kind.isClosable ? { closeTab(tab.id) } : nil
+        let close: (() -> Void)? = tab.kind.isClosable ? { tabToClose = tab } : nil
         return InspectorPanelTabButton(
             title: title(for: tab.kind),
             icon: tab.kind.icon,
@@ -70,7 +90,7 @@ struct InspectorTabStrip<Trailing: View>: View {
     }
 
     private func title(for kind: InspectorTabKind) -> String {
-        if let id = kind.sideChat?.sessionID.map(appState.resolveCurrentSessionId),
+        if let id = (kind.threadID ?? kind.sideChat?.sessionID).map(appState.resolveCurrentSessionId),
            let summary = appState.allSessionSummaries.first(where: { $0.id == id }),
            summary.title != ChatSession.defaultTitle, !summary.title.isEmpty {
             return summary.title
@@ -85,6 +105,7 @@ struct InspectorTabStrip<Trailing: View>: View {
         case .browser: "inspector-tab-browser"
         case .tool(let tool): "inspector-tab-\(tool.rawValue.lowercased())"
         case .sideChat: "inspector-tab-side-chat"
+        case .thread: "inspector-tab-thread"
         case .launcher: "inspector-tab-new"
         }
     }

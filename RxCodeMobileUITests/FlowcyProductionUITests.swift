@@ -502,6 +502,75 @@ final class FlowcyProductionUITests: XCTestCase {
     }
 
     @MainActor
+    func testAgentChatRestoresAfterRelaunchAndBackClearsSelection() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let arguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launchArguments = arguments
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        let direct = app.buttons["cloud-agent-nova"]
+        let composer = app.textViews["flowcy-agent-composer"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(direct.waitForExistence(timeout: 10))
+        direct.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launchArguments = arguments + ["-uitest-restore-agent-chat"]
+        app.launch()
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["agent-actions-menu"].waitForExistence(timeout: 5))
+        capture("Restored Nova Chat")
+
+        app.buttons["assistant-picker"].tap()
+        XCTAssertTrue(direct.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(direct.waitForExistence(timeout: 5))
+        XCTAssertFalse(composer.exists)
+    }
+
+    @MainActor
+    func testAgentRestoresGroupChatAndFallsBackWhenGroupIsGone() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let arguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launchArguments = arguments
+        app.launch()
+        let tab = app.buttons["Agent"].firstMatch
+        let group = app.buttons["flowcy-cloud-group-cloud-group-studio"]
+        let title = app.navigationBars["Studio Planning"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(group.waitForExistence(timeout: 10))
+        group.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launchArguments = arguments + ["-uitest-restore-agent-chat"]
+        app.launch()
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        capture("Restored Studio Planning Chat")
+
+        app.terminate()
+        app.launchArguments += ["-uitest-hide-cloud-groups"]
+        app.launch()
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(app.buttons["cloud-agent-nova"].waitForExistence(timeout: 10))
+        XCTAssertTrue(group.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(title.exists)
+    }
+
+    @MainActor
     func testCloudGroupMentionsWithoutPairedDesktop() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -1,9 +1,7 @@
-import AgentChatUI
 import AppKit
 import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
-import TipKit
 import UniformTypeIdentifiers
 
 // MARK: - Shared Chat UI Components
@@ -16,104 +14,6 @@ func effortDisplayName(_ effort: String) -> String {
     case "xhigh": return String(localized: "XHigh")
     case "max": return String(localized: "Max")
     default: return effort.capitalized
-    }
-}
-
-struct ChatModelControls: View {
-    @Environment(AppState.self) private var appState
-    @Environment(WindowState.self) private var windowState
-
-    private var modelSelection: (provider: AgentProvider, model: String) {
-        appState.effectiveModelSelection(in: windowState)
-    }
-
-    private var reasoningLevels: [ReasoningLevel] {
-        appState.reasoningLevels(for: modelSelection.provider, model: modelSelection.model)
-    }
-
-    private var effortSelection: Binding<String?> {
-        Binding(
-            get: { appState.effectiveSessionEffort(in: windowState) },
-            set: { appState.setSessionEffort($0, in: windowState) }
-        )
-    }
-
-    private var effortLabel: String {
-        guard let effort = effortSelection.wrappedValue else { return String(localized: "Thinking") }
-        return reasoningLevels.first { $0.id == effort }?.displayName ?? effortDisplayName(effort)
-    }
-
-    var body: some View {
-        let (provider, model) = modelSelection
-        let acpClientReady = provider != .acp
-            || appState.acpSelectionParts(for: model).map { parts in
-                appState.acpClients.contains { $0.id == parts.clientId && $0.enabled }
-            } ?? false
-        HStack(spacing: 6) {
-            modelMenu(provider: provider, model: model)
-            if !reasoningLevels.isEmpty {
-                effortMenu(provider: provider, model: model)
-                    .layoutPriority(1)
-            }
-        }
-        .task(id: "\(AgentModel.key(for: model, provider: provider))|\(acpClientReady)") {
-            await appState.loadReasoningLevels(for: provider, model: model,
-                                               cwd: windowState.selectedProject?.path ?? NSHomeDirectory())
-            guard !Task.isCancelled else { return }
-            appState.reconcileSessionEffort(in: windowState, provider: provider)
-        }
-    }
-
-    private func modelMenu(provider: AgentProvider, model: String) -> some View {
-        let modelTitle = appState.modelDisplayLabel(model, provider: provider)
-        let fullTitle = provider == .codex ? "Codex · \(modelTitle)" : modelTitle
-        return Menu {
-            let sections = appState.availableAgentModelSections(in: windowState).map {
-                AgentModelSection(id: $0.id, title: $0.title, provider: $0.provider, iconURL: $0.iconURL, models: $0.models)
-            }
-            AgentModelMenuRows(sections: sections, selectedKey: AgentModel.key(for: model, provider: provider)) { selected in
-                appState.setSessionModel(selected.id, provider: selected.provider, in: windowState)
-            }
-        } label: {
-            ViewThatFits(in: .horizontal) {
-                Text(verbatim: fullTitle).fixedSize()
-                Text(verbatim: modelTitle)
-            }
-            .lineLimit(1)
-            .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
-            .foregroundStyle(ClaudeTheme.accent)
-        }
-        .menuStyle(.borderlessButton)
-        .frame(minWidth: 54)
-        .padding(.horizontal, 8)
-        .frame(minHeight: 26)
-        .background(ClaudeTheme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusSmall))
-        .pointerCursorOnHover()
-        .help("Model: \(provider.displayNameText) · \(modelTitle)")
-        .accessibilityLabel("Model")
-        .accessibilityValue("\(provider.displayNameText) · \(modelTitle)")
-        .accessibilityIdentifier("provider-model-menu")
-        .popoverTip(RxCodeTips.AgentSelectionTip(), arrowEdge: .top)
-    }
-
-    private func effortMenu(provider: AgentProvider, model: String) -> some View {
-        let items = reasoningLevels.map {
-            AgentPickerItem(id: $0.id, title: $0.displayName, subtitle: $0.levelDescription)
-        }
-        return Menu {
-            Section("Thinking Level") {
-                AgentPickerRows(items: items, selection: effortSelection,
-                                defaultTitle: appState.defaultEffortTitle(for: provider, model: model))
-            }
-        } label: {
-            ComposerControlLabel(title: effortLabel, icon: "brain", isAccent: false)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help("Thinking level: \(effortLabel)")
-        .accessibilityLabel("Thinking level")
-        .accessibilityValue(effortLabel)
-        .accessibilityIdentifier("effort-menu")
     }
 }
 

@@ -840,9 +840,11 @@ final class AppState: IDEToolHandling {
     var reminderRecordingTake: ReminderRecordingTake?
     #endif
 
-    /// What each provider's backend reported for `availableReasoningLevels()`.
-    /// A property of the agent binary rather than of any thread, so it is
-    /// fetched once per provider and read by the composer's effort picker.
+    /// Explicit model capabilities take precedence over provider-wide levels.
+    var claudeEffortsByModel: [String: [String]] = [:]
+    @ObservationIgnored var claudeCatalogTask: Task<Void, Never>?
+    /// Presence indicates support. The value is the model's advertised default.
+    var fastModeDefaults: [AgentProvider: [String: Bool]] = [:]
     var codexLevelsByModel: [String: [ReasoningLevel]] = [:]
     var acpThinkingLevelsByClient: [String: [String: [ReasoningLevel]]] = [:]
     @ObservationIgnored var acpThinkingProbes: [String: Task<[ReasoningLevel]?, Never>] = [:]

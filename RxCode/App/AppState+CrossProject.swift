@@ -16,6 +16,7 @@ extension AppState {
         agentProvider: AgentProvider,
         model: String?,
         effort: String?,
+        fastMode: Bool? = nil,
         hookSettingsPath: String?,
         permissionMode: PermissionMode,
         hookSessionMode: PermissionMode?,
@@ -147,6 +148,7 @@ extension AppState {
                 toolPolicy: preflight.toolPolicy,
                 inProcessTools: preflight.inProcessTools
             )
+            if preflight.resolvedModel == model { request.fastMode = fastMode }
             request.hasFallbackModel = canRetry
             let turnBackend = backend(for: agentProvider)
             activeTurnBackends[streamId] = turnBackend

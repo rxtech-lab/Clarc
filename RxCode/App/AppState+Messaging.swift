@@ -429,6 +429,7 @@ extension AppState {
         } else {
             window.sessionEffort
         }
+        let turnFastMode = fastModeOverride(provider: effectiveProvider, model: effectiveModel, in: window)
         let turnEffort = sessionEffort ?? (selectedEffort == "auto" ? nil : selectedEffort)
         let isPending = existingSessionId.map { window.pendingPlaceholderIds.contains($0) } ?? false
         let shouldStartFresh = forceFreshSession || (existingState?.acpForceFreshSessionOnNextSend == true)
@@ -447,6 +448,7 @@ extension AppState {
         }
 
         if isNewSession {
+            let draftSpeeds = streamState(in: window).fastModeByModel
             let tempId = "pending-\(streamId.uuidString)"
             window.currentSessionId = tempId
             window.insertPendingPlaceholder(tempId)
@@ -460,6 +462,7 @@ extension AppState {
                 state.agentProvider = effectiveProvider
                 state.model = effectiveModel
                 state.setEffort(sessionEffort)
+                state.fastModeByModel = draftSpeeds
                 state.permissionMode = snapPermission
                 state.worktreePath = pendingWorktreePath
                 state.worktreeBranch = pendingWorktreeBranch
@@ -678,6 +681,7 @@ extension AppState {
                 agentProvider: effectiveProvider,
                 model: effectiveModel,
                 effort: turnEffort,
+                fastMode: turnFastMode,
                 hookSettingsPath: hookSettingsPath,
                 permissionMode: cliPermissionMode,
                 hookSessionMode: hookSessionMode,

@@ -86,12 +86,20 @@ private struct DesktopVoiceInput: ViewModifier {
             if session.mode == .recording { session.resume(locale: locale) }
         }) {
             NavigationStack {
-                VoiceLanguageView(selection: $locale)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { session.showingSettings = false }
-                        }
+                VStack(spacing: 0) {
+                    VoiceLanguageView(selection: $locale)
+                    Divider()
+                    HStack {
+                        Label(Locale.current.localizedString(forIdentifier: locale) ?? locale, systemImage: "globe")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Done") { session.showingSettings = false }
+                            .keyboardShortcut(.defaultAction)
+                            .buttonStyle(.borderedProminent)
                     }
+                    .padding()
+                }
             }
             .frame(minWidth: 400, idealWidth: 460, minHeight: 450, idealHeight: 540)
         }

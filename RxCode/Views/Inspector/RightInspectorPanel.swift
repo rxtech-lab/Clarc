@@ -9,7 +9,7 @@ struct RightInspectorPanel: View {
     @Environment(WindowState.self) private var windowState
     @Environment(WorkspaceDesignSession.self) private var design
     @State private var terminals = InspectorTerminalStore()
-    @State private var sideChats = InspectorSideChatStore()
+    @State private var chats = InspectorChatStore()
 
     private var isShowing: Bool { appState.showRightSidebar }
 
@@ -46,7 +46,7 @@ struct RightInspectorPanel: View {
         }
         .onChange(of: windowState.inspectorLayout.tabs.tabIDs) { _, ids in
             terminals.retainTabs(ids)
-            sideChats.retainTabs(ids)
+            chats.retainTabs(ids)
             windowState.inspectorRunTaskIDs = windowState.inspectorRunTaskIDs.filter { ids.contains($0.key) }
         }
         .onChange(of: windowState.currentSessionId, initial: true) { _, _ in
@@ -76,8 +76,11 @@ struct RightInspectorPanel: View {
             case .tool(let tool):
                 InspectorContentView(tabID: tab.id, tool: tool, isFocused: isFocused, store: terminals)
                     .id(tab.id)
+            case .thread(let id):
+                InspectorThreadView(tabID: tab.id, threadID: id, store: chats)
+                    .id(tab.id)
             case .sideChat(let chat):
-                InspectorSideChatView(tabID: tab.id, chat: chat, store: sideChats)
+                InspectorSideChatView(tabID: tab.id, chat: chat, store: chats)
                     .id(tab.id)
             case .launcher:
                 InspectorLauncherView(tabID: tab.id)
@@ -107,7 +110,7 @@ struct RightInspectorPanel: View {
         guard let parent = windowState.currentSessionId else { return }
         let tabID = windowState.inspectorLayout.tabs.revealSideChat(for: parent)
         guard case .sideChat(let chat) = windowState.inspectorLayout.tabs.tab(tabID)?.kind else { return }
-        let session = sideChats.configuredSession(for: tabID, chat: chat, appState: appState, mainWindow: windowState)
+        let session = chats.configuredSession(for: tabID, chat: chat, appState: appState, mainWindow: windowState)
         session.window.attachments.append(.selection(text))
         session.window.requestInputFocus = true
     }

@@ -10,6 +10,7 @@ extension CodexAppServer {
         cwd: String,
         threadId: String?,
         model: String?,
+        fastMode: Bool? = nil,
         permissionMode: PermissionMode,
         planMode: Bool,
         isEphemeral: Bool = false,
@@ -109,7 +110,7 @@ extension CodexAppServer {
 
             func startTurn(_ resolvedID: String) throws {
                 var params = turnParams(threadId: resolvedID, prompt: prompt, images: images, cwd: cwd,
-                                        model: model, permissionMode: permissionMode, planMode: planMode)
+                                        model: model, permissionMode: permissionMode, planMode: planMode, fastMode: fastMode)
                 if isEphemeral { params["approvalPolicy"] = .string("never") }
                 if toolRole == .mainAgent { Self.restrictToMainAgent(&params) }
                 if allowNativeComputerUse && permissionMode == .bypassPermissions {

@@ -16,6 +16,8 @@
     {
       "selectedTests" : [
         "FlowcyProductionUITests/testCloudAgentCapacitySheetAndEditor()",
+        "FlowcyProductionUITests/testAgentChatRestoresAfterRelaunchAndBackClearsSelection()",
+        "FlowcyProductionUITests/testAgentRestoresGroupChatAndFallsBackWhenGroupIsGone()",
         "MobileAgentComposerUITests/testPhotosAndMultilineCaptionStayAboveSoftwareKeyboard()",
         "MobileAgentComposerUITests/testFirstAgentMessageSupportsProjectSuggestionsAndPhotoPaste()",
         "MobileAgentComposerUITests/testNativePhotoAndTextPasteUseTheAgentComposer()",

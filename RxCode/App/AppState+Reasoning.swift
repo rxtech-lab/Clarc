@@ -3,18 +3,42 @@ import os
 import RxCodeCore
 
 extension AppState {
+    func fastModeOverride(provider: AgentProvider, model: String, in window: WindowState) -> Bool? {
+        guard fastModeDefaults[provider]?[model] != nil else { return nil }
+        return streamState(in: window).fastModeByModel[AgentModel.key(for: model, provider: provider)]
+    }
+
+    func setFastMode(_ enabled: Bool, provider: AgentProvider, model: String, in window: WindowState) {
+        guard fastModeDefaults[provider]?[model] != nil else { return }
+        updateState(window.currentSessionId ?? window.newSessionKey) {
+            $0.fastModeByModel[AgentModel.key(for: model, provider: provider)] = enabled
+        }
+    }
+
     /// The thinking levels the given provider accepts.
     ///
     /// Empty while discovery is pending or when the provider has no selector.
     func reasoningLevels(for provider: AgentProvider, model: String? = nil) -> [ReasoningLevel] {
-        if provider == .acp, let selection = acpSelectionParts(for: model) {
+        if provider == .acp {
+            guard let selection = acpSelectionParts(for: model) else { return [] }
             if let levels = acpThinkingLevelsByClient[selection.clientId]?[selection.model] {
                 return levels
             }
             return acpClients.first(where: { $0.id == selection.clientId })?.thinkingLevelsByModel?[selection.model] ?? []
         }
-        if provider == .codex, let model, let levels = codexLevelsByModel[model] { return levels }
-        return reasoningLevelsByProvider[provider] ?? []
+        // Codex reports a union for Settings. Never use another model's stops.
+        if provider == .codex, let model, !codexLevelsByModel.isEmpty {
+            return codexLevelsByModel[model] ?? []
+        }
+        let levels = reasoningLevelsByProvider[provider] ?? []
+        if provider == .claudeCode, let model, !claudeEffortsByModel.isEmpty {
+            if let supported = claudeEffortsByModel[model] {
+                return levels.filter { supported.contains($0.id) }
+            }
+            // Older entries can lack metadata. A model outside the catalog is unknown.
+            if !claudeModels.contains(where: { $0.id == model }) { return [] }
+        }
+        return levels
     }
 
     /// True once the backend has answered for `provider` (and `model` for ACP / Codex),
@@ -38,9 +62,13 @@ extension AppState {
             return
         }
         guard reasoningLevelsByProvider[provider] == nil else { return }
+        if provider == .claudeCode, model != nil, claudeModels.isEmpty, !AppSupport.isTestProcess {
+            await loadClaudeCatalog()
+        }
         let levels = await backend(for: provider).availableReasoningLevels()
         if provider == .codex, agentBackendOverrides[provider] == nil {
             codexLevelsByModel = await codex.modelReasoningLevels
+            fastModeDefaults[.codex] = await codex.modelFastModeDefaults
         }
         if !levels.isEmpty || (provider != .codex && provider != .claudeCode) {
             reasoningLevelsByProvider[provider] = levels

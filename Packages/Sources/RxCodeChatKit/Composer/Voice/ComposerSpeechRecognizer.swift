@@ -40,7 +40,7 @@ public final class ComposerSpeechRecognizer {
         audioSession: (any DictationAudioSession)? = nil,
         authorizeSpeech: @escaping () async -> SFSpeechRecognizerAuthorizationStatus = {
             await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+                SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status) }
             }
         },
         authorizeMicrophone: @escaping () async -> Bool = {
@@ -63,6 +63,15 @@ public final class ComposerSpeechRecognizer {
     }
     #endif
 
+    #if DEBUG
+    #if targetEnvironment(simulator)
+    var simulatedTranscript: String? = ProcessInfo.processInfo.arguments.contains("-uitest-voice-input")
+        ? "Dictated test message" : nil
+    #else
+    var simulatedTranscript: String?
+    #endif
+    #endif
+
     public var isBusy: Bool { phase != .idle }
 
     public func start(localeIdentifier: String) async {
@@ -73,10 +82,10 @@ public final class ComposerSpeechRecognizer {
         errorMessage = nil
         deniedPermission = nil
 
-        #if DEBUG && targetEnvironment(simulator)
+        #if DEBUG
         // Deterministic UI coverage without microphone permissions or language assets.
-        if ProcessInfo.processInfo.arguments.contains("-uitest-voice-input") {
-            if transcript.isEmpty { transcript = "Dictated test message" }
+        if let simulatedTranscript {
+            if transcript.isEmpty { transcript = simulatedTranscript }
             levels = (0..<40).map { Float($0 % 8 + 1) / 9 }
             history += levels
             phase = .recording
@@ -135,7 +144,7 @@ public final class ComposerSpeechRecognizer {
             self.engine = engine
             let previousText = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            recognitionTask = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
                 let text = result?.bestTranscription.formattedString
                 let isFinal = result?.isFinal == true
                 let message = error?.localizedDescription
@@ -189,8 +198,8 @@ public final class ComposerSpeechRecognizer {
     /// End microphone capture, then allow the recognizer to deliver the last words.
     public func finish() {
         guard phase == .recording else { return }
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("-uitest-voice-input") {
+        #if DEBUG
+        if simulatedTranscript != nil {
             cancel()
             return
         }

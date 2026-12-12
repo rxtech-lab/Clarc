@@ -61,6 +61,7 @@ where Tab.ID == Item.ID, Tab.ID: Codable {
                     .frame(maxWidth: .infinity, minHeight: min(minimumPaneHeight, idealHeight),
                            idealHeight: idealHeight, maxHeight: .infinity)
                     .clipped()
+                    .overlay { InspectorThreadDropTarget(paneID: pane.id) }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(accessibilityIdentifier)
                 }

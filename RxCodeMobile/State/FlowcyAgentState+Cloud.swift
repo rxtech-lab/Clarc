@@ -225,11 +225,14 @@ extension FlowcyAgentState {
     }
 
     func createCloudGroup(title: String, agentIDs: [String], maxExchangeTurns: Int) async throws -> CloudConversation {
+        let session = cloudSession
         let group = try await performCloudAction {
             try await $0.createGroup(title: title, agentIds: agentIDs, maxExchangeTurns: maxExchangeTurns)
         }
         invalidateDirectoryRead()
         cloudGroups.insert(group, at: 0)
+        await saveCloudDirectory()
+        guard cloudSession == session, !Task.isCancelled else { throw CancellationError() }
         return group
     }
 
@@ -281,10 +284,13 @@ extension FlowcyAgentState {
         if let conversation = directConversation(for: contact) {
             return conversation
         }
+        let session = cloudSession
         let conversation = try await performCloudAction { try await $0.direct(agentId: contact.id) }
         invalidateDirectoryRead()
         cloudDirectConversations.removeAll { $0.id == conversation.id }
         cloudDirectConversations.append(conversation)
+        await saveCloudDirectory()
+        guard cloudSession == session, !Task.isCancelled else { throw CancellationError() }
         return conversation
     }
 

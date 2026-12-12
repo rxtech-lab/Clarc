@@ -108,9 +108,6 @@ struct FlowcyAgentView: View {
                 .mobileSheetPresentation([.large])
             }
         }
-        .task(id: agent.activeAccountID) {
-            await agent.loadCloudDirectory()
-        }
         .task(id: needsAvatarRefresh) {
             guard needsAvatarRefresh else { return }
             while !Task.isCancelled && needsAvatarRefresh {

@@ -1,3 +1,5 @@
+import AVFAudio
+import Foundation
 import RxCodeChatKit
 
 typealias MobileSpeechRecognizer = ComposerSpeechRecognizer

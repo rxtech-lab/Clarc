@@ -13,9 +13,20 @@ import SwiftUI
 struct MobileAssistantView: View {
     static let selectionKey = "flowcy.assistant.selection"
 
+    private struct SavedChat: Codable {
+        enum Route: Codable {
+            case cloud(String)
+            case earlier(UUID)
+        }
+
+        let accountID: String
+        let route: Route
+    }
+
     @EnvironmentObject private var state: MobileAppState
     @Environment(FlowcyAgentState.self) private var cloud
     @State private var destination: FlowcyAgentView.Destination?
+    @State private var didLoadCloudDirectory = false
     @AppStorage(Self.selectionKey) private var selection = ""
     var onPair: () -> Void
     var onOpenRemote: () -> Void
@@ -38,6 +49,30 @@ struct MobileAssistantView: View {
         return state.agentHub.agent(id: id)
     }
 
+    private var savedChat: SavedChat? {
+        guard selection.hasPrefix("{") else { return nil }
+        return try? JSONDecoder().decode(SavedChat.self, from: Data(selection.utf8))
+    }
+
+    private var restorableChat: FlowcyAgentView.Destination? {
+        guard let savedChat, savedChat.accountID == cloud.activeAccountID else { return nil }
+        switch savedChat.route {
+        case .cloud(let id):
+            guard didLoadCloudDirectory else { return nil }
+            return (cloud.cloudGroups.first { $0.id == id } ?? cloud.cloudDirectConversations.first { $0.id == id })
+                .map(FlowcyAgentView.Destination.conversation)
+        case .earlier(let id):
+            return cloud.earlierChat(id: id).map { _ in .earlier(id) }
+        }
+    }
+
+    private var chatPresentation: Binding<FlowcyAgentView.Destination?> {
+        Binding(get: { destination }, set: { chat in
+            destination = chat
+            if chat == nil, savedChat?.accountID == cloud.activeAccountID { selection = "" }
+        })
+    }
+
     private var directory: some View {
         FlowcyAgentView(
             macAgents: state.isPaired ? state.agentHub.agents.map { .init(agent: $0, state: state) } : [],
@@ -45,7 +80,7 @@ struct MobileAssistantView: View {
             onSelectMac: { selection = $0.uuidString },
             onNewMac: newAgent,
             onOpen: { chat in
-                selection = ""
+                remember(chat)
                 destination = chat
             }
         )
@@ -82,20 +117,33 @@ struct MobileAssistantView: View {
                 .sharedBackgroundVisibility(.hidden)
             }
         }
-        .navigationDestination(item: $destination) { chat in
+        .navigationDestination(item: chatPresentation) { chat in
             switch chat {
             case .conversation(let conversation):
                 FlowcyCloudChatView(conversation: conversation).id(conversation.id)
             case .earlier(let id):
                 if let conversation = cloud.earlierChat(id: id) {
-                    FlowcyEarlierChatView(conversation: conversation).id(id)
+                    FlowcyEarlierChatView(conversation: conversation) { next in
+                        guard destination == .earlier(id) else { return }
+                        remember(next.map(FlowcyAgentView.Destination.conversation) ?? .earlier(id))
+                    }
+                    .id(id)
                 }
             }
         }
-        .onChange(of: cloud.activeAccountID) {
-            destination = nil
+        .onChange(of: restorableChat, initial: true) { _, chat in
+            if destination == nil { destination = chat }
         }
-        .onChange(of: selection) { _, _ in MobileHaptics.buttonTap() }
+        .task(id: cloud.activeAccountID) {
+            await cloud.loadCloudDirectory()
+            if !Task.isCancelled { didLoadCloudDirectory = true }
+        }
+        .onChange(of: selection) { previous, current in
+            if UUID(uuidString: current) != nil { destination = nil }
+            if UUID(uuidString: previous) != nil || UUID(uuidString: current) != nil {
+                MobileHaptics.buttonTap()
+            }
+        }
         .task(id: state.pairedDesktopPubkey) {
             if state.isPaired { try? await state.sendAgentPayload(.agentRequest(.init(operation: .refresh))) }
         }
@@ -167,6 +215,18 @@ struct MobileAssistantView: View {
                     .padding()
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
+        }
+    }
+
+    private func remember(_ chat: FlowcyAgentView.Destination) {
+        guard let accountID = cloud.activeAccountID else { return }
+        let route: SavedChat.Route
+        switch chat {
+        case .conversation(let conversation): route = .cloud(conversation.id)
+        case .earlier(let id): route = .earlier(id)
+        }
+        if let data = try? JSONEncoder().encode(SavedChat(accountID: accountID, route: route)) {
+            selection = String(decoding: data, as: UTF8.self)
         }
     }
 

@@ -8,6 +8,10 @@ public enum VoiceLocale {
     public static let storageKey = "mobile.voiceInput.locale"
     #endif
 
+    static func normalized(_ identifier: String) -> String {
+        identifier.replacingOccurrences(of: "_", with: "-")
+    }
+
     static func shortName(_ identifier: String) -> String {
         Locale(identifier: identifier).language.languageCode?.identifier.uppercased() ?? identifier
     }
@@ -69,7 +73,7 @@ public struct VoiceRecordingContent: View {
 
     private var isRecording: Bool { session.speech.phase == .recording }
     private var isPreparing: Bool {
-        session.speech.phase == .authorizing || session.speech.phase == .finishing
+        session.speech.phase != .recording
     }
 
     public var body: some View {
@@ -99,10 +103,14 @@ public struct VoiceRecordingContent: View {
                     .padding(.horizontal, 8)
                     .frame(height: 24)
                     .background(Color.primary.opacity(0.08), in: Capsule())
+                    #if os(iOS)
                     .frame(minHeight: 44)
+                    #endif
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(isPreparing)
+            .help("Recognition Language")
             .accessibilityLabel("Recognition Language")
             .accessibilityValue(Locale.current.localizedString(forIdentifier: localeIdentifier) ?? localeIdentifier)
             .accessibilityIdentifier("voice-input-settings")
@@ -211,7 +219,7 @@ public struct VoiceLanguageView: View {
 
     private var filteredLocales: [Locale] {
         locales.filter {
-            search.isEmpty || $0.identifier.localizedStandardContains(search)
+            search.isEmpty || VoiceLocale.normalized($0.identifier).localizedStandardContains(VoiceLocale.normalized(search))
                 || (Locale.current.localizedString(forIdentifier: $0.identifier) ?? "").localizedStandardContains(search)
         }
     }
@@ -229,12 +237,13 @@ public struct VoiceLanguageView: View {
                             Text(Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier)
                                 .foregroundStyle(.primary)
                             Spacer()
-                            if locale.identifier.replacingOccurrences(of: "_", with: "-") == selection.replacingOccurrences(of: "_", with: "-") {
-                                Image(systemName: "checkmark")
+                            if VoiceLocale.normalized(locale.identifier) == VoiceLocale.normalized(selection) {
+                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
                             }
                         }
                         .contentShape(Rectangle())
                     }
+                    .accessibilityIdentifier("voice-input-locale-\(VoiceLocale.normalized(locale.identifier))")
                 }
             } footer: {
                 Text("On-device language availability depends on your device and installed dictation languages. Audio is never sent to a speech recognition server.")

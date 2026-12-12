@@ -60,6 +60,28 @@ final class InspectorLayoutTests: XCTestCase {
         XCTAssertEqual(layout.selection, .preview)
     }
 
+    func testSavedThreadsStaySeparateFromSideChatsAndReuseTabsAcrossPanes() throws {
+        var layout = InspectorLayout()
+        let original = layout.tabs.focusedPaneID
+        let saved = layout.tabs.open(.thread("a"))
+        layout.tabs.split(saved, beside: original, edge: .below)
+        let other = layout.tabs.open(.thread("b"), in: original)
+        XCTAssertNotEqual(saved, other)
+        XCTAssertEqual(layout.tabs.open(.thread("a"), in: original), saved)
+        XCTAssertNotEqual(layout.tabs.focusedPaneID, original)
+
+        let side = layout.tabs.revealSideChat(for: "a")
+        XCTAssertNotEqual(saved, side)
+        layout.tabs.selectVisibleTabs { $0.sideChat == nil }
+        XCTAssertEqual(layout.tabs.selectedTab?.id, saved)
+        layout.tabs.updateThreadID("resolved", for: saved)
+        XCTAssertEqual(layout.tabs.open(.thread("resolved")), saved)
+        XCTAssertEqual(InspectorLayout.restore(from: try JSONEncoder().encode(layout)), layout)
+        layout.tabs.close(saved)
+        XCTAssertNil(layout.tabs.tab(saved))
+        XCTAssertEqual(layout.tabs.tab(other)?.kind, .thread("b"))
+    }
+
     func testSideChatsBindToTheirThreadAndRecordTheirSession() throws {
         var layout = InspectorLayout()
         let first = layout.tabs.revealSideChat(for: "main-a")

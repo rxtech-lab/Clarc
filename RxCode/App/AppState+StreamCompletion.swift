@@ -230,6 +230,10 @@ extension AppState {
             renameDraftState(from: oldID, to: newID, in: target)
             target.removePendingPlaceholder(oldID)
             if target.currentSessionId == oldID { target.currentSessionId = newID }
+            // Inactive inspector tabs have no mounted chat view to observe the change.
+            if let tab = target.inspectorLayout.tabs.allTabs.first(where: { $0.kind.threadID == oldID }) {
+                target.inspectorLayout.tabs.updateThreadID(newID, for: tab.id)
+            }
         }
         broadcastMobileSessionRedirect(from: oldID, to: newID)
     }

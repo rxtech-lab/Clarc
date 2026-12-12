@@ -2,24 +2,24 @@ import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
 
-/// The chat state behind one side chat tab. It outlives tab switches so an
+/// The chat state behind one inspector chat tab. It outlives tab switches so an
 /// unsent message and its attachments stay in the composer.
 @MainActor
-final class InspectorSideChatSession {
+final class InspectorChatSession {
     let window = WindowState()
     let bridge = ChatBridge()
     fileprivate var isConfigured = false
 }
 
-/// Side chat sessions for one inspector, keyed by tab.
+/// Chat sessions for one inspector, keyed by tab.
 @MainActor
-final class InspectorSideChatStore {
-    private var sessions: [UUID: InspectorSideChatSession] = [:]
+final class InspectorChatStore {
+    private var sessions: [UUID: InspectorChatSession] = [:]
 
-    /// The session for a side chat tab, created on first use.
-    func session(for tabID: UUID) -> InspectorSideChatSession {
+    /// The session for a chat tab, created on first use.
+    func session(for tabID: UUID) -> InspectorChatSession {
         if let session = sessions[tabID] { return session }
-        let session = InspectorSideChatSession()
+        let session = InspectorChatSession()
         sessions[tabID] = session
         return session
     }
@@ -31,7 +31,7 @@ final class InspectorSideChatStore {
         chat: InspectorSideChat,
         appState: AppState,
         mainWindow: WindowState
-    ) -> InspectorSideChatSession {
+    ) -> InspectorChatSession {
         let session = session(for: tabID)
         guard !session.isConfigured else { return session }
         session.isConfigured = true
@@ -66,18 +66,45 @@ final class InspectorSideChatStore {
     }
 }
 
-/// A chat beside the main thread. It sees the main conversation and keeps its
-/// own hidden thread, which never appears in the thread list.
-struct InspectorSideChatView: View {
+/// Saved threads have their own project and never receive the main thread's context.
+struct InspectorThreadView: View {
     let tabID: UUID
-    let chat: InspectorSideChat
-    let store: InspectorSideChatStore
+    let threadID: String
+    let store: InspectorChatStore
 
     @Environment(AppState.self) private var appState
-    @Environment(WindowState.self) private var mainWindow
 
     var body: some View {
         let session = store.session(for: tabID)
+        let id = appState.resolveCurrentSessionId(threadID)
+        let available = appState.allSessionSummaries.contains { $0.id == id && !$0.isSideChat }
+        Group {
+            if !available || session.window.conversationOpening == .unavailable {
+                ContentUnavailableView("Conversation Unavailable", systemImage: "bubble.left.and.exclamationmark.bubble.right")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if session.window.currentSessionId == nil {
+                ProgressView("Opening Conversation…")
+            } else {
+                InspectorChatContent(session: session)
+            }
+        }
+        .onChange(of: available, initial: true) { _, available in
+            guard available, !session.isConfigured else { return }
+            session.isConfigured = true
+            session.window.isInspectorThread = true
+            session.window.isInitialized = true
+            appState.setupChatBridge(session.bridge, for: session.window)
+            appState.selectSession(id: id, in: session.window)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("inspector-thread")
+    }
+}
+
+private struct InspectorChatContent: View {
+    let session: InspectorChatSession
+
+    var body: some View {
         ChatView(showsStatusLine: false, leadingInputAccessory: {
             ChatModelControls()
         }, inputAccessory: {
@@ -91,14 +118,30 @@ struct InspectorSideChatView: View {
         .modifier(ChatDetailModifiers())
         .environment(session.window)
         .environment(session.bridge)
-        .onAppear {
-            store.configuredSession(for: tabID, chat: chat, appState: appState, mainWindow: mainWindow)
-        }
-        .onChange(of: session.window.currentSessionId, initial: true) { _, id in
-            guard let id else { return }
-            mainWindow.inspectorLayout.tabs.setSideChatSession(id, for: tabID)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("inspector-side-chat")
+    }
+}
+
+/// A chat beside the main thread. It sees the main conversation and keeps its
+/// own hidden thread, which never appears in the thread list.
+struct InspectorSideChatView: View {
+    let tabID: UUID
+    let chat: InspectorSideChat
+    let store: InspectorChatStore
+
+    @Environment(AppState.self) private var appState
+    @Environment(WindowState.self) private var mainWindow
+
+    var body: some View {
+        let session = store.session(for: tabID)
+        InspectorChatContent(session: session)
+            .onAppear {
+                store.configuredSession(for: tabID, chat: chat, appState: appState, mainWindow: mainWindow)
+            }
+            .onChange(of: session.window.currentSessionId, initial: true) { _, id in
+                guard let id else { return }
+                mainWindow.inspectorLayout.tabs.setSideChatSession(id, for: tabID)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("inspector-side-chat")
     }
 }

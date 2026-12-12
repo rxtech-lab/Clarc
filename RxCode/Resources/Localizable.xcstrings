@@ -7735,6 +7735,9 @@
         }
       }
     },
+    "Close “%@” in the right sidebar?" : {
+
+    },
     "Close %@" : {
 
     },
@@ -7781,6 +7784,9 @@
     "Close Tab" : {
 
     },
+    "Close Tab?" : {
+
+    },
     "Close Terminal" : {
       "localizations" : {
         "ko" : {
@@ -7807,6 +7813,15 @@
 
     },
     "Closed" : {
+
+    },
+    "Closing “%@” will discard any unsent draft and attachments in this tab." : {
+
+    },
+    "Closing “%@” will discard any unsent draft and attachments in this tab. The thread will stay in History." : {
+
+    },
+    "Closing “%@” will end the terminal sessions in this tab." : {
 
     },
     "Cloud" : {
@@ -14096,6 +14111,12 @@
     "Fallback model" : {
 
     },
+    "Fast" : {
+
+    },
+    "Fast mode" : {
+
+    },
     "Fast-forward Only" : {
 
     },
@@ -19498,6 +19519,9 @@
     "Model and provider breakdowns appear after agent activity." : {
 
     },
+    "Model and thinking level" : {
+
+    },
     "Model Context Protocol servers expose tools and resources to every agent. Optional — you can skip this step." : {
       "localizations" : {
         "ko" : {
@@ -19556,6 +19580,7 @@
       }
     },
     "Model: %@ · %@" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -22621,6 +22646,9 @@
         }
       }
     },
+    "On" : {
+
+    },
     "On Air" : {
 
     },
@@ -22932,6 +22960,9 @@
           }
         }
       }
+    },
+    "Open in Right Sidebar" : {
+
     },
     "Open in Simulator" : {
       "localizations" : {
@@ -26852,6 +26883,12 @@
         }
       }
     },
+    "Reset thinking level" : {
+
+    },
+    "Reset to %@" : {
+
+    },
     "Reset to project root" : {
       "localizations" : {
         "ko" : {
@@ -29161,6 +29198,9 @@
       }
     },
     "Select elements to comment on them, or interact with the mock UI" : {
+
+    },
+    "Select model" : {
 
     },
     "Select Model" : {
@@ -33845,9 +33885,6 @@
     "Thinking level updated" : {
 
     },
-    "Thinking level: %@" : {
-
-    },
     "This ACP response has no compatible steering capability" : {
 
     },
@@ -34853,7 +34890,13 @@
     "Turn off auto-rotate" : {
 
     },
+    "Turn off Fast mode" : {
+
+    },
     "Turn on auto-rotate" : {
+
+    },
+    "Turn on Fast mode (may use more credits)" : {
 
     },
     "Turning recording off keeps existing data. Exported files contain your prompt text." : {
@@ -35400,6 +35443,9 @@
       }
     },
     "Use" : {
+
+    },
+    "Use %@" : {
 
     },
     "Use + in the toolbar to add a project." : {

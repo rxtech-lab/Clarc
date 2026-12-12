@@ -20,11 +20,11 @@ public enum RightInspectorPanelLayout {
     public static let maximumWidth: Double = 1_200
     public static let minimumMainContentWidth: Double = 480
 
-    public static func maximumWidth(in containerWidth: CGFloat) -> CGFloat {
+    public static func maximumWidth(in containerWidth: CGFloat, minimumMainWidth: CGFloat = minimumMainContentWidth) -> CGFloat {
         guard containerWidth.isFinite, containerWidth > 0 else {
             return CGFloat(maximumWidth)
         }
-        let availableWidth = Double(containerWidth) - minimumMainContentWidth
+        let availableWidth = Double(containerWidth - minimumMainWidth)
         return CGFloat(max(minimumWidth, min(maximumWidth, availableWidth)))
     }
 
@@ -494,6 +494,8 @@ public final class WindowState {
     // MARK: - Window Kind
 
     public var isProjectWindow = false
+    /// Opening a saved thread in the inspector must not change workspace navigation or restore defaults.
+    public var isInspectorThread = false
 
     // MARK: - Focus Mode
 

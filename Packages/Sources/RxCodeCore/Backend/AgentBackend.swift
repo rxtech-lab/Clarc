@@ -25,6 +25,8 @@ public struct BackendSendRequest: Sendable {
     }
     /// End an overloaded provider's retry cycle early when the caller has another model.
     public var hasFallbackModel = false
+    /// Explicit per-turn speed choice. Nil leaves provider configuration untouched.
+    public var fastMode: Bool? = nil
     public let images: [Image]
     public let streamId: UUID
     public let prompt: String

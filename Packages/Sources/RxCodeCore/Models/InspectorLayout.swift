@@ -22,6 +22,8 @@ public enum InspectorTabKind: Codable, Hashable, Sendable {
     case preview
     case browser
     case tool(InspectorTab)
+    /// An existing conversation that stays open across main-thread changes.
+    case thread(String)
     case sideChat(InspectorSideChat)
     /// The "New tab" page that lists what the tab can become.
     case launcher
@@ -29,13 +31,17 @@ public enum InspectorTabKind: Codable, Hashable, Sendable {
     /// Kinds that share one tab per window. Opening one again reveals the existing tab.
     public var isSingleton: Bool {
         switch self {
-        case .changes, .preview, .browser: true
+        case .changes, .preview, .browser, .thread: true
         case .tool(let tool): tool != .terminal
         case .sideChat, .launcher: false
         }
     }
 
     public var isClosable: Bool { self != .changes }
+
+    public var threadID: String? {
+        if case .thread(let id) = self { id } else { nil }
+    }
 
     public var sideChat: InspectorSideChat? {
         if case .sideChat(let chat) = self { chat } else { nil }
@@ -47,6 +53,7 @@ public enum InspectorTabKind: Codable, Hashable, Sendable {
         case .preview: "Preview"
         case .browser: "Browser"
         case .tool(let tool): tool.title
+        case .thread: "Thread"
         case .sideChat: "Side Chat"
         case .launcher: "New Tab"
         }
@@ -60,6 +67,7 @@ public enum InspectorTabKind: Codable, Hashable, Sendable {
         case .preview: "rectangle.on.rectangle"
         case .browser: "globe"
         case .tool(let tool): tool == .run ? "play" : tool.icon
+        case .thread: "bubble.left"
         case .sideChat: "plus.bubble"
         case .launcher: "plus"
         }
@@ -403,6 +411,14 @@ extension InspectorPaneLayout where Item == InspectorPanelTab {
         guard let source = location(of: tabID), panes[source.pane].tabs[source.tab].kind.isClosable else { return }
         _ = panes[source.pane].removeTab(at: source.tab)
         removePaneIfEmpty(at: source.pane)
+    }
+
+    /// Keep restored tabs pointing at the provider's current session after an ID change.
+    public mutating func updateThreadID(_ sessionID: String, for tabID: UUID) {
+        guard let source = location(of: tabID),
+              let previous = panes[source.pane].tabs[source.tab].kind.threadID,
+              previous != sessionID else { return }
+        panes[source.pane].tabs[source.tab].kind = .thread(sessionID)
     }
 
     /// Records the hidden thread a side chat created with its first message.

@@ -2,6 +2,12 @@ import Foundation
 import RxCodeCore
 
 extension AppState {
+    func openThreadInInspector(_ id: String, paneID: UUID? = nil, in window: WindowState) {
+        window.inspectorLayout.tabs.open(.thread(resolveCurrentSessionId(id)), in: paneID)
+        window.inspectorExpanded = false
+        showRightSidebar = true
+    }
+
     func openWorkspaceConversations(in window: WindowState) {
         openConversation(.workspaceHistory, in: window)
     }
@@ -112,6 +118,13 @@ extension AppState {
         _ session: ChatSession, messages: [ChatMessage]? = nil, project: Project, inAgents: Bool, in window: WindowState
     ) {
         let cachedMessages = sessionStates[session.id]?.messages
+        if window.isInspectorThread {
+            window.selectedProject = project
+            window.draftQueues[session.id] = threadStore.loadQueue(sessionKey: session.id)
+            switchToSession(session, messages: messages ?? cachedMessages, in: window)
+            window.requestInputFocus = true
+            return
+        }
         selectProject(project, in: window)
         switchToSession(session, messages: messages ?? cachedMessages, in: window)
         revealConversation(project, inAgents: inAgents, in: window)

@@ -2692,6 +2692,9 @@
         }
       }
     },
+    "Discard Recording" : {
+
+    },
     "Dislike" : {
 
     },
@@ -3047,6 +3050,9 @@
           }
         }
       }
+    },
+    "Edit the transcribed text" : {
+
     },
     "Edit Value" : {
 
@@ -3425,6 +3431,9 @@
       }
     },
     "Finished computer use" : {
+
+    },
+    "Finishing…" : {
 
     },
     "First Page" : {
@@ -4596,6 +4605,12 @@
     "Messages sent to this agent’s inbox." : {
 
     },
+    "Microphone sound level" : {
+
+    },
+    "Microphone stopped" : {
+
+    },
     "Mini App" : {
 
     },
@@ -4904,6 +4919,9 @@
         }
       }
     },
+    "No speech detected" : {
+
+    },
     "No subject" : {
 
     },
@@ -4986,6 +5004,9 @@
         }
       }
     },
+    "On-device language availability depends on your device and installed dictation languages. Audio is never sent to a speech recognition server." : {
+
+    },
     "Open" : {
 
     },
@@ -5016,6 +5037,9 @@
 
     },
     "Open preview" : {
+
+    },
+    "Open System Settings" : {
 
     },
     "Open the plan to accept or reject" : {
@@ -5520,6 +5544,18 @@
     "Reassign" : {
 
     },
+    "Recognition Language" : {
+
+    },
+    "Recognition Language…" : {
+
+    },
+    "Recorded audio waveform" : {
+
+    },
+    "Recording duration" : {
+
+    },
     "Reduce permission prompts by scanning transcripts" : {
       "localizations" : {
         "en" : {
@@ -5797,6 +5833,9 @@
 
     },
     "Replying to" : {
+
+    },
+    "Requesting permission…" : {
 
     },
     "Reset" : {
@@ -6445,6 +6484,9 @@
         }
       }
     },
+    "Send Voice Message" : {
+
+    },
     "Senders will need the new token for future deliveries." : {
 
     },
@@ -7027,6 +7069,9 @@
 
     },
     "Stop" : {
+
+    },
+    "Stop Recording" : {
 
     },
     "Stop Review" : {
@@ -7787,6 +7832,9 @@
     "Use planner as host" : {
 
     },
+    "Use Text" : {
+
+    },
     "Use the Add menu or Shift-Tab to ask the agent for a read-only plan before edits begin." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -7968,6 +8016,15 @@
       }
     },
     "Voice (model default when empty)" : {
+
+    },
+    "Voice Input" : {
+
+    },
+    "Voice Input · Right-click to choose a language" : {
+
+    },
+    "Voice Input Unavailable" : {
 
     },
     "Waiting for answer" : {

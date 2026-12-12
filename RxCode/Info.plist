@@ -96,6 +96,16 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
+			<string>com.rxlab.rxcode.inspector-thread</string>
+			<key>UTTypeDescription</key>
+			<string>RxCode Saved Thread</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
 			<string>com.rxlab.rxcode.inspector-tab</string>
 			<key>UTTypeDescription</key>
 			<string>RxCode Inspector Tab</string>

@@ -6,6 +6,18 @@ import os
 
 extension ClaudeCodeServer {
 
+    nonisolated static func settingsForTurn(fastMode: Bool, hookSettingsPath: String?) throws -> URL {
+        var settings: [String: JSONValue] = [:]
+        if let hookSettingsPath {
+            let data = try Data(contentsOf: URL(fileURLWithPath: hookSettingsPath))
+            settings = try JSONDecoder().decode([String: JSONValue].self, from: data)
+        }
+        settings["fastMode"] = .bool(fastMode)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rxcode-turn-\(UUID()).json")
+        try JSONEncoder().encode(settings).write(to: url, options: .atomic)
+        return url
+    }
+
     // MARK: - Send (spawn + stream)
 
     /// Spawn the CLI and return a stream of parsed events.
@@ -23,6 +35,7 @@ extension ClaudeCodeServer {
         sessionId: String? = nil,
         model: String? = nil,
         effort: String? = nil,
+        fastMode: Bool? = nil,
         hookSettingsPath: String? = nil,
         mcpConfigPath: String? = nil,
         extraSystemPrompt: String? = nil,
@@ -48,8 +61,13 @@ extension ClaudeCodeServer {
                     return
                 }
 
-                // Spawn process (hops to ClaudeService actor for state)
+                // Keep the hook URL in a private file, never in command-line arguments.
+                var turnSettings: URL?
+                defer { if let turnSettings { try? FileManager.default.removeItem(at: turnSettings) } }
                 do {
+                    if let fastMode {
+                        turnSettings = try Self.settingsForTurn(fastMode: fastMode, hookSettingsPath: hookSettingsPath)
+                    }
                     try await self.spawnProcess(
                         streamId: streamId,
                         prompt: prompt,
@@ -58,7 +76,7 @@ extension ClaudeCodeServer {
                         sessionId: sessionId,
                         model: model,
                         effort: effort,
-                        hookSettingsPath: hookSettingsPath,
+                        hookSettingsPath: turnSettings?.path ?? hookSettingsPath,
                         mcpConfigPath: mcpConfigPath,
                         extraSystemPrompt: extraSystemPrompt,
                         permissionMode: permissionMode,

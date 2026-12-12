@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @MainActor
@@ -38,6 +39,17 @@ final class InspectorSplitTests: XCTestCase {
                 projects[0]["lastAgentProvider"] = "claudeCode"
                 projects[0]["lastModel"] = "opus"
                 projects[0]["effortsByModel"] = ["claudeCode:opus": "high"]
+                let client: [String: Any] = [
+                    "id": "sample", "displayName": "Sample ACP", "enabled": true,
+                    "launch": ["binary": ["path": "/usr/bin/true", "args": [], "env": [:]]],
+                    "models": ["Expert", "Basic"], "extraArgs": [], "extraEnv": [:],
+                    "thinkingLevelsByModel": [
+                        "Expert": [["id": "quick", "displayName": "Quick"], ["id": "deep", "displayName": "Deep"]],
+                        "Basic": []
+                    ]
+                ]
+                try JSONSerialization.data(withJSONObject: [client])
+                    .write(to: workspaceDirectory.appendingPathComponent("acp_clients.json"))
             }
             try JSONSerialization.data(withJSONObject: projects).write(to: workspaceDirectory.appending(path: "projects.json"))
         }
@@ -52,6 +64,10 @@ final class InspectorSplitTests: XCTestCase {
         ]
         if composerFixture {
             // SDK thinking levels are available without an installed or signed-in CLI.
+            app.launchEnvironment["RXCODE_UI_TEST_COMPOSER_CATALOG"] = """
+            {"models":[{"slug":"gpt-6.3-astra","service_tiers":[{"id":"priority"}],
+            "supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"ultra"}]}]}
+            """
             app.launchArguments += [
                 "-UseAgentSDK", "YES",
                 "-workspace.\(workspace).selectedAgentProvider", "claudeCode",
@@ -91,18 +107,6 @@ final class InspectorSplitTests: XCTestCase {
         let app = try launchInspector(project: project, composerFixture: true)
         let window = app.windows.firstMatch
         let input = app.textViews["chat-input-text-view"]
-        if !input.waitForExistence(timeout: 3) {
-            let projectRow = app.scrollViews.containing(.button, identifier: "Show all chats")
-                .firstMatch.staticTexts["Branch Test"]
-            if !projectRow.exists {
-                (app.buttons["Toggle Sidebar"].exists ? app.buttons["Toggle Sidebar"] : app.buttons["Show Sidebar"]).click()
-            }
-            XCTAssertTrue(projectRow.waitForExistence(timeout: 10))
-            projectRow.rightClick()
-            let newChat = window.menuItems["square.and.pencil"]
-            XCTAssertTrue(newChat.waitForExistence(timeout: 5))
-            newChat.click()
-        }
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.click()
         app.typeText("Draft message")
@@ -114,38 +118,121 @@ final class InspectorSplitTests: XCTestCase {
 
         let permissions = control("permission-mode-menu")
         let model = control("provider-model-menu")
-        let thinking = control("effort-menu")
+        let slider = control("composer-effort-slider")
+        let chooseModel = control("composer-choose-model")
+
+        func capture(_ element: XCUIElement, _ name: String) {
+            guard ProcessInfo.processInfo.environment["RXCODE_COMPOSER_SCREENSHOTS"] == "1" else { return }
+            // Capture the display hosting the composer, including the separate popover window.
+            let frame = element.elementType == .window ? window.frame : element.frame.union(model.frame)
+            guard let main = NSScreen.screens.first else { return }
+            let center = CGPoint(x: frame.midX, y: main.frame.maxY - frame.midY)
+            guard let index = NSScreen.screens.firstIndex(where: { $0.frame.contains(center) }),
+                  XCUIScreen.screens.indices.contains(index) else { return }
+            let screen = NSScreen.screens[index]
+            let local = frame.offsetBy(dx: -screen.frame.minX, dy: screen.frame.maxY - main.frame.maxY)
+            let scale = screen.backingScaleFactor
+            let rect = local.applying(CGAffineTransform(scaleX: scale, y: scale))
+            let image = XCUIScreen.screens[index].screenshot().image
+            guard let crop = image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.cropping(to: rect) else { return }
+            let screenshot = XCTAttachment(image: NSImage(cgImage: crop, size: frame.size))
+            screenshot.name = name
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+        }
 
         func verifyComposerAndCapture(_ name: String) {
-            XCTAssertTrue(thinking.waitForExistence(timeout: 10))
-            if ProcessInfo.processInfo.environment["RXCODE_COMPOSER_SCREENSHOTS"] == "1" {
-                let screenshot = XCTAttachment(screenshot: window.screenshot())
-                screenshot.name = name
-                screenshot.lifetime = .keepAlways
-                add(screenshot)
-            }
+            XCTAssertTrue(model.waitForExistence(timeout: 10))
+            XCTAssertFalse(control("effort-menu").exists)
+            capture(window, name)
 
-            for element in [model, thinking, permissions, send] {
+            for element in [model, send] {
                 XCTAssertTrue(element.isHittable, "\(element)")
                 XCTAssertGreaterThanOrEqual(element.frame.minX, input.frame.minX - 2)
                 XCTAssertLessThanOrEqual(element.frame.maxX, input.frame.maxX + 2)
             }
-            XCTAssertLessThan(model.frame.maxX, thinking.frame.minX)
-            XCTAssertLessThan(thinking.frame.maxX, send.frame.minX)
+            XCTAssertLessThan(model.frame.maxX, send.frame.minX)
             // The permission menu lives in the context footer docked under the input.
+            let footer = control("composer-context-footer")
+            XCTAssertTrue(permissions.isHittable)
+            XCTAssertTrue(footer.frame.contains(permissions.frame))
             XCTAssertGreaterThan(permissions.frame.minY, input.frame.maxY)
             XCTAssertEqual(input.value as? String, "Draft message")
         }
 
         verifyComposerAndCapture("Compact Composer")
+        XCTAssertLessThan(send.frame.maxX, control("inspector-pane").frame.minX)
         let compactWidth = input.frame.width
 
+        func expectSelection(_ text: String) {
+            let matches = NSPredicate(format: "value CONTAINS[c] %@", text)
+            wait(for: [XCTNSPredicateExpectation(predicate: matches, object: model)], timeout: 5)
+        }
+        expectSelection("High")
         model.click()
-        let opusOption = window.menuItems
-            .matching(NSPredicate(format: "label CONTAINS[c] %@", "Opus")).firstMatch
-        XCTAssertTrue(opusOption.waitForExistence(timeout: 5))
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        capture(app.popovers.firstMatch, "High")
+        let center = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.click(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
+        expectSelection("Max")
+        capture(app.popovers.firstMatch, "Thinking level")
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).click()
+        expectSelection("Low")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        expectSelection("Medium")
+
+        chooseModel.click()
+        let sonnet = control("composer-model-claudeCode:sonnet")
+        XCTAssertTrue(sonnet.waitForExistence(timeout: 5))
+        capture(app.popovers.firstMatch, "Select model")
+        sonnet.click()
+        expectSelection("Sonnet")
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        chooseModel.click()
+        control("composer-model-claudeCode:opus").click()
+        expectSelection("Medium")
+        control("composer-effort-reset").click()
+        expectSelection("Agent default")
+        chooseModel.click()
+        let list = app.popovers.firstMatch.scrollViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        list.scroll(byDeltaX: 0, deltaY: -600)
+        let codex = control("composer-model-codex:gpt-6.3-astra")
+        XCTAssertTrue(codex.waitForExistence(timeout: 5))
+        codex.click()
+        let fast = control("composer-fast-mode")
+        XCTAssertTrue(fast.waitForExistence(timeout: 5))
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).click()
+        expectSelection("Ultra")
+        fast.click()
+        expectSelection("Fast")
+        expectSelection("Ultra")
+        capture(app.popovers.firstMatch, "Codex Fast")
+        fast.click()
+        expectSelection("Ultra")
+        XCTAssertFalse((model.value as? String ?? "").contains("Fast"))
+        chooseModel.click()
+        let expert = control("composer-model-acp:sample::Expert")
+        XCTAssertTrue(expert.waitForExistence(timeout: 5))
+        expert.click()
+        expectSelection("Expert")
+        XCTAssertFalse(fast.exists)
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).click()
+        expectSelection("Quick")
+        capture(app.popovers.firstMatch, "ACP Quick")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        expectSelection("Deep")
+        capture(app.popovers.firstMatch, "ACP Deep")
+        chooseModel.click()
+        control("composer-model-acp:sample::Basic").click()
+        expectSelection("Basic")
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 5))
+        model.click()
+        XCTAssertTrue(expert.waitForExistence(timeout: 5))
+        XCTAssertFalse(slider.exists)
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(opusOption.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(expert.waitForNonExistence(timeout: 5))
 
         app.buttons["Hide inspector"].click()
         let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in input.frame.width > compactWidth },

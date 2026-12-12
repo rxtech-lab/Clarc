@@ -39,7 +39,7 @@ extension CodexAppServer {
         return params
     }
 
-    nonisolated func turnParams(threadId: String, prompt: String, images: [BackendSendRequest.Image] = [], cwd: String, model: String?, permissionMode: PermissionMode, planMode: Bool) -> [String: JSONValue] {
+    nonisolated func turnParams(threadId: String, prompt: String, images: [BackendSendRequest.Image] = [], cwd: String, model: String?, permissionMode: PermissionMode, planMode: Bool, fastMode: Bool? = nil) -> [String: JSONValue] {
         var params: [String: JSONValue] = [
             "threadId": .string(threadId),
             "cwd": .string(cwd),
@@ -48,6 +48,7 @@ extension CodexAppServer {
             ] + images.map(\.codexInput))
         ]
         if let model { params["model"] = .string(model) }
+        if let fastMode { params["serviceTierForTurn"] = .string(fastMode ? "priority" : "default") }
         params["approvalPolicy"] = .string(Self.codexApprovalPolicy(permissionMode: permissionMode, planMode: planMode))
         params["sandboxPolicy"] = Self.codexSandboxPolicy(permissionMode: permissionMode, planMode: planMode)
         params["approvalsReviewer"] = .string(Self.codexApprovalsReviewer(permissionMode: permissionMode, planMode: planMode))

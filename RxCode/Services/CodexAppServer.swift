@@ -58,6 +58,7 @@ actor CodexAppServer {
         subsystem: Bundle.main.bundleIdentifier ?? "com.claudework",
         category: "CodexAppServer"
     )
+    private(set) var modelFastModeDefaults: [String: Bool] = [:]
     private(set) var modelReasoningLevels: [String: [ReasoningLevel]] = [:]
     var running: [UUID: RunningProcess] = [:]
     /// Thread + turn id for each stream whose turn is currently accepting
@@ -217,6 +218,7 @@ actor CodexAppServer {
         cwd: String,
         threadId: String?,
         model: String?,
+        fastMode: Bool? = nil,
         permissionMode: PermissionMode,
         planMode: Bool,
         isEphemeral: Bool = false,
@@ -239,6 +241,7 @@ actor CodexAppServer {
                     cwd: cwd,
                     threadId: threadId,
                     model: model,
+                    fastMode: fastMode,
                     permissionMode: permissionMode,
                     planMode: planMode,
                     isEphemeral: isEphemeral,
@@ -305,10 +308,24 @@ extension CodexAppServer: AgentBackend {
         guard let binary = await findCodexBinary(),
               let output = try? await runShellCommand(binary, arguments: ["debug", "models"]),
               let catalog = Self.decodeJSONValue(output) else { return [] }
+        modelFastModeDefaults = Self.fastModeDefaults(fromCatalog: catalog)
         let entries = Self.reasoningLevels(fromCatalog: catalog)
         modelReasoningLevels = Dictionary(entries, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         return entries.flatMap { $0.1 }.filter { seen.insert($0.id).inserted }
+    }
+
+    static func fastModeDefaults(fromCatalog catalog: JSONValue) -> [String: Bool] {
+        var result: [String: Bool] = [:]
+        for model in catalog["models"]?.arrayValue ?? [] {
+            guard let id = model["slug"]?.stringValue, !id.isEmpty,
+                  model["visibility"]?.stringValue != "hidden" else { continue }
+            let tiers = model["service_tiers"]?.arrayValue
+            let supported = tiers?.contains { $0["id"]?.stringValue == "priority" }
+                ?? (model["additional_speed_tiers"]?.arrayValue?.contains(.string("fast")) == true)
+            if supported { result[id] = model["default_service_tier"]?.stringValue == "priority" }
+        }
+        return result
     }
 
     static func reasoningLevels(fromCatalog catalog: JSONValue) -> [(String, [ReasoningLevel])] {
@@ -364,6 +381,7 @@ extension CodexAppServer: AgentBackend {
             cwd: request.cwd,
             threadId: request.sessionId,
             model: request.model,
+            fastMode: request.fastMode,
             permissionMode: request.permissionMode,
             planMode: request.planMode,
             isEphemeral: request.isEphemeral,

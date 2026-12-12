@@ -5,6 +5,7 @@ import SwiftUI
 struct FlowcyEarlierChatView: View {
     @Environment(FlowcyAgentState.self) private var agent
     let conversation: FlowcyConversation
+    let onCloudChatChange: (CloudConversation?) -> Void
     @State private var choosesContact = false
     @State private var selectedConversation: CloudConversation?
     @State private var newConversation: CloudConversation?
@@ -66,6 +67,7 @@ struct FlowcyEarlierChatView: View {
             .navigationDestination(item: $newConversation) {
                 FlowcyCloudChatView(conversation: $0)
             }
+            .onChange(of: newConversation) { _, chat in onCloudChatChange(chat) }
     }
 
     private var transcriptItems: [ChatTranscriptListItem] {

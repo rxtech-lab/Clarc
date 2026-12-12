@@ -1,11 +1,73 @@
 import AppKit
 import Foundation
 import RxCodeCore
+import RxAgentProcess
 import os
 
 // MARK: - Discovery & Environment
 
 extension ClaudeCodeServer {
+
+    // The SDK's model options omit the effort metadata in the CLI's initialize reply.
+    struct ModelCatalog: Sendable {
+        let models: [AgentModel]
+        let efforts: [String: [String]]
+        let fastModeDefaults: [String: Bool]
+
+        nonisolated init?(line: String) {
+            guard let frame = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)),
+                  frame["type"]?.stringValue == "control_response",
+                  let response = frame["response"], response["request_id"]?.stringValue == "rxcode-models",
+                  let entries = response["response"]?["models"]?.arrayValue, !entries.isEmpty else { return nil }
+            var models: [AgentModel] = []
+            var fastModes: [String: Bool] = [:]
+            var efforts: [String: [String]] = [:]
+            for entry in entries {
+                guard let id = entry["value"]?.stringValue, !id.isEmpty else { continue }
+                if entry["supportsFastMode"]?.boolValue == true { fastModes[id] = false }
+                if entry["supportsEffort"]?.boolValue == false {
+                    efforts[id] = []
+                } else if let levels = entry["supportedEffortLevels"]?.arrayValue {
+                    efforts[id] = levels.compactMap(\.stringValue)
+                }
+                guard id != "default" else { continue }
+                models.append(AgentModel(provider: .claudeCode, id: id,
+                                         displayName: entry["displayName"]?.stringValue ?? id,
+                                         description: entry["description"]?.stringValue ?? ""))
+            }
+            self.models = models
+            self.fastModeDefaults = fastModes
+            self.efforts = efforts
+        }
+    }
+
+    func modelCatalog(binary: String) async -> ModelCatalog? {
+        guard let process = try? ManagedProcess.launch(
+            executable: binary,
+            arguments: ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                        "--no-session-persistence", "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#],
+            environment: await resolvedEnvironment(), workingDirectory: FileManager.default.temporaryDirectory.path
+        ) else { return nil }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(10))
+            await process.terminate()
+        }
+        defer { timeout.cancel() }
+        let lines = process.stdoutLines()
+        let request = #"{"type":"control_request","request_id":"rxcode-models","request":{"subtype":"initialize"}}"#
+        var result: ModelCatalog?
+        do {
+            try process.write(line: request)
+            for await line in lines {
+                result = ModelCatalog(line: line)
+                if result != nil { break }
+            }
+        } catch {
+            logger.debug("Claude model discovery failed: \(error.localizedDescription)")
+        }
+        await process.terminate()
+        return result
+    }
 
     // MARK: - Shell PATH Resolution
 

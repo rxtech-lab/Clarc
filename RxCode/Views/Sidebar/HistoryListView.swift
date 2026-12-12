@@ -1,3 +1,4 @@
+import AppKit
 import RxCodeCore
 import SwiftUI
 
@@ -5,6 +6,7 @@ struct HistoryListView: View {
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var windowState
     @Environment(\.openWindow) private var openWindow
+    var onOpenInInspector: (() -> Void)? = nil
     var scopedProjectId: UUID? = nil
     /// Selecting a row opens the thread in the Agents conversation pane.
     var opensInAgents = false
@@ -246,6 +248,9 @@ struct HistoryListView: View {
         Binding<String?>(
             get: { appState.historyRowID(for: appState.currentSession(in: windowState)?.id) },
             set: { id in
+                // A native List can select on mouse down, before it knows whether
+                // the user is starting a drag. The row handles completed clicks.
+                guard NSApp.currentEvent?.type == .keyDown else { return }
                 // List can write its selection while leaving the conversation pane.
                 guard !opensInAgents || windowState.generalRoute == .agents && windowState.showsWorkspaceConversation else { return }
                 if let id {
@@ -274,13 +279,16 @@ struct HistoryListView: View {
         }
         .task(id: session.id) { await appState.loadLegacyTurnOutcome(for: session.summary) }
         .accessibilityIdentifier("history-thread-\(session.id)")
-        .onLongPressGesture(minimumDuration: 0, maximumDistance: 10, pressing: { pressing in
-            if pressing {
-                appState.selectSession(id: session.id, inAgents: opensInAgents, in: windowState)
-                onSelectSession?()
-            }
-        }, perform: {})
-        .contextMenu {
+        .contentShape(Rectangle())
+        .onTapGesture {
+            appState.selectSession(id: session.id, inAgents: opensInAgents, in: windowState)
+            onSelectSession?()
+        }
+        .accessibilityAction {
+            appState.selectSession(id: session.id, inAgents: opensInAgents, in: windowState)
+            onSelectSession?()
+        }
+        .threadContextMenu(for: session.id, onOpenInInspector: onOpenInInspector) {
             let summary = session.summary
             let linkedTask = appState.linkedTask(forSessionId: summary.id, projectId: summary.projectId)
 

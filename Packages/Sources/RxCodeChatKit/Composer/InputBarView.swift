@@ -122,6 +122,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     init(
         windowState: WindowState,
         chatBridge: ChatBridge,
+        voice: ComposerVoiceSession = ComposerVoiceSession(),
         accessory: Accessory,
         @ViewBuilder topAccessory: () -> TopAccessory
     ) {
@@ -129,6 +130,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
         self.footerAccessory = nil
         self.accessory = accessory
         self.topAccessory = topAccessory()
+        _voice = State(initialValue: voice)
         self.injectedChatBridge = chatBridge
         self.injectedWindowState = windowState
     }

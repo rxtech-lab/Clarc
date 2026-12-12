@@ -127,7 +127,7 @@ struct RecentChatsSuggestionList: View {
         }
         .buttonStyle(.plain)
         .hoverHighlight()
-        .contextMenu {
+        .threadContextMenu(for: summary.id) {
             let chatSession = summary.makeSession()
 
             Button {

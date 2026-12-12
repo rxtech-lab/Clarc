@@ -14,6 +14,15 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
         (name: "Nova", slug: "nova", bio: "Research and source review", avatarStatus: "none"),
         (name: "Sage", slug: "sage", bio: "Planning and follow-up", avatarStatus: "failed")
     ]
+
+    private static func directConversation(id: String, name: String) -> [String: Any] {
+        [
+            "id": "direct-\(id)", "kind": "direct", "lastSeq": 0, "lastReadSeq": 0,
+            "maxExchangeTurns": 6, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+            "members": [["memberType": "agent", "memberId": id, "name": name,
+                         "memberKey": "agent:\(id)", "role": "member"]]
+        ]
+    }
     nonisolated(unsafe) private static var eventSettings: [String: Any] = [
         "sources": ["github_pull_request", "webhook"], "intervalMinutes": 15,
         "autoReplyToEmail": false, "hasWebhookToken": true
@@ -80,7 +89,9 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                 "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
             ]]
             if let group = Self.testGroup { groups.append(group) }
-            object = ["contacts": contacts + Self.createdAgents, "directConversations": [], "groups": groups]
+            if ProcessInfo.processInfo.arguments.contains("-uitest-hide-cloud-groups") { groups = [] }
+            object = ["contacts": contacts + Self.createdAgents,
+                      "directConversations": [Self.directConversation(id: "nova", name: "Nova")], "groups": groups]
         } else if path == "/api/v1/agent/cloud/conversations/groups", request.httpMethod == "POST" {
             let body = requestBody()
             let ids = body["agentIds"] as? [String] ?? []
@@ -200,12 +211,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                   let id = requestBody()["agentId"] as? String,
                   let name = Self.agents.first(where: { $0.slug == id })?.name
                     ?? (Self.createdAgents.first(where: { $0["id"] as? String == id })?["name"] as? String) {
-            object = ["conversation": [
-                "id": "direct-\(id)", "kind": "direct", "lastSeq": 0, "lastReadSeq": 0,
-                "maxExchangeTurns": 6, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
-                "members": [["memberType": "agent", "memberId": id, "name": name,
-                             "memberKey": "agent:\(id)", "role": "member"]]
-            ]]
+            object = ["conversation": Self.directConversation(id: id, name: name)]
         } else if path.hasPrefix("/api/v1/agent/cloud/conversations/direct-"), path.hasSuffix("/messages") {
             object = ["messages": [], "lastSeq": 0]
         } else if path == "/api/v1/agent/models" {
