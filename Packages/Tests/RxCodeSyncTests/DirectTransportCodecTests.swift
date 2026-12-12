@@ -1,5 +1,7 @@
 import Foundation
 import CryptoKit
+import ImageIO
+import RxCodeCore
 import Testing
 @testable import RxCodeSync
 
@@ -8,22 +10,78 @@ import Testing
 /// link carries exactly the same E2E-sealed bytes as the relay.
 @Suite("Direct transport wire format")
 struct DirectTransportCodecTests {
+    @Test("Detailed agent portraits shrink to fit the encrypted push without losing message text")
+    func resizedAgentPortrait() throws {
+        let desktop = Curve25519.KeyAgreement.PrivateKey()
+        let phone = Curve25519.KeyAgreement.PrivateKey()
+        let context = try #require(CGContext(
+            data: nil, width: 48, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        for y in 0..<48 {
+            for x in 0..<48 {
+                let value = CGFloat((x * 17 + y * 23 + x * y) % 101) / 100
+                context.setFillColor(red: value, green: 1 - value, blue: value, alpha: value)
+                context.fill(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        let image = try #require(context.makeImage())
+        let webP = try #require(WebPEncoder.encode(image, quality: 75))
+        #expect(webP.count > 680)
+        let payload = NotificationPayload(
+            kind: .responseComplete, title: "Scout", body: String(repeating: "Ready. ", count: 20),
+            sessionID: "agent-chat", projectID: UUID(), notificationID: UUID(),
+            agentAvatar: NotificationAgentAvatar(name: "Scout", webP: webP)
+        )
+        for limit in [3_900, 1_900] {
+            let push = try APNsCrypto.pushEnvelope(
+                for: payload, sender: desktop, recipient: phone.publicKey, maximumEnvelopeBytes: limit
+            )
+            #expect(push.utf8.count <= limit)
+            let raw = try #require(Data(base64Encoded: push))
+            let sealed = try JSONDecoder().decode(EncryptedAlert.self, from: raw)
+            let opened = try APNsCrypto.open(envelope: sealed, recipient: phone, sender: desktop.publicKey)
+            #expect(opened.body == payload.body)
+            #expect(opened.projectID == payload.projectID)
+            let avatar = try #require(opened.agentAvatar)
+            #expect(avatar.name == "Scout")
+            let source = try #require(CGImageSourceCreateWithData(avatar.webP as CFData, nil))
+            let thumbnail = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            #expect(thumbnail.width < image.width)
+        }
+    }
+
     @Test("Each reply keeps its text and separate identity through encrypted push delivery")
     func agentReplyAlertRoundTrip() throws {
         let desktop = Curve25519.KeyAgreement.PrivateKey()
         let phone = Curve25519.KeyAgreement.PrivateKey()
+        let avatar = NotificationAgentAvatar(name: "Scout", webP: Data(repeating: 0xAC, count: 320))
+        let projectID = UUID()
         let first = UUID()
         let second = UUID()
         for (id, body) in [(first, "**Ready.**"), (second, "`swift test` passed.")] {
-            let alert = AlertPlaintext(title: "Scout", body: body, sessionID: "agent-chat", notificationID: id)
-            let sealed = try APNsCrypto.seal(plaintext: alert, sender: desktop, recipient: phone.publicKey)
-            let opened = try APNsCrypto.open(envelope: sealed, recipient: phone, sender: desktop.publicKey)
-            #expect(opened.notificationID == id)
-            #expect(opened.sessionID == "agent-chat")
-            #expect(opened.body == body)
+            let payload = NotificationPayload(
+                kind: .responseComplete, title: "Scout", body: body, sessionID: "agent-chat",
+                projectID: projectID, notificationID: id, agentAvatar: avatar
+            )
+            for (limit, expectedAvatar) in [(1_900, Optional(avatar)), (700, nil)] {
+                let push = try APNsCrypto.pushEnvelope(
+                    for: payload, sender: desktop, recipient: phone.publicKey, maximumEnvelopeBytes: limit
+                )
+                #expect(push.utf8.count <= limit)
+                let raw = try #require(Data(base64Encoded: push))
+                let sealed = try JSONDecoder().decode(EncryptedAlert.self, from: raw)
+                let opened = try APNsCrypto.open(envelope: sealed, recipient: phone, sender: desktop.publicKey)
+                #expect(opened.agentAvatar == expectedAvatar)
+                #expect(opened.notificationID == id)
+                #expect(opened.sessionID == "agent-chat")
+                #expect(opened.projectID == projectID)
+                #expect(opened.body == body)
+            }
         }
         let legacy = try JSONDecoder().decode(AlertPlaintext.self, from: Data(#"{"title":"Scout","body":"Ready"}"#.utf8))
         #expect(legacy.notificationID == nil)
+        #expect(legacy.agentAvatar == nil)
     }
 
     @Test("ice candidates payload round trips through Payload")

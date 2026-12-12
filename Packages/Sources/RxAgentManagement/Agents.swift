@@ -35,10 +35,10 @@ public enum AgentCapacity: String, CaseIterable, Codable, Sendable, Identifiable
 
     public static let localDefaults: [Self] = [
         .chat, .editAgent, .voiceChat, .remoteDesktop, .subagents, .activity, .memory,
-        .schedules, .events, .messages, .clearMessages, .deleteAgent
+        .schedules, .events, .email, .messages, .clearMessages, .deleteAgent
     ]
     public static let legacyCloud: [Self] = [
-        .chat, .editAgent, .setup, .memory, .schedules, .notebook, .email, .mcp, .stop, .clearMessages
+        .chat, .editAgent, .setup, .memory, .schedules, .events, .notebook, .email, .mcp, .stop, .clearMessages
     ]
 }
 
@@ -83,6 +83,7 @@ public enum AvatarPose: String, Sendable { case idle, working, waiting, celebrat
 
 /// The atlas may represent one fixed row or an animation spanning multiple rows.
 public enum AvatarAsset: Sendable {
+    case live2D(Live2DPreview)
     case portrait(CGImage)
     case frames([CGImage], interval: Double)
     case atlas(CGImage, columns: Int, rows: Int, row: Int?, count: Int, interval: Double)

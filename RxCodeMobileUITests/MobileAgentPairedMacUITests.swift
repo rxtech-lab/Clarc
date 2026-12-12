@@ -63,7 +63,6 @@ final class MobileAgentPairedMacUITests: XCTestCase {
         XCTAssertTrue(agentTab.waitForExistence(timeout: 15))
         agentTab.tap()
 
-        let assistantPicker = app.buttons["assistant-picker"]
         let deskAgent = app.buttons[first.name]
         XCTAssertTrue(deskAgent.waitForExistence(timeout: 15))
         deskAgent.tap()
@@ -95,7 +94,7 @@ final class MobileAgentPairedMacUITests: XCTestCase {
         XCTAssertTrue(studioAgent.waitForExistence(timeout: 15))
         studioAgent.tap()
         XCTAssertTrue(actions.waitForExistence(timeout: 10))
-        XCTAssertEqual(assistantPicker.value as? String, second.name)
+        XCTAssertEqual(actions.value as? String, second.name)
 
         actions.tap()
         XCTAssertTrue(computers.waitForExistence(timeout: 5))

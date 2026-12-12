@@ -3,163 +3,134 @@ import XCTest
 @testable import RxCodeCore
 
 final class InspectorLayoutTests: XCTestCase {
-    func testEveryDestinationCanSplitAndRejoinWithoutChangingToolOrBrowserSessions() throws {
-        for mode in InspectorMode.allCases {
-            var layout = InspectorLayout(selected: mode, tool: .run)
-            let original = layout.destinations.focusedPaneID
-            let browser = layout.browserID
-            let tools = layout.tools
-
-            layout.destinations.split(mode, beside: original, edge: .below)
-            XCTAssertEqual(layout.destinations.panes.map(\.tabs), [InspectorMode.allCases.filter { $0 != mode }, [mode]])
-            let split = layout.destinations.focusedPaneID
-            XCTAssertEqual(layout.mode, mode)
-            XCTAssertFalse(layout.destinations.canSplit(mode, beside: split))
-
-            let neighbor = try XCTUnwrap(layout.destinations.panes[0].selectedTab)
-            layout.mode = neighbor
-            XCTAssertEqual(layout.destinations.focusedPaneID, original)
-            layout.mode = mode
-            XCTAssertEqual(layout.destinations.focusedPaneID, split)
-            XCTAssertEqual(InspectorLayout.restore(from: try JSONEncoder().encode(layout)), layout)
-
-            layout.destinations.move(mode, to: original, before: neighbor)
-            XCTAssertEqual(layout.destinations.panes.map(\.id), [original])
-            XCTAssertEqual(layout.destinations.tabIDs, Set(InspectorMode.allCases))
-            XCTAssertEqual(layout.mode, mode)
-            XCTAssertEqual(layout.tools, tools)
-            XCTAssertEqual(layout.browserID, browser)
-        }
+    func testDefaultLayoutHasOnlyTheFixedChangesTab() throws {
+        let layout = InspectorLayout()
+        XCTAssertEqual(layout.tabs.allTabs.map(\.kind), [.changes])
+        XCTAssertEqual(layout.selection, .changes)
     }
 
-    func testReorderingAndSplittingDestinationsKeepsTheNeighborSelected() throws {
+    func testChangesTabCannotBeClosed() throws {
+        var layout = InspectorLayout()
+        let changes = try XCTUnwrap(layout.tabs.selectedTab)
+        layout.tabs.close(changes.id)
+        XCTAssertEqual(layout.tabs.allTabs.map(\.kind), [.changes])
+        XCTAssertFalse(InspectorTabKind.changes.isClosable)
+    }
+
+    func testRevealReusesSingletonsAndOpensTheRest() throws {
+        var layout = InspectorLayout()
+        let browser = layout.tabs.reveal(.browser)
+        XCTAssertEqual(layout.tabs.reveal(.browser), browser)
+        XCTAssertEqual(layout.tabs.open(.browser), browser)
+
+        let terminal = layout.tabs.open(.tool(.terminal))
+        let second = layout.tabs.open(.tool(.terminal))
+        XCTAssertNotEqual(terminal, second)
+        XCTAssertEqual(layout.selection, .tool(.terminal))
+        XCTAssertEqual(layout.tabs.allTabs.map(\.kind), [.changes, .browser, .tool(.terminal), .tool(.terminal)])
+    }
+
+    func testNewTabsOpenAfterTheSelectedTab() throws {
+        var layout = InspectorLayout()
+        let changes = try XCTUnwrap(layout.tabs.selectedTab?.id)
+        layout.tabs.open(.preview)
+        layout.tabs.select(changes)
+        layout.tabs.open(.launcher)
+        XCTAssertEqual(layout.tabs.allTabs.map(\.kind), [.changes, .launcher, .preview])
+        XCTAssertEqual(layout.selection, .launcher)
+    }
+
+    func testLauncherBecomesTheChosenTabOrRevealsAnOpenSingleton() throws {
+        var layout = InspectorLayout()
+        let launcher = layout.tabs.open(.launcher)
+        XCTAssertEqual(layout.tabs.replace(launcher, with: .tool(.run)), launcher)
+        XCTAssertEqual(layout.tabs.tab(launcher)?.kind, .tool(.run))
+
+        let second = layout.tabs.open(.launcher)
+        XCTAssertEqual(layout.tabs.replace(second, with: .tool(.run)), launcher)
+        XCTAssertNil(layout.tabs.tab(second))
+        XCTAssertEqual(layout.tabs.allTabs.map(\.kind), [.changes, .tool(.run)])
+    }
+
+    func testClosingATabSelectsTheTabBeforeIt() throws {
+        var layout = InspectorLayout()
+        layout.tabs.open(.preview)
+        let browser = layout.tabs.open(.browser)
+        layout.tabs.close(browser)
+        XCTAssertEqual(layout.selection, .preview)
+    }
+
+    func testSavedThreadsStaySeparateFromSideChatsAndReuseTabsAcrossPanes() throws {
+        var layout = InspectorLayout()
+        let original = layout.tabs.focusedPaneID
+        let saved = layout.tabs.open(.thread("a"))
+        layout.tabs.split(saved, beside: original, edge: .below)
+        let other = layout.tabs.open(.thread("b"), in: original)
+        XCTAssertNotEqual(saved, other)
+        XCTAssertEqual(layout.tabs.open(.thread("a"), in: original), saved)
+        XCTAssertNotEqual(layout.tabs.focusedPaneID, original)
+
+        let side = layout.tabs.revealSideChat(for: "a")
+        XCTAssertNotEqual(saved, side)
+        layout.tabs.selectVisibleTabs { $0.sideChat == nil }
+        XCTAssertEqual(layout.tabs.selectedTab?.id, saved)
+        layout.tabs.updateThreadID("resolved", for: saved)
+        XCTAssertEqual(layout.tabs.open(.thread("resolved")), saved)
+        XCTAssertEqual(InspectorLayout.restore(from: try JSONEncoder().encode(layout)), layout)
+        layout.tabs.close(saved)
+        XCTAssertNil(layout.tabs.tab(saved))
+        XCTAssertEqual(layout.tabs.tab(other)?.kind, .thread("b"))
+    }
+
+    func testSideChatsBindToTheirThreadAndRecordTheirSession() throws {
+        var layout = InspectorLayout()
+        let first = layout.tabs.revealSideChat(for: "main-a")
+        XCTAssertEqual(layout.tabs.revealSideChat(for: "main-a"), first)
+        layout.tabs.setSideChatSession("side-1", for: first)
+        XCTAssertEqual(layout.tabs.tab(first)?.kind.sideChat, InspectorSideChat(parentSessionID: "main-a", sessionID: "side-1"))
+
+        let other = layout.tabs.revealSideChat(for: "main-b")
+        XCTAssertNotEqual(other, first)
+        layout.tabs.select(first)
+        layout.tabs.selectVisibleTabs { $0.sideChat.map { $0.parentSessionID == "main-b" } ?? true }
+        XCTAssertEqual(layout.tabs.selectedTab?.id, other)
+        layout.tabs.selectVisibleTabs { $0.sideChat == nil }
+        XCTAssertEqual(layout.selection, .changes)
+    }
+
+    func testTabsSplitAndRoundTrip() throws {
         var layout = InspectorLayout(selected: .browser)
-        let original = layout.destinations.focusedPaneID
-        layout.destinations.move(.preview, to: original, before: .changes)
-        XCTAssertEqual(layout.destinations.panes[0].tabs, [.preview, .changes, .inspector, .browser])
-        XCTAssertEqual(layout.mode, .browser)
-
-        layout.destinations.split(.preview, beside: original, edge: .above)
-        let preview = layout.destinations.focusedPaneID
-        layout.destinations.split(.changes, beside: preview, edge: .below)
-        let changes = layout.destinations.focusedPaneID
-        XCTAssertEqual(layout.destinations.panes.compactMap(\.selectedTab), [.preview, .changes, .browser])
-        layout.destinations.split(.preview, beside: original, edge: .below)
-        XCTAssertEqual(layout.destinations.panes.map(\.id), [changes, original, preview])
-        XCTAssertEqual(layout.destinations.focusedPaneID, preview)
-    }
-
-    func testFixedDestinationLayoutMigratesWithoutLosingNestedSplitsOrBrowserHistoryKeys() throws {
-        var fixed = InspectorLayout(selected: .preview, tool: .run)
-        let run = try XCTUnwrap(fixed.tools.selectedTab)
-        fixed.tools.split(run.id, beside: fixed.tools.focusedPaneID, edge: .below)
-        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(fixed)) as? [String: Any])
-        saved.removeValue(forKey: "destinations")
-        saved["review"] = "Branch"
-        let oldBrowser = UUID()
-        saved["previousBrowserIDs"] = [oldBrowser.uuidString]
-
-        let restored = try XCTUnwrap(InspectorLayout.restore(from: JSONSerialization.data(withJSONObject: saved)))
-        XCTAssertEqual(restored.destinations.panes.map(\.tabs), [InspectorMode.allCases])
-        XCTAssertEqual(restored.mode, .preview)
-        XCTAssertEqual(restored.tools, fixed.tools)
-        XCTAssertEqual(restored.browserID, fixed.browserID)
-        XCTAssertEqual(restored.previousBrowserIDs, [oldBrowser])
-    }
-
-    func testSavedReviewSplitsMigrateToChangesWithoutLosingPaneOrSessionIdentity() throws {
-        var layout = InspectorLayout(selected: .changes, tool: .run)
-        let originalPane = layout.destinations.focusedPaneID
-        layout.destinations.split(.changes, beside: originalPane, edge: .above)
-        let run = try XCTUnwrap(layout.tools.selectedTab)
-        layout.tools.split(run.id, beside: layout.tools.focusedPaneID, edge: .below)
-        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(layout)) as? [String: Any])
-        saved["review"] = "This thread"
-
-        let restored = try XCTUnwrap(InspectorLayout.restore(from: JSONSerialization.data(withJSONObject: saved)))
-        XCTAssertEqual(restored, layout)
-        XCTAssertEqual(restored.mode, .changes)
-        XCTAssertEqual(restored.destinations.panes.first?.selectedTab, .changes)
-        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(restored)) as? [String: Any])
-        XCTAssertNil(encoded["review"])
-    }
-
-    func testReorderingToolsKeepsTheCurrentTabSelected() throws {
-        var layout = InspectorLayout(selected: .inspector)
-        let pane = try XCTUnwrap(layout.tools.panes.first)
-        let terminal = try XCTUnwrap(pane.selectedTab)
-        let views = try XCTUnwrap(pane.tabs.first { $0.tool == .views })
-
-        layout.tools.move(views.id, to: pane.id, before: terminal.id)
-        XCTAssertEqual(layout.tools.panes[0].tabs.map(\.tool), [.views] + InspectorTab.availableCases.filter { $0 != .views })
-        XCTAssertEqual(layout.tools.selectedTab?.id, terminal.id)
-        XCTAssertEqual(layout.mode, .inspector)
-
-        layout.tools.move(views.id, to: pane.id, before: pane.tabs.first { $0.tool == .extensions }?.id)
-        XCTAssertEqual(layout.tools.panes[0].tabs.map(\.tool), InspectorTab.availableCases)
-    }
-
-    func testExtensionToolCanBeRevealedAndAddedToExistingLayout() throws {
-        var layout = InspectorToolLayout()
-        let pane = try XCTUnwrap(layout.panes.first)
-        let id = layout.reveal(.extensions)
-        XCTAssertEqual(layout.selectedTab?.tool, .extensions)
-        XCTAssertEqual(layout.reveal(.extensions), id)
-        let additional = layout.add(.extensions, to: pane.id)
-        XCTAssertNotEqual(id, additional)
-        XCTAssertEqual(layout.selectedTab?.id, additional)
-    }
-
-    func testMovingTheOnlyToolOutOfASplitCollapsesItsPane() throws {
-        var layout = InspectorToolLayout()
-        let original = try XCTUnwrap(layout.panes.first)
-        let run = try XCTUnwrap(original.tabs.first { $0.tool == .run })
-
-        layout.split(run.id, beside: original.id, edge: .above)
-        XCTAssertEqual(layout.panes.count, 2)
-        let split = try XCTUnwrap(layout.panes.first)
-        XCTAssertEqual(split.selectedTab?.id, run.id)
-        XCTAssertEqual(layout.focusedPaneID, split.id)
-        XCTAssertFalse(layout.canSplit(run.id, beside: split.id))
-
-        layout.move(run.id, to: original.id, before: original.tabs.first?.id)
-        XCTAssertEqual(layout.panes.map(\.id), [original.id])
-        XCTAssertEqual(layout.selectedTab?.id, run.id)
-    }
-
-    func testClosingTabsSelectsANeighborAndAllowsReopeningAnEmptyToolPane() throws {
-        var layout = InspectorToolLayout(selected: .run)
-        let pane = try XCTUnwrap(layout.panes.first)
-        let run = try XCTUnwrap(layout.selectedTab)
-
-        layout.close(run.id)
-        XCTAssertEqual(layout.selectedTab?.tool, .views)
-        for tab in layout.panes[0].tabs { layout.close(tab.id) }
-        XCTAssertEqual(layout.panes.map(\.id), [pane.id])
-        XCTAssertNil(layout.selectedTab)
-
-        let reopened = layout.reveal(.run)
-        XCTAssertEqual(layout.selectedTab?.id, reopened)
-        XCTAssertEqual(layout.selectedTab?.tool, .run)
-    }
-
-    func testDuplicateToolTabsKeepIndependentSelectionsAndRoundTrip() throws {
-        var layout = InspectorLayout(selected: .inspector, tool: .terminal)
-        let pane = try XCTUnwrap(layout.tools.panes.first)
-        let terminal = try XCTUnwrap(pane.selectedTab)
-        let second = layout.tools.add(.terminal, to: pane.id)
-
-        layout.tools.split(second, beside: pane.id, edge: .below)
-        XCTAssertEqual(layout.tools.panes.compactMap { $0.selectedTab?.id }, [terminal.id, second])
-        XCTAssertEqual(layout.tools.reveal(.terminal), second)
-        layout.mode = .browser
+        let browser = try XCTUnwrap(layout.tabs.selectedTab?.id)
+        let original = layout.tabs.focusedPaneID
+        layout.tabs.split(browser, beside: original, edge: .below)
+        XCTAssertEqual(layout.tabs.panes.count, 2)
+        layout.tabs.revealSideChat(for: "main")
 
         let saved = try JSONEncoder().encode(layout)
         XCTAssertEqual(InspectorLayout.restore(from: saved), layout)
         XCTAssertNil(InspectorLayout.restore(from: Data("{}".utf8)))
+
+        layout.tabs.move(browser, to: original)
+        XCTAssertEqual(layout.tabs.panes.first?.tabs.map(\.kind), [.changes, .browser])
+        XCTAssertEqual(layout.tabs.panes.last?.tabs.map(\.kind), [.sideChat(InspectorSideChat(parentSessionID: "main"))])
     }
 
-    func testLegacyLayoutRestoresFixedModesAndRetainsTheBrowserSessionID() throws {
+    func testFixedDestinationLayoutMigratesToTabsAndKeepsBrowserSession() throws {
+        let browser = UUID()
+        let toolPane = UUID()
+        let run = UUID()
+        let saved = """
+            {"mode":"Inspector","browserID":"\(browser)","previousBrowserIDs":[],
+             "tools":{"focusedPaneID":"\(toolPane)","panes":[{"id":"\(toolPane)","selectedTabID":"\(run)",
+             "tabs":[{"id":"\(UUID())","tool":"Terminal"},{"id":"\(run)","tool":"Run"}]}]}}
+            """
+        let layout = try XCTUnwrap(InspectorLayout.restore(from: Data(saved.utf8)))
+        XCTAssertEqual(layout.tabs.allTabs.map(\.kind), [.changes, .tool(.run)])
+        XCTAssertEqual(layout.selection, .tool(.run))
+        XCTAssertEqual(layout.browserID, browser)
+    }
+
+    func testLegacyLayoutRestoresSelectionAndRetainsTheBrowserSessionID() throws {
         let pane = UUID()
         let toolsTab = UUID()
         let browser = UUID()
@@ -173,9 +144,7 @@ final class InspectorLayoutTests: XCTestCase {
             """
 
         let layout = try XCTUnwrap(InspectorLayout.restore(from: Data(legacy.utf8)))
-        XCTAssertEqual(layout.mode, .inspector)
+        XCTAssertEqual(layout.selection, .tool(.views))
         XCTAssertEqual(layout.browserID, browser)
-        XCTAssertEqual(layout.tools.selectedTab?.tool, .views)
-        XCTAssertEqual(layout.tools.panes[0].tabs.map(\.tool), InspectorTab.availableCases)
     }
 }

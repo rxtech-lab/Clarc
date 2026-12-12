@@ -2,6 +2,12 @@ import Foundation
 import RxCodeCore
 
 extension AppState {
+    func openThreadInInspector(_ id: String, paneID: UUID? = nil, in window: WindowState) {
+        window.inspectorLayout.tabs.open(.thread(resolveCurrentSessionId(id)), in: paneID)
+        window.inspectorExpanded = false
+        showRightSidebar = true
+    }
+
     func openWorkspaceConversations(in window: WindowState) {
         openConversation(.workspaceHistory, in: window)
     }
@@ -51,15 +57,19 @@ extension AppState {
     }
 
     private func openSavedConversation(id: String, projectID: UUID?, inAgents: Bool, in window: WindowState) {
-        let opening = ConversationOpening.loading(id: id, projectID: projectID, inAgents: inAgents)
-        if window.conversationOpening == opening { return }
-        window.cancelSessionSwitchTask()
         guard let summary = allSessionSummaries.first(where: { $0.id == id }),
               projectID == nil || projectID == summary.projectId,
               let project = sessionProject(id: summary.projectId) else {
+            window.cancelSessionSwitchTask()
             showUnavailableConversation(in: window)
             return
         }
+        let inBenchmark = summary.benchmarkID != nil && window.selectedProject?.id == project.id
+            && window.generalRoute?.hostsChat != false
+            && allSessionSummaries.first { $0.id == window.currentSessionId }?.benchmarkID == summary.benchmarkID
+        let opening = ConversationOpening.loading(id: id, projectID: projectID, inAgents: inAgents, inBenchmark: inBenchmark)
+        if window.conversationOpening == opening { return }
+        window.cancelSessionSwitchTask()
 
         // Resolve the debate before publishing the selection. A plan's transcript
         // contains only the goal and older copies can be missing the Plan label.
@@ -95,7 +105,11 @@ extension AppState {
             guard let current = allSessionSummaries.first(where: { $0.id == id && $0.projectId == project.id }),
                   let currentProject = sessionProject(id: project.id),
                   full != nil || hasLiveConversation(id) else {
-                showUnavailableConversation(in: window)
+                if inBenchmark {
+                    window.conversationOpening = .benchmarkMemberUnavailable
+                } else {
+                    showUnavailableConversation(in: window)
+                }
                 return
             }
             applyConversation(current.makeSession(), messages: full?.messages, project: currentProject,
@@ -112,6 +126,13 @@ extension AppState {
         _ session: ChatSession, messages: [ChatMessage]? = nil, project: Project, inAgents: Bool, in window: WindowState
     ) {
         let cachedMessages = sessionStates[session.id]?.messages
+        if window.isInspectorThread {
+            window.selectedProject = project
+            window.draftQueues[session.id] = threadStore.loadQueue(sessionKey: session.id)
+            switchToSession(session, messages: messages ?? cachedMessages, in: window)
+            window.requestInputFocus = true
+            return
+        }
         selectProject(project, in: window)
         switchToSession(session, messages: messages ?? cachedMessages, in: window)
         revealConversation(project, inAgents: inAgents, in: window)

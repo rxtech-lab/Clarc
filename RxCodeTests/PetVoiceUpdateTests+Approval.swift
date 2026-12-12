@@ -29,7 +29,8 @@ extension PetVoiceUpdateTests {
                 "_meta": .object(["codex_approval_kind": .string(kind), "tool_name": .string(tool), "codex_sensitive_action": .bool(sensitive)])
             ])])
         }
-        for tool in ["ide__send_to_thread", "ide__call_user", "ide__get_projects", "ide__delete_task", "ide__agent_rename", "ide__show_confirmation"] {
+        for tool in ["ide__send_to_thread", "ide__call_user", "ide__get_projects", "ide__delete_task", "ide__agent_rename",
+                     "ide__agent_schedule", "ide__agent_memory", "ide__show_confirmation"] {
             let allowed = await PetCodexRealtimeEngine.approvalResponse(
                 method: "mcpServer/elicitation/request", params: params(tool: tool), hasIDEBridge: true,
                 requestApproval: { _ in Issue.record("Routine IDE access must not show an approval popup"); return false }

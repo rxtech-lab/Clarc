@@ -99,24 +99,14 @@ extension MobileSyncService {
             throw MobilePushError.unknownPeer
         }
 
-        let plaintext = AlertPlaintext(
-            title: payload.title,
-            body: payload.body,
-            sessionID: payload.sessionID,
-            projectID: payload.projectID,
-            kind: payload.kind.rawValue,
-            notificationID: payload.notificationID
+        let encrypted = try APNsCrypto.pushEnvelope(
+            for: payload, sender: identity.privateKey, recipient: peer,
+            maximumEnvelopeBytes: 3_900 // Reserve space for the relay's APS wrapper.
         )
-        let encrypted = try APNsCrypto.seal(
-            plaintext: plaintext,
-            sender: identity.privateKey,
-            recipient: peer
-        )
-        let encryptedAlertData = try JSONEncoder().encode(encrypted)
         let body = APNsPushRequest(
             provider: nil,
             deviceToken: token,
-            encryptedAlert: encryptedAlertData.base64EncodedString(),
+            encryptedAlert: encrypted,
             category: payload.kind.rawValue,
             collapseID: Self.notificationCollapseID(for: payload),
             apnsEnvironment: Self.apnsEnvironmentForPush(device)
@@ -157,24 +147,14 @@ extension MobileSyncService {
             throw MobilePushError.unknownPeer
         }
 
-        let plaintext = AlertPlaintext(
-            title: payload.title,
-            body: payload.body,
-            sessionID: payload.sessionID,
-            projectID: payload.projectID,
-            kind: payload.kind.rawValue,
-            notificationID: payload.notificationID
+        let encrypted = try APNsCrypto.pushEnvelope(
+            for: payload, sender: identity.privateKey, recipient: peer,
+            maximumEnvelopeBytes: 1_900 // The relay includes the envelope under two FCM data keys.
         )
-        let encrypted = try APNsCrypto.seal(
-            plaintext: plaintext,
-            sender: identity.privateKey,
-            recipient: peer
-        )
-        let encryptedAlertData = try JSONEncoder().encode(encrypted)
         let body = PushRequest(
             provider: "fcm",
             deviceToken: token,
-            encryptedAlert: encryptedAlertData.base64EncodedString(),
+            encryptedAlert: encrypted,
             category: payload.kind.rawValue,
             collapseID: Self.notificationCollapseID(for: payload),
             apnsEnvironment: nil

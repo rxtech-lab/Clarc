@@ -4,9 +4,16 @@ import Foundation
 public struct MCPServerMentions: Sendable {
     private let pattern: NSRegularExpression?
 
-    public init(names: [String]) {
+    public init(names: [String], chatMentions: Bool = false) {
         let alternatives = Set(names).filter { !$0.isEmpty }.sorted { $0.count > $1.count }
             .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        if chatMentions {
+            pattern = alternatives.isEmpty ? nil : try? NSRegularExpression(
+                pattern: #"(?<![\p{L}\p{N}_.+-])@(?:"# + alternatives + #")(?![\p{L}\p{N}_-])"#,
+                options: .caseInsensitive
+            )
+            return
+        }
         pattern = alternatives.isEmpty ? nil : try? NSRegularExpression(
             pattern: #"(?<!\S)@(?:"# + alternatives + #")(?=[.,:;!?]?(?:\s|$))"#
         )

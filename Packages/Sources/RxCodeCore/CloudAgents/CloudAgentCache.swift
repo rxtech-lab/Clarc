@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ImageIO
 
 public struct CloudCachedConversation: Codable, Equatable, Sendable {
     public var messages: [CloudMessage]
@@ -26,6 +27,13 @@ public actor CloudAgentCache {
     public static let shared = CloudAgentCache()
 
     private let rootURL: URL
+    private let avatars: NSCache<NSURL, CGImage> = {
+        let cache = NSCache<NSURL, CGImage>()
+        cache.totalCostLimit = 48 * 1024 * 1024
+        cache.countLimit = 128
+        return cache
+    }()
+    private var avatarLoads: [URL: Task<CGImage, Error>] = [:]
     private let fileManager = FileManager.default
     private let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -87,6 +95,43 @@ public actor CloudAgentCache {
 
     // MARK: - Avatars
 
+    /// Multiple views and poses can request the same sheet. Keep the load alive
+    /// when one view disappears, and only persist images that decode successfully.
+    func avatarImage(accountID: String, agentId: String, revision: String,
+                     decode: @escaping @Sendable (Data) throws -> CGImage = CloudAgentCache.decodeAvatar,
+                     download: @escaping @Sendable () async throws -> Data) async throws -> CGImage {
+        try Task.checkCancellation()
+        guard !accountID.isEmpty else { return try decode(await download()) }
+        let url = avatarURL(accountID: accountID, agentId: agentId, revision: revision)
+        if let image = avatars.object(forKey: url as NSURL) { return image }
+        if let load = avatarLoads[url] { return try await load.value }
+        let load = Task {
+            defer { if !Task.isCancelled { avatarLoads[url] = nil } }
+            try Task.checkCancellation()
+            let image: CGImage
+            if let data = try? Data(contentsOf: url), let cached = try? decode(data) {
+                image = cached
+            } else {
+                let data = try await download()
+                try Task.checkCancellation()
+                image = try decode(data)
+                _ = writeData(data, to: url)
+            }
+            avatars.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
+            return image
+        }
+        avatarLoads[url] = load
+        return try await load.value
+    }
+
+    nonisolated private static func decodeAvatar(_ data: Data) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw CloudAgentClientError.invalidResponse
+        }
+        return image
+    }
+
     public func avatarData(accountID: String, agentId: String, revision: String) -> Data? {
         let url = avatarURL(accountID: accountID, agentId: agentId, revision: revision)
         return try? Data(contentsOf: url)
@@ -95,7 +140,7 @@ public actor CloudAgentCache {
     public func saveAvatarData(_ data: Data, accountID: String, agentId: String, revision: String) {
         guard !data.isEmpty else { return }
         let url = avatarURL(accountID: accountID, agentId: agentId, revision: revision)
-        writeData(data, to: url)
+        if writeData(data, to: url) { avatars.removeObject(forKey: url as NSURL) }
     }
 
     // MARK: - Attachments
@@ -130,6 +175,11 @@ public actor CloudAgentCache {
 
     public func clearAccount(_ accountID: String) {
         let dir = Self.accountDirectory(root: rootURL, accountID: accountID)
+        avatars.removeAllObjects()
+        for (url, load) in avatarLoads where url.deletingLastPathComponent().deletingLastPathComponent() == dir {
+            load.cancel()
+            avatarLoads[url] = nil
+        }
         try? fileManager.removeItem(at: dir)
     }
 

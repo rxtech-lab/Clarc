@@ -52,7 +52,7 @@ public enum IDEToolRegistry {
         "ide__get_threads", "ide__get_thread_messages", "ide__get_thread_detail",
         "ide__memory_search", "memory_search", "ide__get_usage", "ide__get_integration_usage",
         "ide__briefing_list", "ide__briefing_get", "ide__project_briefings", "ide__project_briefing_get",
-        "ide__skill_get",
+        "ide__skill_get", listThreadTempFiles.name,
     ]).union(memoryDatabaseReadTools)
 
     /// Registered tools can skip the backend prompt. Their handlers continue
@@ -68,6 +68,8 @@ public enum IDEToolRegistry {
         usageCardsTool,
         integrationUsageTool,
         taskViewsTool,
+        listThreadTempFiles,
+        cleanThreadTempFiles,
         IDETool(
             name: "ide__skill_get",
             description: "Load an RxCode skill's instructions by its advertised name.",

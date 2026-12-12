@@ -186,6 +186,57 @@ final class AgentPromptDispatchTests: XCTestCase {
         XCTAssertEqual(state.agentConversationSummary(agent)?.id, "fresh")
     }
 
+    func testEmailUsesAssignedMailboxAndConfirmsOtherRecipients() async throws {
+        let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
+        let agent = AgentProfile(id: AgentMailboxFixture.agentID, name: "Mail")
+        state.agentProfiles = [agent]
+        state.registerAgentSession("main", projectId: agent.id)
+        state.registerAgentSession("helper", projectId: agent.subagentProjectId)
+        let tool = IDEToolRegistry.agentSendEmailTool.name
+        let message: JSONValue = .object(["subject": .string("Recap"), "text": .string("Hello")])
+        XCTAssertTrue(state.agentHubTools(forSession: "main").contains { $0.name == tool })
+        XCTAssertFalse(state.agentHubTools(forSession: "helper").contains { $0.name == tool })
+        do {
+            _ = try await state.ideHandleToolCall(name: tool, arguments: message, sessionKey: "helper")
+            XCTFail("Helper sent mail directly")
+        } catch IDEToolError.notSupported { }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AgentMailboxFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let api = CloudAgentClient(baseURL: URL(string: "https://mail.example")!, session: session) { _ in "fixture" }
+        func send(_ arguments: JSONValue) async throws -> JSONValue {
+            let result = try await state.sendAgentEmail(agentID: agent.id, arguments: arguments, sessionKey: "main",
+                                                        api: api, accountEmail: "owner@example.com")
+            let text = try XCTUnwrap(result["content"]?[0]?["text"]?.stringValue)
+            return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        }
+        let sent = try await send(message)
+        XCTAssertEqual(sent["status"]?.stringValue, "sent")
+        XCTAssertEqual(sent["from"]?.stringValue, "mail@agents.example")
+        XCTAssertEqual(sent["to"]?[0]?.stringValue, "owner@example.com")
+        var fields = try XCTUnwrap(message.objectValue)
+        fields["from"] = .string("someone@example.com")
+        do {
+            _ = try await send(.object(fields))
+            XCTFail("Accepted a model-supplied sender")
+        } catch IDEToolError.invalidArguments { }
+
+        fields["from"] = nil
+        fields["to"] = .string("other@example.com")
+        let sending = Task { try await send(.object(fields)) }
+        defer { sending.cancel() }
+        for _ in 0..<100 where state.agentConfirmations(forSession: "main").isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let confirmation = try XCTUnwrap(state.agentConfirmations(forSession: "main").first)
+        XCTAssertTrue(confirmation.request.title.contains("other@example.com"))
+        state.settleAgentConfirmation(id: confirmation.id, confirmed: false)
+        let cancelled = try await sending.value
+        XCTAssertEqual(cancelled["status"]?.stringValue, "cancelled")
+    }
+
     func testAgentRenameUpdatesAndPersistsOnlyTheCallingAgent() async throws {
         let state = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -374,7 +425,7 @@ final class AgentPromptDispatchTests: XCTestCase {
 
         let beforeCutoff = await backend.steeredPrompts
         XCTAssertTrue(beforeCutoff.isEmpty)
-        clock.advance(by: .seconds(2))
+        clock.advance(by: .milliseconds(360))
         for _ in 0..<100 where await backend.steeredPrompts.isEmpty {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -501,5 +552,43 @@ final class AgentPromptDispatchTests: XCTestCase {
             XCTAssertTrue(context?.contains("# Project instructions\n\nUse SwiftUI.") == true)
             XCTAssertTrue(request.prompt.hasSuffix("Build the view."))
         }
+    }
+}
+
+private nonisolated final class AgentMailboxFixture: URLProtocol, @unchecked Sendable {
+    static let agentID = UUID()
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        let body: String
+        switch (request.httpMethod, url.path) {
+        case ("GET", "/api/v1/agent/cloud/local-agents/\(Self.agentID.uuidString)/mailbox"):
+            body = """
+            {"domain":"agents.example","mailbox":{"id":"box","agentId":"linked-mailbox","localPart":"mail",
+            "domain":"agents.example","address":"mail@agents.example","status":"active"}}
+            """
+        case ("POST", "/api/v1/agent/cloud/agents/linked-mailbox/emails"):
+            let input = request.httpBodyStream ?? InputStream(data: request.httpBody ?? Data())
+            input.open()
+            defer { input.close() }
+            let sent = try? JSONSerialization.jsonObject(with: input) as? [String: String]
+            XCTAssertEqual(sent, ["to": "owner@example.com", "subject": "Recap", "text": "Hello"])
+            body = """
+            {"email":{"id":"sent1","direction":"outbound","fromAddress":"mail@agents.example",
+            "toAddresses":["owner@example.com"],"subject":"Recap","textBody":"Hello",
+            "status":"sent","createdAt":"2026-12-12T17:00:00Z"}}
+            """
+        default:
+            XCTFail("Unexpected mailbox request \(url)")
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

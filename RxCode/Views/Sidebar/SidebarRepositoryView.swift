@@ -90,7 +90,7 @@ struct SidebarRepositoryView: View {
                 .accessibilityLabel(tree.isDetached ? String(localized: "Detached at \(tree.head)") : tree.head)
                 .accessibilityIdentifier("sidebar-git-branches")
                 Button {
-                    windowState.inspectorMode = .changes
+                    windowState.revealInspector(.changes)
                     appState.showRightSidebar = true
                 } label: {
                     HStack(spacing: 8) {

@@ -317,7 +317,12 @@ final class GitWorkflowStore {
 
     func fetchRemotes(inBackground: Bool = false) async -> String? {
         if let fetchTask { return await fetchTask.value }
-        let task = Task { [root] in await GitWorkflow.fetch(at: root, inBackground: inBackground) }
+        // A foreground request can join an already running background fetch.
+        let task = Task { [root] in
+            await GitHelper.$includeCommandInFailure.withValue(true) {
+                await GitWorkflow.fetch(at: root, inBackground: inBackground)
+            }
+        }
         fetchTask = task
         defer { fetchTask = nil }
         return await task.value
@@ -512,7 +517,11 @@ final class GitWorkflowStore {
     func startRepair(
         failure: GitOperationFailure?, model: AgentModel, project: Project, using appState: AppState, in window: WindowState
     ) async throws {
-        let hasConflicts = await GitRepositoryLoader.hasUnmergedFiles(at: root)
+        async let currentBranch = GitHelper.currentBranch(at: root)
+        async let pending = GitRepositoryLoader.pendingOperation(at: root)
+        let unmerged = await GitHelper.run(["diff", "--cached", "--name-only", "--diff-filter=U", "--"], at: root)?
+            .trimmingCharacters(in: .newlines) ?? ""
+        let hasConflicts = !unmerged.isEmpty
         guard failure != nil || hasConflicts else {
             throw AppError.streamFailed(String(localized: "There are no unresolved conflicts in this checkout."))
         }
@@ -521,14 +530,18 @@ final class GitWorkflowStore {
         window.selectedProject = project
         window.sessionAgentProvider = model.provider
         window.sessionModel = model.id
-        window.sessionPermissionMode = .default
+        window.sessionPermissionMode = .auto
+        let branch = await currentBranch
         if checkout != projectDirectory {
             window.pendingWorktreePath = root
-            window.pendingWorktreeBranch = await GitHelper.currentBranch(at: root)
+            window.pendingWorktreeBranch = branch
         }
-        let prompt = GitOperationFailure.repairPrompt(failure: failure, hasConflicts: hasConflicts)
-        let title = failure == nil ? String(localized: "Resolve Git Conflicts") : String(localized: "Fix Git Error")
-        guard await appState.sendPrompt(prompt, displayText: title, in: window) != nil else {
+        let message = await GitOperationFailure.repairMessage(
+            failure: failure, root: root, branch: branch, pending: pending, unmerged: unmerged
+        )
+        let prompt = GitOperationFailure.repairPrompt(message: message, hasConflicts: hasConflicts)
+        // Keep the repair accessible in Archived without publishing a temporary project row.
+        guard await appState.sendPrompt(prompt, displayText: message, startArchived: true, in: window) != nil else {
             throw AppError.streamFailed(String(localized: "The Git repair agent couldn't start."))
         }
     }
@@ -538,10 +551,10 @@ final class GitWorkflowStore {
         guard operation == nil else { return }
         operation = label
         Task {
-            let failure = await action()
+            let failure = await GitOperationFailure.run(label, action: action)
             await reload()
             operation = nil
-            self.failure = failure.map { GitOperationFailure(output: $0, operation: label) }
+            self.failure = failure
         }
     }
 }

@@ -39,6 +39,8 @@ public enum HookAction: String, Codable, Sendable, CaseIterable, Hashable {
     /// condition. Fires once per session (reset when the user sends a new
     /// message). Pairs with `.afterSessionStop`.
     case sendMessage
+    /// Move the finished thread's managed scratch folders to Trash.
+    case clearThreadTemporaryFiles
 
     public var displayName: String {
         switch self {
@@ -46,6 +48,7 @@ public enum HookAction: String, Codable, Sendable, CaseIterable, Hashable {
         case .codeReview: return "Code Review"
         case .commitPush: return "Commit & Push"
         case .sendMessage: return "Send Message"
+        case .clearThreadTemporaryFiles: return "Clear Thread Temporary Files"
         }
     }
 
@@ -54,9 +57,7 @@ public enum HookAction: String, Codable, Sendable, CaseIterable, Hashable {
     public var fixedTrigger: HookTrigger? {
         switch self {
         case .command: return nil
-        case .codeReview: return .afterSessionStop
-        case .commitPush: return .afterSessionStop
-        case .sendMessage: return .afterSessionStop
+        case .codeReview, .commitPush, .sendMessage, .clearThreadTemporaryFiles: return .afterSessionStop
         }
     }
 }

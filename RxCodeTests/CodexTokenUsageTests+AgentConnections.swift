@@ -25,6 +25,8 @@ extension CodexTokenUsageTests {
                 result = {'config': {'features': {'plugins': False},
                           'mcp_servers': {'rxcode-ide': {'command': '/usr/bin/true', 'enabled': True}}}}
             elif method == 'thread/resume':
+                if req['params'].get('sandbox') == 'read-only':
+                    assert req['params'].get('excludeTurns') is True
                 result = {'thread': {'id': req['params']['threadId']}}
                 with open('resumes', 'a') as f:
                     print(os.getpid(), file=f)

@@ -7,6 +7,7 @@ public struct AgentAvatarView: View {
     let size: CGFloat
     let tint: Color
     let animated: Bool
+    let previewFrame: Int?
     let status: Color?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
@@ -19,21 +20,39 @@ public struct AgentAvatarView: View {
     }
 
     public init(avatar: any AgentAvatar, activity: AvatarPose = .idle, size: CGFloat,
-                tint: Color = .accentColor, animated: Bool = true, status: Color? = nil) {
+                tint: Color = .accentColor, animated: Bool = true, status: Color? = nil, previewFrame: Int? = nil) {
         self.avatar = avatar
         self.pose = activity
         self.size = size
         self.tint = tint
         self.animated = animated
+        self.previewFrame = previewFrame
         self.status = status
     }
 
     public var body: some View {
         let key = Key(agent: avatar.cacheKey, revision: avatar.revision, pose: pose)
+        presentation(loaded?.0 == key ? loaded?.1 : nil, animates: animated, showsStatus: true)
+            .task(id: key) {
+                guard loaded?.0 != key else { return }
+                loaded = nil
+                if let asset = try? await avatar.asset(for: pose), !Task.isCancelled {
+                    loaded = (key, asset)
+                }
+            }
+    }
+
+    /// Render the same avatar artwork as a still, including its fallback and appearance.
+    public func stillImage() async -> CGImage? {
+        let asset = try? await avatar.asset(for: pose)
+        return ImageRenderer(content: presentation(asset, animates: false, showsStatus: false)).cgImage
+    }
+
+    private func presentation(_ asset: AvatarAsset?, animates: Bool, showsStatus: Bool) -> some View {
         ZStack {
             Circle().fill(tint.opacity(0.15))
-            if let (loadedKey, asset) = loaded, loadedKey == key {
-                content(asset)
+            if let asset {
+                content(asset, animates: animates)
                     .hueRotation(.degrees(avatar.appearance.hue))
                     .saturation(avatar.appearance.saturation)
             } else {
@@ -57,36 +76,31 @@ public struct AgentAvatarView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            if avatar.generating {
+            if showsStatus && avatar.generating {
                 ProgressView().controlSize(.mini).padding(3).background(.regularMaterial, in: Circle())
-            } else if let status {
+            } else if showsStatus, let status {
                 Circle().fill(status).frame(width: max(7, size * 0.24), height: max(7, size * 0.24))
                     .overlay(Circle().stroke(.background, lineWidth: 1.5))
             }
         }
         .accessibilityHidden(true)
-        .task(id: key) {
-            guard loaded?.0 != key else { return }
-            loaded = nil
-            if let asset = try? await avatar.asset(for: pose), !Task.isCancelled {
-                loaded = (key, asset)
-            }
-        }
     }
 
-    @ViewBuilder private func content(_ asset: AvatarAsset) -> some View {
+    @ViewBuilder private func content(_ asset: AvatarAsset, animates: Bool) -> some View {
         switch asset {
+        case .live2D(let rig):
+            Live2DPreviewView(rig: rig, playing: animates, frame: previewFrame)
         case .portrait(let image):
             Image(decorative: image, scale: 1).resizable().scaledToFill()
         case .frames(let images, let interval):
             if !images.isEmpty {
-                animation(interval, count: images.count) { index in
+                animation(interval, count: images.count, animates: animates) { index in
                     Image(decorative: images[index], scale: 1).resizable().scaledToFit()
                 }
             }
         case let .atlas(image, columns, rows, row, count, interval):
             if (1...64).contains(columns), (1...64).contains(rows) {
-                animation(interval, count: min(count, row == nil ? rows * columns : columns)) { index in
+                animation(interval, count: min(count, row == nil ? rows * columns : columns), animates: animates) { index in
                     let y = max(0, min(rows - 1, row ?? index / columns))
                     Image(decorative: image, scale: 1).resizable()
                         .frame(width: size * CGFloat(columns), height: size * CGFloat(rows))
@@ -97,15 +111,51 @@ public struct AgentAvatarView: View {
         }
     }
 
-    @ViewBuilder private func animation<Frame: View>(_ duration: Double, count: Int,
+    @ViewBuilder private func animation<Frame: View>(_ duration: Double, count: Int, animates: Bool,
                                                      @ViewBuilder frame: @escaping (Int) -> Frame) -> some View {
-        if animated && !reduceMotion && phase == .active && count > 1 {
+        if let previewFrame, count > 0 {
+            frame(min(count - 1, max(0, previewFrame)))
+        } else if animates && !reduceMotion && phase == .active && count > 1 {
             let interval = max(0.04, duration)
             TimelineView(.periodic(from: .now, by: interval)) { tick in
                 frame(Int(tick.date.timeIntervalSince1970 / interval) % count)
             }
         } else {
             frame(0)
+        }
+    }
+}
+
+public struct Live2DPreviewView: View {
+    let rig: Live2DPreview
+    let playing: Bool
+    let frame: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
+
+    public init(rig: Live2DPreview, playing: Bool, frame: Int? = nil) {
+        self.rig = rig
+        self.playing = playing
+        self.frame = frame
+    }
+
+    public var body: some View {
+        if playing && !reduceMotion && phase == .active {
+            TimelineView(.animation(minimumInterval: 1 / 30)) { tick in
+                render(tick.date.timeIntervalSinceReferenceDate)
+            }
+        } else {
+            render(Double(frame ?? 0) / 30)
+        }
+    }
+
+    private func render(_ time: Double) -> some View {
+        Canvas { context, size in
+            context.withCGContext { cg in
+                cg.translateBy(x: 0, y: size.height)
+                cg.scaleBy(x: 1, y: -1)
+                rig.draw(in: cg, rect: CGRect(origin: .zero, size: size), seconds: time)
+            }
         }
     }
 }

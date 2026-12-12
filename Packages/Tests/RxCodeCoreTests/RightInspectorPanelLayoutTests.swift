@@ -54,6 +54,8 @@ final class RightInspectorPanelLayoutTests: XCTestCase {
     }
 
     func testMaximumWidthLeavesRoomForMainContent() {
+        XCTAssertEqual(RightInspectorPanelLayout.maximumWidth(in: 1_400, minimumMainWidth: 820), 580)
+        XCTAssertEqual(RightInspectorPanelLayout.maximumWidth(in: 1_000, minimumMainWidth: 580), 420)
         XCTAssertEqual(
             RightInspectorPanelLayout.maximumWidth(in: 1_400),
             920

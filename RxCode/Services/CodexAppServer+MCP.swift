@@ -2,6 +2,9 @@ import Foundation
 import RxCodeCore
 
 extension CodexAppServer {
+    nonisolated static let computerUsePluginID = "unified-computer-use@openai-bundled"
+    nonisolated static let computerUseServerName = "cua_repl"
+
     private nonisolated static let remoteFeatureDisables = [
         "-c", "features.apps=false",
         "-c", "features.remote_plugin=false"
@@ -45,6 +48,7 @@ extension CodexAppServer {
         static let maxRetries = 80
 
         var requiresBridge = true
+        var allowsComputerUse = false
         private var hasConnectedIDEBridge = false
         private var hasPendingIDEBridge = false
         private var cursors = Set<String>()
@@ -59,6 +63,11 @@ extension CodexAppServer {
             for server in servers {
                 let name = server["name"]?.stringValue ?? "(unknown)"
                 let status = server["runtimeStatus"]?.stringValue ?? "unknown"
+                if allowsComputerUse, name == CodexAppServer.computerUseServerName,
+                   server["pluginId"]?.stringValue == CodexAppServer.computerUsePluginID {
+                    // The optional plugin may start lazily or be unavailable on this Mac.
+                    continue
+                }
                 let isBridge = requiresBridge && name == "rxcode-ide" && server["pluginId"]?.stringValue == nil
                 if isBridge, status == "connected" {
                     hasConnectedIDEBridge = true
@@ -90,7 +99,9 @@ extension CodexAppServer {
 
     /// Query the effective configuration and installed plugin manifests before
     /// opening a thread. These metadata RPCs do not initialize MCP transports.
-    func mcpLaunchOverrides(binary: String, cwd: String, overrides: [String]) async throws -> [String] {
+    func mcpLaunchOverrides(
+        binary: String, cwd: String, overrides: [String], allowsComputerUse: Bool = false, computerUsePluginOnly: Bool = false
+    ) async throws -> [String] {
         let discoveryID = UUID()
         let handles = try await spawnAppServer(
             binary: binary,
@@ -105,7 +116,8 @@ extension CodexAppServer {
         return try await withThrowingTaskGroup(of: [String].self) { group in
             group.addTask {
                 try await self.readMCPLaunchOverrides(stdin: handles.stdin, stdout: handles.stdout.fileHandleForReading,
-                                                      cwd: cwd, requireBridge: Self.includesIDEServer(overrides))
+                                                      cwd: cwd, requireBridge: Self.includesIDEServer(overrides),
+                                                      allowsComputerUse: allowsComputerUse, computerUsePluginOnly: computerUsePluginOnly)
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(15))
@@ -117,7 +129,10 @@ extension CodexAppServer {
         }
     }
 
-    private nonisolated func readMCPLaunchOverrides(stdin: FileHandle, stdout: FileHandle, cwd: String, requireBridge: Bool) async throws -> [String] {
+    private nonisolated func readMCPLaunchOverrides(
+        stdin: FileHandle, stdout: FileHandle, cwd: String, requireBridge: Bool,
+        allowsComputerUse: Bool, computerUsePluginOnly: Bool
+    ) async throws -> [String] {
         var lines = stdout.lineStream().makeAsyncIterator()
         var id = 0
         func request(_ method: String, params: [String: JSONValue]) async throws -> JSONValue {
@@ -164,11 +179,28 @@ extension CodexAppServer {
               installed["marketplaceLoadErrors"]?.arrayValue?.isEmpty != false else {
             throw Self.mcpStartupError(cwd, "Codex could not enumerate its installed plugins.")
         }
+        // Bundled plugins can also be loaded from the effective config when
+        // their marketplace is missing from plugin/installed.
+        let configuredPlugins = config["plugins"]?.objectValue ?? [:]
+        if computerUsePluginOnly {
+            for id in configuredPlugins.keys where id != Self.computerUsePluginID {
+                plugins[id] = .object(["enabled": false])
+            }
+        }
+        let computerUsePolicy: JSONValue = allowsComputerUse
+            ? ["default_tools_approval_mode": "prompt"] : ["enabled": false]
+        if configuredPlugins[Self.computerUsePluginID] != nil {
+            plugins[Self.computerUsePluginID] = ["mcp_servers": [Self.computerUseServerName: computerUsePolicy]]
+        }
         var pendingReads: [String: String] = [:]
         for marketplace in marketplaces {
             for plugin in marketplace["plugins"]?.arrayValue ?? [] where plugin["enabled"]?.boolValue == true {
                 guard let pluginID = plugin["id"]?.stringValue, let name = plugin["name"]?.stringValue else {
                     throw Self.mcpStartupError(cwd, "An enabled Codex plugin has no identifier.")
+                }
+                if computerUsePluginOnly, pluginID != Self.computerUsePluginID {
+                    plugins[pluginID] = .object(["enabled": false])
+                    continue
                 }
                 var params: [String: JSONValue] = ["pluginName": .string(name)]
                 if let path = marketplace["path"]?.stringValue {
@@ -201,7 +233,8 @@ extension CodexAppServer {
                 guard let name = server.stringValue else {
                     throw Self.mcpStartupError(cwd, "Invalid MCP declaration in \(pluginID).")
                 }
-                policy[name] = .object(["enabled": false])
+                policy[name] = pluginID == Self.computerUsePluginID && name == Self.computerUseServerName
+                    ? computerUsePolicy : .object(["enabled": false])
             }
             if !policy.isEmpty { plugins[pluginID] = .object(["mcp_servers": .object(policy)]) }
         }

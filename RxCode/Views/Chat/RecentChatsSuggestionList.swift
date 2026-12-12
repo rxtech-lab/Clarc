@@ -127,7 +127,7 @@ struct RecentChatsSuggestionList: View {
         }
         .buttonStyle(.plain)
         .hoverHighlight()
-        .contextMenu {
+        .threadContextMenu(for: summary.id) {
             let chatSession = summary.makeSession()
 
             Button {
@@ -192,7 +192,7 @@ struct RecentChatsSuggestionList: View {
     private var suggestions: [ChatSession.Summary] {
         guard let projectId = windowState.selectedProject?.id else { return [] }
         let scoped = appState.allSessionSummaries
-            .filter { $0.projectId == projectId && !$0.isArchived }
+            .filter { $0.projectId == projectId && !$0.isArchived && !$0.isSideChat }
             .groupingBenchmarks()
         let pinned = scoped
             .filter { $0.isPinned }

@@ -1,3 +1,4 @@
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
 import SwiftUI
@@ -6,35 +7,30 @@ import SwiftUI
 struct MobileAgentEventsListView: View {
     @EnvironmentObject private var state: MobileAppState
 
+    @Environment(FlowcyAgentState.self) private var cloud
+
     var body: some View {
         let hooks = state.agentHub.hooks ?? []
-        Group {
-            if state.agentHub.agents.isEmpty {
-                ContentUnavailableView(
-                    "No Agents", systemImage: "sparkles",
-                    description: Text("Create an agent in the Agent tab to choose the events it follows.")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(state.agentHub.agents) { agent in
-                    let followed = hooks.filter { agent.profile.hookSubscriptions.contains($0.name) }.count
-                    NavigationLink {
-                        MobileAgentEventsView(agentID: agent.id)
-                            .navigationTitle(agent.profile.displayName)
-                    } label: {
-                        HStack(spacing: 12) {
-                            MobileAgentAvatar(profile: agent.profile, agent: agent, state: state, size: 32)
-                            Text(agent.profile.displayName)
-                            Spacer()
-                            Text("\(followed) of \(hooks.count)")
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("Follows \(followed) of \(hooks.count) events")
-                        }
+        let local = state.isPaired && state.agentHub.hooks != nil && !state.agentHub.agents.isEmpty
+        AgentEventDirectory(api: cloud.cloudTransport as? CloudAgentClient, hasLocalAgents: local) {
+            ForEach(state.agentHub.agents) { agent in
+                let followed = hooks.filter { agent.profile.hookSubscriptions.contains($0.name) }.count
+                NavigationLink {
+                    MobileAgentEventsView(agentID: agent.id)
+                        .navigationTitle(agent.profile.displayName)
+                } label: {
+                    HStack(spacing: 12) {
+                        MobileAgentAvatar(profile: agent.profile, agent: agent, state: state, size: 32)
+                        Text(agent.profile.displayName)
+                        Spacer()
+                        Text("\(followed) of \(hooks.count)")
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Follows \(followed) of \(hooks.count) events")
                     }
                 }
             }
         }
-        .navigationTitle("Agent Events")
+        .id(cloud.activeAccountID)
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -58,17 +54,9 @@ struct MobileAgentEventsView: View {
                 Form {
                     Section {
                         ForEach(hooks) { hook in
-                            Toggle(isOn: binding(for: hook, profile: profile)) {
-                                Label {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(hook.title)
-                                        Text(hook.summary).font(.footnote).foregroundStyle(.secondary)
-                                    }
-                                } icon: {
-                                    Image(systemName: hook.systemImage).foregroundStyle(Color(hex: profile.colorHex))
-                                }
-                            }
-                            .accessibilityIdentifier("agent-event-\(hook.name)")
+                            AgentEventToggle(name: hook.name, title: hook.title, summary: hook.summary,
+                                             symbol: hook.systemImage, tint: Color(hex: profile.colorHex),
+                                             enabled: binding(for: hook, profile: profile))
                         }
                     } footer: {
                         Text("\(profile.displayName) gets a message in its conversation when a selected event happens. You can also ask it to start or stop following one.")

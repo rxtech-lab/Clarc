@@ -36,6 +36,8 @@ struct MarkdownDescriptionEditor: View {
     var layout: Layout = .form
 
     @State private var controller = MarkdownEditorController()
+    @State private var voice = ComposerVoiceSession()
+    @State private var focusTrigger: UUID?
     @State private var isDropTargeted = false
     @State private var showsPreview = false
     @State private var chips = DescriptionAttachmentChips()
@@ -75,6 +77,10 @@ struct MarkdownDescriptionEditor: View {
                 field
             }
         }
+        .desktopVoiceInput(session: voice, text: editorText, canSend: !isDisabled, onEdit: {
+            focusTrigger = UUID()
+        })
+        .onChange(of: isDisabled) { if isDisabled { voice.reset() } }
         .padding(.vertical, isForm ? 2 : 0)
         .onDrop(of: AttachmentIntake.dropTypes, isTargeted: $isDropTargeted) { providers in
             guard acceptsContent else { return false }
@@ -128,6 +134,10 @@ struct MarkdownDescriptionEditor: View {
         HStack(spacing: 8) {
             Text(title)
             Spacer()
+            if !isDisabled && !showsPreview {
+                DesktopVoiceButton(session: voice, draft: displayText)
+                    .disabled(hasMarkedText)
+            }
             addFilesButton
             Picker("Editor Mode", selection: $showsPreview) {
                 Image(systemName: "pencil").tag(false)
@@ -184,6 +194,7 @@ struct MarkdownDescriptionEditor: View {
             text: editorText,
             isFocused: $isFocused,
             hasMarkedText: $hasMarkedText,
+            focusTrigger: focusTrigger,
             font: font,
             textColor: NSColor(isDisabled ? ClaudeTheme.textSecondary : ClaudeTheme.textPrimary),
             chipColor: NSColor(ClaudeTheme.accent),

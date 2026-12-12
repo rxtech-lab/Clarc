@@ -195,7 +195,7 @@ final class WorkspaceBrowserTests: XCTestCase {
             let window = WindowState()
             window.currentSessionId = "design"
             window.restoreInspectorLayout(forKey: key)
-            window.inspectorMode = .preview
+            window.revealInspector(.preview)
             let original = makePresentedPreviewDesign(window: window, defaults: defaults)
             await original.preview.open(document)
         }
@@ -203,7 +203,7 @@ final class WorkspaceBrowserTests: XCTestCase {
         let reopened = WindowState()
         reopened.currentSessionId = "design"
         reopened.restoreInspectorLayout(forKey: key)
-        XCTAssertEqual(reopened.inspectorMode, .preview)
+        XCTAssertEqual(reopened.inspectorSelection, .preview)
         do {
             let restored = makePresentedPreviewDesign(window: reopened, defaults: defaults)
             await restored.preview.restorePreviewIfNeeded()
@@ -307,13 +307,13 @@ final class WorkspaceBrowserTests: XCTestCase {
         let window = WindowState()
         window.selectedProject = project
         window.currentSessionId = "foreground"
-        window.inspectorMode = .changes
+        window.revealInspector(.changes)
         let design = makePresentedPreviewDesign(window: window, defaults: defaults)
         app.designSessions[ObjectIdentifier(window)] = design
 
         _ = try await app.handleDesignTool("ide__document_preview", arguments: ["path": "Design.md"], sessionKey: "background")
 
-        XCTAssertEqual(window.inspectorMode, .changes)
+        XCTAssertEqual(window.inspectorSelection, .changes)
         XCTAssertTrue(design.preview.savedPreviews.isEmpty)
         XCTAssertNil(design.preview.source)
         window.currentSessionId = "background"
@@ -340,14 +340,14 @@ final class WorkspaceBrowserTests: XCTestCase {
         XCTAssertEqual(reopened.preview.source, document)
     }
 
-    func testInspectorBrowserRestoresPagesAcrossDestinationAndToolSplits() throws {
+    func testInspectorBrowserRestoresPagesAcrossTabSplits() throws {
         let defaults = WorkspaceDefaults(workspaceID: UUID().uuidString)
         let layoutKey = defaults.key(AppStorageKeys.rightInspectorLayout)
         let window = WindowState()
         window.restoreInspectorLayout(forKey: layoutKey)
         let browserID = window.inspectorLayout.browserID
-        let run = try XCTUnwrap(window.inspectorLayout.tools.panes[0].tabs.first { $0.tool == .run })
-        window.inspectorLayout.tools.split(run.id, beside: window.inspectorLayout.tools.focusedPaneID, edge: .below)
+        let run = window.revealInspector(.tool(.run))
+        window.inspectorLayout.tabs.split(run, beside: window.inspectorLayout.tabs.focusedPaneID, edge: .below)
         let design = WorkspaceDesignSession(window: window, defaults: defaults)
         defer {
             UserDefaults.standard.removeObject(forKey: defaults.key("inspectorBrowserSession.\(browserID.uuidString)"))
@@ -364,20 +364,19 @@ final class WorkspaceBrowserTests: XCTestCase {
         browser.selectedID = blank.id
         browser.close(removed.id)
 
-        let originalPane = window.inspectorLayout.destinations.focusedPaneID
-        window.inspectorLayout.destinations.split(.browser, beside: originalPane, edge: .below)
-        window.inspectorTab = .run
-        XCTAssertEqual(window.inspectorLayout.destinations.panes.compactMap(\.selectedTab), [.inspector, .browser])
-        window.inspectorMode = .changes
-        XCTAssertEqual(window.inspectorLayout.destinations.panes.compactMap(\.selectedTab), [.changes, .browser])
-        window.inspectorMode = .browser
+        let firstPane = try XCTUnwrap(window.inspectorLayout.tabs.panes.first?.id)
+        let browserTab = window.inspectorLayout.tabs.open(.browser, in: firstPane)
+        window.inspectorLayout.tabs.split(browserTab, beside: firstPane, edge: .below)
+        window.revealInspector(.tool(.run))
+        XCTAssertEqual(window.inspectorLayout.tabs.panes.compactMap(\.selectedTab?.kind), [.changes, .browser, .tool(.run)])
+        window.revealInspector(.browser)
         XCTAssertTrue(design.inspectorBrowser.selectedTab === blank)
 
         let reopenedWindow = WindowState()
         reopenedWindow.restoreInspectorLayout(forKey: layoutKey)
-        XCTAssertEqual(reopenedWindow.inspectorLayout.destinations, window.inspectorLayout.destinations)
+        XCTAssertEqual(reopenedWindow.inspectorLayout.tabs, window.inspectorLayout.tabs)
         XCTAssertEqual(reopenedWindow.inspectorLayout.browserID, browserID)
-        XCTAssertEqual(reopenedWindow.inspectorLayout.tools.panes.count, 2)
+        XCTAssertEqual(reopenedWindow.inspectorLayout.tabs.panes.count, 3)
         let restored = WorkspaceDesignSession(window: reopenedWindow, defaults: defaults).inspectorBrowser
         restored.restoreSessionIfNeeded()
         XCTAssertEqual(restored.tabs.map(\.requestedURL), [firstPage, nil])

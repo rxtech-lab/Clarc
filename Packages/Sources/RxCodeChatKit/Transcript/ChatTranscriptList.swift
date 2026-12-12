@@ -119,7 +119,10 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
     }
 
     /// Rows of an agent conversation whose messages are already projected.
-    @MainActor static func agentItems(for messages: [ChatMessage], groupPhotos: Bool = false) -> [ChatTranscriptListItem] {
+    @MainActor static func agentItems(
+        for messages: [ChatMessage], groupPhotos: Bool = false,
+        groupSender: (UUID) -> (id: String, name: String)? = { _ in nil }
+    ) -> [ChatTranscriptListItem] {
         let folded = foldingTapbacks(messages)
         let rows: [ChatTranscriptListItem] = folded.messages.compactMap { message in
             guard !message.hidesAgentBubble(), !message.isLegacyAgentNotice, !message.isCompactBoundary else { return nil }
@@ -149,6 +152,12 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
             if let reactions = folded.reactions[message.id] {
                 row.agentLayout = AgentBubbleLayout(reactions: reactions)
                 row.agentLayout?.receivedTapback = folded.deliveries[message.id]
+            }
+            if message.role == .assistant, let sender = groupSender(message.id) {
+                var layout = row.agentLayout ?? AgentBubbleLayout()
+                layout.senderID = sender.id
+                layout.senderName = sender.name
+                row.agentLayout = layout
             }
             return row
         }
@@ -200,6 +209,9 @@ public nonisolated struct ChatTranscriptListItem: Identifiable, MessageListItem,
                 continue
             }
             if let index = rowIndices["message-\(message.id.uuidString)"], case .message(let source) = rows[index].kind {
+                if let first = sources.first, rows[first].agentLayout?.senderID != rows[index].agentLayout?.senderID {
+                    finishStack()
+                }
                 let images = source.attachmentPaths.filter { $0.isImage && !source.hidesAgentBubble(agentAttachmentBubbleID($0.path)) }
                 if !images.isEmpty {
                     sources.append(index)

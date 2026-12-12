@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import RxCodeCore
 
 /// Keeps OAuth owned by RxCode throughout a CLI session, rather than exporting
 /// an expiring bearer token in provider configuration. Each relay is restricted

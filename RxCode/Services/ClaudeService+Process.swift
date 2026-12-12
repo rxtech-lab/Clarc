@@ -6,6 +6,18 @@ import os
 
 extension ClaudeCodeServer {
 
+    nonisolated static func settingsForTurn(fastMode: Bool, hookSettingsPath: String?) throws -> URL {
+        var settings: [String: JSONValue] = [:]
+        if let hookSettingsPath {
+            let data = try Data(contentsOf: URL(fileURLWithPath: hookSettingsPath))
+            settings = try JSONDecoder().decode([String: JSONValue].self, from: data)
+        }
+        settings["fastMode"] = .bool(fastMode)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rxcode-turn-\(UUID()).json")
+        try JSONEncoder().encode(settings).write(to: url, options: .atomic)
+        return url
+    }
+
     // MARK: - Send (spawn + stream)
 
     /// Spawn the CLI and return a stream of parsed events.
@@ -23,12 +35,14 @@ extension ClaudeCodeServer {
         sessionId: String? = nil,
         model: String? = nil,
         effort: String? = nil,
+        fastMode: Bool? = nil,
         hookSettingsPath: String? = nil,
         mcpConfigPath: String? = nil,
         extraSystemPrompt: String? = nil,
         permissionMode: PermissionMode = .default,
         isEphemeral: Bool = false,
-        toolPolicy: BackendToolPolicy = .unrestricted
+        toolPolicy: BackendToolPolicy = .unrestricted,
+        hasFallbackModel: Bool = false
     ) -> AsyncStream<StreamEvent> {
         let stdin = Pipe()
         let stdout = Pipe()
@@ -47,8 +61,13 @@ extension ClaudeCodeServer {
                     return
                 }
 
-                // Spawn process (hops to ClaudeService actor for state)
+                // Keep the hook URL in a private file, never in command-line arguments.
+                var turnSettings: URL?
+                defer { if let turnSettings { try? FileManager.default.removeItem(at: turnSettings) } }
                 do {
+                    if let fastMode {
+                        turnSettings = try Self.settingsForTurn(fastMode: fastMode, hookSettingsPath: hookSettingsPath)
+                    }
                     try await self.spawnProcess(
                         streamId: streamId,
                         prompt: prompt,
@@ -57,7 +76,7 @@ extension ClaudeCodeServer {
                         sessionId: sessionId,
                         model: model,
                         effort: effort,
-                        hookSettingsPath: hookSettingsPath,
+                        hookSettingsPath: turnSettings?.path ?? hookSettingsPath,
                         mcpConfigPath: mcpConfigPath,
                         extraSystemPrompt: extraSystemPrompt,
                         permissionMode: permissionMode,
@@ -140,6 +159,20 @@ extension ClaudeCodeServer {
                            let sid = (json["session_id"] as? String) ?? (json["sessionId"] as? String) {
                             capturedSessionId = sid
                             Task { await self.recordSessionId(streamId: streamId, sessionId: sid) }
+                        }
+                        // Claude can send an API rejection as an assistant frame. Preserve
+                        // the error for the retry decision without displaying it as a reply.
+                        if hasFallbackModel, type == "assistant", let code = json["error"] as? String,
+                           AgentFallback.isUnavailable(code) {
+                            continuation.yield(.user(UserMessage(toolUseId: nil, content: code, isError: true)))
+                            continue
+                        }
+                        if hasFallbackModel, type == "result", json["is_error"] as? Bool == true {
+                            let errors = (json["errors"] as? [String]) ?? []
+                            let detail = (errors + [json["result"] as? String ?? ""]).joined(separator: " ")
+                            if AgentFallback.isUnavailable(detail) {
+                                continuation.yield(.user(UserMessage(toolUseId: nil, content: detail, isError: true)))
+                            }
                         }
                         // The init event reports the mode the CLI really runs in. It
                         // falls back to Manual when auto mode is unavailable.
@@ -405,6 +438,14 @@ extension ClaudeCodeServer {
         try? stdinPipe.fileHandleForReading.close()
         try? stdoutPipe.fileHandleForWriting.close()
         try? stderrPipe.fileHandleForWriting.close()
+
+        do {
+            try AgentProcessLifetime.watch(child: pid)
+        } catch {
+            killpg(pid, SIGKILL)
+            while waitpid(pid, nil, 0) < 0 && errno == EINTR {}
+            throw ClaudeError.spawnFailed(error.localizedDescription)
+        }
 
         // Keep stdin open for stream-json input protocol. closed in `closeStdin(streamId:)`
         // after the `result` event so the CLI can flush remaining output and exit.

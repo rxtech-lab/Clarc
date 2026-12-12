@@ -557,6 +557,10 @@ extension MobileAppState {
         briefingAssetBytesReceived = 0
         threadSummaries = []
         ciStatusByProject = [:]
+        for transfer in petTransfers.values { transfer.cancel() }
+        petTransfers.removeAll()
+        petModels.removeAll()
+        petReactions = .init()
         agentHub = AgentHubSnapshot()
         agentHubSequence = nil
         latestAgentResult = nil

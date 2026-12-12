@@ -162,6 +162,9 @@
         }
       }
     },
+    "%@ groups updates into a digest in your direct chat." : {
+
+    },
     "%@ in progress" : {
       "localizations" : {
         "ko" : {
@@ -179,6 +182,9 @@
       }
     },
     "%@ Model Settings" : {
+
+    },
+    "%@ only" : {
 
     },
     "%@ tokens" : {
@@ -199,6 +205,36 @@
     },
     "%@…" : {
 
+    },
+    "%@@%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@@%2$@"
+          }
+        }
+      }
+    },
+    "%@%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@%2$@"
+          }
+        }
+      }
+    },
+    "%@%@%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@%2$@%3$@"
+          }
+        }
+      }
     },
     "%lld" : {
       "localizations" : {
@@ -274,6 +310,9 @@
           }
         }
       }
+    },
+    "%lld min" : {
+
     },
     "%lld of %lld" : {
       "localizations" : {
@@ -702,6 +741,12 @@
         }
       }
     },
+    "Access disabled" : {
+
+    },
+    "Access enabled" : {
+
+    },
     "ACP usage limits" : {
 
     },
@@ -753,6 +798,9 @@
     "Add an option, e.g. billing: payments and refunds" : {
 
     },
+    "Add Fallback Model" : {
+
+    },
     "Add First Shortcut" : {
       "localizations" : {
         "en" : {
@@ -774,6 +822,9 @@
           }
         }
       }
+    },
+    "Add Model" : {
+
     },
     "Add New Command" : {
       "localizations" : {
@@ -823,6 +874,9 @@
 
     },
     "Add options below and ask a question; %@ scores each one. With fewer than two options, it judges the question true or false." : {
+
+    },
+    "Add Pose" : {
 
     },
     "Add working directory to session" : {
@@ -901,6 +955,9 @@
           }
         }
       }
+    },
+    "Agent Events" : {
+
     },
     "Agent: %@" : {
 
@@ -1009,6 +1066,12 @@
     "Allow" : {
 
     },
+    "Allow access" : {
+
+    },
+    "Allow this agent to send email, update tasks and manage GitHub work using your Flowcy account." : {
+
+    },
     "Allow this MCP App tool call?" : {
 
     },
@@ -1078,16 +1141,34 @@
     "Approve" : {
 
     },
+    "Approve & Build Live2D" : {
+
+    },
+    "Approve a front view, then let your selected agent refine the layers. Preview eight motions before publishing." : {
+
+    },
     "Ask a question to decide…" : {
 
     },
     "Ask again with these options" : {
 
     },
+    "Ask in Chat" : {
+
+    },
+    "Ask in Side Chat" : {
+
+    },
     "Aspect Ratio" : {
 
     },
     "Assign a task" : {
+
+    },
+    "Assign an address to receive email for %@." : {
+
+    },
+    "Assign Email Address…" : {
 
     },
     "Assign work with @" : {
@@ -1146,6 +1227,9 @@
     "Audio Settings" : {
 
     },
+    "Authentication" : {
+
+    },
     "Auto" : {
 
     },
@@ -1174,6 +1258,12 @@
         }
       }
     },
+    "Automatically reply to email senders" : {
+
+    },
+    "Available tools (%lld)" : {
+
+    },
     "Back" : {
 
     },
@@ -1194,6 +1284,12 @@
       }
     },
     "Benchmark Mode…" : {
+
+    },
+    "Both eyes open, mouth closed" : {
+
+    },
+    "Browse Flowcy Tools" : {
 
     },
     "Built-in command names are ignored on import and are never exported." : {
@@ -1281,6 +1377,9 @@
     "Cached %@ tokens" : {
 
     },
+    "Callback: %@" : {
+
+    },
     "Cancel" : {
       "localizations" : {
         "en" : {
@@ -1337,6 +1436,9 @@
     "Choose among %lld options" : {
 
     },
+    "Choose Files…" : {
+
+    },
     "Choose Plan Mode in the Add menu to draft and review an implementation plan." : {
 
     },
@@ -1356,6 +1458,9 @@
 
     },
     "Click to preview" : {
+
+    },
+    "Client ID" : {
 
     },
     "Client: %@" : {
@@ -1417,6 +1522,9 @@
           }
         }
       }
+    },
+    "Cloud" : {
+
     },
     "Code review will start in %lld %@" : {
       "localizations" : {
@@ -1765,6 +1873,9 @@
     "Configured context limit for the local model. Usage percentage appears after the agent reports it." : {
 
     },
+    "Confirm & Generate Poses" : {
+
+    },
     "Confirm computer use for this session" : {
 
     },
@@ -1772,6 +1883,9 @@
 
     },
     "Confirm group change" : {
+
+    },
+    "Connect" : {
 
     },
     "Connect GitHub account to Claude Code on the web" : {
@@ -1795,6 +1909,18 @@
           }
         }
       }
+    },
+    "Connect Server" : {
+
+    },
+    "Connect to your Flowcy account, then choose Edit Access to enable this server for %@." : {
+
+    },
+    "Connection name" : {
+
+    },
+    "Connections" : {
+
     },
     "context" : {
       "localizations" : {
@@ -1949,6 +2075,9 @@
         }
       }
     },
+    "Copy Email Address" : {
+
+    },
     "Copy image" : {
 
     },
@@ -2012,6 +2141,9 @@
         }
       }
     },
+    "Copy this token before closing" : {
+
+    },
     "Copy transcript" : {
 
     },
@@ -2036,6 +2168,12 @@
           }
         }
       }
+    },
+    "Could Not Change Event" : {
+
+    },
+    "Could Not Create Token" : {
+
     },
     "Couldn’t Clear Messages" : {
 
@@ -2070,6 +2208,9 @@
     "Couldn't Generate Video" : {
 
     },
+    "Couldn’t load connections." : {
+
+    },
     "Couldn't Make Audio" : {
 
     },
@@ -2087,10 +2228,19 @@
         }
       }
     },
+    "Couldn’t Rename Group" : {
+
+    },
+    "Couldn’t Save Address" : {
+
+    },
     "Couldn’t Save Host" : {
 
     },
     "Couldn't show image" : {
+
+    },
+    "Couldn’t Update Tools" : {
 
     },
     "Create" : {
@@ -2118,6 +2268,12 @@
         }
       }
     },
+    "Create a Live2D avatar" : {
+
+    },
+    "Create an agent to choose the events it follows." : {
+
+    },
     "Create new file" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2144,7 +2300,16 @@
     "Create Value" : {
 
     },
+    "Create Webhook Token" : {
+
+    },
     "Creating group…" : {
+
+    },
+    "Creating token…" : {
+
+    },
+    "Cubism model · 11 layers · 8 motions" : {
 
     },
     "Current host" : {
@@ -2327,6 +2492,9 @@
     "Deny" : {
 
     },
+    "Describe a new action in up to 32 letters, numbers, spaces or hyphens. Each name must be unique." : {
+
+    },
     "Describe a picture below and %@ paints it. Attach an image to refine it." : {
 
     },
@@ -2337,6 +2505,9 @@
 
     },
     "Describe an image…" : {
+
+    },
+    "Describe your changes" : {
 
     },
     "Description" : {
@@ -2496,6 +2667,9 @@
         }
       }
     },
+    "Digest interval" : {
+
+    },
     "Disable" : {
       "localizations" : {
         "en" : {
@@ -2518,6 +2692,9 @@
         }
       }
     },
+    "Discard Recording" : {
+
+    },
     "Dislike" : {
 
     },
@@ -2527,7 +2704,13 @@
     "Dismiss status" : {
 
     },
+    "Documentation" : {
+
+    },
     "Done" : {
+
+    },
+    "Downloading…" : {
 
     },
     "Draft a plan in an ultraplan session" : {
@@ -2637,6 +2820,9 @@
     "Earlier work may have started. Check for side effects before retrying." : {
 
     },
+    "Edit Access" : {
+
+    },
     "Edit CLAUDE.md memory file" : {
       "localizations" : {
         "en" : {
@@ -2680,6 +2866,21 @@
           }
         }
       }
+    },
+    "Edit Connection" : {
+
+    },
+    "Edit Connection…" : {
+
+    },
+    "Edit Design" : {
+
+    },
+    "Edit Email Address" : {
+
+    },
+    "Edit Email Address…" : {
+
     },
     "Edit file" : {
       "extractionState" : "stale",
@@ -2850,10 +3051,22 @@
         }
       }
     },
+    "Edit the transcribed text" : {
+
+    },
     "Edit Value" : {
 
     },
+    "Edit…" : {
+
+    },
     "Effective Frame Count" : {
+
+    },
+    "Email" : {
+
+    },
+    "Email name" : {
 
     },
     "Emphasize" : {
@@ -2902,6 +3115,9 @@
           }
         }
       }
+    },
+    "Enabled" : {
+
     },
     "End attempt" : {
 
@@ -2971,6 +3187,12 @@
           }
         }
       }
+    },
+    "Events" : {
+
+    },
+    "Events sent to this agent’s webhook URL." : {
+
     },
     "Execution Mode" : {
       "localizations" : {
@@ -3085,6 +3307,9 @@
         }
       }
     },
+    "Export Live2D Model…" : {
+
+    },
     "Export Shortcuts" : {
       "localizations" : {
         "en" : {
@@ -3154,6 +3379,12 @@
     "Failed" : {
 
     },
+    "Fallback models" : {
+
+    },
+    "Fallback Models" : {
+
+    },
     "File missing" : {
 
     },
@@ -3202,6 +3433,9 @@
     "Finished computer use" : {
 
     },
+    "Finishing…" : {
+
+    },
     "First Page" : {
 
     },
@@ -3209,6 +3443,15 @@
 
     },
     "Flowcy can access the group transcript, shared notes and any files sent to this group." : {
+
+    },
+    "Flowcy Cloud will use this image to separate the face, hair and body, then build the Live2D model with eight motions." : {
+
+    },
+    "Flowcy Email Address" : {
+
+    },
+    "Flowcy Tools" : {
 
     },
     "Frame Rate (fps)" : {
@@ -3224,6 +3467,9 @@
 
     },
     "From the Model Card" : {
+
+    },
+    "Full silhouette with clear margins" : {
 
     },
     "Generate a one-line session summary" : {
@@ -3312,6 +3558,9 @@
     "Generations" : {
 
     },
+    "Get credentials" : {
+
+    },
     "Google" : {
 
     },
@@ -3391,6 +3640,9 @@
           }
         }
       }
+    },
+    "If the primary model is unavailable, the agent and its helpers try these models in order. Each provider may receive your request and recent messages." : {
+
     },
     "Image %lld of %lld" : {
       "localizations" : {
@@ -3626,6 +3878,15 @@
         }
       }
     },
+    "Inbox" : {
+
+    },
+    "Incoming Email" : {
+
+    },
+    "Incoming messages for %@ will appear here." : {
+
+    },
     "Initialize project with CLAUDE.md" : {
       "localizations" : {
         "en" : {
@@ -3860,6 +4121,12 @@
         }
       }
     },
+    "Issue updates from connected GitHub installations." : {
+
+    },
+    "Issues" : {
+
+    },
     "isTerminalCommand: true runs the message as a terminal command instead of sending it to chat." : {
       "localizations" : {
         "en" : {
@@ -3938,6 +4205,9 @@
         }
       }
     },
+    "Live2D model" : {
+
+    },
     "Load Claude API reference for current project" : {
       "localizations" : {
         "en" : {
@@ -3960,7 +4230,19 @@
         }
       }
     },
+    "Loading agents…" : {
+
+    },
+    "Loading events…" : {
+
+    },
+    "Loading mailbox…" : {
+
+    },
     "Loading model…" : {
+
+    },
+    "Loading tools…" : {
 
     },
     "Local" : {
@@ -4024,6 +4306,12 @@
       }
     },
     "made in %lld s" : {
+
+    },
+    "Mailbox" : {
+
+    },
+    "Mailbox unavailable" : {
 
     },
     "Make a Decision" : {
@@ -4214,10 +4502,19 @@
         }
       }
     },
+    "Manage Webhook…" : {
+
+    },
+    "Marketplace unavailable." : {
+
+    },
     "Maximum length: %lld tokens" : {
 
     },
     "MCP" : {
+
+    },
+    "MCP Marketplace" : {
 
     },
     "Members" : {
@@ -4305,6 +4602,15 @@
         }
       }
     },
+    "Messages sent to this agent’s inbox." : {
+
+    },
+    "Microphone sound level" : {
+
+    },
+    "Microphone stopped" : {
+
+    },
     "Mini App" : {
 
     },
@@ -4343,6 +4649,12 @@
 
     },
     "Model Settings…" : {
+
+    },
+    "Move down" : {
+
+    },
+    "Move up" : {
 
     },
     "Name" : {
@@ -4514,6 +4826,9 @@
     "No Activity Yet" : {
 
     },
+    "No Agents" : {
+
+    },
     "No changes" : {
       "localizations" : {
         "en" : {
@@ -4536,6 +4851,12 @@
         }
       }
     },
+    "No email address" : {
+
+    },
+    "No emails yet" : {
+
+    },
     "No groups yet" : {
 
     },
@@ -4546,6 +4867,9 @@
 
     },
     "No Model Settings Yet" : {
+
+    },
+    "No Models Available" : {
 
     },
     "No Parameters" : {
@@ -4595,6 +4919,12 @@
         }
       }
     },
+    "No speech detected" : {
+
+    },
+    "No subject" : {
+
+    },
     "No todos" : {
       "localizations" : {
         "en" : {
@@ -4623,7 +4953,13 @@
     "No video was generated" : {
 
     },
+    "None" : {
+
+    },
     "Nothing was generated" : {
+
+    },
+    "OAuth settings" : {
 
     },
     "Offline" : {
@@ -4668,6 +5004,9 @@
         }
       }
     },
+    "On-device language availability depends on your device and installed dictation languages. Audio is never sent to a speech recognition server." : {
+
+    },
     "Open" : {
 
     },
@@ -4698,6 +5037,9 @@
 
     },
     "Open preview" : {
+
+    },
+    "Open System Settings" : {
 
     },
     "Open the plan to accept or reject" : {
@@ -4835,6 +5177,9 @@
         }
       }
     },
+    "Overall design" : {
+
+    },
     "Override guidance (CFG)" : {
 
     },
@@ -4852,6 +5197,9 @@
 
     },
     "Pause" : {
+
+    },
+    "Photos" : {
 
     },
     "Plan" : {
@@ -4957,6 +5305,9 @@
     "Plan Mode…" : {
 
     },
+    "Plan overview" : {
+
+    },
     "Plan ready" : {
       "localizations" : {
         "ko" : {
@@ -4998,6 +5349,9 @@
     "Play" : {
 
     },
+    "Playing guitar" : {
+
+    },
     "Portion of the current conversation's context window in use. When it fills, older messages may be summarized or dropped." : {
       "localizations" : {
         "en" : {
@@ -5020,6 +5374,15 @@
         }
       }
     },
+    "Pose name" : {
+
+    },
+    "POST a JSON object with a bearer token and an X-Delivery-ID header. Reuse the delivery ID when retrying." : {
+
+    },
+    "Preparing images…" : {
+
+    },
     "Preparing last frame…" : {
 
     },
@@ -5033,6 +5396,9 @@
 
     },
     "Presets scale the resolution and the sampling steps the model recommends. Higher presets use more memory and time." : {
+
+    },
+    "Preview Changes" : {
 
     },
     "Preview generated image" : {
@@ -5067,6 +5433,9 @@
 
     },
     "Previous page" : {
+
+    },
+    "Primary" : {
 
     },
     "Privacy settings (Pro/Max)" : {
@@ -5125,6 +5494,12 @@
         }
       }
     },
+    "Pull request updates from connected GitHub installations." : {
+
+    },
+    "Pull Requests" : {
+
+    },
     "Quality" : {
 
     },
@@ -5169,6 +5544,18 @@
     "Reassign" : {
 
     },
+    "Recognition Language" : {
+
+    },
+    "Recognition Language…" : {
+
+    },
+    "Recorded audio waveform" : {
+
+    },
+    "Recording duration" : {
+
+    },
     "Reduce permission prompts by scanning transcripts" : {
       "localizations" : {
         "en" : {
@@ -5191,7 +5578,16 @@
         }
       }
     },
+    "Reference Images" : {
+
+    },
     "Refine" : {
+
+    },
+    "Refine a pose or the overall design" : {
+
+    },
+    "Refine Avatar" : {
 
     },
     "Refine: reword with the same voice" : {
@@ -5350,10 +5746,22 @@
     "Remove %@" : {
 
     },
+    "Remove fallback model?" : {
+
+    },
     "Remove member" : {
 
     },
     "Remove option" : {
+
+    },
+    "Remove reference %lld" : {
+
+    },
+    "Remove Selection" : {
+
+    },
+    "Rename Group" : {
 
     },
     "Rename session" : {
@@ -5378,6 +5786,9 @@
         }
       }
     },
+    "Renaming group…" : {
+
+    },
     "Repeat execution (e.g. /loop 5m /foo)" : {
       "localizations" : {
         "en" : {
@@ -5400,6 +5811,21 @@
         }
       }
     },
+    "Replace Connection" : {
+
+    },
+    "Replace this account connection?" : {
+
+    },
+    "Replace Token" : {
+
+    },
+    "Replace webhook token?" : {
+
+    },
+    "Replace Webhook Token…" : {
+
+    },
     "Reply" : {
 
     },
@@ -5407,6 +5833,9 @@
 
     },
     "Replying to" : {
+
+    },
+    "Requesting permission…" : {
 
     },
     "Reset" : {
@@ -5575,6 +6004,12 @@
     "Retry" : {
 
     },
+    "Retry Live2D Build" : {
+
+    },
+    "Retry order" : {
+
+    },
     "Retry with a new attempt" : {
 
     },
@@ -5596,6 +6031,9 @@
           }
         }
       }
+    },
+    "Review a front view first. Once you approve, Flowcy Cloud separates the layers and builds eight motions." : {
+
     },
     "Review a pull request locally" : {
       "localizations" : {
@@ -5657,6 +6095,9 @@
         }
       }
     },
+    "Review Design" : {
+
+    },
     "Review started" : {
       "localizations" : {
         "ko" : {
@@ -5672,6 +6113,9 @@
           }
         }
       }
+    },
+    "Review the front view" : {
+
     },
     "Rewind to a previous point" : {
       "localizations" : {
@@ -5840,6 +6284,9 @@
         }
       }
     },
+    "Saving address…" : {
+
+    },
     "Saving host…" : {
 
     },
@@ -5847,6 +6294,9 @@
 
     },
     "Saving…" : {
+
+    },
+    "Scope" : {
 
     },
     "Search commands..." : {
@@ -5900,6 +6350,9 @@
     "Search the web for context before deciding" : {
 
     },
+    "Search tools and servers" : {
+
+    },
     "Searching files" : {
 
     },
@@ -5933,6 +6386,12 @@
           }
         }
       }
+    },
+    "Selection" : {
+
+    },
+    "Selection: %@" : {
+
     },
     "Send" : {
       "localizations" : {
@@ -6024,6 +6483,12 @@
           }
         }
       }
+    },
+    "Send Voice Message" : {
+
+    },
+    "Senders will need the new token for future deliveries." : {
+
     },
     "Sending queued instruction" : {
 
@@ -6432,6 +6897,18 @@
         }
       }
     },
+    "Sign In" : {
+
+    },
+    "Sign In Again…" : {
+
+    },
+    "Sign in through your browser. Flowcy receives an access token. Sign in again when it expires." : {
+
+    },
+    "Sign in to Flowcy to manage email" : {
+
+    },
     "Skill" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -6592,6 +7069,9 @@
 
     },
     "Stop" : {
+
+    },
+    "Stop Recording" : {
 
     },
     "Stop Review" : {
@@ -6820,6 +7300,9 @@
     "These values apply to every generation with this model and override the quality preset." : {
 
     },
+    "This changes access for %@ only." : {
+
+    },
     "This command will run in the terminal when the button is clicked" : {
       "localizations" : {
         "en" : {
@@ -6841,6 +7324,9 @@
           }
         }
       }
+    },
+    "This connection is shared by every agent you’ve granted access to. Re-enter any required credentials." : {
+
     },
     "This instruction is still queued." : {
 
@@ -6886,6 +7372,9 @@
 
     },
     "This removes the prompt and its response from this thread. Generated files will remain on disk. This cannot be undone." : {
+
+    },
+    "This replaces credentials for all agents using this connection." : {
 
     },
     "This tool was called without arguments." : {
@@ -7039,6 +7528,12 @@
 
     },
     "Tool Calls" : {
+
+    },
+    "Tools & MCP" : {
+
+    },
+    "Tools unavailable" : {
 
     },
     "Total" : {
@@ -7226,6 +7721,15 @@
     "Typing…" : {
 
     },
+    "Unable to Add References" : {
+
+    },
+    "Unable to Export Live2D" : {
+
+    },
+    "Unable to Load Events" : {
+
+    },
     "Unable to Save" : {
 
     },
@@ -7326,6 +7830,9 @@
 
     },
     "Use planner as host" : {
+
+    },
+    "Use Text" : {
 
     },
     "Use the Add menu or Shift-Tab to ask the agent for a read-only plan before edits begin." : {
@@ -7511,6 +8018,15 @@
     "Voice (model default when empty)" : {
 
     },
+    "Voice Input" : {
+
+    },
+    "Voice Input · Right-click to choose a language" : {
+
+    },
+    "Voice Input Unavailable" : {
+
+    },
     "Waiting for answer" : {
       "localizations" : {
         "ko" : {
@@ -7553,6 +8069,12 @@
 
     },
     "Web Sources" : {
+
+    },
+    "Webhook" : {
+
+    },
+    "Webhook URL" : {
 
     },
     "What should we build in %@?" : {
@@ -7662,6 +8184,9 @@
 
     },
     "Your next prompt continues from the newest image. To branch, right-click another image and choose Continue from This Image." : {
+
+    },
+    "Your selected agent reviews the artwork on your Mac and directs the image model to repair individual layers. Your chosen providers may process images remotely." : {
 
     }
   },

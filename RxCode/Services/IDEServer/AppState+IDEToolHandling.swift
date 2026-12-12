@@ -24,18 +24,21 @@ extension AppState {
         let role = agentToolRole(forSession: sessionKey)
         let tools = IDEToolRegistry.tools(for: caps, provider: provider) + agentHubTools(forSession: sessionKey)
             + agentMemoryDatabaseTools(forSession: sessionKey) + voiceCallTools(forSession: sessionKey) + (role == .helper ? IDEToolRegistry.helperTools : [])
-        return tools.filter { AgentToolRoles.denial(of: $0.name, role: role) == nil || allowsScheduledEmail($0.name, sessionKey: sessionKey) }
+        return tools.filter { toolDenial($0.name, role: role, sessionKey: sessionKey) == nil || allowsScheduledEmail($0.name, sessionKey: sessionKey) }
             + (await managedMCPTools(sessionKey: sessionKey))
     }
 
-    /// A schedule that asks for an email keeps sending it. Everything else a
-    /// helper has to say goes to its main agent.
+    /// A schedule that asks for an email keeps sending it.
     private func allowsScheduledEmail(_ name: String, sessionKey: String) -> Bool {
         guard name == "ide__send_notification", let job = activeAssignment(forSession: sessionKey)?.job, job.kind == .scheduled else { return false }
         return scheduledTasks.first { $0.id == job.scheduleId }?.notification == .agentDecides
     }
 
     private func callConversation(forSession sessionKey: String) -> VoiceCallConversation? {
+        if activeAssignment(forSession: sessionKey) != nil {
+            guard let owner = scheduledCallSession(forSession: sessionKey) else { return nil }
+            return DesktopThreadCall.shared.target(for: owner, app: self)?.conversation
+        }
         if let scope = PetController.shared.callScope(forSession: sessionKey, in: self) { return .pet(scope: scope) }
         return DesktopThreadCall.shared.target(for: sessionKey, app: self)?.conversation
     }
@@ -45,6 +48,61 @@ extension AppState {
         guard host.capabilities.supports(.agent), let target = callConversation(forSession: sessionKey),
               !host.allowedEndpoints(for: target).isEmpty else { return [] }
         return [IDEToolRegistry.callUserTool]
+    }
+
+    func handleCallUser(arguments: JSONValue, sessionKey: String, voiceGeneration: UUID? = nil) async throws -> JSONValue {
+        let message = arguments["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !message.isEmpty, Set(arguments.objectValue?.keys.map(\.self) ?? []).isSubset(of: ["message", "approval_id"]) else {
+            throw IDEToolError.invalidArguments("Pass message: what to send if the user can't be called now. The call itself uses this conversation and its enabled phones.")
+        }
+        let calls = MobileSyncService.shared.voiceCalls
+        guard let target = callConversation(forSession: sessionKey), !calls.allowedEndpoints(for: target).isEmpty else {
+            throw IDEToolError.notSupported("A call is unavailable for this conversation.")
+        }
+        let scheduledOwner = scheduledCallSession(forSession: sessionKey)
+        if scheduledOwner != nil, arguments["approval_id"] != nil {
+            throw IDEToolError.invalidArguments("Scheduled calls take only a message.")
+        }
+        if let voiceGeneration {
+            let call = DesktopThreadCall.shared
+            guard call.generation == voiceGeneration, call.target?.conversation.inWorkspace(activeWorkspace.id) == target else {
+                throw IDEToolError.notSupported("This voice call has ended.")
+            }
+            let queued = call.queueCallback { [weak self] in
+                guard let self, self.callConversation(forSession: sessionKey) == target else { return }
+                // Recheck role, phone access and calendar after the audio session closes.
+                do {
+                    _ = try await self.ideHandleToolCall(name: IDEToolRegistry.callUserTool.name,
+                                                         arguments: arguments, sessionKey: sessionKey)
+                } catch {
+                    self.logger.info("[Voice] Callback unavailable after hangup: \(error.localizedDescription, privacy: .private)")
+                }
+            }
+            return jsonTextResult(.object([
+                "status": .string("queued"),
+                "note": .string(queued ? "The callback will be attempted after this call ends." : "A callback is already queued.")
+            ]))
+        }
+        let availability = await calendarAvailability.current(at: .now)
+        guard callConversation(forSession: sessionKey) == target, !calls.allowedEndpoints(for: target).isEmpty else {
+            throw IDEToolError.notSupported("The calling conversation is no longer available.")
+        }
+        let destination = scheduledOwner ?? sessionKey
+        switch authorizeAgentCall(sessionKey: sessionKey, message: message, approvalID: arguments["approval_id"]?.stringValue,
+                                  availability: availability, destination: destination) {
+        case .allowed: break
+        case .messaged(let note):
+            return jsonTextResult(.object(["status": .string("messaged"), "note": .string(note)]))
+        case .suppressed(let note):
+            return jsonTextResult(.object(["status": .string("not_sent"), "note": .string(note)]))
+        }
+        guard let invite = calls.inviteAgent(target, message: message) else {
+            sendInsteadOfCalling(message, sessionKey: destination)
+            return jsonTextResult(.object([
+                "status": .string("messaged"), "note": .string("The phone couldn't ring now. Your message was sent instead."),
+            ]))
+        }
+        return jsonTextResult(.object(["call_id": .string(invite.id.uuidString), "status": .string("ringing")]))
     }
 
     private func ideAgentProvider(for sessionKey: String) -> AgentProvider {
@@ -89,28 +147,7 @@ extension AppState {
         }
         switch name {
         case IDEToolRegistry.callUserTool.name:
-            let message = arguments["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !message.isEmpty, Set(arguments.objectValue?.keys.map(\.self) ?? []).isSubset(of: ["message", "approval_id"]) else {
-                throw IDEToolError.invalidArguments("Pass message: what to send if the user can't be called now. The call itself uses this conversation and its enabled phones.")
-            }
-            let calls = MobileSyncService.shared.voiceCalls
-            guard let target = callConversation(forSession: sessionKey), !calls.allowedEndpoints(for: target).isEmpty else {
-                throw IDEToolError.notSupported("A call is unavailable for this conversation.")
-            }
-            switch await authorizeAgentCall(sessionKey: sessionKey, message: message, approvalID: arguments["approval_id"]?.stringValue) {
-            case .allowed: break
-            case .messaged(let note):
-                return jsonTextResult(.object(["status": .string("messaged"), "note": .string(note)]))
-            case .suppressed(let note):
-                return jsonTextResult(.object(["status": .string("not_sent"), "note": .string(note)]))
-            }
-            guard let invite = calls.inviteAgent(target) else {
-                sendInsteadOfCalling(message, sessionKey: sessionKey)
-                return jsonTextResult(.object([
-                    "status": .string("messaged"), "note": .string("The phone couldn't ring now. Your message was sent instead."),
-                ]))
-            }
-            return jsonTextResult(.object(["call_id": .string(invite.id.uuidString), "status": .string("ringing")]))
+            return try await handleCallUser(arguments: arguments, sessionKey: sessionKey)
         case "ide__list_extensions", "ide__create_extension", "ide__reload_extension", "ide__test_extension":
             return try await handleExtensionDevelopmentTool(name, arguments: arguments, sessionKey: sessionKey)
         case "ide__pet_schedule":
@@ -144,6 +181,8 @@ extension AppState {
             return try await PetController.shared.screenCapture.capture(arguments)
         case "ide__set_todos":
             return try handleSetTodos(arguments: arguments, sessionKey: sessionKey)
+        case IDEToolRegistry.listThreadTempFiles.name, IDEToolRegistry.cleanThreadTempFiles.name:
+            return try await handleThreadTempFiles(name: name, arguments: arguments, sessionKey: sessionKey)
         case "ide__get_running_jobs":
             return handleGetRunningJobs()
         case "ide__get_job_output":

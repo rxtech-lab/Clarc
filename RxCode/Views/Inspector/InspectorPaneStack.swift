@@ -61,6 +61,7 @@ where Tab.ID == Item.ID, Tab.ID: Codable {
                     .frame(maxWidth: .infinity, minHeight: min(minimumPaneHeight, idealHeight),
                            idealHeight: idealHeight, maxHeight: .infinity)
                     .clipped()
+                    .overlay { InspectorThreadDropTarget(paneID: pane.id) }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(accessibilityIdentifier)
                 }
@@ -111,12 +112,6 @@ nonisolated struct InspectorTabDrag: InspectorTabTransfer {
     let id: UUID
     let windowID: UUID
     static let contentType = UTType(exportedAs: "com.rxlab.rxcode.inspector-tab")
-}
-
-nonisolated struct InspectorDestinationDrag: InspectorTabTransfer {
-    let id: InspectorMode
-    let windowID: UUID
-    static let contentType = UTType(exportedAs: "com.rxlab.rxcode.inspector-destination")
 }
 
 struct InspectorTabDragState<ID> {

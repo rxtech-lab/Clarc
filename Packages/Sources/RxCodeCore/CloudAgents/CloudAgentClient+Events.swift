@@ -14,6 +14,21 @@ public extension CloudAgentClient {
     }
 }
 
+struct CloudTurnActivity: Decodable, Sendable {
+    let kind: String?
+    let status: String?
+    let createdAt: String?
+    let detail: JSONValue?
+
+    var readReceipt: CloudAgentReadReceipt? {
+        guard kind == "agent_turn", status == "pending", let createdAt,
+              detail?["triggerKind"]?.stringValue == "message",
+              let id = detail?["triggerId"]?.stringValue else { return nil }
+        let seq = detail?["triggerSeq"]?.numberValue.flatMap { Int(exactly: $0) }
+        return CloudAgentReadReceipt(messageId: id, seq: seq, readAt: createdAt)
+    }
+}
+
 private extension CloudAgentClient {
     typealias Events = AsyncStream<CloudConversationEvent>.Continuation
 
@@ -21,34 +36,83 @@ private extension CloudAgentClient {
         let ticket: String
         let wsPath: String
     }
+}
 
+extension CloudAgentClient {
     struct SocketFrame: Decodable, Sendable {
-        struct Activity: Decodable, Sendable {
-            let id: String?
-            let kind: String?
-            let status: String?
-        }
-
         let type: String
         let conversationId: String?
         let seq: Int?
         let message: CloudMessage?
         let messageId: String?
         let clearedUpToSeq: Int?
-        let activity: Activity?
+        let activity: CloudTurnActivity?
+        let agentId: JSONValue?
+        let pose: JSONValue?
+        let updatedAt: JSONValue?
+        let expiresAt: JSONValue?
         let code: Int?
         let error: String?
     }
+}
 
+/// A reconnect replays the current poses. Keep these updates separate from
+/// message sequencing, read receipts, and the persisted transcript.
+struct CloudConversationPoses {
+    let conversationId: String
+    private var latest: [String: Date] = [:]
+    private var poses: [String: String] = [:]
+    private var expirations: [String: Date] = [:]
+
+    var nextExpiry: Date? { expirations.values.min() }
+
+    init(conversationId: String) { self.conversationId = conversationId }
+
+    mutating func receive(_ frame: CloudAgentClient.SocketFrame, now: Date = .now) -> CloudConversationEvent? {
+        guard frame.type == "agent_pose", frame.conversationId == conversationId,
+              let agent = frame.agentId?.stringValue, !agent.isEmpty,
+              let pose = frame.pose?.stringValue,
+              AvatarDesign.presets.contains(pose) || pose.wholeMatch(of: /custom-[a-z0-9][a-z0-9-]{0,31}/) != nil,
+              let stamp = frame.updatedAt?.stringValue,
+              let date = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(stamp))
+                ?? (try? Date.ISO8601FormatStyle().parse(stamp)),
+              date > now.addingTimeInterval(-90), date > (latest[agent] ?? .distantPast) else { return nil }
+        latest[agent] = date
+        let deadline = frame.expiresAt?.stringValue.flatMap { stamp in
+            (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(stamp))
+                ?? (try? Date.ISO8601FormatStyle().parse(stamp))
+        }
+        expirations[agent] = min(deadline ?? .distantFuture, date.addingTimeInterval(90))
+        if let deadline, deadline <= now { return expire(now: now) }
+        guard poses.updateValue(pose, forKey: agent) != pose else { return nil }
+        return .agentPoses(poses)
+    }
+
+    // Flowcy refreshes a running pose every 30s. Expire abandoned turns after 90s.
+    mutating func expire(now: Date = .now) -> CloudConversationEvent? {
+        let cutoff = now.addingTimeInterval(-90)
+        latest = latest.filter { $0.value > cutoff }
+        var changed = false
+        for (agent, expiry) in expirations where expiry <= now {
+            expirations.removeValue(forKey: agent)
+            if poses.removeValue(forKey: agent) != nil { changed = true }
+        }
+        return changed ? .agentPoses(poses) : nil
+    }
+}
+
+private extension CloudAgentClient {
     struct CatchUpResult: Sendable {
         let messages: [CloudMessage]
         let deletedMessageIds: [String]
         let isTyping: Bool?
+        let latestRead: CloudAgentReadReceipt?
     }
 
     enum SocketInput: Sendable {
         case frame(SocketFrame)
         case history(CatchUpResult)
+        case poseExpiry(Date)
         case heartbeat
     }
 
@@ -110,6 +174,9 @@ private extension CloudAgentClient {
         reconciler: inout CloudConversationReconciler,
         continuation: Events
     ) {
+        if let receipt = history.latestRead, let event = reconciler.receiveRead(receipt) {
+            continuation.yield(event)
+        }
         let messages = reconciler.finishHistory(history.messages)
         emit(messages, reconciler: reconciler, continuation: continuation)
         if !history.deletedMessageIds.isEmpty {
@@ -159,6 +226,8 @@ private extension CloudAgentClient {
                     group.cancelAll()
                 }
 
+                var poses = CloudConversationPoses(conversationId: conversationId)
+                var scheduledExpiry: Date?
                 var subscribed = false
                 var announcedConnected = false
                 var waitingForPong = false
@@ -197,15 +266,25 @@ private extension CloudAgentClient {
                             }
                         case "conversation_cleared":
                             if let upTo = frame.clearedUpToSeq {
+                                poses = CloudConversationPoses(conversationId: conversationId)
                                 continuation.yield(.cleared(upToSeq: upTo))
                             }
+                        case "agent_pose":
+                            if let event = poses.receive(frame) {
+                                continuation.yield(event)
+                            }
                         case "activity":
+                            if frame.conversationId == conversationId, let receipt = frame.activity?.readReceipt,
+                               let event = reconciler.receiveRead(receipt) {
+                                continuation.yield(event)
+                            }
                             if frame.activity?.kind == "agent_turn", let status = frame.activity?.status {
                                 continuation.yield(.typing(status == "pending"))
                             }
                         case "conversation_stopped":
                             if frame.conversationId == conversationId {
                                 continuation.yield(.typing(false))
+                                poses = CloudConversationPoses(conversationId: conversationId)
                                 continuation.yield(.stopped)
                             }
                         case "revoked":
@@ -228,7 +307,11 @@ private extension CloudAgentClient {
                             retryDelay = 1
                             continuation.yield(.connected)
                         }
+                    case .poseExpiry(let expiry):
+                        if scheduledExpiry == expiry { scheduledExpiry = nil }
+                        if let event = poses.expire() { continuation.yield(event) }
                     case .heartbeat:
+                        if let event = poses.expire() { continuation.yield(event) }
                         guard subscribed, !waitingForPong else { throw URLError(.timedOut) }
                         try await socket.send(.string(#"{"type":"ping"}"#))
                         waitingForPong = true
@@ -237,6 +320,13 @@ private extension CloudAgentClient {
                             reconciler.beginHistory()
                             let cursor = reconciler.lastReceivedSeq
                             group.addTask { .history(try await catchUp(conversationId: conversationId, afterSeq: cursor)) }
+                        }
+                    }
+                    if let expiry = poses.nextExpiry, expiry < (scheduledExpiry ?? .distantFuture) {
+                        scheduledExpiry = expiry
+                        group.addTask {
+                            try await Task.sleep(for: .seconds(max(0, expiry.timeIntervalSinceNow)))
+                            return .poseExpiry(expiry)
                         }
                     }
                 }
@@ -266,6 +356,7 @@ private extension CloudAgentClient {
         var messages: [CloudMessage] = []
         var deletedMessageIds: [String] = []
         var isTyping: Bool?
+        var latestRead: CloudAgentReadReceipt?
         var pageCursor = afterSeq
         var target: Int?
         var firstPage = true
@@ -279,7 +370,10 @@ private extension CloudAgentClient {
             if firstPage {
                 firstPage = false
                 if let deleted = page.deletedMessageIds { deletedMessageIds = deleted }
-                if let replyState = page.replyState { isTyping = replyState.isActive }
+                if let replyState = page.replyState {
+                    isTyping = replyState.isActive
+                    latestRead = replyState.latestRead
+                }
             }
             if target == nil { target = page.lastSeq }
             let current = page.messages.filter { $0.conversationId == conversationId }
@@ -288,7 +382,7 @@ private extension CloudAgentClient {
                   let end = current.map(\.seq).max(),
                   end > pageCursor,
                   target.map({ end < $0 }) ?? true else {
-                return CatchUpResult(messages: messages, deletedMessageIds: deletedMessageIds, isTyping: isTyping)
+                return CatchUpResult(messages: messages, deletedMessageIds: deletedMessageIds, isTyping: isTyping, latestRead: latestRead)
             }
             // This is only a page cursor. The subscription checkpoint advances in the reconciler.
             pageCursor = end

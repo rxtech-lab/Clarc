@@ -51,6 +51,56 @@ final class CodexTokenUsageTests: XCTestCase {
         }
     }
 
+    func testComputerUseInventoryAcceptsOnlyTheBundledPluginWhenAllowed() throws {
+        let bridge: JSONValue = ["name": "rxcode-ide", "runtimeStatus": "connected"]
+        let native: JSONValue = [
+            "name": "cua_repl", "pluginId": "unified-computer-use@openai-bundled", "runtimeStatus": "connected"
+        ]
+        var allowed = CodexAppServer.BridgedMCPInventory(allowsComputerUse: true)
+        XCTAssertEqual(try allowed.advance(after: ["data": [bridge, native]], cwd: "/tmp"), .ready)
+        var disabled = CodexAppServer.BridgedMCPInventory()
+        XCTAssertThrowsError(try disabled.advance(after: ["data": [bridge, native]], cwd: "/tmp"))
+        var wrongOrigin = CodexAppServer.BridgedMCPInventory(allowsComputerUse: true)
+        XCTAssertThrowsError(try wrongOrigin.advance(after: ["data": [bridge, [
+            "name": "cua_repl", "pluginId": "unified-computer-use@local", "runtimeStatus": "connected"
+        ]]], cwd: "/tmp"))
+
+        let overrides = CodexAppServer.toolRoleOverrides(.mainAgent, allowsComputerUse: true)
+        XCTAssertTrue(overrides.contains("features.shell_tool=false"))
+        XCTAssertFalse(overrides.contains("features.computer_use=false"))
+        XCTAssertFalse(overrides.contains("features.plugins=false"))
+        XCTAssertTrue(CodexAppServer.toolRoleOverrides(.mainAgent).contains("features.computer_use=false"))
+    }
+
+    func testMainAgentComputerUseStillAsksForPermissionInBypass() async throws {
+        let permissions = PermissionServer()
+        let subscription = await permissions.subscribe()
+        let answered = Task {
+            for await request in subscription.stream {
+                XCTAssertEqual(request.toolName, "mcp__cua_repl")
+                await permissions.respond(toolUseId: request.id, decision: .allowSessionTool)
+                return true
+            }
+            return false
+        }
+        let response = Pipe()
+        let server = CodexAppServer()
+        try await server.handleServerRequest(
+            requestId: "1", method: "mcpServer/elicitation/request",
+            object: ["params": ["serverName": "cua_repl", "elicitationId": "computer-use"]],
+            activeThreadId: "agent-thread", permissionMode: .bypassPermissions, planMode: false,
+            toolRole: .mainAgent, hasIDEBridge: true, allowsComputerUse: true,
+            permissionServer: permissions, stdin: response.fileHandleForWriting
+        )
+        await permissions.unsubscribe(token: subscription.token)
+        let asked = await answered.value
+        XCTAssertTrue(asked)
+        try response.fileHandleForWriting.close()
+        let data = try XCTUnwrap(response.fileHandleForReading.readToEnd())
+        let reply = try JSONDecoder().decode(JSONValue.self, from: data)
+        XCTAssertEqual(reply["result"]?["action"]?.stringValue, "accept")
+    }
+
     func testMissingRolloutIsRecognizedForResumeFallback() {
         XCTAssertTrue(CodexAppServer.isMissingRollout(["message": "no rollout found for thread id 01a264a8"]))
         XCTAssertFalse(CodexAppServer.isMissingRollout(["message": "permission denied"]))
@@ -106,6 +156,7 @@ final class CodexTokenUsageTests: XCTestCase {
                 result = {
                     "config": {
                         "features": {"plugins": True, "remote_plugin": False},
+                        "plugins": {"unified-computer-use@openai-bundled": {"enabled": True}},
                         "mcp_servers": {
                             "rxcode-ide": {"command": "/usr/bin/true", "enabled": True},
                             "native": {"url": "https://example.test/mcp", "enabled": True},
@@ -153,7 +204,16 @@ final class CodexTokenUsageTests: XCTestCase {
         XCTAssertTrue(overrides.contains("features.apps=false"))
         XCTAssertTrue(overrides.contains("features.remote_plugin=false"))
         XCTAssertTrue(overrides.contains(
-            #"plugins={"first@local"={"mcp_servers"={"server-a"={"enabled"=false}}},"third@local"={"mcp_servers"={"server-b"={"enabled"=false}}}}"#
+            #"plugins={"first@local"={"mcp_servers"={"server-a"={"enabled"=false}}},"third@local"={"mcp_servers"={"server-b"={"enabled"=false}}},"unified-computer-use@openai-bundled"={"mcp_servers"={"cua_repl"={"enabled"=false}}}}"#
+        ))
+
+        let optedIn = try await server.mcpLaunchOverrides(
+            binary: executable.path, cwd: directory.path,
+            overrides: ["-c", #"mcp_servers.rxcode-ide={command="/usr/bin/true"}"#],
+            allowsComputerUse: true, computerUsePluginOnly: true
+        )
+        XCTAssertTrue(optedIn.contains(
+            #"plugins={"first@local"={"enabled"=false},"second@local"={"enabled"=false},"third@local"={"enabled"=false},"unified-computer-use@openai-bundled"={"mcp_servers"={"cua_repl"={"default_tools_approval_mode"="prompt"}}}}"#
         ))
     }
 

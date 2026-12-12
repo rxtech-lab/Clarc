@@ -6,6 +6,56 @@ import Testing
 @MainActor
 @Suite("Cloud Message Transcript Adapter")
 struct CloudMessageTranscriptAdapterTests {
+    @Test func groupRunsDistinguishAgentsWithTheSameName() {
+        let messages = ["me", "a", "a", "b", "a"].enumerated().map { index, sender in
+            CloudMessage(id: "m-\(index)", conversationId: "chat", seq: index + 1,
+                         senderType: sender == "me" ? "user" : "agent", senderId: sender,
+                         senderName: "Alex", text: "Message \(index)", createdAt: "2026-12-12T00:00:00Z")
+        }
+        let group = CloudMessageTranscriptAdapter.project(messages: messages, isGroup: true).items
+        #expect(group.map { $0.agentLayout?.senderID } == [nil, "a", "a", "b", "a"])
+        #expect(group.compactMap { $0.agentLayout?.startsRun } == [true, true, false, true, true])
+        #expect(group.compactMap { $0.agentLayout?.endsRun } == [true, false, true, true, true])
+        let direct = CloudMessageTranscriptAdapter.project(messages: Array(messages.prefix(3)), isGroup: false)
+        #expect(direct.items.allSatisfy { $0.agentLayout?.senderID == nil && $0.agentLayout?.senderName == nil })
+    }
+
+    @Test func groupPhotosStayWithTheirSender() {
+        let messages = ["a", "a", "b"].enumerated().map { index, sender in
+            let image = CloudMessageAttachment(id: "img-\(index)", filename: "pic.png", contentType: "image/png", sizeBytes: 42)
+            return CloudMessage(id: "m-\(index)", conversationId: "chat", seq: index + 1,
+                                senderType: "agent", senderId: sender, senderName: "Alex", text: "",
+                                attachments: [image], createdAt: "2026-12-12T00:00:00Z")
+        }
+        let rows = CloudMessageTranscriptAdapter.project(messages: messages, isGroup: true).items
+        #expect(rows.compactMap { $0.agentLayout?.senderID } == ["a", "b"])
+        #expect(rows.first?.groupedPhotos?.count == 2)
+        #expect(rows.last?.agentLayout?.startsRun == true)
+    }
+
+    @Test(arguments: [false, true])
+    func showsLatestReadAndLatestDeliveredOnOutgoingBubbles(isGroup: Bool) throws {
+        let messages = (1...4).map { seq in
+            CloudMessage(id: "m-\(seq)", conversationId: "chat", seq: seq,
+                         senderType: seq == 4 ? "agent" : "user", senderId: "sender", senderName: "Sender",
+                         text: "Message \(seq)", createdAt: "2026-12-12T00:00:00Z")
+        }
+        let read = CloudAgentReadReceipt(messageId: "m-1", seq: 1, readAt: "2026-12-12T00:01:00Z")
+        var input = messages
+        input[0] = try #require(input[0].applying(read))
+        let items = CloudMessageTranscriptAdapter.project(messages: input, isGroup: isGroup).items
+        let rows = items.compactMap { item -> ChatMessage? in
+            if case .message(let message) = item.kind { return message }
+            return nil
+        }
+        try #require(rows.count == 4)
+        #expect(rows.map(\.agentHasRead) == [true, false, false, nil])
+        #expect(rows[0].agentReadAt == read.date)
+        #expect(items[0].agentLayout?.showsReceipt == true)
+        #expect(items[1].agentLayout?.showsReceipt == false)
+        #expect(items[2].agentLayout?.showsReceipt == true)
+    }
+
     @Test func foldsTapbacksRendersRepliesAndFiltersDeletedMessages() {
         let m1 = CloudMessage(
             id: "11111111-1111-1111-1111-111111111111",

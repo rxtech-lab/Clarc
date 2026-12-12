@@ -42,8 +42,7 @@ public enum GitHelper {
         let stderr: Data
 
         var combinedTrimmed: String {
-            let combined = (String(data: stdout, encoding: .utf8) ?? "") +
-                (String(data: stderr, encoding: .utf8) ?? "")
+            let combined = String(decoding: stdout, as: UTF8.self) + String(decoding: stderr, as: UTF8.self)
             return combined.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
@@ -346,7 +345,9 @@ public enum GitHelper {
             input.append(0)
         }
         let args = ["--literal-pathspecs"] + command + ["--pathspec-from-file=-", "--pathspec-file-nul"]
-        return await runWithError(args, at: repoPath, input: input)
+        let failure = await runWithError(args, at: repoPath, input: input)
+        guard includeCommandInFailure, let failure else { return failure }
+        return "\(failure)\nPaths: \(diagnosticArguments(paths))"
     }
 
     /// Commits the staged index with the given message. Returns nil on success
@@ -370,6 +371,30 @@ public enum GitHelper {
         await run(["diff", "--cached", "--stat", "--no-color"], at: repoPath) ?? ""
     }
 
+    /// Opt in for repairable operations only. Nested workflow steps can fail
+    /// independently, so report the command at the point of failure.
+    @TaskLocal public static var includeCommandInFailure = false
+
+    private static func diagnosticCommand(_ args: [String]) -> String {
+        var arguments = args
+        if let command = args.first, ["commit", "tag", "stash"].contains(command),
+           let flag = args.firstIndex(of: "-m"), args.indices.contains(flag + 1) {
+            arguments[flag + 1] = "<message>"
+        }
+        if args.starts(with: ["remote", "add"]), args.count >= 4 {
+            arguments[args.count - 1] = "<url>"
+        }
+        return "git " + diagnosticArguments(arguments)
+    }
+
+    private static func diagnosticArguments(_ arguments: [String]) -> String {
+        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_./:=+@"))
+        let displayed = arguments.prefix(32).map { arg in
+            !arg.isEmpty && arg.unicodeScalars.allSatisfy(safe.contains) ? arg : GitRebasePlan.shellQuoted(arg)
+        }
+        return displayed.joined(separator: " ") + (arguments.count > displayed.count ? " …" : "")
+    }
+
     /// Runs a git command and returns nil on success or combined stdout+stderr
     /// trimmed on non-zero exit.
     public static func runWithError(
@@ -388,9 +413,16 @@ public enum GitHelper {
     ) async -> String? {
         let output: ProcessOutput
         do { output = try await executeReportingErrors(args, at: path, input: input, environment: environment) }
-        catch { return error.localizedDescription }
+        catch {
+            guard includeCommandInFailure else { return error.localizedDescription }
+            return "\(diagnosticCommand(args))\n\(error.localizedDescription)"
+        }
         if output.status == 0 { return nil }
         let trimmed = output.combinedTrimmed
+        if includeCommandInFailure {
+            let command = "\(diagnosticCommand(args)) (exit \(output.status))"
+            return trimmed.isEmpty ? command : "\(command)\n\(trimmed)"
+        }
         return trimmed.isEmpty ? "git \(args.first ?? "") exited \(output.status)" : trimmed
     }
 

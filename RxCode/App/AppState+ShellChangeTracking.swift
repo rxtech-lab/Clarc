@@ -10,6 +10,7 @@ extension AppState {
 
     /// Returns the root PID of a subprocess dedicated to this stream.
     func streamRootPid(provider: AgentProvider, streamId: UUID) async -> Int32? {
+        let streamId = backendStreamID(streamId)
         guard agentBackendOverrides[provider] == nil else { return nil }
         switch provider {
         case .claudeCode:

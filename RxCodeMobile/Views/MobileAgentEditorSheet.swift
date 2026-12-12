@@ -1,3 +1,4 @@
+import RxCodeChatKit
 import RxCodeCore
 import RxCodeSync
 import SwiftUI
@@ -12,12 +13,15 @@ struct MobileAgentEditorDraft: Identifiable {
 /// to the Mac, which owns the agent, and waits for it to confirm.
 struct MobileAgentEditorSheet: View {
     @EnvironmentObject private var state: MobileAppState
+    @Environment(FlowcyAgentState.self) private var cloud
     @Environment(\.dismiss) private var dismiss
     let isNew: Bool
     let onSaved: (UUID) -> Void
     @State private var profile: AgentProfile
     /// Keep an existing custom Mac look available while previewing other appearances.
     private let originalPetLookId: String?
+    @State private var studioDraft: MobileAvatarDraft?
+    @State private var email: String?
     @State private var saving = false
     @State private var error: String?
 
@@ -31,14 +35,24 @@ struct MobileAgentEditorSheet: View {
     private var modelSections: [AgentModelSection] { state.desktopSettings?.modelSections ?? [] }
     private var canSave: Bool { !profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !saving }
 
+    private var avatar: MobileAgentAvatar {
+        var avatar = MobileAgentAvatar(profile: profile, agent: state.agentHub.agent(id: profile.id), state: state, size: 76)
+        if let studioDraft, studioDraft.id == profile.petLookId { avatar.sprite = studioDraft.sprite }
+        return avatar
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                MobileAgentIdentitySection(name: $profile.name) {
-                    MobileAgentAvatar(profile: profile, agent: state.agentHub.agent(id: profile.id), state: state, size: 76)
+                MobileAgentIdentitySection(name: $profile.name, email: email) {
+                    avatar
                 }
 
                 Section("Appearance") {
+                    MobileAvatarStudioButton(target: .local(profile, avatar) { draft in
+                        studioDraft = draft
+                        profile.petLookId = draft.id
+                    })
                     Picker("Avatar", selection: $profile.petLookId) {
                         Text("Symbol").tag(nil as String?)
                         ForEach(MobilePetPreset.allCases, id: \.self) { pet in
@@ -47,8 +61,12 @@ struct MobileAgentEditorSheet: View {
                         if let originalPetLookId, MobilePetPreset(rawValue: originalPetLookId) == nil {
                             Text("Custom Pet").tag(Optional(originalPetLookId))
                         }
+                        if let studioDraft {
+                            Text("Studio Draft").tag(Optional(studioDraft.id))
+                        }
                     }
                     .pickerStyle(.navigationLink)
+                    .accessibilityIdentifier("agent-avatar-picker")
                     .onChange(of: profile.petLookId) { _, _ in MobileHaptics.buttonTap() }
                     if profile.petLookId == nil {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 8)], spacing: 8) {
@@ -103,6 +121,7 @@ struct MobileAgentEditorSheet: View {
 
                 Section {
                     modelPicker
+                    AgentFallbackSettings(profile: $profile, sections: modelSections)
                     Picker("Tone", selection: $profile.tone) {
                         ForEach(AgentTone.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
@@ -146,6 +165,12 @@ struct MobileAgentEditorSheet: View {
                         }
                     }
                 }
+            }
+            .task(id: cloud.activeAccountID) {
+                email = nil
+                guard !isNew, let api = cloud.cloudTransport as? CloudAgentClient else { return }
+                let info = try? await api.localMailbox(agentID: profile.id)
+                if !Task.isCancelled { email = info?.mailbox?.address }
             }
             .navigationTitle(isNew ? "New Agent" : "Edit Agent")
             .navigationBarTitleDisplayMode(.inline)
@@ -228,6 +253,7 @@ struct MobileAgentEditorSheet: View {
 
 struct MobileAgentIdentitySection<Avatar: View>: View {
     @Binding var name: String
+    let email: String?
     @ViewBuilder let avatar: () -> Avatar
 
     var body: some View {
@@ -241,6 +267,7 @@ struct MobileAgentIdentitySection<Avatar: View>: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
+            AgentProfileEmail(address: email)
         }
     }
 }

@@ -13,6 +13,10 @@
     <true/>
     <key>NSSupportsLiveActivitiesFrequentUpdates</key>
     <true/>
+    <key>NSUserActivityTypes</key>
+    <array>
+        <string>INSendMessageIntent</string>
+    </array>
     <key>NSFaceIDUsageDescription</key>
     <string>Use Face ID to confirm clearing an agent’s messages.</string>
     <key>NSCameraUsageDescription</key>

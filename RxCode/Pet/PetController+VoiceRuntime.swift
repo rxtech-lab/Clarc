@@ -164,9 +164,10 @@ extension PetController {
                                 profileID: threadID.flatMap { appState.agentContext(forSession: $0)?.agent.id }
                                     ?? agentProfile(in: appState)?.id)
         let cwdPath = project?.path ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let callTools = toolRole == .mainAgent ? project.map { AgentVoiceTools(app: appState, agentID: $0.id) } : nil
         let idePort = await appState.ideMCPServer.allocate(
             sessionKey: sessionKey,
-            capabilities: RxCodeCore.AgentProvider.codex.staticCapabilities, toolSessionKey: threadID
+            capabilities: RxCodeCore.AgentProvider.codex.staticCapabilities, handler: callTools, toolSessionKey: threadID
         )
         let bridge = idePort.map { IDEMCPServer.bridgeCommand(forPort: $0) }
         var rawPairs = await appState.mcp.codexConfigOverrides(
@@ -176,9 +177,17 @@ extension PetController {
             role: toolRole
         ) + CodexAppServer.toolRoleOverrides(toolRole)
         guard bridge != nil, let binary = await appState.codex.findCodexBinary() else {
+            await appState.ideMCPServer.release(sessionKey: sessionKey)
             throw VoiceError.unavailable("Could not start the RxCode MCP bridge for Codex voice.")
         }
-        rawPairs += try await appState.codex.mcpLaunchOverrides(binary: binary, cwd: cwdPath, overrides: rawPairs)
+        do {
+            rawPairs += try await appState.codex.mcpLaunchOverrides(binary: binary, cwd: cwdPath, overrides: rawPairs)
+            // Wait for agent tools before the first spoken request.
+            if callTools != nil { rawPairs += ["-c", "mcp_servers.rxcode-ide.required=true"] }
+        } catch {
+            await appState.ideMCPServer.release(sessionKey: sessionKey)
+            throw error
+        }
         let bareOverrides = CodexConfigOverrideParser.extractBareOverrides(from: rawPairs)
         return PetCodexRealtimeEngine.LaunchParameters(
             workingDirectory: URL(fileURLWithPath: cwdPath),

@@ -361,6 +361,9 @@
         }
       }
     },
+    "%lld documents" : {
+
+    },
     "%lld entities, %lld relationships" : {
       "localizations" : {
         "en" : {
@@ -1165,9 +1168,6 @@
         }
       }
     },
-    "Agent actions" : {
-
-    },
     "Agent Clients" : {
       "localizations" : {
         "en" : {
@@ -1252,6 +1252,9 @@
       }
     },
     "Agent sessions in this billing period." : {
+
+    },
+    "Agent settings" : {
 
     },
     "Agent Spend" : {
@@ -1395,6 +1398,9 @@
 
     },
     "Allowances for automation and release tools." : {
+
+    },
+    "Animation frame" : {
 
     },
     "Another call is already in progress on your Mac." : {
@@ -1545,6 +1551,12 @@
         }
       }
     },
+    "Archive Agent" : {
+
+    },
+    "Archive Agent?" : {
+
+    },
     "Archive this thread?" : {
       "localizations" : {
         "en" : {
@@ -1588,6 +1600,9 @@
           }
         }
       }
+    },
+    "Archiving agent…" : {
+
     },
     "Argument" : {
       "localizations" : {
@@ -1842,7 +1857,16 @@
     "Avatar" : {
 
     },
+    "Avatar Studio" : {
+
+    },
     "Awaiting the Draft" : {
+
+    },
+    "Back to Agents" : {
+
+    },
+    "Backdrop" : {
 
     },
     "Bash" : {
@@ -2288,6 +2312,9 @@
     "Channel" : {
 
     },
+    "Character description (optional)" : {
+
+    },
     "Chat Access Removed" : {
 
     },
@@ -2390,6 +2417,9 @@
     "Choose Scan CI Updates from the repository's actions menu to run the first scan." : {
 
     },
+    "Choose the events each local or cloud agent follows." : {
+
+    },
     "Choose the root or each child project to include in dependency updates." : {
 
     },
@@ -2414,9 +2444,6 @@
           }
         }
       }
-    },
-    "Choose what each of your Mac's agents hears about, such as a task moving to Done." : {
-
     },
     "Choose Workflow" : {
 
@@ -3379,6 +3406,9 @@
         }
       }
     },
+    "Couldn’t Load Data" : {
+
+    },
     "Couldn’t Load Environments" : {
       "localizations" : {
         "ko" : {
@@ -3588,9 +3618,6 @@
       }
     },
     "Create a webhook to receive Flowcy events." : {
-
-    },
-    "Create an agent in the Agent tab to choose the events it follows." : {
 
     },
     "Create an agent to start a conversation." : {
@@ -3855,6 +3882,9 @@
           }
         }
       }
+    },
+    "Current" : {
+
     },
     "Current branch" : {
       "localizations" : {
@@ -4202,9 +4232,6 @@
     "Delete agent and its schedules, memory, and jobs?" : {
 
     },
-    "Delete Agent…" : {
-
-    },
     "Delete document?" : {
       "localizations" : {
         "ko" : {
@@ -4257,6 +4284,15 @@
       }
     },
     "Delete from Graph Memory?" : {
+
+    },
+    "Delete Group" : {
+
+    },
+    "Delete Group?" : {
+
+    },
+    "Delete Group…" : {
 
     },
     "Delete Message" : {
@@ -4426,6 +4462,9 @@
         }
       }
     },
+    "Deleting group…" : {
+
+    },
     "Deleting webhook…" : {
 
     },
@@ -4525,6 +4564,9 @@
         }
       }
     },
+    "Describe the character, outfit and style" : {
+
+    },
     "Describe what to build…" : {
       "localizations" : {
         "en" : {
@@ -4575,6 +4617,12 @@
           }
         }
       }
+    },
+    "Designer" : {
+
+    },
+    "Desk" : {
+
     },
     "Desktop Behavior" : {
       "localizations" : {
@@ -4746,6 +4794,9 @@
           }
         }
       }
+    },
+    "Devices" : {
+
     },
     "Diff truncated — open this file on your Mac for the full diff." : {
       "localizations" : {
@@ -5109,9 +5160,6 @@
     "Edit Agent" : {
 
     },
-    "Edit Agent…" : {
-
-    },
     "Edit Directory" : {
 
     },
@@ -5181,9 +5229,6 @@
           }
         }
       }
-    },
-    "Edit the transcribed text" : {
-
     },
     "Edit this view's Swift filter in RxCode on your Mac." : {
 
@@ -6118,9 +6163,6 @@
     "Finished" : {
 
     },
-    "Finishing…" : {
-
-    },
     "Fix Check Error" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6130,6 +6172,9 @@
           }
         }
       }
+    },
+    "Flip" : {
+
     },
     "Flowcy" : {
       "localizations" : {
@@ -6338,10 +6383,16 @@
     "Generate" : {
 
     },
-    "Generate Portrait" : {
+    "Generate Live2D Avatar" : {
 
     },
     "Generating draft…" : {
+
+    },
+    "Generation History" : {
+
+    },
+    "Generation Models" : {
 
     },
     "ghp_… or github_pat_…" : {
@@ -6474,6 +6525,9 @@
 
     },
     "Graph Memory" : {
+
+    },
+    "Group actions" : {
 
     },
     "Group Chats" : {
@@ -6624,6 +6678,9 @@
       }
     },
     "Idle" : {
+
+    },
+    "Image Model" : {
 
     },
     "Images" : {
@@ -7143,6 +7200,9 @@
         }
       }
     },
+    "Live Generation" : {
+
+    },
     "Live plan" : {
 
     },
@@ -7166,6 +7226,9 @@
 
     },
     "Loading agent usage…" : {
+
+    },
+    "Loading avatar…" : {
 
     },
     "Loading changes…" : {
@@ -7266,6 +7329,9 @@
 
     },
     "Loading Graph…" : {
+
+    },
+    "Loading image models…" : {
 
     },
     "Loading image…" : {
@@ -7409,6 +7475,9 @@
         }
       }
     },
+    "Local" : {
+
+    },
     "Location" : {
 
     },
@@ -7488,6 +7557,9 @@
           }
         }
       }
+    },
+    "Mac Default" : {
+
     },
     "Mac name" : {
       "extractionState" : "stale",
@@ -7858,9 +7930,6 @@
     "Memory Type" : {
 
     },
-    "Mention Agent" : {
-
-    },
     "Merge Settings" : {
       "localizations" : {
         "ko" : {
@@ -7878,9 +7947,6 @@
       }
     },
     "Merged" : {
-
-    },
-    "Message %@…" : {
 
     },
     "Message the debate…" : {
@@ -7933,10 +7999,7 @@
         }
       }
     },
-    "Microphone sound level" : {
-
-    },
-    "Microphone stopped" : {
+    "Midnight" : {
 
     },
     "Milestone" : {
@@ -8309,6 +8372,9 @@
     "No %@" : {
 
     },
+    "No %@ animation yet." : {
+
+    },
     "No Activity Yet" : {
 
     },
@@ -8666,6 +8732,12 @@
           }
         }
       }
+    },
+    "No Generations Yet" : {
+
+    },
+    "No Items" : {
+
     },
     "No items for this project." : {
 
@@ -9046,9 +9118,6 @@
           }
         }
       }
-    },
-    "No speech detected" : {
-
     },
     "No status" : {
       "localizations" : {
@@ -9617,9 +9686,6 @@
         }
       }
     },
-    "On-device language availability depends on your device and installed dictation languages. Audio is never sent to a speech recognition server." : {
-
-    },
     "Only" : {
 
     },
@@ -9801,6 +9867,9 @@
 
     },
     "Opening notification…" : {
+
+    },
+    "Opening session…" : {
 
     },
     "Opens the project board. Long press and drag to reorder." : {
@@ -10150,6 +10219,9 @@
     "Paste or import a GitHub ruleset JSON file with name, target, enforcement, and rules. Importing replaces the ruleset in this draft; save the template to apply it." : {
 
     },
+    "Pause" : {
+
+    },
     "Paused" : {
 
     },
@@ -10264,13 +10336,16 @@
     "Planning request" : {
 
     },
-    "Portrait" : {
-
-    },
-    "Portrait description (optional)" : {
+    "Play" : {
 
     },
     "Preparing attachment" : {
+
+    },
+    "Preparing design…" : {
+
+    },
+    "Preview Front View" : {
 
     },
     "Previous change" : {
@@ -10457,6 +10532,9 @@
     "Projects, automation, and your agent. Sign in with your RxLab account." : {
 
     },
+    "Prompt" : {
+
+    },
     "Properties" : {
 
     },
@@ -10589,6 +10667,9 @@
     "Queuing portrait…" : {
 
     },
+    "Queuing poses…" : {
+
+    },
     "Quick Actions" : {
 
     },
@@ -10641,12 +10722,6 @@
       }
     },
     "Reconnecting…" : {
-
-    },
-    "Recorded audio waveform" : {
-
-    },
-    "Recording duration" : {
 
     },
     "Refresh" : {
@@ -11017,6 +11092,9 @@
     "Rename Entity…" : {
 
     },
+    "Rename Group…" : {
+
+    },
     "Rename Mac" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -11141,9 +11219,6 @@
         }
       }
     },
-    "Requesting permission…" : {
-
-    },
     "Rescan Workflows" : {
 
     },
@@ -11222,7 +11297,19 @@
         }
       }
     },
+    "Restore Avatar" : {
+
+    },
     "Restore cards from Project Cards." : {
+
+    },
+    "Restore this avatar?" : {
+
+    },
+    "Restore…" : {
+
+    },
+    "Restoring avatar…" : {
 
     },
     "Restoring session…" : {
@@ -11633,7 +11720,13 @@
         }
       }
     },
+    "Save & Use" : {
+
+    },
     "Saved conversation" : {
+
+    },
+    "Saving agent…" : {
 
     },
     "Saving automation settings…" : {
@@ -11672,6 +11765,9 @@
 
     },
     "Saving template…" : {
+
+    },
+    "Saving to Mac…" : {
 
     },
     "Saving webhook…" : {
@@ -12377,9 +12473,6 @@
     "Send this assignment again?" : {
 
     },
-    "Send Voice Message" : {
-
-    },
     "Sending to your Mac…" : {
 
     },
@@ -13041,6 +13134,9 @@
     "Starting implementation…" : {
 
     },
+    "Starting Live2D build…" : {
+
+    },
     "Starting on %@…" : {
 
     },
@@ -13137,15 +13233,6 @@
         }
       }
     },
-    "Stop Exchange" : {
-
-    },
-    "Stop Recording" : {
-
-    },
-    "Stop this exchange?" : {
-
-    },
     "Stop watching %@?" : {
 
     },
@@ -13165,9 +13252,6 @@
           }
         }
       }
-    },
-    "Stopping exchange…" : {
-
     },
     "Stopping…" : {
 
@@ -13237,6 +13321,12 @@
     "Stream Quality" : {
 
     },
+    "Studio" : {
+
+    },
+    "Studio Draft" : {
+
+    },
     "Subagents" : {
 
     },
@@ -13301,9 +13391,6 @@
       }
     },
     "Swift Filter" : {
-
-    },
-    "Switch Agent" : {
 
     },
     "Switch branch" : {
@@ -14020,6 +14107,9 @@
           }
         }
       }
+    },
+    "This permanently deletes the group and its message history." : {
+
     },
     "This permanently deletes the thread and all of its messages. This cannot be undone." : {
       "localizations" : {
@@ -15252,9 +15342,6 @@
     "View Log" : {
 
     },
-    "View Mac Screen" : {
-
-    },
     "View pull request" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -15344,6 +15431,9 @@
 
     },
     "Voice Calls" : {
+
+    },
+    "Voice Chat" : {
 
     },
     "Voice Input" : {

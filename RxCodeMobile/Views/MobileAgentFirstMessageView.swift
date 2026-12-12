@@ -10,10 +10,8 @@ struct MobileAgentFirstMessageView: View {
     let onStarted: (String) -> Void
     @State private var attachment = MobileAgentAttachmentDraft()
     @State private var text = ""
-    @State private var textSelection: TextSelection?
     @State private var selectedProjectMentions: [ProjectMentionSelection] = []
     @State private var sending = false
-    @State private var focused = false
 
     private var projectCandidates: [ProjectMentionCandidate] {
         guard cloud.projectSearchAccountID == nil else { return [] }
@@ -49,7 +47,7 @@ struct MobileAgentFirstMessageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .onTapGesture { focused = false }
+        .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         .safeAreaBar(edge: .bottom) { composer }
         .mobileProjectMentionOverlay()
         .mobileAttachmentFeedback(attachment)
@@ -76,61 +74,25 @@ struct MobileAgentFirstMessageView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            MobileAgentAttachmentMenu(draft: attachment)
-                .disabled(sending)
-            MobileAttachmentComposerContent(draft: attachment) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    MobileMentionTextField(
-                        placeholder: attachment.hasAttachments ? String(localized: "Add a caption or send") : String(localized: "Message \(agent.profile.displayName)…"),
-                        text: $text,
-                        selection: $textSelection,
-                        mentions: selectedProjectMentions,
-                        isFocused: $focused,
-                        accessibilityIdentifier: "agent-first-message-composer",
-                        photoAttachments: attachment
-                    )
-                    .padding(.vertical, 7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if !trimmed.isEmpty || attachment.hasAttachments {
-                        MobileComposerButton("Send", systemImage: "arrow.up", style: .accent) { send() }
-                            .disabled(sending || attachment.isPreparing)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
-            }
-            .animation(.snappy(duration: 0.2), value: trimmed.isEmpty)
-            .padding(.leading, 6)
-            .padding(.trailing, 6)
-            .padding(.vertical, 6)
-            .frame(minHeight: 48)
-            .fixedSize(horizontal: false, vertical: true)
-            .glassEffect(.regular, in: .rect(cornerRadius: 24))
-            .projectMentionSuggestions(
-                text: $text,
-                selection: $textSelection,
-                selectedMentions: $selectedProjectMentions,
-                candidates: projectCandidates,
-                cloudAccountID: cloud.projectSearchAccountID,
-                isEnabled: focused && !sending
-            )
-        }
-        .frame(maxWidth: 820)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .mobileKeyboardAvoidanceFallback(isActive: focused)
+        MobileInputBar(
+            text: $text, isStreaming: false, onSend: { _ in send() }, onStop: {},
+            canSendWithoutText: attachment.hasAttachments, clearsTextOnSend: false,
+            attachmentDraft: attachment, projectCandidates: projectCandidates,
+            projectSearchAccountID: cloud.projectSearchAccountID,
+            selectedProjectMentions: $selectedProjectMentions,
+            sendEnabled: !sending, fieldIdentifier: "agent-first-message-composer"
+        )
+        .disabled(sending)
     }
 
     private func send() {
         let message = trimmed
         guard !sending, !attachment.isPreparing, !message.isEmpty || !attachment.files.isEmpty else { return }
-        MobileHaptics.buttonTap()
         let reconciled = ProjectMentionMatcher.reconcileSelections(selectedProjectMentions, in: message)
         let projectIDs = reconciled.filter { $0.scope == .macWorkspace }.compactMap(\.uuid)
         let cloudProjectIDs = reconciled.filter {
             $0.scope == .flowcyAccount && $0.scopeID == cloud.projectSearchAccountID
         }.map(\.id)
-        focused = false
         text = ""
         selectedProjectMentions = []
         guard !attachment.files.isEmpty else {

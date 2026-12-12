@@ -20,11 +20,11 @@ public enum RightInspectorPanelLayout {
     public static let maximumWidth: Double = 1_200
     public static let minimumMainContentWidth: Double = 480
 
-    public static func maximumWidth(in containerWidth: CGFloat) -> CGFloat {
+    public static func maximumWidth(in containerWidth: CGFloat, minimumMainWidth: CGFloat = minimumMainContentWidth) -> CGFloat {
         guard containerWidth.isFinite, containerWidth > 0 else {
             return CGFloat(maximumWidth)
         }
-        let availableWidth = Double(containerWidth) - minimumMainContentWidth
+        let availableWidth = Double(containerWidth - minimumMainWidth)
         return CGFloat(max(minimumWidth, min(maximumWidth, availableWidth)))
     }
 
@@ -92,6 +92,18 @@ public enum InspectorTab: String, CaseIterable, Codable, Sendable {
         case .views: "square.grid.2x2"
         case .extensions: "puzzlepiece.extension"
         }
+    }
+}
+
+// MARK: - ChatSelectionRequest
+
+/// Text selected in a chat transcript, to attach to a composer.
+public struct ChatSelectionRequest: Equatable, Sendable {
+    public let id = UUID()
+    public let text: String
+
+    public init(text: String) {
+        self.text = text
     }
 }
 
@@ -214,8 +226,17 @@ public enum ConversationRequest: Equatable, Sendable {
 }
 
 public enum ConversationOpening: Equatable, Sendable {
-    case loading(id: String, projectID: UUID?, inAgents: Bool)
+    case loading(id: String, projectID: UUID?, inAgents: Bool, inBenchmark: Bool = false)
     case unavailable
+    case benchmarkMemberUnavailable
+
+    public var isWithinBenchmark: Bool {
+        switch self {
+        case .loading(_, _, _, let inBenchmark): inBenchmark
+        case .unavailable: false
+        case .benchmarkMemberUnavailable: true
+        }
+    }
 }
 
 @Observable
@@ -332,10 +353,7 @@ public final class WindowState {
 
     public var interactiveTerminal: InteractiveTerminalState?
     @ObservationIgnored private var inspectorLayoutKey: String?
-    public var inspectorLayout = InspectorLayout(
-        selected: UserDefaults.standard.string(forKey: "inspectorMode").flatMap(InspectorMode.init(rawValue:)) ?? .changes,
-        tool: UserDefaults.standard.string(forKey: "inspectorTab").flatMap(InspectorTab.init(rawValue:)) ?? .terminal
-    ) {
+    public var inspectorLayout = InspectorLayout() {
         didSet {
             guard let inspectorLayoutKey, oldValue != inspectorLayout,
                   let data = try? JSONEncoder().encode(inspectorLayout) else { return }
@@ -357,20 +375,27 @@ public final class WindowState {
         inspectorLayoutKey = key
     }
 
-    public var inspectorMode: InspectorMode {
-        get { inspectorLayout.mode }
-        set { inspectorLayout.mode = newValue }
+    /// The selected tab's kind in the focused inspector pane.
+    public var inspectorSelection: InspectorTabKind? { inspectorLayout.selection }
+
+    /// Selects the inspector tab showing `kind`, opening one if needed.
+    @discardableResult
+    public func revealInspector(_ kind: InspectorTabKind) -> UUID {
+        inspectorLayout.tabs.reveal(kind)
     }
 
-    public var inspectorTab: InspectorTab {
-        get { inspectorLayout.tools.selectedTab?.tool ?? .terminal }
-        set {
-            var layout = inspectorLayout
-            layout.mode = .inspector
-            layout.tools.reveal(newValue)
-            inspectorLayout = layout
-        }
+    /// Opens a new inspector tab. Singleton kinds reveal their existing tab.
+    @discardableResult
+    public func openInspectorTab(_ kind: InspectorTabKind) -> UUID {
+        inspectorLayout.tabs.open(kind)
     }
+
+    /// The main thread a side chat window belongs to. Set only on the
+    /// `WindowState` that backs a side chat in the inspector.
+    public var sideChatParentSessionID: String?
+
+    /// Text the user chose to ask about in a side chat. The inspector consumes it.
+    public var sideChatSelectionRequest: ChatSelectionRequest?
 
     /// The right inspector covers the chat, which floats above it as a compact bubble.
     public var inspectorExpanded = false
@@ -478,6 +503,8 @@ public final class WindowState {
     // MARK: - Window Kind
 
     public var isProjectWindow = false
+    /// Opening a saved thread in the inspector must not change workspace navigation or restore defaults.
+    public var isInspectorThread = false
 
     // MARK: - Focus Mode
 

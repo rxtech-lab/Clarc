@@ -516,7 +516,7 @@ private struct AllChatsHistorySheet: View {
 
             ClaudeThemeDivider()
 
-            HistoryListView()
+            HistoryListView(onOpenInInspector: { isPresented = false })
         }
         .frame(minWidth: 500, idealWidth: 600, minHeight: 500, idealHeight: 700)
         .background(ClaudeTheme.background)

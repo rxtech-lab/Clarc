@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @MainActor
@@ -38,6 +39,17 @@ final class InspectorSplitTests: XCTestCase {
                 projects[0]["lastAgentProvider"] = "claudeCode"
                 projects[0]["lastModel"] = "opus"
                 projects[0]["effortsByModel"] = ["claudeCode:opus": "high"]
+                let client: [String: Any] = [
+                    "id": "sample", "displayName": "Sample ACP", "enabled": true,
+                    "launch": ["binary": ["path": "/usr/bin/true", "args": [], "env": [:]]],
+                    "models": ["Expert", "Basic"], "extraArgs": [], "extraEnv": [:],
+                    "thinkingLevelsByModel": [
+                        "Expert": [["id": "quick", "displayName": "Quick"], ["id": "deep", "displayName": "Deep"]],
+                        "Basic": []
+                    ]
+                ]
+                try JSONSerialization.data(withJSONObject: [client])
+                    .write(to: workspaceDirectory.appendingPathComponent("acp_clients.json"))
             }
             try JSONSerialization.data(withJSONObject: projects).write(to: workspaceDirectory.appending(path: "projects.json"))
         }
@@ -49,10 +61,13 @@ final class InspectorSplitTests: XCTestCase {
             "-workspace.\(workspace).rightInspectorLayout", "",
             "-workspace.\(workspace).onboardingCompleted", "YES", "-showMenuBarExtra", "NO", "-SUEnableAutomaticChecks", "NO",
             "-workspace.\(workspace).showRightSidebar", "YES", "-workspace.\(workspace).rightInspectorWidth", String(width),
-            "-inspectorMode", "Inspector", "-inspectorTab", "Run",
         ]
         if composerFixture {
             // SDK thinking levels are available without an installed or signed-in CLI.
+            app.launchEnvironment["RXCODE_UI_TEST_COMPOSER_CATALOG"] = """
+            {"models":[{"slug":"gpt-6.3-astra","service_tiers":[{"id":"priority"}],
+            "supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"ultra"}]}]}
+            """
             app.launchArguments += [
                 "-UseAgentSDK", "YES",
                 "-workspace.\(workspace).selectedAgentProvider", "claudeCode",
@@ -62,7 +77,7 @@ final class InspectorSplitTests: XCTestCase {
         app.launch()
         app.activate()
 
-        let panes = app.descendants(matching: .any).matching(identifier: "inspector-destination-pane")
+        let panes = app.descendants(matching: .any).matching(identifier: "inspector-pane")
         XCTAssertTrue(panes.firstMatch.waitForExistence(timeout: 30))
         let whatsNew = app.sheets.containing(.button, identifier: "xmark").firstMatch
         if whatsNew.waitForExistence(timeout: 2) {
@@ -92,18 +107,6 @@ final class InspectorSplitTests: XCTestCase {
         let app = try launchInspector(project: project, composerFixture: true)
         let window = app.windows.firstMatch
         let input = app.textViews["chat-input-text-view"]
-        if !input.waitForExistence(timeout: 3) {
-            let projectRow = app.scrollViews.containing(.button, identifier: "Show all chats")
-                .firstMatch.staticTexts["Branch Test"]
-            if !projectRow.exists {
-                (app.buttons["Toggle Sidebar"].exists ? app.buttons["Toggle Sidebar"] : app.buttons["Show Sidebar"]).click()
-            }
-            XCTAssertTrue(projectRow.waitForExistence(timeout: 10))
-            projectRow.rightClick()
-            let newChat = window.menuItems["square.and.pencil"]
-            XCTAssertTrue(newChat.waitForExistence(timeout: 5))
-            newChat.click()
-        }
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.click()
         app.typeText("Draft message")
@@ -115,38 +118,121 @@ final class InspectorSplitTests: XCTestCase {
 
         let permissions = control("permission-mode-menu")
         let model = control("provider-model-menu")
-        let thinking = control("effort-menu")
+        let slider = control("composer-effort-slider")
+        let chooseModel = control("composer-choose-model")
+
+        func capture(_ element: XCUIElement, _ name: String) {
+            guard ProcessInfo.processInfo.environment["RXCODE_COMPOSER_SCREENSHOTS"] == "1" else { return }
+            // Capture the display hosting the composer, including the separate popover window.
+            let frame = element.elementType == .window ? window.frame : element.frame.union(model.frame)
+            guard let main = NSScreen.screens.first else { return }
+            let center = CGPoint(x: frame.midX, y: main.frame.maxY - frame.midY)
+            guard let index = NSScreen.screens.firstIndex(where: { $0.frame.contains(center) }),
+                  XCUIScreen.screens.indices.contains(index) else { return }
+            let screen = NSScreen.screens[index]
+            let local = frame.offsetBy(dx: -screen.frame.minX, dy: screen.frame.maxY - main.frame.maxY)
+            let scale = screen.backingScaleFactor
+            let rect = local.applying(CGAffineTransform(scaleX: scale, y: scale))
+            let image = XCUIScreen.screens[index].screenshot().image
+            guard let crop = image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.cropping(to: rect) else { return }
+            let screenshot = XCTAttachment(image: NSImage(cgImage: crop, size: frame.size))
+            screenshot.name = name
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+        }
 
         func verifyComposerAndCapture(_ name: String) {
-            XCTAssertTrue(thinking.waitForExistence(timeout: 10))
-            if ProcessInfo.processInfo.environment["RXCODE_COMPOSER_SCREENSHOTS"] == "1" {
-                let screenshot = XCTAttachment(screenshot: window.screenshot())
-                screenshot.name = name
-                screenshot.lifetime = .keepAlways
-                add(screenshot)
-            }
+            XCTAssertTrue(model.waitForExistence(timeout: 10))
+            XCTAssertFalse(control("effort-menu").exists)
+            capture(window, name)
 
-            for element in [model, thinking, permissions, send] {
+            for element in [model, send] {
                 XCTAssertTrue(element.isHittable, "\(element)")
                 XCTAssertGreaterThanOrEqual(element.frame.minX, input.frame.minX - 2)
                 XCTAssertLessThanOrEqual(element.frame.maxX, input.frame.maxX + 2)
             }
-            XCTAssertLessThan(model.frame.maxX, thinking.frame.minX)
-            XCTAssertLessThan(thinking.frame.maxX, send.frame.minX)
+            XCTAssertLessThan(model.frame.maxX, send.frame.minX)
             // The permission menu lives in the context footer docked under the input.
+            let footer = control("composer-context-footer")
+            XCTAssertTrue(permissions.isHittable)
+            XCTAssertTrue(footer.frame.contains(permissions.frame))
             XCTAssertGreaterThan(permissions.frame.minY, input.frame.maxY)
             XCTAssertEqual(input.value as? String, "Draft message")
         }
 
         verifyComposerAndCapture("Compact Composer")
+        XCTAssertLessThan(send.frame.maxX, control("inspector-pane").frame.minX)
         let compactWidth = input.frame.width
 
+        func expectSelection(_ text: String) {
+            let matches = NSPredicate(format: "value CONTAINS[c] %@", text)
+            wait(for: [XCTNSPredicateExpectation(predicate: matches, object: model)], timeout: 5)
+        }
+        expectSelection("High")
         model.click()
-        let opusOption = window.menuItems
-            .matching(NSPredicate(format: "label CONTAINS[c] %@", "Opus")).firstMatch
-        XCTAssertTrue(opusOption.waitForExistence(timeout: 5))
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        capture(app.popovers.firstMatch, "High")
+        let center = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.click(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
+        expectSelection("Max")
+        capture(app.popovers.firstMatch, "Thinking level")
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).click()
+        expectSelection("Low")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        expectSelection("Medium")
+
+        chooseModel.click()
+        let sonnet = control("composer-model-claudeCode:sonnet")
+        XCTAssertTrue(sonnet.waitForExistence(timeout: 5))
+        capture(app.popovers.firstMatch, "Select model")
+        sonnet.click()
+        expectSelection("Sonnet")
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        chooseModel.click()
+        control("composer-model-claudeCode:opus").click()
+        expectSelection("Medium")
+        control("composer-effort-reset").click()
+        expectSelection("Agent default")
+        chooseModel.click()
+        let list = app.popovers.firstMatch.scrollViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        list.scroll(byDeltaX: 0, deltaY: -600)
+        let codex = control("composer-model-codex:gpt-6.3-astra")
+        XCTAssertTrue(codex.waitForExistence(timeout: 5))
+        codex.click()
+        let fast = control("composer-fast-mode")
+        XCTAssertTrue(fast.waitForExistence(timeout: 5))
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).click()
+        expectSelection("Ultra")
+        fast.click()
+        expectSelection("Fast")
+        expectSelection("Ultra")
+        capture(app.popovers.firstMatch, "Codex Fast")
+        fast.click()
+        expectSelection("Ultra")
+        XCTAssertFalse((model.value as? String ?? "").contains("Fast"))
+        chooseModel.click()
+        let expert = control("composer-model-acp:sample::Expert")
+        XCTAssertTrue(expert.waitForExistence(timeout: 5))
+        expert.click()
+        expectSelection("Expert")
+        XCTAssertFalse(fast.exists)
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).click()
+        expectSelection("Quick")
+        capture(app.popovers.firstMatch, "ACP Quick")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        expectSelection("Deep")
+        capture(app.popovers.firstMatch, "ACP Deep")
+        chooseModel.click()
+        control("composer-model-acp:sample::Basic").click()
+        expectSelection("Basic")
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 5))
+        model.click()
+        XCTAssertTrue(expert.waitForExistence(timeout: 5))
+        XCTAssertFalse(slider.exists)
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(opusOption.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(expert.waitForNonExistence(timeout: 5))
 
         app.buttons["Hide inspector"].click()
         let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in input.frame.width > compactWidth },
@@ -210,12 +296,12 @@ final class InspectorSplitTests: XCTestCase {
         XCTAssertTrue(changes.waitForExistence(timeout: 10))
         changes.click()
 
-        let changesTab = app.buttons["inspector-destination-review"]
+        let changesTab = app.buttons["inspector-tab-changes"]
         XCTAssertTrue(changesTab.wait(for: \.isSelected, toEqual: true, timeout: 5))
         assertInspectorNavigationIsVisible(in: app)
-        app.buttons["inspector-destination-inspector"].click()
+        openInspectorTab("run", in: app)
 
-        let run = app.descendants(matching: .any).matching(identifier: "inspector-tool-run").firstMatch
+        let run = app.descendants(matching: .any).matching(identifier: "inspector-tab-run").firstMatch
         XCTAssertTrue(run.wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 
@@ -457,14 +543,14 @@ final class InspectorSplitTests: XCTestCase {
     func testInspectorToolbarShortcutsKeepTheSameSidebarLayout() throws {
         let app = try launchInspector(width: 420)
         let toggle = app.buttons["toggle-inspector-button"]
-        let panel = app.descendants(matching: .any).matching(identifier: "inspector-destination-pane").firstMatch
-        let tools = app.buttons["inspector-destination-inspector"]
+        let panel = app.descendants(matching: .any).matching(identifier: "inspector-pane").firstMatch
+        let tools = app.buttons["inspector-new-tab"]
 
         for (shortcut, tool) in [("open-terminal-button", "terminal"), ("open-views-button", "views")] {
             toggle.click()
             XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
             app.buttons[shortcut].click()
-            let selected = app.buttons["inspector-tool-\(tool)"]
+            let selected = app.buttons["inspector-tab-\(tool)"]
             XCTAssertTrue(selected.wait(for: \.isSelected, toEqual: true, timeout: 5))
             assertInspectorNavigationIsVisible(in: app)
             let shortcutFrame = panel.frame
@@ -480,9 +566,48 @@ final class InspectorSplitTests: XCTestCase {
         }
     }
 
+    func testNewTabPageOpensToolsBesideTheFixedChangesTab() throws {
+        let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
+        let app = try launchInspector(project: project, width: 560)
+        let window = app.windows.firstMatch
+
+        XCTAssertTrue(app.buttons["inspector-tab-changes"].waitForExistence(timeout: 10))
+        app.buttons["inspector-new-tab"].firstMatch.click()
+        let launcher = app.descendants(matching: .any).matching(identifier: "inspector-launcher").firstMatch
+        XCTAssertTrue(launcher.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["inspector-launcher-side-chat"].isEnabled, "Side chats need a main thread")
+        let launcherShot = XCTAttachment(screenshot: window.screenshot())
+        launcherShot.name = "inspector-new-tab"
+        launcherShot.lifetime = .keepAlways
+        add(launcherShot)
+
+        app.buttons["inspector-launcher-terminal"].click()
+        let terminal = app.buttons["inspector-tab-terminal"]
+        XCTAssertTrue(terminal.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        openInspectorTab("browser", in: app)
+        XCTAssertTrue(app.buttons["inspector-tab-browser"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        let tabsShot = XCTAttachment(screenshot: window.screenshot())
+        tabsShot.name = "inspector-tabs"
+        tabsShot.lifetime = .keepAlways
+        add(tabsShot)
+
+        app.buttons["inspector-tab-changes"].click()
+        XCTAssertTrue(app.buttons["inspector-tab-changes"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+    }
+
+    /// Opens a New Tab and turns it into the launcher destination `name`.
+    private func openInspectorTab(_ name: String, in app: XCUIApplication) {
+        app.buttons["inspector-new-tab"].firstMatch.click()
+        let card = app.buttons["inspector-launcher-\(name)"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.click()
+    }
+
     private func assertInspectorNavigationIsVisible(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let tools = app.buttons["inspector-destination-inspector"]
-        let panel = app.descendants(matching: .any).matching(identifier: "inspector-destination-pane").firstMatch
+        let tools = app.buttons["inspector-new-tab"].firstMatch
+        let panel = app.descendants(matching: .any).matching(identifier: "inspector-pane").firstMatch
         XCTAssertGreaterThanOrEqual(tools.frame.minY, app.toolbars.firstMatch.frame.maxY, file: file, line: line)
         XCTAssertEqual(panel.frame.maxX, app.windows.firstMatch.frame.maxX, accuracy: 1, file: file, line: line)
         XCTAssertTrue(tools.isHittable, file: file, line: line)
@@ -503,7 +628,7 @@ final class InspectorSplitTests: XCTestCase {
         sheet.buttons["Close"].click()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
 
-        let run = app.descendants(matching: .any).matching(identifier: "inspector-tool-run").firstMatch
+        let run = app.descendants(matching: .any).matching(identifier: "inspector-tab-changes").firstMatch
         XCTAssertTrue(run.wait(for: \.isSelected, toEqual: true, timeout: 5))
 
         let branches = app.buttons["sidebar-git-branches"]
@@ -515,7 +640,7 @@ final class InspectorSplitTests: XCTestCase {
         XCTAssertTrue(run.isSelected)
 
         app.buttons["toggle-inspector-button"].click()
-        let panel = app.descendants(matching: .any).matching(identifier: "inspector-destination-pane").firstMatch
+        let panel = app.descendants(matching: .any).matching(identifier: "inspector-pane").firstMatch
         XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
         branches.click()
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
@@ -525,13 +650,14 @@ final class InspectorSplitTests: XCTestCase {
         XCTAssertTrue(branches.isHittable)
     }
 
-    func testDragEachDestinationIntoASplitAndBackToTheTabBar() throws {
+    func testDragEachTabIntoASplitAndBackToTheTabBar() throws {
         let app = try launchInspector()
-        let panes = app.descendants(matching: .any).matching(identifier: "inspector-destination-pane")
+        let panes = app.descendants(matching: .any).matching(identifier: "inspector-pane")
         let center = CGVector(dx: 0.5, dy: 0.5)
-        for (index, mode) in ["preview", "inspector", "review", "browser"].enumerated() {
-            let tab = app.buttons["inspector-destination-\(mode)"]
-            let companion = app.buttons[mode == "browser" ? "inspector-destination-preview" : "inspector-destination-browser"]
+        for name in ["preview", "browser", "run"] { openInspectorTab(name, in: app) }
+        for (index, mode) in ["preview", "run", "changes", "browser"].enumerated() {
+            let tab = app.buttons["inspector-tab-\(mode)"]
+            let companion = app.buttons[mode == "browser" ? "inspector-tab-preview" : "inspector-tab-browser"]
             companion.click()
             XCTAssertTrue(companion.wait(for: \.isSelected, toEqual: true, timeout: 5))
             let above = index.isMultiple(of: 2)

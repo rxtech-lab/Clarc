@@ -89,6 +89,11 @@ public final class ChatBridge {
     public var mcpMentionNamesHandler: ((String?) async -> [String])?
     public var projectMentionCandidatesHandler: (() -> [ProjectMentionCandidate])?
     public var sendHandler: (() async -> Void)?
+    /// Attaches transcript text the user selected to a composer. `nil` hides
+    /// the selection actions.
+    public var askAboutSelectionHandler: ((String, ChatSelectionDestination) -> Void)?
+    /// Whether selection actions offer "Ask in Side Chat".
+    public var supportsSideChat = false
     public var cancelStreamingHandler: (() async -> Void)?
     public var resumeInterruptedTurnHandler: ((String) async -> Void)?
     public var sendSlashCommandHandler: ((String) async -> Void)?

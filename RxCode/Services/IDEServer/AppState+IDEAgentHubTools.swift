@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import os
+import RxAuthSwift
 import RxCodeCore
 
 // MARK: - Agent tools (Agents tab)
@@ -49,6 +50,14 @@ extension AppState {
         case IDEToolRegistry.sendAttachmentTool.name:
             try requireConversation(owner.role, tool: name)
             return try await sendPersonalAgentPhoto(agent: agent, arguments: arguments, sessionKey: sessionKey)
+        case IDEToolRegistry.agentSendEmailTool.name:
+            try requireConversation(owner.role, tool: name)
+            guard agentToolRole(forSession: sessionKey) == .mainAgent else {
+                throw IDEToolError.notSupported("Only the main agent can send from its mailbox.")
+            }
+            guard isSignedIn, let account = rxUser else { throw CloudAgentClientError.signInRequired }
+            return try await sendAgentEmail(agentID: agent.id, arguments: arguments, sessionKey: sessionKey,
+                                            api: makeCloudAPI(accountID: account.id), accountEmail: account.email)
         case IDEToolRegistry.agentNotifyUserTool.name:
             return try handleNotifyUserTool(agent: agent, arguments: arguments, sessionKey: sessionKey, role: owner.role)
         case IDEToolRegistry.computerScreenshotTool.name, IDEToolRegistry.computerActionTool.name, IDEToolRegistry.computerDelegateTool.name:
@@ -79,6 +88,47 @@ extension AppState {
         guard role == .conversation else {
             throw IDEToolError.notSupported("\(tool) is only available in the agent's own conversation, not in subagents.")
         }
+    }
+
+    func sendAgentEmail(agentID: UUID, arguments: JSONValue, sessionKey: String,
+                        api: CloudAgentClient, accountEmail: String?) async throws -> JSONValue {
+        guard let fields = arguments.objectValue, Set(fields.keys).isSubset(of: ["to", "subject", "text"]),
+              let subject = fields["subject"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !subject.isEmpty, subject.utf16.count <= 300, !subject.contains(where: \.isNewline),
+              let text = fields["text"]?.stringValue, text.utf16.count <= 50_000,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw IDEToolError.invalidArguments("Pass a subject, plain text and optionally one recipient in to.")
+        }
+        let address = fields["to"] == nil ? accountEmail : fields["to"]?.stringValue
+        guard let to = address?.trimmingCharacters(in: .whitespacesAndNewlines),
+              to.wholeMatch(of: /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/) != nil else {
+            throw IDEToolError.invalidArguments("Specify one valid recipient email address.")
+        }
+        // Local UUIDs map to account-owned mailbox profiles. Never accept a sender from the model.
+        guard let mailbox = try await api.localMailbox(agentID: agentID).mailbox else {
+            throw IDEToolError.notSupported("Assign an email address in the agent’s Email settings first.")
+        }
+        guard mailbox.status == "active" else {
+            throw IDEToolError.notSupported("The agent’s mailbox is \(mailbox.status) and cannot send email.")
+        }
+        if accountEmail?.caseInsensitiveCompare(to) != .orderedSame {
+            let approved = await requestAgentConfirmation(.init(
+                title: "Send email to \(to)?", message: "From \(mailbox.address)\n\n\(subject)\n\n\(text)",
+                confirmLabel: "Send"
+            ), sessionKey: sessionKey)
+            guard approved else { return jsonTextResult(["status": "cancelled"]) }
+        }
+        try Task.checkCancellation()
+        guard agentContext(forSession: sessionKey)?.agent.id == agentID,
+              agentToolRole(forSession: sessionKey) == .mainAgent else { throw CancellationError() }
+        let record = try await api.sendEmail(agentId: mailbox.agentId, to: to, subject: subject, text: text)
+        guard record.status == "sent", record.direction == "outbound" else {
+            throw IDEToolError.handlerFailed(record.errorMessage ?? "The mailbox did not confirm sending.")
+        }
+        return jsonTextResult(.object([
+            "status": .string(record.status), "id": .string(record.id),
+            "from": .string(record.fromAddress), "to": .array(record.toAddresses.map(JSONValue.string))
+        ]))
     }
 
     private func handleAgentRenameTool(agent: AgentProfile, arguments: JSONValue) throws -> JSONValue {

@@ -167,7 +167,7 @@ final class DesktopCloudAgentDirectory {
             if message.isDeleted {
                 bySeq.removeValue(forKey: message.seq)
             } else {
-                bySeq[message.seq] = message
+                bySeq[message.seq] = message.preservingRead(from: bySeq[message.seq])
             }
         }
         entry.messages = bySeq.values.sorted { $0.seq < $1.seq }

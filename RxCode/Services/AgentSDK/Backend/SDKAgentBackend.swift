@@ -153,19 +153,6 @@ actor SDKAgentBackend: AgentBackend {
             return
         }
 
-        // The SDK's Codex and ACP clients have no way to withhold their own shell
-        // and edit tools, so they can't hold a main agent's conversation.
-        if request.toolPolicy.role == .mainAgent, provider != .localAgent, provider != .claudeCode {
-            turns[request.streamId] = Turn(bridge: AgentEventBridge(), client: NoOpAgentClient())
-            appendStderr(AgentHubError.mainAgentProvider(provider).localizedDescription, for: request.streamId)
-            continuation.yield(.result(ResultEvent(
-                durationMs: nil, totalCostUsd: nil, sessionId: request.sessionId ?? "",
-                isError: true, totalTurns: nil, usage: nil, contextWindow: nil
-            )))
-            continuation.finish()
-            return
-        }
-
         let bridge = AgentEventBridge(acpClientID: resolved.acpClientID)
         let tracksLivePermissions = !request.isEphemeral && provider != .localAgent
         turns[request.streamId] = Turn(bridge: bridge, client: resolved.client, tracksLivePermissions: tracksLivePermissions)
@@ -226,7 +213,7 @@ actor SDKAgentBackend: AgentBackend {
                 }
             }
         }
-        let isMainAgent = request.toolPolicy.role == .mainAgent
+        let restrictNativeTools = request.toolPolicy.role == .mainAgent && (provider == .claudeCode || provider == .localAgent)
         let readOnlyTools = provider == .claudeCode
             ? BackendToolPolicy.mainAgentClaudeTools + (request.ideBridgeCommand == nil ? [] : IDEToolRegistry.everyToolName)
             : BackendToolPolicy.mainAgentLocalTools + localTools.map(\.name)
@@ -254,7 +241,7 @@ actor SDKAgentBackend: AgentBackend {
             localTools: localTools,
             allowedTools: request.isEphemeral
                 ? ["Read", "Glob", "Grep"] + localTools.map(\.name) + (provider == .localAgent || request.askUser == nil ? [] : DebateTools.names)
-                : (isMainAgent ? readOnlyTools : nil),
+                : (restrictNativeTools ? readOnlyTools : nil),
             disallowedTools: request.toolPolicy.disallowedTools
         )
     }

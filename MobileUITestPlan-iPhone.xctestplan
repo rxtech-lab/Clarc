@@ -16,6 +16,8 @@
     {
       "selectedTests" : [
         "FlowcyProductionUITests/testCloudAgentCapacitySheetAndEditor()",
+        "FlowcyProductionUITests/testAgentChatRestoresAfterRelaunchAndBackClearsSelection()",
+        "FlowcyProductionUITests/testAgentRestoresGroupChatAndFallsBackWhenGroupIsGone()",
         "MobileAgentComposerUITests/testPhotosAndMultilineCaptionStayAboveSoftwareKeyboard()",
         "MobileAgentComposerUITests/testFirstAgentMessageSupportsProjectSuggestionsAndPhotoPaste()",
         "MobileAgentComposerUITests/testNativePhotoAndTextPasteUseTheAgentComposer()",
@@ -53,6 +55,7 @@
         "FlowcyProductionUITests/testAgentNavigationWithoutTools()",
         "FlowcyProductionUITests/testCreateCloudAgentWithoutPairedDesktop()",
         "FlowcyProductionUITests/testCloudGroupMentionsWithoutPairedDesktop()",
+        "FlowcyProductionUITests/testLocalAndCloudAgentLayoutAndLocalEmail()",
         "CloudWorkspaceUITests/testDroppedTaskRefreshKeepsProjectsUsable()",
         "FlowcyProductionUITests/testSelectingPairedAgentsLoadsAndRetriesTheirConversations()",
         "FlowcyProductionUITests/testAgentApprovalLinkOpensTheThreadInThePairedWorkspace()",

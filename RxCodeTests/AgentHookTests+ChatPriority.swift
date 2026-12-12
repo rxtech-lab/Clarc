@@ -4,6 +4,23 @@ import XCTest
 @testable import RxCode
 
 extension AgentHookTests {
+    func testChatDuringReportStartupRetriesWhenProviderAcceptsTurn() async throws {
+        let agent = try addAgent("Coordinator")
+        let turn = try XCTUnwrap(state.stateForSession(agent.session).activeStreamId)
+        state.agentReportTurns.insert(turn)
+        state.agentIntakeClock = clock
+        _ = try await state.receiveAgentMessage(agent.id, text: "Any news?")
+        clock.advance(by: .milliseconds(400))
+        try await waitUntil("startup declined live input") { await self.backend.declinedSteerCount == 1 }
+        try await waitUntil("chat waiting") { !self.state.agentBatchDeliveries.contains(agent.id) }
+        await backend.setAcceptsSteering(true)
+        state.agentTurnAccepted(turn)
+        try await waitUntil("chat delivered before report finished") { await self.backend.steeredPrompts.count == 1 }
+        try await waitUntil("batch cleared") { !self.state.hasPendingAgentChat(in: agent.session) }
+        XCTAssertFalse(state.agentReportTurns.contains(turn))
+        XCTAssertEqual(state.stateForSession(agent.session).activeStreamId, turn)
+    }
+
     func testPendingChatWinsAfterDeclinedSteerThenReportsDrainInOrder() async throws {
         let agent = try addAgent("Priority")
         let active = try XCTUnwrap(state.stateForSession(agent.session).activeStreamId)

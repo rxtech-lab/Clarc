@@ -30,6 +30,10 @@ extension AppState {
         streamID.flatMap { activeTurnBackends[$0] } ?? backend(for: provider)
     }
 
+    func backendStreamID(_ turnID: UUID) -> UUID {
+        fallbackAttemptIDs[turnID] ?? turnID
+    }
+
     // MARK: - ACP Actions
 
     func loadACPClientsFromDisk() async {

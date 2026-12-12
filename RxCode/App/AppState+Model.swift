@@ -15,6 +15,27 @@ extension AppState {
     nonisolated static let openAISummarizationKeychainService = "com.idealapp.RxCode.openai-summarization"
     nonisolated static let openAISummarizationKeychainAccount = "apiKey"
 
+    func persistSummarizationAPIKey() {
+        guard !AppSupport.isTestProcess else { return }
+        let trimmed = openAISummarizationAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            if trimmed.isEmpty {
+                try KeychainHelper.delete(
+                    service: AppState.openAISummarizationKeychainService,
+                    account: activeWorkspace.openAISummarizationKeychainAccount
+                )
+            } else if let data = trimmed.data(using: .utf8) {
+                try KeychainHelper.save(
+                    data,
+                    service: AppState.openAISummarizationKeychainService,
+                    account: activeWorkspace.openAISummarizationKeychainAccount
+                )
+            }
+        } catch {
+            logger.warning("Failed to update OpenAI summarization API key: \(error.localizedDescription)")
+        }
+    }
+
     static var availableClaudeModels: [AgentModel] {
         availableModels.map {
             AgentModel(provider: .claudeCode, id: $0, displayName: modelDisplayName($0), description: modelDescription($0))

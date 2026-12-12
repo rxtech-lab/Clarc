@@ -152,6 +152,7 @@ struct RootView: View {
     private var agentContent: some View {
         NavigationStack(path: $agentChatPath) {
             MobileAssistantView(onPair: { showingPairing = true }, onOpenRemote: openRemote)
+                .id(agent.activeAccountID)
                 .navigationDestination(for: String.self) { MobileChatView(sessionID: $0) }
         }
         .environment(\.showsTranscriptMessageSlider, false)

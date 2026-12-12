@@ -135,6 +135,20 @@ extension InspectorSplitTests {
             wait(for: [XCTNSPredicateExpectation(predicate: switched, object: nil)], timeout: 10)
         }
         switchTo("topic", using: topic)
+        main.rightClick()
+        let pull = app.menuItems["Pull (Fast-forward Only)"]
+        XCTAssertTrue(pull.waitForExistence(timeout: 5))
+        XCTAssertTrue(pull.isEnabled)
+        let menu = app.menus.containing(.menuItem, identifier: "Pull (Fast-forward Only)").firstMatch
+        let attachment = XCTAttachment(screenshot: menu.screenshot())
+        attachment.name = "Local branch context menu"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        pull.click()
+        let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0 ahead, 0 behind"), object: main)
+        wait(for: [updated], timeout: 15)
+        XCTAssertEqual(try git("branch", "--show-current"), "topic")
+        XCTAssertEqual(try git("rev-parse", "main"), try git("rev-parse", "origin/main"))
         switchTo("main", using: main)
 
         topic.rightClick()

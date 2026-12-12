@@ -138,6 +138,22 @@ final class AgentHubUITests: XCTestCase {
     }
 
     @MainActor
+    func testAgentContextMenuOpensEditor() throws {
+        try withAgentConversation { app, _ in
+            let row = app.buttons["agent-profile-Studio Assistant"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.rightClick()
+            let edit = app.menuItems["agent-editAgent"].firstMatch
+            XCTAssertTrue(edit.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.menuItems["agent-chat"].exists)
+            XCTAssertTrue(app.menuItems["agent-deleteAgent"].exists)
+            captureConversation(app, named: "Mac Agent Context Menu")
+            edit.click()
+            XCTAssertTrue(app.sheets.firstMatch.waitForExistence(timeout: 5))
+        }
+    }
+
+    @MainActor
     func testTapbackOpensOverSelectableTextAndFromHoverButton() throws {
         try withAgentConversation { app, _ in
             let incoming = app.descendants(matching: .any)["agent-bubble-incoming"].firstMatch

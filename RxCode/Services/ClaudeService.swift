@@ -194,12 +194,14 @@ extension ClaudeCodeServer: AgentBackend {
             sessionId: request.sessionId,
             model: request.model,
             effort: request.effort,
+            fastMode: request.fastMode,
             hookSettingsPath: request.hookSettingsPath,
             mcpConfigPath: request.mcpClaudeConfigPath,
             extraSystemPrompt: request.extraSystemPrompt,
             permissionMode: request.permissionMode,
             isEphemeral: request.isEphemeral,
-            toolPolicy: request.toolPolicy
+            toolPolicy: request.toolPolicy,
+            hasFallbackModel: request.hasFallbackModel
         )
     }
 }

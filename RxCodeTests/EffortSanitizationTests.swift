@@ -85,6 +85,23 @@ final class EffortSanitizationTests: XCTestCase {
         return requests.last.map(\.effort)
     }
 
+    func testFastModeReachesOnlyTheChosenModelWithoutChangingEffort() async throws {
+        appState.fastModeDefaults[.codex] = ["first": false]
+        appState.setSessionModel("first", provider: .codex, in: window)
+        appState.setSessionEffort("high", in: window)
+        appState.setFastMode(true, provider: .codex, model: "first", in: window)
+        XCTAssertNil(appState.fastModeOverride(provider: .claudeCode, model: "first", in: window))
+        XCTAssertNil(appState.fastModeOverride(provider: .codex, model: "second", in: window))
+        await appState.sendPrompt("hello", includeIDEMCP: false, useProjectEffortForNewChat: true, in: window)
+        await appState.streamState(in: window).streamTask?.value
+        let requests = await codexBackend.receivedRequests
+        XCTAssertEqual(requests.last?.fastMode, true)
+        XCTAssertEqual(requests.last?.effort, "high")
+        XCTAssertEqual(appState.fastModeOverride(provider: .codex, model: "first", in: window), true)
+        appState.setFastMode(false, provider: .codex, model: "first", in: window)
+        XCTAssertEqual(appState.fastModeOverride(provider: .codex, model: "first", in: window), false)
+    }
+
     // MARK: - The union default leaking across providers
 
     /// `minimal` is Codex's. Settings offers it because the global default is

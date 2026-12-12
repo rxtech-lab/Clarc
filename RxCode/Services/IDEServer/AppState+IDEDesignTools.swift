@@ -29,7 +29,7 @@ extension AppState {
             let preview = design.preview(for: key)
             let isOpen = design.openThreadID.map(resolveCurrentSessionId) == key
             if isOpen {
-                window.inspectorMode = .preview
+                window.revealInspector(.preview)
                 showRightSidebar = true
             }
             if name == "ide__document_preview" {

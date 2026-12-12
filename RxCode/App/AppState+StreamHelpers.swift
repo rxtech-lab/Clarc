@@ -8,6 +8,7 @@ extension AppState {
         // Claude needs an explicit stdin close before finalize so the CLI
         // sees EOF; other backends manage stdin internally.
         let turnBackend = backend(for: agentProvider, streamID: streamId)
+        let streamId = backendStreamID(streamId)
         if let service = turnBackend as? ClaudeService {
             await service.closeStdin(streamId: streamId)
         }
@@ -22,7 +23,7 @@ extension AppState {
     }
 
     func consumeAgentStderr(agentProvider: AgentProvider, streamId: UUID) async -> String? {
-        await backend(for: agentProvider, streamID: streamId).consumeStderr(for: streamId)
+        await backend(for: agentProvider, streamID: streamId).consumeStderr(for: backendStreamID(streamId))
     }
 
     static func formatModelId(_ raw: String) -> String {

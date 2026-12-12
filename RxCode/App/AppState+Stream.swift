@@ -394,6 +394,7 @@ extension AppState {
         let provider = sessionStates[key]?.agentProvider ?? effectiveModelSelection(in: window).provider
         let streamToCancel = sessionStates[key]?.activeStreamId
         let agent = backend(for: provider, streamID: streamToCancel)
+        let attemptID = streamToCancel.map { backendStreamID($0) }
         let hasACPSession = sessionStates[key]?.providerSessionIds[AgentProvider.acp.rawValue] != nil
         usageLimitResumeTasks.removeValue(forKey: key)?.cancel()
         sessionStates[key]?.todoContinuationSource = nil
@@ -459,7 +460,7 @@ extension AppState {
         // requests before the shared permission UI clears their decisions.
         let acp = agent as? ACPService
         var acpSettled = true
-        if let streamToCancel, let acp {
+        if let streamToCancel = attemptID, let acp {
             if waitForACPResponse {
                 acpSettled = await acp.prepareQueuedFollowUp(
                     cancelling: streamToCancel, sessionKey: key, requiresSession: hasACPSession
@@ -476,7 +477,7 @@ extension AppState {
         let cancelled = await permission.cancelPending(sessionIDs: sessionIDs)
         clearResolvedPermissionRequests(displayed + cancelled)
 
-        if let streamToCancel, acp == nil {
+        if let streamToCancel = attemptID, acp == nil {
             await agent.cancel(streamId: streamToCancel)
         }
 

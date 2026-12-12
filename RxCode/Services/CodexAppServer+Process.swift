@@ -112,7 +112,7 @@ extension CodexAppServer {
         process.standardError = stderr
 
         do {
-            try process.run()
+            try AgentProcessLifetime.run(process)
         } catch {
             throw CodexError.spawnFailed([cwd, error.localizedDescription].compactMap { $0 }.joined(separator: "\n"))
         }

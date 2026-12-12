@@ -9,13 +9,24 @@ import RxCodeCore
 import RxCodeSync
 import SwiftUI
 
-/// The Agent tab and the in-chat switcher share one directory.
+/// The Agents directory is the root for both paired and cloud conversations.
 struct MobileAssistantView: View {
     static let selectionKey = "flowcy.assistant.selection"
+
+    private struct SavedChat: Codable {
+        enum Route: Codable {
+            case cloud(String)
+            case earlier(UUID)
+        }
+
+        let accountID: String
+        let route: Route
+    }
 
     @EnvironmentObject private var state: MobileAppState
     @Environment(FlowcyAgentState.self) private var cloud
     @State private var destination: FlowcyAgentView.Destination?
+    @State private var didLoadCloudDirectory = false
     @AppStorage(Self.selectionKey) private var selection = ""
     var onPair: () -> Void
     var onOpenRemote: () -> Void
@@ -23,10 +34,6 @@ struct MobileAssistantView: View {
     @State private var deleting: AgentHubAgent?
     @State private var status: String?
     @State private var error: String?
-    @State private var showingAssistantPicker = false
-    /// Runs after the picker sheet finishes dismissing, so the next sheet
-    /// (agent editor or pairing) isn't presented on top of it.
-    @State private var afterPickerDismiss: (() -> Void)?
     @State private var showingAgentActions = false
     @State private var showingPairedComputers = false
     /// Runs after the paired-computers sheet finishes dismissing, so the next
@@ -42,29 +49,41 @@ struct MobileAssistantView: View {
         return state.agentHub.agent(id: id)
     }
 
+    private var savedChat: SavedChat? {
+        guard selection.hasPrefix("{") else { return nil }
+        return try? JSONDecoder().decode(SavedChat.self, from: Data(selection.utf8))
+    }
+
+    private var restorableChat: FlowcyAgentView.Destination? {
+        guard let savedChat, savedChat.accountID == cloud.activeAccountID else { return nil }
+        switch savedChat.route {
+        case .cloud(let id):
+            guard didLoadCloudDirectory else { return nil }
+            return (cloud.cloudGroups.first { $0.id == id } ?? cloud.cloudDirectConversations.first { $0.id == id })
+                .map(FlowcyAgentView.Destination.conversation)
+        case .earlier(let id):
+            return cloud.earlierChat(id: id).map { _ in .earlier(id) }
+        }
+    }
+
+    private var chatPresentation: Binding<FlowcyAgentView.Destination?> {
+        Binding(get: { destination }, set: { chat in
+            destination = chat
+            if chat == nil, savedChat?.accountID == cloud.activeAccountID { selection = "" }
+        })
+    }
+
     private var directory: some View {
         FlowcyAgentView(
             macAgents: state.isPaired ? state.agentHub.agents.map { .init(agent: $0, state: state) } : [],
             desktopName: state.isPaired ? state.pairedDesktopName : nil,
-            selectedID: selectedAgent?.id,
-            onSelectMac: { id in finishPicking { selection = id.uuidString } },
-            onNewMac: { finishPicking(newAgent) },
+            onSelectMac: { selection = $0.uuidString },
+            onNewMac: newAgent,
             onOpen: { chat in
-                finishPicking {
-                    selection = ""
-                    destination = chat
-                }
+                remember(chat)
+                destination = chat
             }
         )
-    }
-
-    private func finishPicking(_ action: @escaping () -> Void) {
-        if showingAssistantPicker {
-            afterPickerDismiss = action
-            showingAssistantPicker = false
-        } else {
-            action()
-        }
     }
 
     var body: some View {
@@ -74,7 +93,6 @@ struct MobileAssistantView: View {
                 MobileAgentConversationView(
                     agent: agent,
                     action: $agentAction,
-                    onShowActions: { showingAgentActions = true },
                     onEdit: { editing = MobileAgentEditorDraft(profile: agent.profile, isNew: false) },
                     onDelete: { deleting = agent }
                 )
@@ -88,53 +106,46 @@ struct MobileAssistantView: View {
         .toolbar {
             if let selectedAgent {
                 ToolbarItem(placement: .topBarLeading) {
+                    MobileAgentBackButton { selection = "" }
+                }
+                ToolbarItem(placement: .topBarLeading) {
                     MobileAssistantPicker(item: .init(agent: selectedAgent, state: state)) {
-                        showingAssistantPicker = true
+                        showingAgentActions = true
                     }
                     .equatable()
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
         }
-        .navigationDestination(item: $destination) { chat in
+        .navigationDestination(item: chatPresentation) { chat in
             switch chat {
             case .conversation(let conversation):
                 FlowcyCloudChatView(conversation: conversation).id(conversation.id)
             case .earlier(let id):
                 if let conversation = cloud.earlierChat(id: id) {
-                    FlowcyEarlierChatView(conversation: conversation).id(id)
+                    FlowcyEarlierChatView(conversation: conversation) { next in
+                        guard destination == .earlier(id) else { return }
+                        remember(next.map(FlowcyAgentView.Destination.conversation) ?? .earlier(id))
+                    }
+                    .id(id)
                 }
             }
         }
-        .onChange(of: cloud.activeAccountID) {
-            destination = nil
-            afterPickerDismiss = nil
-            showingAssistantPicker = false
+        .onChange(of: restorableChat, initial: true) { _, chat in
+            if destination == nil { destination = chat }
         }
-        .onChange(of: state.isPaired) { _, paired in
-            if !paired { showingAssistantPicker = false }
+        .task(id: cloud.activeAccountID) {
+            await cloud.loadCloudDirectory()
+            if !Task.isCancelled { didLoadCloudDirectory = true }
         }
-        .onChange(of: selection) { _, _ in MobileHaptics.buttonTap() }
+        .onChange(of: selection) { previous, current in
+            if UUID(uuidString: current) != nil { destination = nil }
+            if UUID(uuidString: previous) != nil || UUID(uuidString: current) != nil {
+                MobileHaptics.buttonTap()
+            }
+        }
         .task(id: state.pairedDesktopPubkey) {
             if state.isPaired { try? await state.sendAgentPayload(.agentRequest(.init(operation: .refresh))) }
-        }
-        .sheet(isPresented: $showingAssistantPicker, onDismiss: {
-            let action = afterPickerDismiss
-            afterPickerDismiss = nil
-            action?()
-        }) {
-            NavigationStack {
-                directory
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") {
-                                MobileHaptics.buttonTap()
-                                showingAssistantPicker = false
-                            }
-                        }
-                    }
-            }
-            .mobileSheetPresentation([.large])
         }
         // Presented from here, not from the conversation's toolbar: every
         // streamed message re-renders the conversation and its toolbar, which
@@ -207,6 +218,18 @@ struct MobileAssistantView: View {
         }
     }
 
+    private func remember(_ chat: FlowcyAgentView.Destination) {
+        guard let accountID = cloud.activeAccountID else { return }
+        let route: SavedChat.Route
+        switch chat {
+        case .conversation(let conversation): route = .cloud(conversation.id)
+        case .earlier(let id): route = .earlier(id)
+        }
+        if let data = try? JSONEncoder().encode(SavedChat(accountID: accountID, route: route)) {
+            selection = String(decoding: data, as: UTF8.self)
+        }
+    }
+
     private func newAgent() {
         let count = state.agentHub.agents.count
         let pets = MobilePetPreset.allCases
@@ -271,7 +294,6 @@ private struct MobileAgentConversationView: View {
     let agent: AgentHubAgent
     /// An action picked in the agent actions sheet, performed here.
     @Binding var action: MobileAgentAction?
-    let onShowActions: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
     /// The thread the first message started, until the Mac's hub update links it.
@@ -311,16 +333,6 @@ private struct MobileAgentConversationView: View {
                         title: session.title, agentProfileID: agent.id
                     ), name: agent.profile.displayName, desktop: desktop, agent: agent)
                 }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    MobileHaptics.buttonTap()
-                    onShowActions()
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .accessibilityLabel("Agent actions")
-                .accessibilityIdentifier("agent-actions-menu")
             }
         }
         .onChange(of: action) { _, picked in
@@ -368,6 +380,7 @@ private enum MobileAgentAction: Equatable {
 /// `Equatable` over its display fields so chat stream updates don't re-render
 /// the list while it's open; pushed pages observe app state themselves.
 private struct MobileAgentActionsSheet: View, Equatable {
+    @Environment(FlowcyAgentState.self) private var cloud
     @EnvironmentObject private var state: MobileAppState
     let agent: AgentHubAgent
     private var agentID: UUID { agent.id }
@@ -395,6 +408,7 @@ private struct MobileAgentActionsSheet: View, Equatable {
         ops.register(.subagents) { path.append(.subagents) }
         ops.register(.activity) { path.append(.activity) }
         ops.register(.memory) { path.append(.memory) }
+        ops.register(.email) { path.append(.email) }
         ops.register(.schedules) { path.append(.schedules) }
         if hasEvents { ops.register(.events) { path.append(.events) } }
         if hasPhoneMessages { ops.register(.messages) { path.append(.messages) } }
@@ -425,6 +439,9 @@ private struct MobileAgentActionsSheet: View, Equatable {
         case .memory: MobileAgentMemoryView(agentID: agentID)
         case .schedules: MobileAgentSchedulesView(agentID: agentID)
         case .events: MobileAgentEventsView(agentID: agentID).navigationTitle("Events")
+        case .email:
+            LocalAgentMailboxView(id: agentID, name: agentName, api: cloud.cloudTransport as? CloudAgentClient)
+                .id(cloud.activeAccountID)
         case .messages: MobileAgentMessagesView(agentID: agentID)
         default: EmptyView()
         }

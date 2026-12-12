@@ -162,7 +162,7 @@ public struct AgentReplyComposerPreview: View {
                 Text("Replying to")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Text(quote)
+                MentionChipText(value: AttributedString(quote))
                     .font(.caption)
                     .lineLimit(2)
                     .foregroundStyle(.primary)

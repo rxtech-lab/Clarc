@@ -17,10 +17,11 @@ struct AgentTeamOverview: View {
     let onNewGroup: () -> Void
     let onSignIn: () -> Void
     let onSelectCloud: (CloudAgentContact) -> Void
-    let onEditCloud: (CloudAgentContact) -> Void
+    let cloudAgent: (CloudAgentContact, CloudAgentClient) -> CloudAgent
     let onRetryAvatar: (CloudAgentContact) -> Void
     let onSelectGroup: (CloudConversation) -> Void
-    var onEditLocal: (AgentProfile) -> Void = { _ in }
+    let localAgent: (AgentProfile) -> LocalAgent
+    let groupActions: (CloudConversation) -> DesktopCloudGroupActions
 
     private let columns = [GridItem(.adaptive(minimum: 210, maximum: 280), spacing: 14)]
 
@@ -79,7 +80,7 @@ struct AgentTeamOverview: View {
                             ForEach(state.agentProfiles) { agent in
                                 let activity = state.agentActivity(agent.id)
                                 let jobs = state.agentJobs(for: agent.id).filter(\.status.isActive).count
-                                AgentCard(agent: agent.editableAgent { onEditLocal(agent) },
+                                AgentCard(agent: localAgent(agent),
                                           summary: agent.roleSummary.isEmpty ? agent.tone.displayNameText : agent.roleSummary,
                                           identifier: "agent-card-\(agent.displayName)", tint: Color(hex: agent.colorHex),
                                           activity: activity, select: { onSelect(agent.id) }) {
@@ -89,7 +90,7 @@ struct AgentTeamOverview: View {
                             }
                             if let cloud, let api = cloud.api {
                                 ForEach(cloud.contacts) { contact in
-                                    AgentCard(agent: contact.editableAgent(api: api) { onEditCloud(contact) },
+                                    AgentCard(agent: cloudAgent(contact, api),
                                               summary: contact.bio ?? "", identifier: "cloud-agent-card-\(contact.name)",
                                               select: { onSelectCloud(contact) }) {
                                         DesktopCloudTag()
@@ -156,6 +157,7 @@ struct AgentTeamOverview: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contextMenu { groupActions(group) }
                 }
             }
         }
@@ -259,5 +261,6 @@ private struct AgentCard<Footer: View>: View {
                 .allowsHitTesting(false)
         }
         .onHover { hovering = $0 }
+        .contextMenu { AgentActionList(agent) }
     }
 }

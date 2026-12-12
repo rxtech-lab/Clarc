@@ -18,7 +18,7 @@ enum PetLookThumbnail {
         let manifest = character.animationManifestURL.flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode(PetAnimationManifest.self, from: $0) }
         var frames: [CGImage] = []
-        for index in 0..<(animated ? 24 : 1) {
+        for index in 0..<(animated ? character.frameRows * 3 : 1) {
             let row = index / 3
             let column = (index % 3) * character.frameColumns / 3
             var rect = CGRect(x: column * width, y: row * height, width: width, height: height)
@@ -34,10 +34,10 @@ enum PetLookThumbnail {
     }
 
     static func spritePNG(frames: [CGImage], character: PetCharacter) -> Data? {
-        guard frames.count == 24 else { return nil }
-        for size: CGFloat in [32, 20] {
+        guard frames.count == character.frameRows * 3 else { return nil }
+        for size: CGFloat in [32, 20, 16, 14] where size * CGFloat(character.frameRows) <= 256 {
             let sprite = VStack(spacing: 0) {
-                ForEach(0..<8) { row in
+                ForEach(0..<character.frameRows, id: \.self) { row in
                     HStack(spacing: 0) {
                         ForEach(0..<3) { column in
                             Image(decorative: frames[row * 3 + column], scale: 1)

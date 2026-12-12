@@ -117,6 +117,7 @@ struct GeneralSettingsTab: View {
     var scrollRequest: SettingsNavigation.Request?
     @State private var showThemePicker = false
     @State private var showCacheStorage = false
+    @State private var showTemporaryFiles = false
     @State private var showBrowserEngine = false
     @State private var occupiedBytes: Int64?
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra: Bool = true
@@ -163,6 +164,9 @@ struct GeneralSettingsTab: View {
         .sheet(isPresented: $showCacheStorage) {
             CacheStorageSheet(workspaceManager: workspaceManager)
         }
+        .sheet(isPresented: $showTemporaryFiles) {
+            TemporaryFilesSheet { await workspaceManager.settingsThreadCleanup() }
+        }
         .sheet(isPresented: $showBrowserEngine) {
             BrowserEngineSheet()
                 .frame(minWidth: 500, idealWidth: 560, minHeight: 420, idealHeight: 480)
@@ -201,7 +205,11 @@ struct GeneralSettingsTab: View {
             Text("Total occupied space: \(occupiedBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Calculating…")")
                 .font(.system(size: ClaudeTheme.size(12)))
                 .monospacedDigit()
-            Button("Clear Cached Data…") { showCacheStorage = true }
+            HStack {
+                Button("Clear Cached Data…") { showCacheStorage = true }
+                Button("Manage Temporary Files…") { showTemporaryFiles = true }
+                    .accessibilityIdentifier("settings-temporary-files")
+            }
         }
     }
 

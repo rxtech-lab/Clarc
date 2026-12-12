@@ -1,54 +1,101 @@
 import AgentManagementUI
-import ImageIO
 import RxAgentManagement
 import RxCodeCore
 import SwiftUI
 
 public extension CloudAgentContact {
+    var setupSkipKey: String { "cloudSetup.skipped.\(userId ?? "").\(id)" }
+
+    func needsSetup(using api: CloudAgentClient?) async -> Bool {
+        guard allows(.setup), let api else { return false }
+        let skipped = UserDefaults.standard.stringArray(forKey: setupSkipKey) ?? []
+        do {
+            return try await api.setup(agentId: id, skipped: skipped).summary.remaining > 0
+        } catch {
+            // Keep the checklist reachable when its status could not be loaded.
+            return true
+        }
+    }
+
     func allows(_ capacity: AgentCapacity) -> Bool {
         capacities?.contains(capacity.rawValue) ?? AgentCapacity.legacyCloud.contains(capacity)
     }
 
-    func managedAgent(api: CloudAgentClient?, operations: AgentOperations = .init()) -> CloudAgent {
-        let key = AgentKey(provider: "flowcy", account: userId ?? "", id: id)
-        let revision = [avatarStatus, avatarUpdatedAt, avatarUrl, updatedAt].compactMap { $0 }.joined(separator: "|")
-        let source = AgentAvatarSource(key: key, revision: revision,
+    func managedAgent(api: CloudAgentClient?, operations: AgentOperations = .init(), livePose: String? = nil) -> CloudAgent {
+        // The SDK activity enum is shared with local agents. Resolve Flowcy's
+        // open-ended pose IDs against this contact's own sticker pack.
+        let selected = livePose.flatMap { avatarLive2D?.motionUrls[$0] != nil || avatarSticker?.poses[$0] != nil ? $0 : nil }
+        return CloudAgent(name: name, avatar: avatarSource(api: api, previewPose: selected),
+                          capacities: capacities, operations: operations)
+    }
+
+    func avatarSource(api: CloudAgentClient?, previewPose: String? = nil, pack: CloudStickerPack? = nil, previewSprite: CloudStickerSprite? = nil) -> AgentAvatarSource {
+        let key = AgentKey(provider: "flowcy", account: api?.accountID ?? userId ?? "", id: id)
+        var resolved = avatarSticker?.poses ?? pack?.poses ?? [:]
+        if let previewPose, let previewSprite { resolved[previewPose] = previewSprite }
+        let poses = resolved
+        let revision = poses.sorted { $0.key < $1.key }.reduce(avatarRevision()) { value, pair in
+            let sprite = pair.value
+            return value + "|\(pair.key)|\(avatarRevision(sprite: sprite))|\(sprite.columns),\(sprite.rows),"
+                + "\(sprite.rowIndex ?? -1),\(sprite.frameCount),\(sprite.frameDurationMs)"
+        }
+        return AgentAvatarSource(key: key, revision: revision + (avatarLive2D?.version ?? "") + (previewPose ?? ""),
             fallback: .initials(initials.isEmpty ? String(name.prefix(2)).uppercased() : initials),
             generating: ["queued", "generating"].contains(avatarStatus)) { pose in
             guard let api else { return nil }
-            if let poses = avatarSticker?.poses,
-               let sprite = poses[pose.rawValue] ?? poses[pose == .celebrating ? "happy" : "idle"] ?? poses["idle"] ?? poses.values.first,
+            if let rig = avatarLive2D {
+                let selected = previewPose ?? pose.live2DPose
+                do {
+                    async let images = rig.preview(api: api, agentID: id)
+                    async let motion = rig.motion(selected, api: api, agentID: id)
+                    return .live2D(try await Live2DPreview(layers: images, motion: motion))
+                } catch {
+                    try Task.checkCancellation()
+                    return .portrait(try await avatarImage(using: api))
+                }
+            }
+            let sprite: CloudStickerSprite?
+            if let previewPose {
+                sprite = poses[previewPose]
+            } else {
+                sprite = poses[pose.rawValue] ?? poses[pose == .celebrating ? "happy" : "idle"] ?? poses["idle"] ?? poses.values.first
+            }
+            if let sprite,
                (1...64).contains(sprite.columns), (1...64).contains(sprite.rows),
-               let sheet = try? await image(api, key: key, revision: sprite.sheetUrl, sprite: sprite) {
+               let sheet = try? await avatarImage(using: api, sprite: sprite) {
                 return .atlas(sheet, columns: sprite.columns, rows: sprite.rows, row: sprite.rowIndex,
                               count: sprite.frameCount, interval: Double(sprite.frameDurationMs) / 1000)
             }
             guard avatarStatus == "ready" else { return nil }
-            return .portrait(try await image(api, key: key, revision: revision, sprite: nil))
+            return .portrait(try await avatarImage(using: api))
         }
-        return CloudAgent(name: name, avatar: source, capacities: capacities, operations: operations)
+    }
+}
+
+/// Only active members occupy space in a group conversation header.
+public struct CloudGroupActivityAvatars: View {
+    private let active: [CloudAgentContact]
+    private let poses: [String: String]
+    private let api: CloudAgentClient?
+
+    public init(contacts: [CloudAgentContact], poses: [String: String], api: CloudAgentClient?) {
+        self.active = contacts.filter { (poses[$0.id] ?? "idle") != "idle" }
+        self.poses = poses
+        self.api = api
     }
 
-    nonisolated private func image(_ api: CloudAgentClient, key: AgentKey, revision: String,
-                                   sprite: CloudStickerSprite?) async throws -> CGImage {
-        let cache = CloudAgentCache.shared
-        func decode(_ data: Data) -> CGImage? {
-            guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-            return CGImageSourceCreateImageAtIndex(src, 0, nil)
+    public var body: some View {
+        if !active.isEmpty {
+            HStack(spacing: 3) {
+                ForEach(active.prefix(3)) { contact in
+                    AgentManagementUI.AgentAvatarView(avatar: contact.managedAgent(api: api, livePose: poses[contact.id]).avatar,
+                                                       size: 27)
+                }
+                if active.count > 3 { Text("+\(active.count - 3)").font(.caption) }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(active.map(\.name).joined(separator: ", "))
         }
-        if !key.account.isEmpty,
-           let data = await cache.avatarData(accountID: key.account, agentId: id, revision: revision),
-           let image = decode(data) { return image }
-        try Task.checkCancellation()
-        let data: Data
-        if let sprite { data = try await api.stickerSheet(agentId: id, sprite: sprite) }
-        else { data = try await api.avatar(for: self) }
-        try Task.checkCancellation()
-        guard let image = decode(data) else { throw CloudAgentClientError.invalidResponse }
-        if !key.account.isEmpty {
-            await cache.saveAvatarData(data, accountID: key.account, agentId: id, revision: revision)
-        }
-        return image
     }
 }
 

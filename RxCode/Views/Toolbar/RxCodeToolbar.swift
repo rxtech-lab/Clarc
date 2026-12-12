@@ -81,7 +81,7 @@ struct RxCodeToolbarContent: ToolbarContent {
                     let path = windowState.selectedProject?.path ?? ""
                     openWindow(id: "terminal-window", value: TerminalWindowValue(path: path))
                 } else {
-                    windowState.inspectorTab = .terminal
+                    windowState.revealInspector(.tool(.terminal))
                     appState.showRightSidebar = true
                 }
             } label: {
@@ -92,7 +92,7 @@ struct RxCodeToolbarContent: ToolbarContent {
             .accessibilityIdentifier("open-terminal-button")
 
             Button {
-                windowState.inspectorTab = .views
+                windowState.revealInspector(.tool(.views))
                 appState.showRightSidebar = true
             } label: {
                 Image(systemName: InspectorTab.views.icon)

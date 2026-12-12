@@ -165,6 +165,16 @@ extension AppState {
         catch { logger.error("Cannot load the Design Studio test fixture: \(error.localizedDescription)") }
         let testEnvironment = ProcessInfo.processInfo.environment
         if AppSupport.isUnitTesting, testEnvironment["RXCODE_UI_TESTING"] == "1",
+           let json = testEnvironment["RXCODE_UI_TEST_COMPOSER_CATALOG"],
+           let catalog = CodexAppServer.decodeJSONValue(json) {
+            await loadACPClientsFromDisk()
+            let entries = CodexAppServer.reasoningLevels(fromCatalog: catalog)
+            codexLevelsByModel = Dictionary(uniqueKeysWithValues: entries)
+            reasoningLevelsByProvider[.codex] = entries.flatMap { $0.1 }
+            fastModeDefaults[.codex] = CodexAppServer.fastModeDefaults(fromCatalog: catalog)
+            codexModels = entries.map { AgentModel(provider: .codex, id: $0.0, displayName: Self.modelDisplayName($0.0, provider: .codex)) }
+        }
+        if AppSupport.isUnitTesting, testEnvironment["RXCODE_UI_TESTING"] == "1",
            testEnvironment["RXCODE_UI_TEST_AGENTS_HISTORY"] == "1" {
             do { try await seedAgentsHistoryUITest() }
             catch { logger.error("Cannot load the Agents history test fixture: \(error.localizedDescription)") }
@@ -384,25 +394,47 @@ extension AppState {
         purgeStaleBranchBriefingsIfNeeded()
     }
 
-    func refreshAgentInstallations() async {
-        for provider in [AgentProvider.claudeCode, .codex] {
-            reasoningLevelsByProvider.removeValue(forKey: provider)
-            await loadReasoningLevels(for: provider)
+    /// Share discovery with a composer opened before startup has finished.
+    func loadClaudeCatalog() async {
+        if let claudeCatalogTask {
+            await claudeCatalogTask.value
+            return
         }
+        let task = Task { await self.discoverClaudeCatalog() }
+        claudeCatalogTask = task
+        await task.value
+        claudeCatalogTask = nil
+    }
+
+    private func discoverClaudeCatalog() async {
         let claudeBinary = await claude.findClaudeBinary()
         claudeBinaryPath = claudeBinary
         claudeInstalled = claudeBinary != nil
-        claudeVersion = nil
         if let claudeBinary {
-            claudeModels = await ClaudeCodeClient(binaryPath: claudeBinary).availableModels().map {
+            let catalog = await claude.modelCatalog(binary: claudeBinary)
+            claudeEffortsByModel = catalog?.efforts ?? [:]
+            // The optional SDK backend owns its own settings and cannot apply this CLI override.
+            fastModeDefaults[.claudeCode] = agentBackendOverrides[.claudeCode] == nil ? catalog?.fastModeDefaults : nil
+            claudeModels = catalog?.models ?? ClaudeCodeClient(binaryPath: claudeBinary).fallbackModels.map {
                 AgentModel(provider: .claudeCode, id: $0.id, displayName: $0.displayName,
                            description: $0.modelDescription ?? "")
             }
         } else {
             claudeModels = []
+            claudeEffortsByModel = [:]
+            fastModeDefaults[.claudeCode] = nil
+        }
+    }
+
+    func refreshAgentInstallations() async {
+        await loadClaudeCatalog()
+        for provider in [AgentProvider.claudeCode, .codex] {
+            reasoningLevelsByProvider.removeValue(forKey: provider)
+            await loadReasoningLevels(for: provider)
         }
 
-        if claudeBinary != nil {
+        claudeVersion = nil
+        if claudeInstalled {
             do {
                 claudeVersion = try await claude.checkVersion()
             } catch {
@@ -510,6 +542,11 @@ extension AppState {
         // project. `selectProject` clears `generalRoute` for normal switches; re-set it
         // here so the user lands on the board rather than a fresh chat.
         window.generalRoute = .tasks
+        #if DEBUG
+        if AppSupport.isUnitTesting, ProcessInfo.processInfo.environment["RXCODE_UI_TEST_COMPOSER_CATALOG"] != nil {
+            window.generalRoute = nil
+        }
+        #endif
 
         window.isInitialized = true
         if let request = window.pendingConversationRequest {

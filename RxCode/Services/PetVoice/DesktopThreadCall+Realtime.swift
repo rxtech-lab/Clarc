@@ -5,6 +5,45 @@ import RxAgentVoice
 import RxCodeChatKit
 import RxCodeCore
 
+/// The call owns a temporary listener, but tools belong to the agent's conversation.
+/// Recheck ownership before dispatch so a stale call cannot become an unrestricted thread.
+@MainActor
+final class AgentVoiceTools: IDEToolHandling {
+    private weak var app: AppState?
+    private let agentID: UUID
+    private let workspaceID: String
+    private let generation = DesktopThreadCall.shared.generation
+
+    init(app: AppState, agentID: UUID) {
+        self.app = app
+        self.agentID = agentID
+        workspaceID = app.activeWorkspace.id
+    }
+
+    private func owner(_ key: String) -> AppState? {
+        guard let app, app.activeWorkspace.id == workspaceID else { return nil }
+        let id = app.resolveCurrentSessionId(key)
+        guard app.allSessionSummaries.contains(where: { $0.id == id && $0.projectId == agentID && !$0.isArchived }),
+              app.agentContext(forSession: key)?.agent.id == agentID,
+              app.agentToolRole(forSession: key) == .mainAgent else { return nil }
+        return app
+    }
+
+    func ideAvailableTools(forSession sessionKey: String) async -> [IDETool] {
+        await owner(sessionKey)?.ideAvailableTools(forSession: sessionKey) ?? []
+    }
+
+    func ideHandleToolCall(name: String, arguments: RxCodeCore.JSONValue, sessionKey: String) async throws -> RxCodeCore.JSONValue {
+        guard let app = owner(sessionKey) else {
+            throw IDEToolError.notSupported("This agent conversation is no longer available.")
+        }
+        if name == IDEToolRegistry.callUserTool.name, let generation {
+            return try await app.handleCallUser(arguments: arguments, sessionKey: sessionKey, voiceGeneration: generation)
+        }
+        return try await app.ideHandleToolCall(name: name, arguments: arguments, sessionKey: sessionKey)
+    }
+}
+
 extension DesktopThreadCall {
     func realtimeSession(app: AppState, projectID: UUID, thread: String, agent: AgentProfile,
                          config: PetConfiguration, audio: any VoiceAudioDriver,
@@ -67,12 +106,24 @@ extension AppState {
         let persona = agentPromptContext(projectId: projectID, sessionKey: id, provider: .codex,
                                          model: launch.model, hasIDETools: launch.idePort != nil, forVoiceCall: true)
         launch.includesIDEToolEvents = true
-        launch.realtimeContext = "You are speaking directly with the user in your ongoing conversation.\n" + persona
+        // The speaking model hands work to Codex, which owns the MCP connection.
+        let handoff = """
+        You are speaking directly with the user. For actions, including calling the user back, scheduling tasks, saving memories and taking notes, delegate the request to the backing Codex thread with the user's exact details. It executes the tool instructions below. Wait for its result before reporting success.
+
+        """
+        let limit = PetController.realtimeVoiceContextLimit
+        let historyReserve = state.messages.isEmpty ? 0 : 1500
+        launch.realtimeContext = String((handoff + persona).prefix(limit - historyReserve))
         launch.threadInstructions = persona
-        launch.recentConversation = AgentConversationProjection.visibleMessages(Array(state.messages.suffix(24))).compactMap { message in
-            guard !message.isError, [.user, .assistant].contains(message.role), !message.content.isEmpty else { return nil }
-            return .init(role: message.role == .user ? .user : .assistant, text: String(message.content.prefix(1000)))
+        var remaining = limit - launch.realtimeContext.count
+        for message in AgentConversationProjection.visibleMessages(Array(state.messages.suffix(24))).reversed() {
+            guard remaining > 0 else { break }
+            guard !message.isError, [.user, .assistant].contains(message.role), !message.content.isEmpty else { continue }
+            let text = String(message.content.prefix(min(remaining, 1000)))
+            launch.recentConversation.append(.init(role: message.role == .user ? .user : .assistant, text: text))
+            remaining -= text.count
         }
+        launch.recentConversation.reverse()
         return launch
     }
 }

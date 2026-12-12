@@ -73,6 +73,11 @@ public enum CloudMessageTranscriptAdapter {
                 blocks: blocks,
                 timestamp: cloud.createdDate
             )
+            // Pending sends are rendered separately. Only committed user messages reach this adapter.
+            if role == .user {
+                chat.agentHasRead = cloud.agentReadAt != nil
+                chat.agentReadAt = cloud.agentReadAt
+            }
             chat.attachmentPaths = cloud.attachments.map { attachment in
                 let canonical = attachmentPath(for: attachment.id)
                 let resolvedPath = cachedAttachmentPath?(attachment) ?? canonical
@@ -89,18 +94,9 @@ public enum CloudMessageTranscriptAdapter {
             }
         }
 
-        var items = ChatTranscriptListItem.agentItems(for: chatMessages, groupPhotos: true)
-
-        if isGroup {
-            for index in items.indices {
-                guard case .message(let message) = items[index].kind,
-                      message.role == .assistant,
-                      let cloud = messageByChatID[message.id] else { continue }
-                var layout = items[index].agentLayout ?? AgentBubbleLayout()
-                layout.senderName = cloud.senderName.isEmpty ? String(localized: "Agent") : cloud.senderName
-                items[index].agentLayout = layout
-            }
-            items = ChatTranscriptListItem.applyingAgentLayout(items)
+        var items = ChatTranscriptListItem.agentItems(for: chatMessages, groupPhotos: true) { id in
+            guard isGroup, let cloud = messageByChatID[id] else { return nil }
+            return (cloud.senderId, cloud.senderName.isEmpty ? String(localized: "Agent") : cloud.senderName)
         }
 
         if showTyping {

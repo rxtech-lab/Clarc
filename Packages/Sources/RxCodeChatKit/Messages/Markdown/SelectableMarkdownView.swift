@@ -19,6 +19,7 @@ struct SelectableMarkdownView: NSViewRepresentable {
     let strikeProgress: CGFloat?
     let openAnnotation: ((Int, CGRect) -> Void)?
     var onSelect: ((MarkdownTextSelection?) -> Void)?
+    var selectionMenuItems: [MarkdownSelectionMenuItem] = []
 
     func makeNSView(context: Context) -> MarkdownTextView {
         MarkdownTextView(usingTextLayoutManager: false)
@@ -34,6 +35,7 @@ struct SelectableMarkdownView: NSViewRepresentable {
         }
         view.openAnnotation = openAnnotation
         view.onSelect = onSelect
+        view.selectionMenuItems = selectionMenuItems
         view.display(text: text, baseURL: baseURL, style: style, imagePreviewHeight: imagePreviewHeight,
                      markedRanges: markedRanges, striking: strikeProgress != nil,
                      tracksSource: onSelect != nil)
@@ -46,6 +48,23 @@ struct SelectableMarkdownView: NSViewRepresentable {
 
     static func dismantleNSView(_ view: MarkdownTextView, coordinator: ()) {
         view.cancelImageLoads()
+    }
+}
+
+/// A context menu item offered for selected text in a selectable Markdown view.
+public struct MarkdownSelectionMenuItem {
+    public let title: String
+    public let systemImage: String?
+    public let identifier: String
+    /// Receives the selected text as displayed.
+    public let action: @MainActor (String) -> Void
+
+    public init(title: String, systemImage: String? = nil, identifier: String,
+                action: @escaping @MainActor (String) -> Void) {
+        self.title = title
+        self.systemImage = systemImage
+        self.identifier = identifier
+        self.action = action
     }
 }
 
@@ -81,6 +100,7 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
     /// Receives the settled selection: after the mouse is released, after
     /// keyboard selection changes, and `nil` when the selection collapses.
     var onSelect: ((MarkdownTextSelection?) -> Void)?
+    var selectionMenuItems: [MarkdownSelectionMenuItem] = []
     private var sourceMap: MarkdownSourceMap?
     private var isTrackingMouse = false
     private var isApplyingInput = false
@@ -207,6 +227,34 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
         reportSelection()
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        let range = selectedRange()
+        guard !selectionMenuItems.isEmpty, range.length > 0, let selected = selection(for: range)?.text else { return menu }
+        let result = menu ?? NSMenu()
+        for (index, item) in selectionMenuItems.enumerated() {
+            let menuItem = NSMenuItem(title: item.title, action: #selector(performSelectionMenuItem(_:)), keyEquivalent: "")
+            menuItem.target = self
+            menuItem.representedObject = SelectionMenuPayload(index: index, text: selected)
+            menuItem.identifier = NSUserInterfaceItemIdentifier(item.identifier)
+            menuItem.setAccessibilityIdentifier(item.identifier)
+            if let symbol = item.systemImage {
+                menuItem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            }
+            result.insertItem(menuItem, at: index)
+        }
+        result.insertItem(.separator(), at: selectionMenuItems.count)
+        return result
+    }
+
+    @objc private func performSelectionMenuItem(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? SelectionMenuPayload,
+              selectionMenuItems.indices.contains(payload.index) else { return }
+        selectionMenuItems[payload.index].action(payload.text)
+        let range = selectedRange()
+        setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
+    }
+
     func textViewDidChangeSelection(_ notification: Notification) {
         guard !isTrackingMouse, !isApplyingInput else { return }
         reportSelection()
@@ -294,6 +342,16 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
             sender.sizeToFit()
             self?.needsLayout = true
         }
+    }
+}
+
+private final class SelectionMenuPayload: NSObject {
+    let index: Int
+    let text: String
+
+    init(index: Int, text: String) {
+        self.index = index
+        self.text = text
     }
 }
 

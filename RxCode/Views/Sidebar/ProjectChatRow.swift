@@ -296,7 +296,7 @@ struct ProjectChatRow: View {
         .help(taskCompletionChip.map { "\(title) — \($0.text)" } ?? title)
         .onTapGesture { onSelect() }
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
-        .contextMenu { rowMenu }
+        .threadContextMenu(for: summary.id) { rowMenu }
     }
 
     /// The hover change stats on an opaque copy of the row's surface. They cover

@@ -1,6 +1,16 @@
 import Foundation
 
 public extension CloudAgentClient {
+    func localMailbox(agentID: UUID) async throws -> CloudMailboxInfo {
+        try await request(["local-agents", agentID.uuidString, "mailbox"], as: CloudMailboxInfo.self)
+    }
+
+    func claimLocalMailbox(agentID: UUID, localPart: String) async throws -> CloudAgentMailboxRecord {
+        try await request(["local-agents", agentID.uuidString, "mailbox"], method: "POST", body: [
+            "localPart": .string(localPart),
+        ], as: MailboxResponse.self).mailbox
+    }
+
     func mailbox(agentId: String) async throws -> CloudMailboxInfo {
         try await request(["agents", agentId, "mailbox"], as: CloudMailboxInfo.self)
     }
@@ -24,12 +34,19 @@ public extension CloudAgentClient {
     }
 
     func mcpCatalog() async throws -> [CloudMCPMarketplaceEntry] {
-        try await request(
-            ["api", "v1", "mcp-marketplace"],
-            cloudPath: false,
-            query: [URLQueryItem(name: "pageSize", value: "50")],
-            as: CatalogResponse.self
-        ).items
+        let pageSize = URLQueryItem(name: "pageSize", value: "100")
+        var query = [pageSize]
+        var cursors = Set<String>()
+        var ids = Set<String>()
+        var entries: [CloudMCPMarketplaceEntry] = []
+        while true {
+            let page = try await request(["api", "v1", "mcp-marketplace"], cloudPath: false,
+                                         query: query, as: CatalogResponse.self)
+            entries += page.items.filter { $0.supportsCloud && ids.insert($0.id).inserted }
+            guard let cursor = page.pagination?.nextCursor, !cursor.isEmpty else { return entries }
+            guard cursors.insert(cursor).inserted else { throw CloudAgentClientError.invalidResponse }
+            query = [pageSize, URLQueryItem(name: "cursor", value: cursor)]
+        }
     }
 
     func mcpConnections() async throws -> [CloudMCPConnection] {
@@ -40,11 +57,15 @@ public extension CloudAgentClient {
         marketplaceEntryId: String,
         label: String? = nil,
         bearerToken: String? = nil,
-        apiKey: String? = nil
+        apiKey: String? = nil,
+        headers: [String: String] = [:],
+        queryParams: [String: String] = [:]
     ) async throws -> CloudMCPConnection {
         let credentials = [
             "bearerToken": bearerToken.map(JSONValue.string),
             "apiKey": apiKey.map(JSONValue.string),
+            "headers": headers.isEmpty ? nil : .object(headers.mapValues(JSONValue.string)),
+            "queryParams": queryParams.isEmpty ? nil : .object(queryParams.mapValues(JSONValue.string)),
         ].compactMapValues { $0 }
         return try await request(["mcp-connections"], method: "POST", body: [
             "marketplaceEntryId": .string(marketplaceEntryId),
@@ -53,8 +74,9 @@ public extension CloudAgentClient {
         ], as: ConnectionResponse.self).connection
     }
 
-    func mcpGrants(agentId: String) async throws -> [CloudMCPGrantRow] {
-        try await request(["agents", agentId, "mcp-grants"], as: GrantsResponse.self).grants
+    func mcpGrants(agentId: String, includeDisabled: Bool = false) async throws -> [CloudMCPGrantRow] {
+        let query = includeDisabled ? [URLQueryItem(name: "includeDisabled", value: "true")] : []
+        return try await request(["agents", agentId, "mcp-grants"], query: query, as: GrantsResponse.self).grants
     }
 
     func setMCPGrant(agentId: String, connectionId: String, enabled: Bool) async throws {
@@ -244,7 +266,11 @@ private extension CloudAgentClient {
     struct MailboxResponse: Decodable { let mailbox: CloudAgentMailboxRecord }
     struct EmailsResponse: Decodable { let emails: [CloudAgentEmailRecord] }
     struct EmailResponse: Decodable { let email: CloudAgentEmailRecord }
-    struct CatalogResponse: Decodable { let items: [CloudMCPMarketplaceEntry] }
+    struct CatalogResponse: Decodable {
+        struct Pagination: Decodable { let nextCursor: String? }
+        let items: [CloudMCPMarketplaceEntry]
+        let pagination: Pagination?
+    }
     struct ConnectionsResponse: Decodable { let connections: [CloudMCPConnection] }
     struct ConnectionResponse: Decodable { let connection: CloudMCPConnection }
     struct GrantsResponse: Decodable { let grants: [CloudMCPGrantRow] }

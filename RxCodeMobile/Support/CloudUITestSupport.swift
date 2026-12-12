@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import UIKit
 
 /// In-process HTTP fixture used only by the cloud UI test launch mode.
 /// It exercises the production cloud client and editors with no desktop connection.
@@ -7,14 +8,38 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
     /// Signed-in fixture account; it owns the board so cards stay editable.
     static let userID = "ui-test-user"
     private static let lock = NSLock()
+    nonisolated(unsafe) private static var reviewingAvatar = false
+    nonisolated(unsafe) private static var generatedAvatar = false
     private static let agents = [
         (name: "Nova", slug: "nova", bio: "Research and source review", avatarStatus: "none"),
         (name: "Sage", slug: "sage", bio: "Planning and follow-up", avatarStatus: "failed")
     ]
+
+    private static func directConversation(id: String, name: String) -> [String: Any] {
+        [
+            "id": "direct-\(id)", "kind": "direct", "lastSeq": 0, "lastReadSeq": 0,
+            "maxExchangeTurns": 6, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+            "members": [["memberType": "agent", "memberId": id, "name": name,
+                         "memberKey": "agent:\(id)", "role": "member"]]
+        ]
+    }
+    nonisolated(unsafe) private static var eventSettings: [String: Any] = [
+        "sources": ["github_pull_request", "webhook"], "intervalMinutes": 15,
+        "autoReplyToEmail": false, "hasWebhookToken": true
+    ]
+    nonisolated(unsafe) private static var localMailboxes: [String: [String: String]] = [:]
     nonisolated(unsafe) private static var createdAgents: [[String: Any]] = []
+    nonisolated(unsafe) private static var testGroup: [String: Any]?
     nonisolated(unsafe) private static var tasks: [[String: Any]] = []
     nonisolated(unsafe) private static var stories: [[String: Any]] = []
     nonisolated(unsafe) private static var interruptedActivityReads = 0
+    private static func avatarFixture(data: Data, preview: Bool) -> Data {
+        guard preview, let sheet = UIImage(data: data)?.cgImage,
+              let cell = sheet.cropping(to: CGRect(x: 0, y: 0, width: sheet.width / 6, height: sheet.height / 8))
+        else { return data }
+        return UIImage(cgImage: cell).pngData() ?? data
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "cloud-ui.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -48,7 +73,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                     "avatarStatus": agent.avatarStatus
                 ]
                 if agent.slug == "nova" {
-                    contact["capacities"] = ["chat", "editAgent", "memory", "schedules", "notebook", "email",
+                    contact["capacities"] = ["chat", "editAgent", "setup", "events", "memory", "schedules", "notebook", "email",
                                              "mcp", "stop", "clearMessages", "archiveAgent", "futureFeature"]
                     contact["mailbox"] = ["address": "nova@assistant.rxlab.app", "status": "active"]
                 }
@@ -58,11 +83,118 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                 "memberType": "agent", "memberId": agent.slug, "name": agent.name,
                 "memberKey": "agent:\(agent.slug)", "role": "member", "slug": agent.slug, "status": "active"
             ] }
-            object = ["contacts": contacts + Self.createdAgents, "directConversations": [], "groups": [[
+            var groups: [[String: Any]] = [[
                 "id": "cloud-group-studio", "kind": "group", "title": "Studio Planning",
                 "members": members, "lastSeq": 2, "lastReadSeq": 0, "maxExchangeTurns": 6,
                 "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
-            ]]]
+            ]]
+            if let group = Self.testGroup { groups.append(group) }
+            if ProcessInfo.processInfo.arguments.contains("-uitest-hide-cloud-groups") { groups = [] }
+            object = ["contacts": contacts + Self.createdAgents,
+                      "directConversations": [Self.directConversation(id: "nova", name: "Nova")], "groups": groups]
+        } else if path == "/api/v1/agent/cloud/conversations/groups", request.httpMethod == "POST" {
+            let body = requestBody()
+            let ids = body["agentIds"] as? [String] ?? []
+            let members = Self.agents.filter { ids.contains($0.slug) }.map { agent in [
+                "memberType": "agent", "memberId": agent.slug, "name": agent.name,
+                "memberKey": "agent:\(agent.slug)", "role": "member"
+            ] }
+            let group: [String: Any] = [
+                "id": "cloud-group-created", "kind": "group", "title": body["title"] as? String ?? "",
+                "members": members, "lastSeq": 0, "lastReadSeq": 0, "maxExchangeTurns": 6,
+                "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+            ]
+            Self.testGroup = group
+            object = ["conversation": group]
+        } else if path == "/api/v1/agent/cloud/conversations/cloud-group-created", var group = Self.testGroup {
+            if request.httpMethod == "DELETE" {
+                Self.testGroup = nil
+                object = ["id": "cloud-group-created", "deleted": true]
+            } else {
+                group["title"] = requestBody()["title"] as? String
+                Self.testGroup = group
+                object = ["conversation": group]
+            }
+        } else if path.hasPrefix("/api/v1/agent/cloud/conversations/cloud-group-created/") {
+            object = ["messages": [], "lastSeq": 0]
+        } else if path.contains("/local-agents/"), path.hasSuffix("/mailbox") {
+            if request.httpMethod == "POST" {
+                let name = requestBody()["localPart"] as? String ?? ""
+                Self.localMailboxes[path] = ["id": "local-mailbox", "agentId": "local:planner", "localPart": name,
+                                             "domain": "agents.example", "address": name + "@agents.example", "status": "active"]
+            }
+            object = ["domain": "agents.example", "mailbox": Self.localMailboxes[path] as Any? ?? NSNull()]
+        } else if path.hasPrefix("/api/v1/agent/cloud/agents/nova/avatar") {
+            if request.httpMethod == "GET", path.hasSuffix("/avatar"),
+               let url = Bundle.main.url(forResource: "mobile-pet-cat", withExtension: "png"),
+               let data = try? Data(contentsOf: url) {
+                let data = Self.avatarFixture(data: data, preview: request.url?.query == "key=preview")
+                client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200,
+                    httpVersion: nil, headerFields: ["Content-Type": "image/png"])!, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+                return
+            }
+            if request.httpMethod == "POST" {
+                let body = requestBody()
+                if Self.reviewingAvatar, body["approve"] as? String == "review" {
+                    Self.generatedAvatar = true
+                    Self.reviewingAvatar = false
+                } else {
+                    Self.reviewingAvatar = body["poses"] as? [String] == ["idle", "working", "thinking", "wave"]
+                        && body["transparent"] as? Bool == true
+                }
+            } else if request.httpMethod == "PATCH" {
+                Self.generatedAvatar = requestBody()["storageKey"] as? String != "original"
+            }
+            var poses: [String: Any] = [:]
+            for (row, name) in ["idle", "working", "thinking", "resting", "wave", "walking", "happy", "surprised"].enumerated() {
+                poses[name] = ["sheetUrl": "/avatar?key=cat", "columns": 6, "rows": 8,
+                               "rowIndex": row, "frameCount": 6, "frameDurationMs": 160]
+            }
+            let contact: [String: Any] = [
+                "id": "nova", "name": "Nova", "slug": "nova", "initials": "N", "instructions": "",
+                "status": "active", "tag": "Cloud", "avatarStatus": "ready", "avatarSticker": ["poses": poses],
+                "mailbox": ["address": "nova@assistant.rxlab.app", "status": "active"]
+            ]
+            var history: [[String: Any]] = [["id": "first", "title": "Original look", "stage": "complete",
+                "status": "succeeded", "storageKey": "original", "isCurrent": !Self.generatedAvatar]]
+            if Self.reviewingAvatar {
+                history.insert(["id": "review", "title": "Design", "stage": "complete", "status": "succeeded",
+                                "designPlan": ["idle", "working", "thinking", "wave"],
+                                "storageKey": "preview", "isCurrent": false], at: 0)
+            } else if Self.generatedAvatar {
+                history.insert(["id": "second", "title": "Core poses", "stage": "complete",
+                                "status": "succeeded", "isCurrent": true], at: 0)
+            }
+            object = ["agent": contact, "profile": contact, "history": history]
+        } else if path == "/api/v1/agent/cloud/agents/nova/events" {
+            if request.httpMethod == "PATCH" {
+                Self.eventSettings.merge(requestBody()) { _, new in new }
+            }
+            object = ["settings": Self.eventSettings]
+        } else if path == "/api/v1/agent/cloud/agents/nova/setup" {
+            object = ["steps": [], "summary": ["completed": 4, "total": 4, "remaining": 0]]
+        } else if path == "/api/v1/agent/cloud/conversations/direct-nova/messages", request.httpMethod == "POST" {
+            let body = requestBody()
+            let message: [String: Any] = [
+                "id": "nova-sent", "conversationId": "direct-nova", "seq": 3, "senderType": "user",
+                "senderId": Self.userID, "senderName": "You", "text": body["text"] ?? "",
+                "clientMessageId": body["clientMessageId"] ?? "", "attachments": [],
+                "mentionedAgentIds": body["mentionedAgentIds"] ?? [], "metadata": body["metadata"] ?? [:],
+                "createdAt": "2026-01-01T00:00:02Z"
+            ]
+            object = ["message": message]
+        } else if path == "/api/v1/agent/cloud/conversations/direct-nova/messages", request.httpMethod == "GET" {
+            let messages: [[String: Any]] = [
+                ["id": "nova-question", "conversationId": "direct-nova", "seq": 1, "senderType": "user",
+                 "senderId": Self.userID, "senderName": "You", "text": "How did the build go?",
+                 "mentionedAgentIds": [], "attachments": [], "createdAt": "2026-01-01T00:00:00Z"],
+                ["id": "nova-answer", "conversationId": "direct-nova", "seq": 2, "senderType": "agent",
+                 "senderId": "nova", "senderName": "Nova", "text": "The build passed. The preview is ready.",
+                 "mentionedAgentIds": [], "attachments": [], "createdAt": "2026-01-01T00:00:01Z"]
+            ]
+            object = ["messages": messages, "lastSeq": 2]
         } else if path == "/api/v1/agent/cloud/agents", request.httpMethod == "POST" {
             var agent = requestBody()
             let name = agent["name"] as? String ?? ""
@@ -79,12 +211,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                   let id = requestBody()["agentId"] as? String,
                   let name = Self.agents.first(where: { $0.slug == id })?.name
                     ?? (Self.createdAgents.first(where: { $0["id"] as? String == id })?["name"] as? String) {
-            object = ["conversation": [
-                "id": "direct-\(id)", "kind": "direct", "lastSeq": 0, "lastReadSeq": 0,
-                "maxExchangeTurns": 6, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
-                "members": [["memberType": "agent", "memberId": id, "name": name,
-                             "memberKey": "agent:\(id)", "role": "member"]]
-            ]]
+            object = ["conversation": Self.directConversation(id: id, name: name)]
         } else if path.hasPrefix("/api/v1/agent/cloud/conversations/direct-"), path.hasSuffix("/messages") {
             object = ["messages": [], "lastSeq": 0]
         } else if path == "/api/v1/agent/models" {

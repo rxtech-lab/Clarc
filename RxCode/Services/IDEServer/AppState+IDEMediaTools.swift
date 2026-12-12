@@ -61,10 +61,12 @@ extension AppState {
                 throw IDEToolError.invalidArguments("source_path must be a readable absolute image path.")
             }
         }
+        let studioReferences = PetLookCreationSession.sessions[sessionKey]?.studioReferences ?? []
+        let sources = studioReferences.isEmpty ? [source].compactMap { $0 } : studioReferences
         switch selection.provider {
         case .codex:
             guard kind == .image else { throw IDEToolError.notSupported("Codex supports image generation only.") }
-            return try await generateCodexImage(prompt: prompt, source: source)
+            return try await generateCodexImage(prompt: prompt, sources: sources)
         case .local:
             guard localModels.installed.contains(where: { $0.id == selection.model && kind.supports($0) }) else {
                 throw IDEToolError.notSupported("The selected \(kind.rawValue) model is not installed.")
@@ -76,26 +78,33 @@ extension AppState {
             case .video: tool = LocalAgentBackendFactory.videoTool(store: localModels, manager: localModels.manager, taskModel: taskModel)
             case .audio: tool = LocalAgentBackendFactory.audioTool(store: localModels, manager: localModels.manager, taskModel: taskModel)
             }
-            let fullPrompt = source.map { "[Attached image: \($0)]\n\n\(prompt)" } ?? prompt
+            let fullPrompt = (sources.map { "[Attached image: \($0)]" } + [prompt]).joined(separator: "\n\n")
             let result = try await tool.execute(.object(["prompt": .string(fullPrompt), "model": .string(selection.model)]), context: HarnessToolContext(
                 sessionID: sessionKey, callID: UUID().uuidString, workingDirectory: localModels.modelsRoot,
                 terminals: HarnessTerminalManager()))
             guard !result.isError else { throw IDEToolError.handlerFailed(result.text) }
             return (try? JSONDecoder().decode(RxCodeCore.JSONValue.self, from: Data(result.text.utf8))) ?? .object(["result": .string(result.text)])
         case .flowcy:
-            guard source == nil else { throw IDEToolError.notSupported("Flowcy's image API currently accepts text only. Choose Codex or a downloaded image model to refine an image.") }
-            return try await generateFlowcyMedia(kind: kind, selection: selection, prompt: prompt, options: arguments["options"])
+            guard source == nil || !studioReferences.isEmpty else { throw IDEToolError.notSupported("Use Avatar Studio to upload references for this Flowcy image model.") }
+            var options = arguments["options"]
+            if kind == .image, PetLookCreationSession.sessions[sessionKey]?.designingLive2D == true {
+                var settings = options?.objectValue ?? [:]
+                settings["aspect_ratio"] = .string("3:4")
+                settings["resolution"] = .string("2K")
+                options = .object(settings)
+            }
+            return try await generateFlowcyMedia(kind: kind, selection: selection, prompt: prompt, options: options, references: studioReferences)
         }
     }
 
-    private func generateFlowcyMedia(kind: MediaGenerationKind, selection: MediaGenerationSelection, prompt: String, options: RxCodeCore.JSONValue?) async throws -> RxCodeCore.JSONValue {
+    private func generateFlowcyMedia(kind: MediaGenerationKind, selection: MediaGenerationSelection, prompt: String, options: RxCodeCore.JSONValue?, references: [String]) async throws -> RxCodeCore.JSONValue {
         let client = FlowcyMediaClient(auth: rxAuth)
         let models = try await client.allModels()
         guard let model = models.first(where: { $0.id == selection.model && $0.labels.contains(kind.rawValue) }) else {
             throw IDEToolError.notSupported("The selected Flowcy model is not enabled for \(kind.rawValue). Refresh Settings → Media.")
         }
         var body = options?.objectValue ?? [:]
-        // Files stay out of serverless JSON bodies. These tools currently accept text prompts only.
+        // Only studio-managed inputs may be uploaded. Reject caller-supplied storage keys.
         for key in ["base64", "first_frame", "last_frame", "reference_images", "object_key"] where body[key] != nil {
             throw IDEToolError.invalidArguments("This tool accepts text media prompts. File inputs require a presigned S3 upload flow.")
         }
@@ -103,6 +112,13 @@ extension AppState {
         let route: String
         switch kind {
         case .image:
+            if !references.isEmpty {
+                var images: [RxCodeCore.JSONValue] = []
+                for path in references {
+                    images.append(try await client.uploadAvatarReference(path))
+                }
+                body["reference_images"] = .array(images)
+            }
             body["prompt"] = .string(prompt); route = "ai/images"
         case .video:
             body["prompt"] = .string(prompt)
@@ -142,13 +158,15 @@ extension AppState {
         return url
     }
 
-    private func generateCodexImage(prompt: String, source: String?) async throws -> RxCodeCore.JSONValue {
+    private func generateCodexImage(prompt: String, sources: [String]) async throws -> RxCodeCore.JSONValue {
         let client = CodexClient()
         guard await client.isAvailable() else { throw IDEToolError.notSupported("Install and sign in to Codex, or choose another image provider in Settings → Media.") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RxCodeImages/\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let request = AgentSendRequest(threadID: AgentThreadID(), prompt: prompt,
-            attachments: source.map { PetLookCreationSession.agentAttachments([Attachment(type: .image, name: URL(fileURLWithPath: $0).lastPathComponent, path: $0)]) } ?? [], workingDirectory: directory,
+            attachments: PetLookCreationSession.agentAttachments(sources.map {
+                Attachment(type: .image, name: URL(fileURLWithPath: $0).lastPathComponent, path: $0)
+            }), workingDirectory: directory,
             permissionMode: .bypassPermissions,
             contextText: "Use your native image generation tool to create or refine the requested image. Save the result inside \(directory.path). Return exactly {\"path\":\"/absolute/image/path.png\"}. Do not use MCP tools, delegate to another agent, or change project files.")
         var reply = ""
@@ -189,5 +207,30 @@ extension MediaGenerationSelection {
             selection = .init(provider: provider, model: arguments["model"]?.stringValue ?? "")
         } else if let model = arguments["model"]?.stringValue { selection?.model = model }
         return selection
+    }
+}
+
+private extension FlowcyMediaClient {
+    func uploadAvatarReference(_ path: String) async throws -> RxCodeCore.JSONValue {
+        let data = try await Task.detached {
+            try AvatarDesign.thumbnail(Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe))
+        }.value
+        let upload = try await request("uploads", body: .object([
+            "filename": .string("avatar.jpg"), "size_bytes": .number(Double(data.count)),
+            "content_type": .string("image/jpeg")
+        ]))
+        guard let raw = upload["upload_url"]?.stringValue, let url = URL(string: raw), url.scheme == "https",
+              let key = upload["object_key"]?.stringValue else { throw URLError(.badServerResponse) }
+        var put = URLRequest(url: url)
+        put.httpMethod = "PUT"
+        put.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        for (name, header) in upload["headers"]?.objectValue ?? [:] {
+            put.setValue(header.stringValue, forHTTPHeaderField: name)
+        }
+        let (_, response) = try await URLSession.shared.upload(for: put, from: data)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw IDEToolError.handlerFailed("Could not upload the design reference.")
+        }
+        return .object(["object_key": .string(key), "mime_type": .string("image/jpeg")])
     }
 }

@@ -1,16 +1,16 @@
 import RxCodeCore
 import SwiftUI
 
-/// Modal sheet for editing a project's lifecycle hooks. Mirrors
-/// `RunConfigurationsView`: left list grouped by trigger, right detail form.
+/// Edits the selected project's hooks in a draft until Apply is pressed.
 struct HookConfigurationsView: View {
-    @Environment(AppState.self) var appState
-    @Environment(\.dismiss) var dismiss
+    @Environment(AppState.self) private var appState
 
     let project: Project
+    let closeSheet: () -> Void
 
     @State private var draft: [HookProfile] = []
     @State private var selectedId: UUID?
+    @State private var loading = true
 
     private var selectedIndex: Int? {
         guard let id = selectedId else { return nil }
@@ -18,84 +18,93 @@ struct HookConfigurationsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            ClaudeThemeDivider()
-            HSplitView {
-                hookList
-                    .frame(minWidth: 220, idealWidth: 240, maxHeight: .infinity)
-                detailPane
-                    .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if loading {
+                ProgressView()
+                    .task {
+                        await appState.ensureHookProfilesLoaded(for: project.id)
+                        guard !Task.isCancelled else { return }
+                        draft = appState.hookProfiles(for: project.id)
+                        selectedId = draft.first?.id
+                        loading = false
+                    }
+            } else if draft.isEmpty {
+                ContentUnavailableView {
+                    Label("No hooks yet", systemImage: "bolt.horizontal.circle")
+                } actions: {
+                    addMenu
+                }
+            } else {
+                HSplitView {
+                    hookList
+                        .frame(minWidth: 220, idealWidth: 240, maxWidth: 280, maxHeight: .infinity)
+                    detailPane
+                        .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .safeAreaPadding(.top)
             }
-            ClaudeThemeDivider()
-            footer
         }
-        .frame(minWidth: 760, minHeight: 560, idealHeight: 620)
-        .task {
-            await appState.ensureHookProfilesLoaded(for: project.id)
-            draft = appState.hookProfiles(for: project.id)
-            selectedId = draft.first?.id
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle(project.name)
+        .navigationSubtitle("Project Hooks")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", action: closeSheet)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Apply") { applyAndDismiss() }
+                    .disabled(loading)
+            }
         }
     }
 
     // MARK: - Sections
 
-    private var header: some View {
-        HStack {
-            Text("Project Hooks")
-                .font(.headline)
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-
     private var hookList: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 10) {
+                Text("^[\(draft.count) hook](inflect: true)")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Spacer()
                 addMenu
-                Button { deleteSelected() } label: { Image(systemName: "minus") }
-                    .disabled(selectedId == nil)
-                    .help("Delete Hook")
-                Button { duplicateSelected() } label: { Image(systemName: "doc.on.doc") }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Add Hook")
+                Button("Duplicate Hook", systemImage: "doc.on.doc") { duplicateSelected() }
                     .disabled(selectedId == nil)
                     .help("Duplicate Hook")
-                Spacer()
+                Button("Delete Hook", systemImage: "trash") { deleteSelected() }
+                    .disabled(selectedId == nil)
+                    .help("Delete Hook")
             }
+            .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
-            .padding(8)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
 
             ClaudeThemeDivider()
 
-            if draft.isEmpty {
-                VStack {
-                    Spacer()
-                    Text("No hooks yet")
-                        .foregroundStyle(.secondary)
-                        .font(.system(size: 12))
-                    Text("Click + to add one.")
-                        .foregroundStyle(.secondary)
-                        .font(.system(size: 11))
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(selection: $selectedId) {
-                    ForEach(HookTrigger.allCases, id: \.self) { trigger in
-                        let hooks = draft.filter { $0.trigger == trigger }
-                        if !hooks.isEmpty {
-                            Section(trigger.displayName) {
-                                ForEach(hooks) { hook in
-                                    hookRow(hook)
-                                }
+            List(selection: $selectedId) {
+                ForEach(HookTrigger.allCases, id: \.self) { trigger in
+                    let hooks = draft.filter { $0.trigger == trigger }
+                    if !hooks.isEmpty {
+                        Section(trigger.displayName) {
+                            ForEach(hooks) { hook in
+                                hookRow(hook)
+                                    .themedListRow(hook.id, selection: selectedId)
                             }
                         }
                     }
                 }
-                .listStyle(.sidebar)
             }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 8)
         }
-        .background(ClaudeTheme.surfaceSecondary.opacity(0.4))
+        .background(ClaudeTheme.sidebarBackground)
     }
 
     @ViewBuilder
@@ -104,37 +113,24 @@ struct HookConfigurationsView: View {
             HookProfileDetailForm(hook: $draft[idx], project: project)
                 .id(draft[idx].id)
         } else {
-            VStack {
-                Spacer()
-                Text("Select or add a hook to edit")
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ContentUnavailableView("Select or add a hook to edit", systemImage: "bolt.horizontal.circle")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private var footer: some View {
-        HStack {
-            Spacer()
-            Button("Cancel") { dismiss() }
-                .keyboardShortcut(.cancelAction)
-            Button("Apply") { applyAndDismiss() }
-                .keyboardShortcut(.defaultAction)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
-    @ViewBuilder
     private func hookRow(_ hook: HookProfile) -> some View {
         HStack {
             Image(systemName: iconName(for: hook))
-                .foregroundStyle(hook.enabled ? ClaudeTheme.accent : ClaudeTheme.textTertiary)
+                .frame(width: 18)
             Text(hook.name.isEmpty ? "Untitled" : hook.name)
-                .foregroundStyle(hook.enabled ? ClaudeTheme.textPrimary : ClaudeTheme.textTertiary)
+                .lineLimit(1)
+            if !hook.enabled {
+                Spacer()
+                Text("Disabled")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .tag(hook.id)
     }
 
     /// SF Symbol per hook — built-in actions get their own glyph; command hooks
@@ -144,6 +140,7 @@ struct HookConfigurationsView: View {
         case .codeReview: return "checkmark.seal.fill"
         case .commitPush: return "arrow.up.circle.fill"
         case .sendMessage: return "paperplane.fill"
+        case .clearThreadTemporaryFiles: return "trash"
         case .command:
             switch hook.type {
             case .xcode: return "hammer.fill"
@@ -180,28 +177,22 @@ struct HookConfigurationsView: View {
             } label: {
                 Label("Send Message", systemImage: "paperplane.fill")
             }
+            Button {
+                addHook(action: .clearThreadTemporaryFiles, trigger: .afterSessionStop)
+            } label: {
+                Label(HookAction.clearThreadTemporaryFiles.displayName, systemImage: "trash")
+            }
         } label: {
-            Image(systemName: "plus")
+            Label("Add Hook", systemImage: "plus")
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Add Hook")
     }
 
     // MARK: - Actions
 
     private func addHook(action: HookAction, trigger: HookTrigger) {
-        let defaultName: String
-        switch action {
-        case .command: defaultName = "New Hook"
-        case .codeReview: defaultName = "Code Review"
-        case .commitPush: defaultName = "Commit & Push"
-        case .sendMessage: defaultName = "Send Message"
-        }
         let new = HookProfile(
             projectId: project.id,
-            name: defaultName,
+            name: action == .command ? "New Hook" : action.displayName,
             trigger: action.fixedTrigger ?? trigger,
             action: action,
             codeReview: action == .codeReview ? CodeReviewConfig() : nil,
@@ -238,6 +229,6 @@ struct HookConfigurationsView: View {
             return h
         }
         appState.setHookProfiles(stamped, for: project.id)
-        dismiss()
+        closeSheet()
     }
 }

@@ -4,7 +4,21 @@ import Foundation
 public typealias Attachment = FieldAttachment
 
 extension FieldAttachment {
+    /// Name of a text attachment that quotes a selection from a chat transcript.
+    public static let selectionName = "Selection"
+
+    /// Whether this quotes text selected in a chat transcript.
+    public var isSelection: Bool { type == .text && name == Self.selectionName }
+
+    /// Quotes text selected in a chat transcript.
+    public static func selection(_ text: String) -> Self {
+        Self(type: .text, name: selectionName, textContent: text)
+    }
+
     public var promptContext: String {
+        if isSelection, let text = textContent {
+            return "[Selected text from the conversation:\n\(text)\n]"
+        }
         if type == .text, let text = textContent {
             return "[Pasted text:\n\(text)\n]"
         }

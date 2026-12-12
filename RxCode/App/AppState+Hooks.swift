@@ -37,6 +37,7 @@ extension AppState {
         hookManager.register(CodeReviewHook())
         hookManager.register(CommitPushHook())
         hookManager.register(SendMessageHook())
+        hookManager.register(ThreadCleanupHook())
     }
 
     // MARK: - Per-project hook cache (mirrors run profiles)

@@ -165,10 +165,7 @@ struct MainView: View {
             Button("") {
                 // Cmd+K is context-sensitive: when the inspector terminal tab
                 // is active, clear the terminal; otherwise open global search.
-                if showRightSidebar,
-                   windowState.inspectorMode == .inspector,
-                   windowState.inspectorLayout.tools.selectedTab?.tool == .terminal
-                {
+                if showRightSidebar, windowState.inspectorSelection == .tool(.terminal) {
                     windowState.clearTerminalRequest = UUID()
                 } else {
                     windowState.showGlobalSearch.toggle()
@@ -344,7 +341,7 @@ struct MainView: View {
         Group {
             if windowState.generalRoute == .agents {
                 AgentHubView()
-            } else if windowState.conversationOpening != nil {
+            } else if windowState.conversationOpening?.isWithinBenchmark == false {
                 ConversationOpeningView()
             } else if windowState.showingTasks {
                 TaskBoardView()

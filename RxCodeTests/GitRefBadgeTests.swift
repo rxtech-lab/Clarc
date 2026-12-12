@@ -42,12 +42,16 @@ final class GitRefBadgeTests: XCTestCase {
                            tip: "local", upstreamRemote: remote.remote, upstreamRef: "refs/heads/feature/login"),
         ]
 
-        for (refs, title) in [([local, tracking], "review"), ([local], "review"), ([tracking], "feature/login")] {
+        for (refs, title, icon) in [
+            ([local, tracking], "review", "GitHubMark"),
+            ([local], "review", "arrow.triangle.branch"),
+            ([tracking], "feature/login", "GitHubMark"),
+        ] {
             let badges = GitRefBadges(refs: refs, snapshot: snapshot) { _ in }
             let entries = try badges.inspect().forEach()
             XCTAssertEqual(entries.count, 1)
             let entry = try entries.hStack(0)
-            XCTAssertEqual(try entry.find(ViewType.Image.self).actualImage().name(), "GitHubMark")
+            XCTAssertEqual(try entry.find(ViewType.Image.self).actualImage().name(), icon)
             XCTAssertEqual(try entry.find(text: title).string(), title)
             XCTAssertThrowsError(try entry.find(text: remote.refName))
         }

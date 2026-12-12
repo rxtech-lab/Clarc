@@ -20,23 +20,31 @@ extension AgentActivity {
 @MainActor
 extension AgentProfile {
     func managedAgent(operations: AgentOperations? = nil) -> LocalAgent {
-        let character = PetController.shared.looks.looks.first { $0.id == petLookId }?.character
+        let look = PetController.shared.looks.looks.first { $0.id == petLookId }
+        let character = look?.character
+        let reaction = look.flatMap { PetController.shared.reaction(for: self, look: $0)?.pose }
+        let names = AvatarPoseDecision.available(extras: look?.customPoses)
         let key = AgentKey(provider: "local", account: "mac", id: id.uuidString)
         let appearance = AvatarAppearance(
             hue: character?.lookHue ?? 0, saturation: character?.lookSaturation ?? 1,
             accessory: character.flatMap { $0.lookAccessory == "none" ? nil : $0.lookAccessory + ".fill" }
         )
-        let source = AgentAvatarSource(key: key, revision: character?.id ?? symbol,
+        let source = AgentAvatarSource(key: key, revision: (character?.id ?? symbol) + "|" + (reaction ?? ""),
                                        fallback: .symbol(symbol), appearance: appearance) { pose in
             guard let character else { return nil }
+            if let folder = look?.live2DFolder,
+               let preview = try? await Task.detached(operation: {
+                   try PetLookStore.previewModel(at: folder, pose: reaction ?? pose.live2DPose)
+               }).value { return .live2D(preview) }
             let atlas = await Task.detached { PetSpriteCache.shared.atlas(for: character) }.value
-            let row = switch pose {
+            let defaultRow = switch pose {
             case .idle: 0
             case .working: 1
             case .waiting: 2
             case .celebrating: 6
             case .failed: 7
             }
+            let row = reaction.flatMap { names.firstIndex(of: $0) } ?? defaultRow
             guard let atlas, let frames = atlas.frames.indices.contains(row) ? atlas.frames[row] : atlas.frames.first,
                   !frames.isEmpty else { return nil }
             return .frames(frames, interval: character.spriteFrameDuration ?? (pose == .idle ? 0.24 : 0.12))

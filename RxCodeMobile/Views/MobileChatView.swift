@@ -442,7 +442,7 @@ struct MobileChatView: View {
                     hasMorePrevious: didSettleInitialScroll
                         && state.hasMoreMessages(sessionID: sessionID)
                         && !state.isLoadingMoreMessages(sessionID: sessionID),
-                    tailSpacer: isAgentConversation ? 36 : minTailSpacer
+                    tailSpacer: isAgentConversation ? MobileTranscriptLayout.agentTail : minTailSpacer
                 ),
                 isAtBottom: $isNearBottom,
                 loadMorePrevious: loadMorePreviousMessages,

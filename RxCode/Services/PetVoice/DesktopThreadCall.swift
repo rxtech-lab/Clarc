@@ -20,6 +20,7 @@ final class DesktopThreadCall {
     private(set) var generation: UUID?
     private var localResponder: ThreadVoiceResponder?
     private var stopping = false
+    private var callback: (@MainActor () async -> Void)?
     private var lifecycleTask: Task<Void, Never>?
     private var connectingSound: PetToolSoundPlayer?
     var connect: (VoiceSession) async throws -> Void = { try await $0.start() }
@@ -125,6 +126,13 @@ final class DesktopThreadCall {
         return VoiceSession(engine: engine, audio: audio)
     }
 
+    /// Only one callback can follow a live conversation, even on a tool retry.
+    func queueCallback(_ action: @escaping @MainActor () async -> Void) -> Bool {
+        guard generation != nil, callback == nil else { return false }
+        callback = action
+        return true
+    }
+
     func end() async {
         guard generation != nil, !stopping else { return }
         stopping = true
@@ -139,7 +147,10 @@ final class DesktopThreadCall {
         session = nil
         target = nil
         usesPhoneAudio = false
+        let callback = self.callback
+        self.callback = nil
         stopping = false
+        if let callback { Task { await callback() } }
         PetController.shared.startAnnouncementDeliveryIfNeeded()
     }
 

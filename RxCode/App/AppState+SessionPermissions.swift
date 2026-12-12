@@ -79,7 +79,7 @@ extension AppState {
                 guard sessionStates[currentKey]?.activeStreamId == streamId,
                       sessionStates[currentKey]?.permissionMode == mode else { return }
                 let provider = sessionStates[currentKey]?.agentProvider ?? effectiveModelSelection(in: window).provider
-                let resolved = await backend(for: provider, streamID: streamId).updatePermissionMode(streamId: streamId, mode: mode)
+                let resolved = await backend(for: provider, streamID: streamId).updatePermissionMode(streamId: backendStreamID(streamId), mode: mode)
                 clearAutoResolvedPermissions(resolved)
             }
         }

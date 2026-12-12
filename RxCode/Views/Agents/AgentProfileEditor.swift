@@ -1,6 +1,7 @@
 import AgentManagementUI
 import RxCodeChatKit
 import RxAgentManagement
+import RxAuthSwift
 import RxCodeCore
 import SwiftUI
 
@@ -9,6 +10,7 @@ private struct AgentIdentitySection: View {
     let avatar: any AgentAvatar
     let tint: Color
     let previewsMotion: Bool
+    let email: String?
     @State private var pose: AvatarPose = .idle
 
     var body: some View {
@@ -30,6 +32,7 @@ private struct AgentIdentitySection: View {
             .padding(.vertical, 6)
             TextField("Name", text: $name, prompt: Text("Researcher, Planner, Inbox Helper…"))
                 .accessibilityIdentifier("agent-profile-name")
+            AgentProfileEmail(address: email)
         }
     }
 }
@@ -39,17 +42,18 @@ struct AgentProfileEditor: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
     @State var profile: AgentProfile
-    @State private var creatingPet: PetLookCreationSession?
     @State private var avatarSession: PetLookCreationSession?
 
     private var isNew: Bool { state.agentProfile(id: profile.id) == nil }
+    @State private var email: String?
+    private var accountID: String? { state.isSignedIn ? state.rxUser?.id : nil }
     private var looks: [PetLook] { PetController.shared.looks.looks }
 
     var body: some View {
         NavigationStack {
             Form {
                 AgentIdentitySection(name: $profile.name, avatar: profile.managedAgent().avatar,
-                                     tint: Color(hex: profile.colorHex), previewsMotion: true)
+                                     tint: Color(hex: profile.colorHex), previewsMotion: true, email: email)
 
                 Section {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 10)], spacing: 10) {
@@ -113,12 +117,8 @@ struct AgentProfileEditor: View {
                     HStack {
                         Text("Appearance")
                         Spacer()
-                        Button("Create New Pet…", systemImage: "plus") {
-                            creatingPet = PetLookCreationSession()
-                        }
-                        .buttonStyle(.borderless)
                         Button("Avatar Studio…", systemImage: "person.crop.square") {
-                            avatarSession = PetLookCreationSession(base: looks.first { $0.id == profile.petLookId })
+                            avatarSession = PetLookCreationSession.studio(for: profile, base: looks.first { $0.id == profile.petLookId })
                         }
                         .buttonStyle(.borderless)
                     }
@@ -126,6 +126,7 @@ struct AgentProfileEditor: View {
 
                 Section {
                     modelPicker
+                    AgentFallbackSettings(profile: $profile, sections: state.codingModelSections)
                     Picker("Tone", selection: $profile.tone) {
                         ForEach(AgentTone.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
@@ -178,6 +179,13 @@ struct AgentProfileEditor: View {
                 }
             }
             .formStyle(.grouped)
+            .task(id: accountID) {
+                email = nil
+                guard !isNew, let accountID else { return }
+                let api = state.makeCloudAPI(accountID: accountID)
+                let info = try? await api.localMailbox(agentID: profile.id)
+                if !Task.isCancelled { email = info?.mailbox?.address }
+            }
             .navigationTitle(isNew ? "New Agent" : "Edit Agent")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -188,9 +196,6 @@ struct AgentProfileEditor: View {
             }
         }
         .frame(minWidth: 540, idealWidth: 580, minHeight: 680, idealHeight: 760, maxHeight: .infinity)
-        .sheet(item: $creatingPet) { session in
-            PetLookCreationSheet(session: session, controller: .shared, save: saveLook)
-        }
         .sheet(item: $avatarSession) { session in
             AgentAvatarStudio(local: profile, session: session, save: saveLook)
         }
@@ -310,6 +315,7 @@ struct CloudAgentProfileEditor: View {
     let onCreated: ((CloudAgentContact) -> Void)?
 
     private enum ManagementSection: String, Identifiable, CaseIterable {
+        case events = "Events"
         case email = "Email"
         case mcp = "Tools & MCP"
         case memory = "Memory"
@@ -320,6 +326,7 @@ struct CloudAgentProfileEditor: View {
 
         var capacity: AgentCapacity {
             switch self {
+            case .events: .events
             case .email: .email
             case .mcp: .mcp
             case .memory: .memory
@@ -330,6 +337,7 @@ struct CloudAgentProfileEditor: View {
 
         var icon: String {
             switch self {
+            case .events: "bell"
             case .email: "envelope"
             case .mcp: "powerplug"
             case .memory: "brain"
@@ -360,7 +368,8 @@ struct CloudAgentProfileEditor: View {
             Form {
                 if let agent {
                     AgentIdentitySection(name: $name, avatar: agent.managedAgent(api: api).avatar,
-                                         tint: ClaudeTheme.accent, previewsMotion: agent.avatarSticker != nil)
+                                         tint: ClaudeTheme.accent, previewsMotion: agent.avatarLive2D != nil || agent.avatarSticker != nil,
+                                         email: agent.mailbox?.address)
                     Section {
                         LabeledContent("Portrait", value: agent.avatarStatus.replacingOccurrences(of: "_", with: " ").capitalized)
                         if let error = agent.avatarError, agent.avatarStatus == "failed" {
@@ -390,10 +399,10 @@ struct CloudAgentProfileEditor: View {
                 }
                 if agent == nil {
                     FlowcyToolsSection(enabled: $flowcyTools, api: api)
-                    Section("Portrait") {
-                        Toggle("Generate a Live2D-style portrait", isOn: $generateOnCreate)
+                    Section("Avatar") {
+                        Toggle("Generate a Live2D avatar", isOn: $generateOnCreate)
                         if generateOnCreate {
-                            TextField("Portrait prompt", text: $avatarPrompt, axis: .vertical)
+                            TextField("Character description", text: $avatarPrompt, axis: .vertical)
                         }
                     }
                 }
@@ -458,7 +467,8 @@ struct CloudAgentProfileEditor: View {
         .sheet(item: $section) { section in
             if let agent {
                 switch section {
-                case .email: CloudAgentMailboxView(agent: agent, api: api, onUpdated: onSaved)
+                case .events: AgentEventsSheet(agent: agent, api: api)
+                case .email: CloudAgentMailboxView(agent: agent, api: api, onUpdated: refreshContact)
                 case .mcp: CloudAgentMCPView(agent: agent, api: api, onUpdated: refreshContact)
                 case .memory: CloudAgentMemoryView(agent: agent, api: api)
                 case .notebook: CloudAgentNotebookView(agent: agent, api: api)

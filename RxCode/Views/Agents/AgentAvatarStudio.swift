@@ -1,3 +1,6 @@
+import AgentManagementUI
+import RxAgentManagement
+import RxAuthSwift
 import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
@@ -9,7 +12,12 @@ struct AgentAvatarStudio: View {
     }
 
     private let target: Target
-    private static let poses = ["idle", "working", "thinking", "wave", "happy", "surprised", "walking", "resting"]
+    @State private var references: [Data] = []
+    @State private var extras: [String] = []
+    @State private var cloudPreview = CloudAvatarPreview()
+    private var design: AvatarDesign? { local?.design ?? cloudPreview.review }
+    private var poses: [String] { AvatarDesign.presets + (isLive2D ? [] : extras) }
+    private var running: Bool { local?.isRunning == true || local?.preparingStudio == true || status?.isRunning == true }
     @Environment(\.dismiss) private var dismiss
     @State private var pose = "idle"
     @State private var replay = UUID()
@@ -18,11 +26,11 @@ struct AgentAvatarStudio: View {
     @State private var backdrop = "Studio"
     @State private var frame = 0.0
     @State private var prompt = ""
-    @State private var refine = false
-    @State private var transparent = true
-    @State private var pack = 4
+    @State private var localRig: Live2DPreview?
+    private var isLive2D: Bool { local?.draft?.live2DFolder != nil || status?.agent.avatarLive2D != nil }
     @State private var status: CloudAvatarStatus?
     @State private var restore: CloudAvatarStatus.Run?
+    @State private var publishing: PetLook?
     @State private var action = CloudProfileAction()
     @State private var revision = 0
     @State private var turn: Task<Void, Never>?
@@ -35,7 +43,7 @@ struct AgentAvatarStudio: View {
 
     init(local: AgentProfile, session: PetLookCreationSession, save: @escaping (PetLook) throws -> Void) {
         target = .local(local, session, save)
-        _refine = State(initialValue: session.draft != nil)
+        _extras = State(initialValue: session.design.flatMap { $0.poses.count > 1 ? Array($0.poses.dropFirst(8)) : nil } ?? session.draft?.customPoses ?? [])
     }
 
     private var local: PetLookCreationSession? {
@@ -51,10 +59,11 @@ struct AgentAvatarStudio: View {
     }
 
     private var sprites: [String: CloudStickerSprite] {
-        status?.agent.avatarSticker?.poses ?? status?.stickerPack?.poses ?? [:]
+        status?.studioSprites ?? [:]
     }
 
     private var frameCount: Int {
+        if isLive2D { return 120 }
         if let look = local?.draft { return look.columns * (look.sheetCount ?? 1) }
         return sprites[pose]?.frameCount ?? 1
     }
@@ -77,7 +86,38 @@ struct AgentAvatarStudio: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 Form {
-                    editor
+                    if let design {
+                        if let local, design.format == "live2d" {
+                            Section {
+                                buildMethod(local)
+                                if local.useLocalLive2D, local.error != nil {
+                                    PetLookAgentMenu(session: local)
+                                    LocalAvatarModels(session: local)
+                                }
+                                if local.useLocalLive2D, local.savedLive2DLayers > 0 {
+                                    Text("\(local.savedLive2DLayers) of 11 layers saved")
+                                        .font(.callout).foregroundStyle(.secondary)
+                                }
+                            }.disabled(running)
+                        }
+                        AvatarDesignReview(design, localBuild: local?.useLocalLive2D == true,
+                                           retryBuild: design.format == "live2d" && local?.error != nil,
+                                           approve: { approve(design) }, edit: {
+                            prompt = design.prompt
+                            local?.editDesign()
+                            cloudPreview.edit()
+                        }).disabled(running || statusError != nil)
+                    } else if let run = status?.activeGeneration, status?.isRunning == true {
+                        Section("Live Generation") {
+                            Text(run.title).font(.headline)
+                            if let detail = run.refinement ?? run.prompt { Text(detail) }
+                            if run.format != "live2d", let plan = run.designPlan ?? run.poses {
+                                Text(plan.map(AvatarDesign.title).joined(separator: ", ")).foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        editor.disabled(running)
+                    }
                     activity
                 }
                 .formStyle(.grouped)
@@ -89,24 +129,39 @@ struct AgentAvatarStudio: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
                 }
-                if case .local(_, let session, let save) = target, let draft = session.draft,
-                   !PetController.shared.looks.isBuiltin(draft.id) {
+                if case .local(let profile, let session, let save) = target, let draft = session.draft,
+                   design == nil, !PetController.shared.looks.isBuiltin(draft.id) {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save & Use") {
-                            do { try save(draft); dismiss() }
+                            do { try save(draft); session.releaseStudio(for: profile.id); dismiss() }
                             catch { action.error = error.localizedDescription }
                         }
-                        .disabled(session.isRunning)
+                        .disabled(running)
                     }
                 }
             }
             .frame(minHeight: 600, idealHeight: 700, maxHeight: .infinity)
         }
+        .sheet(item: $publishing) { look in
+            LocalAvatarPublishDestination(look: look)
+        }
         .task(id: revision) { await watchStatus() }
-        .onDisappear { turn?.cancel(); local?.close() }
+        .task(id: (local?.draft?.id ?? "") + pose) {
+            localRig = nil
+            guard let folder = local?.draft?.live2DFolder else { return }
+            let current = pose
+            let rig = try? await Task.detached { try PetLookStore.previewModel(at: folder, pose: current) }.value
+            if !Task.isCancelled { localRig = rig }
+        }
+        .onDisappear {
+            if case .local(let profile, let session, _) = target, !running, session.design == nil,
+               session.draft?.id == profile.petLookId {
+                session.releaseStudio(for: profile.id)
+            }
+        }
         .onChange(of: local?.preview.replay) {
             guard let preview = local?.preview else { return }
-            pose = Self.poses.first { motion(for: $0) == preview.motion } ?? "idle"
+            pose = poses.first { motion(for: $0) == preview.motion } ?? "idle"
             playing = preview.isPlaying
             frame = preview.frame
             replay = preview.replay
@@ -136,6 +191,13 @@ struct AgentAvatarStudio: View {
                 .labelsHidden()
                 .fixedSize()
                 Spacer()
+                if design == nil, local?.draft != nil || status?.agent.avatarUrl != nil || !sprites.isEmpty {
+                    AvatarRefineButton(pose: poseTitle(pose), canRefinePose: !isLive2D && hasAnimation(pose)) {
+                        generate(refinement: $0, single: $1)
+                    }
+                    .disabled(running || statusError != nil)
+                }
+                if design == nil {
                 Toggle("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right", isOn: $mirrored)
                     .toggleStyle(.button)
                     .labelStyle(.iconOnly)
@@ -145,10 +207,11 @@ struct AgentAvatarStudio: View {
                 }
                 .labelStyle(.iconOnly)
                 .help(playing ? "Pause animation" : "Play animation")
+                }
             }
             .controlSize(.regular)
             canvas
-            if !playing && frameCount > 1 {
+            if design == nil && !playing && frameCount > 1 {
                 HStack(spacing: 10) {
                     Image(systemName: "film").foregroundStyle(.secondary)
                     Slider(value: $frame, in: 0...Double(frameCount - 1), step: 1)
@@ -159,7 +222,10 @@ struct AgentAvatarStudio: View {
                         .frame(minWidth: 36, alignment: .trailing)
                 }
             }
-            posePicker
+            if design == nil {
+                if extras.isEmpty { posePicker }
+                else { ScrollView { posePicker }.frame(height: 175) }
+            }
         }
     }
 
@@ -167,8 +233,12 @@ struct AgentAvatarStudio: View {
         ZStack {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(LinearGradient(colors: backdropColors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            preview
-                .scaleEffect(x: mirrored ? -1 : 1, y: 1)
+            Group {
+                if let image = design?.image ?? (status?.activeGeneration?.livePoses?[pose] == nil ? cloudPreview.anchor : nil) {
+                    AvatarDesignImage(data: image)
+                } else { preview }
+            }
+                .scaleEffect(x: mirrored && design == nil ? -1 : 1, y: 1)
                 .padding(24)
         }
         .overlay {
@@ -178,7 +248,7 @@ struct AgentAvatarStudio: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) { progress.padding(14) }
         .overlay(alignment: .bottomLeading) {
-            Label(poseTitle(pose), systemImage: poseIcon(pose))
+            Label(design != nil ? "Design Preview" : poseTitle(pose), systemImage: design != nil ? "photo" : poseIcon(pose))
                 .font(.caption.weight(.medium))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -189,7 +259,7 @@ struct AgentAvatarStudio: View {
 
     private var posePicker: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-            ForEach(Self.poses, id: \.self) { item in
+            ForEach(poses, id: \.self) { item in
                 let selected = pose == item
                 Button {
                     frame = 0
@@ -230,7 +300,10 @@ struct AgentAvatarStudio: View {
     }
 
     private func hasAnimation(_ item: String) -> Bool {
-        local != nil ? local?.draft != nil : sprites[item] != nil
+        if isLive2D { return AvatarDesign.presets.contains(item) }
+        if let local { return local.draft != nil && (AvatarDesign.presets.contains(item) || local.draft?.customPoses?.contains(item) == true) }
+        if let run = status?.activeGeneration, run.poses?.contains(item) == true { return run.livePoses?[item] != nil }
+        return sprites[item] != nil
     }
 
     private func poseIcon(_ item: String) -> String {
@@ -252,7 +325,7 @@ struct AgentAvatarStudio: View {
             if item == "surprised" { return "Failure" }
             if item == "thinking" { return "Waiting" }
         }
-        return item.capitalized
+        return AvatarDesign.title(item)
     }
 
     private var backdropColors: [Color] {
@@ -266,18 +339,24 @@ struct AgentAvatarStudio: View {
     @ViewBuilder private var preview: some View {
         switch target {
         case .local(let profile, let session, _):
-            if let look = session.draft {
+            if let localRig {
+                Live2DPreviewView(rig: localRig, playing: playing, frame: Int(frame))
+            } else if let look = session.draft {
                 let state = previewState
                 PetSpriteView(character: look.character, state: state, size: 230,
                               isAnimationActive: playing, previewFrameIndex: playing ? nil : Int(frame),
-                              previewMouthOpen: session.preview.mouth == .automatic ? nil : session.preview.mouth == .open)
+                              previewMouthOpen: session.preview.mouth == .automatic ? nil : session.preview.mouth == .open,
+                              previewRow: look.customPoses?.firstIndex(of: pose).map { 8 + $0 })
                     .id("\(look.id)-\(pose)-\(replay)")
             } else {
                 AgentAvatarView(agent: profile, size: 170, animated: playing, showsStatus: false)
             }
         case .cloud(let contact, let api, _):
-            if let sprite = sprites[pose] {
-                CloudStickerView(agentID: contact.id, api: api, sprite: sprite, size: 258,
+            if let current = status?.agent, current.avatarLive2D != nil {
+                AgentManagementUI.AgentAvatarView(avatar: current.avatarSource(api: api, previewPose: pose),
+                    size: 290, tint: .clear, animated: playing, previewFrame: playing ? nil : Int(frame))
+            } else if let sprite = sprites[pose] {
+                CloudStickerView(contact: status?.agent ?? contact, api: api, sprite: sprite, size: 258,
                                  playing: playing, frame: Int(frame)) {
                     DesktopCloudAgentAvatar(contact: status?.agent ?? contact, api: api, size: 150)
                 }
@@ -287,7 +366,7 @@ struct AgentAvatarStudio: View {
                         .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
                     VStack(spacing: 4) {
                         Text("No \(poseTitle(pose)) animation yet").font(.headline)
-                        Text("Describe the look on the right, then generate to animate this pose.")
+                        Text("Describe your character to preview a front view.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -306,7 +385,7 @@ struct AgentAvatarStudio: View {
     }
 
     @ViewBuilder private var progress: some View {
-        if let session = local, session.isRunning {
+        if let session = local, session.isRunning || session.preparingStudio {
             HStack {
                 ProgressView().controlSize(.small)
                 Text(session.status)
@@ -314,10 +393,10 @@ struct AgentAvatarStudio: View {
             }
             .padding(10).background(.regularMaterial, in: .capsule)
         } else if let status, status.isRunning, statusError == nil {
-            let stage = status.activeGeneration?.stage ?? status.agent.avatarStatus
+
             HStack {
                 ProgressView().controlSize(.small)
-                Text(stage.replacingOccurrences(of: "_", with: " ").capitalized)
+                Text(status.progressLabel)
             }
             .padding(10).background(.regularMaterial, in: .capsule)
             .accessibilityAddTraits(.updatesFrequently)
@@ -325,83 +404,98 @@ struct AgentAvatarStudio: View {
     }
 
     @ViewBuilder private var editor: some View {
-        Section {
-            if local?.draft != nil || status?.agent.avatarUrl != nil || !sprites.isEmpty {
-                Picker("Mode", selection: $refine) {
-                    Text("Create").tag(false)
-                    Text("Refine").tag(true)
+        Live2DStudioGuide(ready: isLive2D, localBuild: local?.useLocalLive2D == true)
+        if let model = status?.agent.avatarLive2D, case .cloud(let contact, let api, _) = target {
+            Section { Live2DExportButton(model: model, api: api, agentID: contact.id) }
+        } else if let draft = local?.draft, let folder = draft.live2DFolder {
+            Section {
+                Button("Publish to Flowcy…", systemImage: "icloud.and.arrow.up") { publishing = draft }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("avatar-publish-flowcy")
+                Button("Show Live2D Model in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("avatar.model3.json")])
                 }
-                .pickerStyle(.segmented).labelsHidden()
-                .onChange(of: refine) { prompt = refine ? "" : status?.agent.avatarPrompt ?? "" }
             }
+        }
+        Section {
             TextField("Prompt", text: $prompt,
-                      prompt: Text(refine ? "Describe your changes" : "Describe the character, outfit and style"),
+                      prompt: Text("Describe the character, outfit and style"),
                       axis: .vertical)
                 .labelsHidden()
                 .lineLimit(4...8)
         } header: {
-            Text(refine ? "Refine" : "Appearance")
-        } footer: {
-            Text(refine ? "Changes are applied on top of the current avatar."
-                        : "Mention species, colors, outfit and art style for the best results.")
+            Text("Appearance")
         }
+        AvatarReferences(images: $references)
+        if let session = local {
+            Section("Design Models") {
+                buildMethod(session)
+                PetLookAgentMenu(session: session)
+                LocalAvatarModels(session: session)
+            }
+        }
+        Section {
+            Button("Preview Front View", systemImage: "sparkles", action: { generate() })
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled((local == nil && (status == nil || statusError != nil))
+                    || (local != nil && cloudOptional(prompt) == nil && references.isEmpty))
+        }
+    }
+
+    private func buildMethod(_ session: PetLookCreationSession) -> some View {
+        @Bindable var session = session
+        return Picker("Build with", selection: $session.useLocalLive2D) {
+            Text("Local agent").tag(true)
+            Text("Flowcy Cloud").tag(false)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("avatar-build-method")
+    }
+
+    private func generate(refinement: String? = nil, single: Bool = false) {
+        let text = refinement ?? cloudOptional(prompt) ?? (references.isEmpty ? nil : "Match the reference images.")
+        switch target {
+        case .cloud(let agent, let api, _):
+            let selected = single ? [pose] : AvatarDesign.presets
+            action.perform("Preparing design…") {
+                _ = try await api.designAvatar(agentId: agent.id, poses: selected, prompt: refinement == nil ? text : nil,
+                    refinement: refinement,
+                    transparent: true, references: references, revise: cloudPreview.editingID, live2D: !single)
+                status = nil
+                revision += 1
+            }
+        case .local(let profile, let session, _):
+            session.retainStudio(for: profile.id)
+            turn = Task {
+                await session.createDesign(prompt: text ?? "Preserve the current look.", images: references,
+                                           extras: single ? extras : [], refine: refinement != nil, single: single ? pose : nil, live2D: !single)
+            }
+        }
+    }
+
+    private func approve(_ design: AvatarDesign) {
         switch target {
         case .cloud(let agent, let api, let updated):
-            Section("Options") {
-                Picker("Poses", selection: $pack) {
-                    Text("\(poseTitle(pose)) only").tag(1)
-                    Text("Core poses · 4").tag(4)
-                    Text("All poses · 8").tag(8)
-                }
-                if pack == 4 {
-                    Text("Idle, working, thinking and wave").font(.caption).foregroundStyle(.secondary)
-                }
-                Toggle("Transparent background", isOn: $transparent)
-            }
-            Section {
-                Button {
-                    let poses = pack == 1 ? [pose] : Array(Self.poses.prefix(pack))
-                    action.perform("Queuing animation…") {
-                        _ = try await api.createStickerPack(agentId: agent.id, poses: poses,
-                            prompt: refine ? nil : cloudOptional(prompt), refinement: refine ? cloudOptional(prompt) : nil,
-                            transparent: transparent)
-                        if !poses.contains(pose) { pose = poses[0] }
-                        frame = 0
-                        status = nil
-                        revision += 1
-                        await updated()
-                    }
-                } label: {
-                    Label(refine ? "Refine Avatar" : "Generate Avatar", systemImage: "sparkles")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(status?.isRunning != false || statusError != nil || (refine && cloudOptional(prompt) == nil))
+            action.perform(design.format == "live2d" ? "Starting Live2D build…" : "Queuing poses…") {
+                _ = try await api.approveAvatar(agentId: agent.id, designID: design.id)
+                cloudPreview.edit(revising: false)
+                references = []
+                pose = design.poses.first ?? "idle"
+                frame = 0
+                status = nil
+                revision += 1
+                await updated()
             }
         case .local(_, let session, _):
-            Section("Options") {
-                PetLookAgentMenu(session: session).disabled(session.isRunning)
-                LocalAvatarModels(session: session).disabled(session.isRunning)
-            }
-            Section {
-                Button {
-                    let text = prompt
-                    let request = refine ? text : "Create a new character from scratch with all eight poses. \(text)"
-                    turn = Task {
-                        await session.send(request, controller: .shared)
-                        if session.error == nil, !Task.isCancelled, session.draft != nil {
-                            refine = true
-                            prompt = ""
-                        }
-                    }
-                } label: {
-                    Label(refine ? "Refine Avatar" : "Generate Avatar", systemImage: "sparkles")
-                        .frame(maxWidth: .infinity)
+            turn = Task {
+                await session.approveDesign(design.id)
+                if session.error == nil && !Task.isCancelled {
+                    prompt = ""
+                    pose = "idle"
+                    frame = 0
+                    references = []
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(session.isRunning || cloudOptional(prompt) == nil)
             }
         }
     }
@@ -484,7 +578,7 @@ struct AgentAvatarStudio: View {
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                     Spacer()
-                    if !run.isCurrent, run.storageKey != nil, run.status == "succeeded" {
+                    if run.designPlan == nil, !run.isCurrent, run.storageKey != nil, run.status == "succeeded" {
                         Button("Restore…") { restore = run }
                             .controlSize(.small)
                             .disabled(isBusy)
@@ -502,72 +596,24 @@ struct AgentAvatarStudio: View {
             while !Task.isCancelled {
                 let snapshot = try await api.avatarStatus(agentId: contact.id)
                 try Task.checkCancellation()
-                let wasRunning = status?.isRunning == true || revision > 0 ||
-                    snapshot.agent.avatarUpdatedAt != contact.avatarUpdatedAt
+                let wasRunning = status?.isRunning == true || status?.agent.avatarUpdatedAt != snapshot.agent.avatarUpdatedAt
+                let live = snapshot.activeGeneration?.livePoses ?? [:]
+                if !live.isEmpty, live[pose] == nil, let ready = live.keys.sorted().first {
+                    pose = ready
+                    frame = 0
+                }
+                for key in (Array(snapshot.studioSprites.keys) + (snapshot.review?.designPlan ?? snapshot.activeGeneration?.poses ?? [])).sorted()
+                    where key.hasPrefix("custom-") && !extras.contains(key) { extras.append(key) }
+                try await cloudPreview.update(snapshot, api: api)
                 status = snapshot
                 if !snapshot.isRunning {
                     if wasRunning { await updated() }
-                    return
                 }
-                try await Task.sleep(for: .seconds(2))
+                try await Task.sleep(for: .seconds(snapshot.isRunning ? 2 : 8))
             }
         } catch {
             if !Task.isCancelled { statusError = error.localizedDescription }
         }
-    }
-}
-
-private struct LocalAvatarModels: View {
-    @Environment(AppState.self) private var appState
-    @Bindable var session: PetLookCreationSession
-    @State private var models: [FlowcyMediaModel] = []
-
-    var body: some View {
-        MediaModelMenu(kind: .image, selection: $session.imageSelection, appState: appState, cloudModels: models)
-            .task {
-                guard appState.rxAuth.isAuthenticated else { return }
-                do { models = try await FlowcyMediaClient(auth: appState.rxAuth).allModels() }
-                catch { if !Task.isCancelled { session.error = error.localizedDescription } }
-            }
-    }
-}
-
-/// Error callout for the studio side panel. Server error codes such as
-/// `GOOGLE_AI_NOT_CONFIGURED` are shown as a readable sentence with the code underneath.
-private struct StudioErrorRow: View {
-    let message: String
-
-    static func isCode(_ text: String) -> Bool {
-        !text.isEmpty && text.allSatisfy { $0.isUppercase || $0.isNumber || $0 == "_" }
-    }
-
-    static func friendly(_ text: String) -> String {
-        guard isCode(text) else { return text }
-        if text.hasSuffix("_NOT_CONFIGURED") {
-            return "Avatar generation isn't configured on the server yet."
-        }
-        let words = text.split(separator: "_").map { $0.count <= 2 ? String($0) : $0.lowercased() }
-        let sentence = words.joined(separator: " ")
-        return sentence.prefix(1).uppercased() + sentence.dropFirst() + "."
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(Self.friendly(message))
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                if Self.isCode(message) {
-                    Text(message)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 

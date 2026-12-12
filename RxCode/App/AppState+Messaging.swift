@@ -152,7 +152,10 @@ extension AppState {
         }
 
         let (resolvedAttachments, tempFilePaths) = AttachmentFactory.resolvingClipboardImages(currentAttachments)
-        let fullPrompt = buildPromptWithAttachments(prompt, attachments: resolvedAttachments)
+        var fullPrompt = buildPromptWithAttachments(prompt, attachments: resolvedAttachments)
+        if let context = sideChatContext(in: window) {
+            fullPrompt = context + "\n\n" + fullPrompt
+        }
 
         await sendPrompt(fullPrompt, displayText: prompt, attachments: resolvedAttachments,
                          tempFilePaths: tempFilePaths, useProjectEffortForNewChat: true,
@@ -252,10 +255,10 @@ extension AppState {
     }
 
     func openTerminal(in window: WindowState) async {
-        if showRightSidebar, window.inspectorMode == .inspector, window.inspectorLayout.tools.selectedTab?.tool == .terminal {
+        if showRightSidebar, window.inspectorSelection == .tool(.terminal) {
             showRightSidebar = false
         } else {
-            window.inspectorTab = .terminal
+            window.revealInspector(.tool(.terminal))
             showRightSidebar = true
         }
     }
@@ -344,6 +347,7 @@ extension AppState {
         streamId: UUID = UUID(),
         deliverToActiveTurn: Bool = false,
         newThreadSkipsHooks: Bool = false,
+        startArchived: Bool = false,
         referencedProjectIDs: [UUID] = [],
         assistantMessageID: UUID? = nil,
         forceFreshSession: Bool = false,
@@ -425,6 +429,7 @@ extension AppState {
         } else {
             window.sessionEffort
         }
+        let turnFastMode = fastModeOverride(provider: effectiveProvider, model: effectiveModel, in: window)
         let turnEffort = sessionEffort ?? (selectedEffort == "auto" ? nil : selectedEffort)
         let isPending = existingSessionId.map { window.pendingPlaceholderIds.contains($0) } ?? false
         let shouldStartFresh = forceFreshSession || (existingState?.acpForceFreshSessionOnNextSend == true)
@@ -443,6 +448,7 @@ extension AppState {
         }
 
         if isNewSession {
+            let draftSpeeds = streamState(in: window).fastModeByModel
             let tempId = "pending-\(streamId.uuidString)"
             window.currentSessionId = tempId
             window.insertPendingPlaceholder(tempId)
@@ -456,6 +462,7 @@ extension AppState {
                 state.agentProvider = effectiveProvider
                 state.model = effectiveModel
                 state.setEffort(sessionEffort)
+                state.fastModeByModel = draftSpeeds
                 state.permissionMode = snapPermission
                 state.worktreePath = pendingWorktreePath
                 state.worktreeBranch = pendingWorktreeBranch
@@ -554,8 +561,12 @@ extension AppState {
                 origin: effectiveProvider.defaultSessionOrigin,
                 worktreePath: sessionStates[sessionKey]?.worktreePath,
                 worktreeBranch: sessionStates[sessionKey]?.worktreeBranch,
-                parentThreadId: implementationPlan?.id.uuidString,
-                threadLabel: benchmark.map { "Benchmark · \($0.name)" } ?? (implementationPlan == nil ? nil : ChatSession.implementationLabel),
+                isArchived: startArchived,
+                archivedAt: startArchived ? Date() : nil,
+                parentThreadId: implementationPlan?.id.uuidString ?? window.sideChatParentSessionID,
+                threadLabel: benchmark.map { "Benchmark · \($0.name)" }
+                    ?? (implementationPlan != nil ? ChatSession.implementationLabel : nil)
+                    ?? (window.sideChatParentSessionID != nil ? ChatSession.sideChatLabel : nil),
                 benchmarkID: benchmark?.id
             )
             if let implementationPlan {
@@ -670,6 +681,7 @@ extension AppState {
                 agentProvider: effectiveProvider,
                 model: effectiveModel,
                 effort: turnEffort,
+                fastMode: turnFastMode,
                 hookSettingsPath: hookSettingsPath,
                 permissionMode: cliPermissionMode,
                 hookSessionMode: hookSessionMode,

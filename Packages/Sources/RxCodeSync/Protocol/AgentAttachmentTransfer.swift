@@ -44,6 +44,23 @@ public enum AgentAttachmentTransfer {
             self.upload = upload
             self.expiresAt = expiresAt
         }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            ticket = try container.decode(String.self, forKey: .ticket)
+            upload = try container.decode(Upload.self, forKey: .upload)
+            // Flowcy returns ISO 8601. Keep encoding Unix seconds for older paired clients.
+            if let timestamp = try? container.decode(String.self, forKey: .expiresAt) {
+                let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+                guard let expiry = (try? fractional.parse(timestamp)) ?? (try? Date.ISO8601FormatStyle().parse(timestamp)) else {
+                    throw DecodingError.dataCorruptedError(forKey: .expiresAt, in: container,
+                                                           debugDescription: "Expected an ISO 8601 expiration date.")
+                }
+                expiresAt = expiry.timeIntervalSince1970
+            } else {
+                expiresAt = try container.decodeIfPresent(TimeInterval.self, forKey: .expiresAt)
+            }
+        }
     }
 
     private struct RegistrationRequest: Encodable {

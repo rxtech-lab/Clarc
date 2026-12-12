@@ -265,3 +265,71 @@ final class InterruptedTurnTests: XCTestCase {
         XCTAssertEqual(app.messages(in: window).last?.content, "Stopping here")
     }
 }
+
+nonisolated final class AgentProcessLifetimeTests: XCTestCase {
+    private func sleeper() -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["30"]
+        return process
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    func testLosingOwnerPipeStopsOnlyItsAgentGroup() async throws {
+        let other = sleeper()
+        try AgentProcessLifetime.run(other)
+        defer { if other.isRunning { other.terminate() } }
+
+        let agent = Process()
+        agent.executableURL = URL(fileURLWithPath: "/bin/sh")
+        agent.arguments = ["-c", "/bin/sleep 30 & wait"]
+        try agent.run()
+        defer { if agent.isRunning { agent.terminate() } }
+        let group = agent.processIdentifier
+        XCTAssertEqual(getpgid(group), group)
+        try await waitUntil {
+            var child: pid_t = 0
+            return proc_listchildpids(group, &child, Int32(MemoryLayout<pid_t>.size)) > 0
+                && child > 1 && getpgid(child) == group
+        }
+        let watcher = try XCTUnwrap(AgentProcessLifetime.watch(child: agent.processIdentifier))
+        let pipe = try XCTUnwrap(watcher.standardInput as? Pipe)
+        // Simulate the kernel closing the app's descriptors without calling
+        // cancel, finalize or any of the app delegate's termination hooks.
+        try pipe.fileHandleForWriting.close()
+        try await waitUntil { !agent.isRunning && !watcher.isRunning }
+        try await waitUntil { kill(-group, 0) == -1 && errno == ESRCH }
+        XCTAssertEqual(agent.terminationReason, .uncaughtSignal)
+        XCTAssertEqual(agent.terminationStatus, SIGKILL)
+        XCTAssertTrue(other.isRunning)
+    }
+
+    func testNormalAgentExitDisarmsWatcherAndPreservesTerminationHandler() async throws {
+        let agent = sleeper()
+        let exited = expectation(description: "Provider received agent exit")
+        agent.terminationHandler = { _ in exited.fulfill() }
+        try agent.run()
+        defer { if agent.isRunning { agent.terminate() } }
+        let watcher = try XCTUnwrap(AgentProcessLifetime.watch(child: agent.processIdentifier))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(watcher.isRunning)
+        agent.terminate()
+        await fulfillment(of: [exited], timeout: 5)
+        try await waitUntil { !watcher.isRunning }
+        XCTAssertEqual(agent.terminationStatus, SIGTERM)
+        XCTAssertEqual(watcher.terminationStatus, 0)
+    }
+
+    func testRejectsInvalidTargets() {
+        for pid in [-1, 0, 1, getpid(), getppid()] {
+            XCTAssertThrowsError(try AgentProcessLifetime.watch(child: pid))
+        }
+    }
+}

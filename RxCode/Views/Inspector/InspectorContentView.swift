@@ -8,14 +8,15 @@ struct InspectorContentView: View {
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var windowState
 
-    let tab: InspectorToolLayout.Tab
+    let tabID: UUID
+    let tool: InspectorTab
     let isFocused: Bool
     let store: InspectorTerminalStore
     @State private var terminalFocusID: UUID?
     @State private var draggingTerminalID: UUID?
 
-    private var terminalKey: InspectorTerminalStore.Key {
-        .init(tabID: tab.id, sessionID: windowState.currentSessionId ?? windowState.newSessionKey)
+    fileprivate var terminalKey: InspectorTerminalStore.Key {
+        .init(tabID: tabID, sessionID: windowState.currentSessionId ?? windowState.newSessionKey)
     }
 
     private var runs: [RunTask] { appState.runService.tasks }
@@ -27,18 +28,18 @@ struct InspectorContentView: View {
             let stored = windowState.inspectorRunTaskIDs[tabID]
             return runs.first(where: { $0.id == stored })?.id ?? runs.first?.id
         }
-        let selectedRun = runID(for: tab.id)
-        let layout = windowState.inspectorLayout.tools
+        let selectedRun = runID(for: tabID)
+        let layout = windowState.inspectorLayout.tabs
         let contenders = layout.panes.compactMap(\.selectedTab).filter {
-            $0.tool == .run && runID(for: $0.id) == selectedRun
+            $0.kind == .tool(.run) && runID(for: $0.id) == selectedRun
         }
         let focused = layout.selectedTab?.id
-        return (contenders.first { $0.id == focused } ?? contenders.first)?.id == tab.id
+        return (contenders.first { $0.id == focused } ?? contenders.first)?.id == tabID
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            switch tab.tool {
+            switch tool {
             case .terminal:
                 if let session = store.sessions[terminalKey], let activeTerminal = session.active {
                     terminalTabBar(session)
@@ -59,8 +60,8 @@ struct InspectorContentView: View {
             case .run:
                 RunOutputInspectorView(
                     selectedTaskID: Binding(
-                        get: { windowState.inspectorRunTaskIDs[tab.id] },
-                        set: { windowState.inspectorRunTaskIDs[tab.id] = $0 }
+                        get: { windowState.inspectorRunTaskIDs[tabID] },
+                        set: { windowState.inspectorRunTaskIDs[tabID] = $0 }
                     ),
                     showsLiveTerminal: showsLiveRunTerminal
                 )
@@ -71,17 +72,17 @@ struct InspectorContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: tab.tool == .terminal ? terminalKey : nil) {
-            if tab.tool == .terminal { store.ensureSession(terminalKey) }
+        .task(id: tool == .terminal ? terminalKey : nil) {
+            if tool == .terminal { store.ensureSession(terminalKey) }
         }
-        .onChange(of: isFocused && tab.tool == .terminal, initial: true) { _, active in
+        .onChange(of: isFocused && tool == .terminal, initial: true) { _, active in
             if active { terminalFocusID = UUID() }
         }
         .onChange(of: windowState.clearTerminalRequest) { _, _ in
-            if isFocused && tab.tool == .terminal { store.clearTerminal(in: terminalKey) }
+            if isFocused && tool == .terminal { store.clearTerminal(in: terminalKey) }
         }
         .background {
-            if isFocused, tab.tool == .terminal {
+            if isFocused, tool == .terminal {
                 Button("New Terminal", action: addTerminal)
                     .keyboardShortcut("t", modifiers: .command)
                     .frame(width: 0, height: 0)
@@ -92,7 +93,7 @@ struct InspectorContentView: View {
     }
 
     private func addTerminal() {
-        windowState.inspectorLayout.tools.select(tab.id)
+        windowState.inspectorLayout.tabs.select(tabID)
         store.addTerminal(in: terminalKey)
         terminalFocusID = UUID()
     }
@@ -107,7 +108,7 @@ struct InspectorContentView: View {
                             isActive: terminal.id == session.activeID,
                             canClose: session.terminals.count > 1,
                             onSelect: {
-                                windowState.inspectorLayout.tools.select(tab.id)
+                                windowState.inspectorLayout.tabs.select(tabID)
                                 store.selectTerminal(terminal.id, in: terminalKey)
                                 terminalFocusID = UUID()
                             },
@@ -133,6 +134,7 @@ struct InspectorContentView: View {
                 store.moveTerminal(dragged, to: target, in: terminalKey)
             }
             WorkspaceTabStripButton(systemImage: "plus", help: "New Terminal (⌘T)", action: addTerminal)
+            terminalActions
         }
         .padding(.horizontal, 8)
         .background(ClaudeTheme.codeBackground)
@@ -144,6 +146,25 @@ struct InspectorContentView: View {
         .onChange(of: session.terminals.map(\.id)) { _, ids in
             if let draggingTerminalID, !ids.contains(draggingTerminalID) { self.draggingTerminalID = nil }
         }
+    }
+}
+
+extension InspectorContentView {
+    fileprivate var terminalActions: some View {
+        Menu {
+            Button("Clear Terminal") { store.clearTerminal(in: terminalKey) }
+            Button("Reset Terminal") { store.resetTerminal(in: terminalKey) }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: ClaudeTheme.size(11), weight: .semibold))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Terminal Actions")
+        .accessibilityLabel("Terminal actions")
     }
 }
 

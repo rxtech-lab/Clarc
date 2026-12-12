@@ -7,7 +7,7 @@ final class ProjectsEmptyStateVisualTests: XCTestCase {
         let (app, projectID) = try launchProjectsOverview()
         let window = app.windows.firstMatch
         let viewport = window.scrollViews["task-overview-projects"]
-        let inspector = window.descendants(matching: .any).matching(identifier: "inspector-destination-pane").firstMatch
+        let inspector = window.descendants(matching: .any).matching(identifier: "inspector-pane").firstMatch
         let newItemMenu = window.menuButtons["task-board-add"]
         let cardIdentifier = "task-project-section-\(projectID)"
         let cardMenu = window.menuButtons.matching(identifier: cardIdentifier)
@@ -85,7 +85,6 @@ final class ProjectsEmptyStateVisualTests: XCTestCase {
             "(code-review-hook, commit-push-hook, custom-context-menus, projects-dashboard, scheduled-tasks, standalone-chat)",
             "-workspace.\(workspaceID).showRightSidebar", "YES",
             "-workspace.\(workspaceID).rightInspectorWidth", "420",
-            "-inspectorMode", "Inspector", "-inspectorTab", "Run",
             "-showMenuBarExtra", "NO", "-SUEnableAutomaticChecks", "NO",
         ]
         app.launch()

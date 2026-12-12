@@ -46,12 +46,12 @@ struct FlowcyPushSettingsView: View {
                     }
                     if let error = cloud.push.error { Text(error).font(.footnote).foregroundStyle(.red) }
                 }
-                if state.isPaired, state.agentHub.hooks != nil {
+                if cloud.accountID != nil || (state.isPaired && state.agentHub.hooks != nil) {
                     Section {
                         NavigationLink { MobileAgentEventsListView() } label: { Label("Agent Events", systemImage: "bell") }
                             .accessibilityIdentifier("notifications-agent-events")
                     } footer: {
-                        Text("Choose what each of your Mac's agents hears about, such as a task moving to Done.")
+                        Text("Choose the events each local or cloud agent follows.")
                     }
                 }
             }

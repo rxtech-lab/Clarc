@@ -242,6 +242,46 @@ struct AgentHubModelTests {
         #expect(!subagent.contains("# How you write"))
     }
 
+    @Test("voice replies use agent tools without text delivery instructions")
+    func voiceTools() {
+        for provider in [AgentProvider.codex, .claudeCode, .localAgent] {
+            let voice = AgentPromptBuilder.context(
+                agent: AgentProfile(name: "Atlas"), role: .conversation, memory: [], jobs: [], schedules: [],
+                provider: provider, model: nil, hasIDETools: true, hasPairedPhone: true, canCallPhone: true,
+                forVoiceCall: true
+            )
+            let prefix = provider == .claudeCode ? "mcp__rxcode-ide__" : ""
+            #expect(voice.contains("\(prefix)ide__agent_schedule with action=create"))
+            #expect(voice.contains("run_at") && voice.contains("cron"))
+            #expect(voice.contains("\(prefix)ide__agent_memory with action=add"))
+            #expect(voice.contains("kind=note"))
+            #expect(!voice.contains("ide__agent_send_text"))
+            #expect(voice.contains("\(prefix)ide__call_user once"))
+            #expect(voice.contains("queued callback"))
+            #expect(voice.contains("later callback"))
+            #expect(!voice.contains("plain reply text is private"))
+        }
+    }
+
+    @Test("scheduled calls are the only helper exception to reporting through the main agent")
+    func scheduledCallTool() {
+        let job = AgentJob(agentId: UUID(), kind: .scheduled, title: "Callback", prompt: "Call me")
+        let delivery = AgentJob.Delivery(kind: .assignment, text: job.prompt)
+        for available in [true, false] {
+            let prompt = AgentPromptBuilder.assignmentContext(
+                agentName: "Atlas", job: job, delivery: delivery, provider: .claudeCode, canCallPhone: available
+            )
+            #expect(prompt.contains("`mcp__rxcode-ide__ide__call_user`") == available)
+            #expect(prompt.contains("Don't contact the user yourself.") != available)
+            let voice = AgentPromptBuilder.context(
+                agent: AgentProfile(name: "Atlas"), role: .conversation, memory: [], jobs: [], schedules: [],
+                provider: .codex, model: nil, hasIDETools: true, hasPairedPhone: true, canCallPhone: available,
+                forVoiceCall: true
+            )
+            #expect(voice.contains("ide__call_user") == available)
+        }
+    }
+
     @Test("the call tool is described only when the conversation can ring a phone")
     func callTool() {
         let agent = AgentProfile(name: "Atlas")
@@ -427,23 +467,24 @@ struct AgentHubModelTests {
 }
 
 extension AgentHubModelTests {
-    @Test("a batch survives restart and closes at the earlier of two seconds idle and eight seconds total")
+    @Test("a batch survives restart and closes after 350 ms idle or 1.5 seconds total")
     func intakeDeadline() throws {
         let start = Date(timeIntervalSince1970: 1000)
-        func message(_ second: Int) -> AgentMessageBatch.Message {
-            .init(id: UUID(), prompt: "Message \(second)", text: "Message \(second)", receivedAt: start.addingTimeInterval(Double(second)))
+        func message(_ second: TimeInterval) -> AgentMessageBatch.Message {
+            .init(id: UUID(), prompt: "Message \(second)", text: "Message \(second)", receivedAt: start.addingTimeInterval(second))
         }
         var batch = AgentMessageBatch(agentId: UUID(), sessionId: "main", first: message(0))
-        let atQuietDeadline = batch.append(message(2))
+        #expect(batch.cutoff == start.addingTimeInterval(0.35))
+        let atQuietDeadline = batch.append(message(0.35))
         #expect(!atQuietDeadline)
-        for second in 1...7 {
-            let appended = batch.append(message(second))
+        for index in 1...5 {
+            let appended = batch.append(message(Double(index) * 0.25))
             #expect(appended)
         }
         let restored = try JSONDecoder().decode(AgentMessageBatch.self, from: JSONEncoder().encode(batch))
         #expect(restored.messages.map(\.id) == batch.messages.map(\.id))
-        #expect(restored.cutoff == start.addingTimeInterval(8))
-        let atMaximumDelay = batch.append(message(8))
+        #expect(restored.cutoff == start.addingTimeInterval(1.5))
+        let atMaximumDelay = batch.append(message(1.5))
         #expect(!atMaximumDelay)
     }
 }

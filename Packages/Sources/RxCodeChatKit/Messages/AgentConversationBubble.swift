@@ -1,4 +1,6 @@
 import AgentMarkdownUI
+import AgentManagementUI
+import RxAgentManagement
 import SwiftUI
 import RxCodeCore
 #if os(macOS)
@@ -11,6 +13,44 @@ import UIKit
 nonisolated func agentAttachmentBubbleID(_ path: String) -> String { "attachment:" + path }
 
 // MARK: - Message
+
+private struct GroupAvatarDirectory {
+    let contacts: [String: CloudAgentContact]
+    let api: CloudAgentClient?
+}
+
+private extension EnvironmentValues {
+    @Entry var groupAvatars: GroupAvatarDirectory?
+}
+
+public extension View {
+    func cloudGroupAvatars(contacts: [CloudAgentContact], api: CloudAgentClient?) -> some View {
+        let directory = Dictionary(contacts.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        return environment(\.groupAvatars, GroupAvatarDirectory(contacts: directory, api: api))
+    }
+}
+
+private struct GroupSenderLabel: View {
+    @Environment(\.groupAvatars) private var directory
+    let id: String
+    let name: String
+
+    var body: some View {
+        let source = directory?.contacts[id]?.avatarSource(api: directory?.api) ?? AgentAvatarSource(
+            key: AgentKey(provider: "flowcy", account: "", id: id), revision: "",
+            fallback: .initials(String(name.prefix(2)).uppercased())
+        ) { _ in nil }
+        HStack(spacing: 7) {
+            AgentAvatarView(avatar: source, size: 28, tint: ClaudeTheme.accent, animated: false)
+            Text(name)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.leading, AgentBubbleMetrics.tailWidth)
+        .padding(.bottom, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
 
 /// One message of an agent conversation, drawn as messaging-app bubbles: the
 /// user's on the trailing side in blue, the agent's on the leading side in
@@ -90,11 +130,7 @@ public struct AgentConversationBubble: View {
                         .padding(.bottom, 6)
                 }
                 if !isOutgoing, layout.startsRun, let senderName = layout.senderName, !senderName.isEmpty {
-                    Text(senderName)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, AgentBubbleMetrics.horizontalPadding + AgentBubbleMetrics.tailWidth)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    GroupSenderLabel(id: layout.senderID ?? senderName, name: senderName)
                 }
                 let tailIndex = layout.endsRun ? pieces.lastIndex(where: \.isBubble) : nil
                 ForEach(Array(pieces.enumerated()), id: \.element.id) { index, piece in
@@ -370,7 +406,7 @@ private struct AgentReplyQuoteView: View {
         HStack(spacing: 6) {
             Image(systemName: "arrowshape.turn.up.left.fill")
                 .font(.system(size: ClaudeTheme.messageSize(10)))
-            Text(quote)
+            MentionChipText(value: AttributedString(quote))
                 .font(.system(size: ClaudeTheme.messageSize(AgentBubbleMetrics.fontSize - 2)))
                 .lineLimit(2)
         }

@@ -230,7 +230,15 @@ final class TranscriptScrollSurface {
     var reservedTailHeight: CGFloat { collection?.contentInset.bottom ?? 0 }
 
     func finishInitialLayout() {
-        collection?.layoutIfNeeded()
+        guard let collection else { return }
+        collection.layoutIfNeeded()
+        // Self-sizing the visible bubbles can leave the last rows below the
+        // viewport even after the initial scroll to the estimated bottom.
+        guard !collection.isTracking, !collection.isDragging, !collection.isDecelerating,
+              collection.numberOfSections > 0 else { return }
+        let last = collection.numberOfItems(inSection: 0) - 1
+        guard last >= 0 else { return }
+        collection.scrollToItem(at: IndexPath(item: last, section: 0), at: .bottom, animated: false)
     }
 
     func attach(to collection: UICollectionView) {

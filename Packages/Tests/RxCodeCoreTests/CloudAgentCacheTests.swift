@@ -70,4 +70,63 @@ struct CloudAgentCacheTests {
         #expect(cache.existingAttachmentFileURL(accountID: "user-a", attachmentId: "att-1", filename: "../report.pdf") == url)
         #expect(try Data(contentsOf: url) == fileBytes)
     }
+
+    @Test func sharesDecodedImagesAndPersistsOnlySuccessfulDownloads() async throws {
+        let root = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = CloudAgentCache(rootURL: root)
+        let png = try #require(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        actor Downloads {
+            var count = 0
+            func record() { count += 1 }
+        }
+        let downloads = Downloads()
+        let fetch: @Sendable () async throws -> Data = {
+            await downloads.record()
+            try await Task.sleep(for: .milliseconds(20))
+            return png
+        }
+        await #expect(throws: CloudAgentClientError.invalidResponse) {
+            _ = try await cache.avatarImage(accountID: "a", agentId: "1", revision: "v1") { Data() }
+        }
+        #expect(await cache.avatarData(accountID: "a", agentId: "1", revision: "v1") == nil)
+        async let first = cache.avatarImage(accountID: "a", agentId: "1", revision: "v1", download: fetch)
+        async let second = cache.avatarImage(accountID: "a", agentId: "1", revision: "v1", download: fetch)
+        let (a, b) = try await (first, second)
+        #expect(a === b)
+        let reused = try await cache.avatarImage(accountID: "a", agentId: "1", revision: "v1", download: fetch)
+        #expect(a === reused)
+        let reopened = CloudAgentCache(rootURL: root)
+        _ = try await reopened.avatarImage(accountID: "a", agentId: "1", revision: "v1", download: fetch)
+        #expect(await downloads.count == 1)
+
+        _ = try await cache.avatarImage(accountID: "b", agentId: "1", revision: "v1", download: fetch)
+        _ = try await cache.avatarImage(accountID: "a", agentId: "1", revision: "v2", download: fetch)
+        await cache.clearAccount("a")
+        _ = try await cache.avatarImage(accountID: "a", agentId: "1", revision: "v1", download: fetch)
+        #expect(await downloads.count == 4)
+    }
+
+    @Test func avatarKeysTrackArtworkAndIgnoreRotatingSignatures() throws {
+        func contact(_ signature: String, version: String = "1") throws -> CloudAgentContact {
+            try JSONDecoder().decode(CloudAgentContact.self, from: Data("""
+                {"id":"agent","name":"Nova","slug":"nova","instructions":"","status":"active",
+                 "tag":"Cloud","initials":"N","avatarStatus":"ready","avatarUpdatedAt":"\(version)",
+                 "updatedAt":"\(signature)","avatarUrl":"https://example.com/n.png?X-Amz-Signature=\(signature)"}
+                """.utf8))
+        }
+        func sprite(_ key: String, row: Int) -> CloudStickerSprite {
+            CloudStickerSprite(sheetUrl: "/avatar?key=\(key)", columns: 2, rows: 2, rowIndex: row,
+                               frameCount: 2, frameDurationMs: 100)
+        }
+        let nova = try contact("first")
+        let renewed = try contact("second")
+        let replaced = try contact("first", version: "2")
+        #expect(nova.avatarRevision() == renewed.avatarRevision())
+        #expect(nova.avatarRevision() != replaced.avatarRevision())
+        let sheet = nova.avatarRevision(sprite: sprite("one", row: 0))
+        #expect(sheet == nova.avatarRevision(sprite: sprite("one", row: 1)))
+        #expect(sheet != nova.avatarRevision(sprite: sprite("two", row: 0)))
+    }
 }

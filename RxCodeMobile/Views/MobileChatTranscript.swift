@@ -7,6 +7,41 @@ import SwiftUI
 import QuartzCore
 #endif
 
+enum MobileTranscriptLayout {
+    static let agentTail: CGFloat = 36
+}
+
+/// Both conversation hosts supply their own history and attachments to the same list.
+struct MobileTranscriptList<Accessory: View>: View {
+    let items: [ChatTranscriptListItem]
+    var isStreaming = false
+    var shouldScrollToBottom = false
+    var scrollToBottomAnimated = true
+    @Binding var isAtBottom: Bool
+    var hasMorePrevious: () -> Bool = { false }
+    var loadMorePrevious: (() async throws -> Void)?
+    let accessibilityIdentifier: String
+    var messageImages: ((ChatMessage, String) -> AnyView)?
+    var agentPhoto: ((ChatMessage, AgentPhotoReference) -> AnyView)?
+    @ViewBuilder var accessory: (ChatTranscriptAccessory) -> Accessory
+
+    var body: some View {
+        ChatTranscriptList(
+            items: items, isStreaming: isStreaming, shouldScrollToBottom: shouldScrollToBottom,
+            scrollToBottomAnimated: scrollToBottomAnimated, isAtBottom: $isAtBottom,
+            hasMorePrevious: hasMorePrevious, loadMorePrevious: loadMorePrevious,
+            rowPadding: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16),
+            accessibilityIdentifier: accessibilityIdentifier, messageImages: messageImages, agentPhoto: agentPhoto
+        ) { item in
+            if item.kind == .topPadding {
+                Color.clear.frame(height: 8)
+            } else {
+                accessory(item)
+            }
+        }
+    }
+}
+
 /// Explicit inputs for the native list. Keep captured app state out of its
 /// rendering closure so unrelated @Published changes cannot refresh every cell.
 struct MobileChatTranscriptSnapshot: Equatable {
@@ -90,7 +125,7 @@ struct MobileChatTranscript: View, Equatable {
         let _ = MobileChatPerformanceDiagnostics.recordTranscriptBodyUpdate()
         #endif
         let items = snapshot.items
-        ChatTranscriptList(
+        MobileTranscriptList(
             items: items,
             isStreaming: snapshot.isStreaming,
             shouldScrollToBottom: snapshot.shouldScrollToBottom,
@@ -98,7 +133,6 @@ struct MobileChatTranscript: View, Equatable {
             isAtBottom: $isAtBottom,
             hasMorePrevious: { snapshot.hasMorePrevious },
             loadMorePrevious: loadMorePrevious,
-            rowPadding: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16),
             accessibilityIdentifier: "chat-message-list",
             messageImages: { message, path in
                 AnyView(photo(path, in: message)
@@ -159,8 +193,7 @@ struct MobileChatTranscript: View, Equatable {
     @ViewBuilder
     private func accessoryContent(_ accessory: ChatTranscriptAccessory) -> some View {
         switch accessory.kind {
-        case .topPadding:
-            Color.clear.frame(height: 8)
+        case .topPadding: EmptyView()
         case .loadingPrevious:
             HStack {
                 Spacer()

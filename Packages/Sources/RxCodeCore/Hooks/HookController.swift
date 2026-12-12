@@ -35,6 +35,9 @@ public protocol HookController: AnyObject {
     /// first access.
     func enabledHookProfiles(projectId: UUID, trigger: HookTrigger) async -> [HookProfile]
 
+    /// Returns nil when the stopped turn is no longer idle or has no managed folders.
+    func clearThreadTemporaryFiles(sessionKey: String, turnID: UUID) async -> (moved: Int, skipped: Int)?
+
     // MARK: Queries
 
     var notificationsEnabled: Bool { get }
@@ -432,4 +435,5 @@ public extension HookController {
 
 public extension HookController {
     func postsCompletionAlert(turnID: UUID?) -> Bool { true }
+    func clearThreadTemporaryFiles(sessionKey: String, turnID: UUID) async -> (moved: Int, skipped: Int)? { nil }
 }

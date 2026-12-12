@@ -1,5 +1,8 @@
 import Foundation
+import RxAgentManagement
+import RxCodeChatKit
 import RxCodeCore
+import SwiftUI
 import XCTest
 @testable import RxCodeMobile
 
@@ -83,6 +86,78 @@ final class FlowcyCloudAgentTests: XCTestCase {
         XCTAssertTrue(state.earlierChats.isEmpty)
         state.restore(accountID: nil)
         XCTAssertTrue(state.earlierChats.isEmpty)
+    }
+
+    #if DEBUG
+    func testLivePoseOverridesTypingInTheConversationHeader() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CloudUITestProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let api = CloudAgentClient(baseURL: URL(string: "https://cloud-ui.test")!, session: session) { _ in "test" }
+        let contact = try JSONDecoder().decode(CloudAgentContact.self, from: Data("""
+            {"id":"nova","name":"Nova","slug":"nova","instructions":"","status":"active","initials":"N",
+             "tag":"Cloud","avatarStatus":"ready","avatarSticker":{"poses":{
+             "working":{"sheetUrl":"/avatar?key=cat","columns":6,"rows":8,"rowIndex":1,"frameCount":6,"frameDurationMs":160},
+             "custom-review":{"sheetUrl":"/avatar?key=cat","columns":6,"rows":8,"rowIndex":2,"frameCount":6,"frameDurationMs":160}}}}
+            """.utf8))
+        let avatar = contact.managedAgent(api: api, livePose: "custom-review").avatar
+        guard case .atlas(_, _, _, let row, _, _) = try await avatar.asset(for: .working) else {
+            return XCTFail("Missing live pose animation")
+        }
+        XCTAssertEqual(row, 2)
+
+        let chat = try JSONDecoder().decode(CloudConversation.self, from: Data("""
+            {"id":"direct-nova","kind":"direct","lastSeq":1,"lastReadSeq":1,"maxExchangeTurns":3,
+             "createdAt":"","updatedAt":"","members":[{"memberType":"agent","memberId":"nova",
+             "memberKey":"agent:nova","role":"member","name":"Nova"}]}
+            """.utf8))
+        let state = FlowcyAgentState()
+        state.cloudTransport = api
+        state.cloudContacts = [contact]
+        state.activeCloudConversationID = chat.id
+        state.cloudConnection = .connected
+        state.cloudMessages[chat.id] = [CloudMessage(id: "q", conversationId: chat.id, seq: 1, senderType: "user",
+            senderId: "owner", senderName: "You", text: "Can you review the release notes?", createdAt: "2026-12-12T09:00:00Z")]
+        state.cloudTypingConversations.insert(chat.id)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: NavigationStack {
+            FlowcyCloudChatView(conversation: chat)
+        }.environment(state).environment(MobileCloudState()))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for pose in ["working", "custom-review"] {
+            state.cloudAgentPoses = [contact.id: pose]
+            try await Task.sleep(for: .milliseconds(600))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "iPhone Flowcy \(pose)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+    #endif
+
+    func testPosesBelongOnlyToTheCurrentSubscription() async throws {
+        let transport = TestCloudAgentTransport()
+        let state = makeState(transport)
+        state.restore(accountID: "owner")
+        state.subscribeCloudConversation("group")
+        try await waitUntil { await transport.activeSubscriptionCount == 1 }
+        let active = ["nova": "thinking", "echo": "custom-reading"]
+        await transport.emit(.agentPoses(active))
+        try await waitUntil { state.cloudAgentPoses == active }
+        XCTAssertNil(state.lastReceivedSeq["group"])
+        await transport.emit(.reconnecting("offline"))
+        try await waitUntil { state.cloudAgentPoses.isEmpty }
+        await transport.emit(.agentPoses(active))
+        try await waitUntil { state.cloudAgentPoses == active }
+        state.subscribeCloudConversation("direct")
+        XCTAssertTrue(state.cloudAgentPoses.isEmpty)
+        state.unsubscribeCloudConversation()
     }
 
     func testSignOutAndAccountSwitchCancelSubscriptionsAndDropPendingSends() async throws {

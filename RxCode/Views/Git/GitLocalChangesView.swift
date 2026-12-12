@@ -348,15 +348,17 @@ struct GitLocalChangesView: View {
 
         Task {
             let paths = await Self.pathspecs(for: files)
-            let failure = if toStaged {
-                await GitHelper.stage(paths: paths, at: tree.root)
-            } else {
-                await GitHelper.unstage(paths: paths, at: tree.root)
+            let failure = await GitOperationFailure.run(toStaged ? "Stage Files" : "Unstage Files") {
+                if toStaged {
+                    await GitHelper.stage(paths: paths, at: tree.root)
+                } else {
+                    await GitHelper.unstage(paths: paths, at: tree.root)
+                }
             }
             store.operation = "Updating file lists…"
             await repository.refresh(at: directory)
             store.operation = nil
-            store.failure = failure.map { GitOperationFailure(output: $0, operation: toStaged ? "Stage Files" : "Unstage Files") }
+            store.failure = failure
 
             guard failure == nil, case .ready(let current) = repository.state,
                   current.root == tree.root, current.headCommit == tree.headCommit, current.head == tree.head else {

@@ -1,3 +1,4 @@
+import RxCodeChatKit
 import Speech
 import XCTest
 @testable import RxCodeMobile

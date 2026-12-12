@@ -9,12 +9,16 @@ extension AppState {
         guard agentHubLoaded, !mobileSyncObservers.isEmpty, MobileSyncService.shared.isPairedPeer(peer) else { return }
         let agents = agentProfiles.map { profile in
             let conversation = agentConversationSummary(profile)
+            let look = PetController.shared.looks.looks.first { $0.id == profile.petLookId }
             return AgentHubAgent(profile: profile, modelLabel: resolvedAgentConfig(profile).model ?? "Workspace Default",
                 primarySessionId: conversation?.id, lastActivityAt: conversation?.updatedAt,
                 isStreaming: conversation.flatMap { sessionStates[$0.id]?.isStreaming } ?? false,
                 avatarPNG: PetController.shared.looks.thumbnail(for: profile.petLookId),
                 petSpritePNG: PetController.shared.looks.mobileSprite(for: profile.petLookId),
                 petActivity: profile.petLookId == nil ? nil : agentActivitySnapshot(profile.id),
+                petModelID: look?.live2DFolder == nil ? nil : look?.id,
+                petReaction: look.flatMap { PetController.shared.reaction(for: profile, look: $0) },
+                petCustomPoses: look?.customPoses,
                 isUsingComputer: agentComputerUseActivity[profile.id] != nil,
                 capacities: AgentCapacity.localDefaults.filter {
                     switch $0 {
@@ -58,7 +62,11 @@ extension AppState {
             if request.operation == .refresh { await sendAgentHub(to: peer); return }
             let result: AgentResultPayload
             do {
-                result = try await performPhoneAgentRequest(request)
+                if request.operation == .avatarStudio {
+                    result = try await handleAvatarStudio(request, from: peer)
+                } else {
+                    result = try await performPhoneAgentRequest(request)
+                }
             } catch {
                 result = .init(clientRequestID: request.clientRequestID, ok: false, error: error.localizedDescription, agentID: request.agentID)
             }
@@ -68,8 +76,10 @@ extension AppState {
             }
             await MobileSyncService.shared.send(.agentResult(result), toHex: peer)
             let skipsHubBroadcast: Set<AgentRequestPayload.Operation> = [
+                .avatarStudio,
                 .groupDirectory,
                 .fetchChatImage,
+                .fetchPetModel,
                 .deleteMessage,
                 .attachmentService,
                 .memoryListScopes,
@@ -122,6 +132,7 @@ extension AppState {
             var edited = profile
             // The helper model is chosen on the Mac; an older phone doesn't send it.
             edited.helperAgent = agentProfile(id: profile.id)?.helperAgent
+            if edited.fallbackModels == nil { edited.fallbackModels = agentProfile(id: profile.id)?.fallbackModels }
             let saved = upsertAgent(edited)
             return .init(clientRequestID: request.clientRequestID, ok: true, agentID: saved.id)
         case .clearMessages:
@@ -160,6 +171,16 @@ extension AppState {
                 await AgentAttachmentTransfer.discard(ticket: ticket)
             }
             return result
+        case .fetchPetModel:
+            guard let agentID = request.agentID, let agent = agentProfile(id: agentID),
+                  let lookID = agent.petLookId, lookID == request.text,
+                  let folder = PetController.shared.looks.looks.first(where: { $0.id == lookID })?.live2DFolder,
+                  let token = await rxAuth.accessToken() else { throw AgentAttachmentTransfer.TransferError.invalid }
+            let data = try await Task.detached(priority: .utility) {
+                try PetLookStore.mobileModel(at: folder, limit: AgentAttachmentTransfer.maximumSize)
+            }.value
+            let ref = try await AgentAttachmentTransfer.upload(data, filename: "avatar.plist", token: token) { _, _ in }
+            return .init(clientRequestID: request.clientRequestID, ok: true, agentID: agentID, attachment: ref)
         case .fetchChatImage:
             guard let image = request.chatImage else { throw AgentAttachmentTransfer.TransferError.invalid }
             let ref = try await uploadChatImage(image)

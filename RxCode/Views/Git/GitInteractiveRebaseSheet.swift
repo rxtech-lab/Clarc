@@ -7,7 +7,7 @@ struct GitInteractiveRebaseSheet: View {
     @State private var steps: [GitRebaseStep]
     @State private var path: [String] = []
     @State private var running = false
-    @State private var error: String?
+    @State private var error: GitOperationFailure?
     @Environment(\.dismiss) private var dismiss
 
     init(store: GitWorkflowStore, base: GitCommit, steps: [GitRebaseStep]) {
@@ -24,7 +24,7 @@ struct GitInteractiveRebaseSheet: View {
         if let error {
             GitOperationFailureView(
                 store: store, title: "Rebase stopped",
-                failure: GitOperationFailure(output: error, operation: "Interactive Rebase")
+                failure: error
             ) { dismiss() }
         } else {
             rebaseForm
@@ -91,7 +91,9 @@ struct GitInteractiveRebaseSheet: View {
         running = true
         let plan = plan
         Task {
-            let failure = await GitWorkflow.interactiveRebase(plan, base: base.parents.first, at: store.root)
+            let failure = await GitOperationFailure.run("Interactive Rebase") {
+                await GitWorkflow.interactiveRebase(plan, base: base.parents.first, at: store.root)
+            }
             await store.reload()
             running = false
             if let failure {

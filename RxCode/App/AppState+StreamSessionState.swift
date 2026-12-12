@@ -13,9 +13,15 @@ extension AppState {
     func updateState(_ key: String, _ mutate: (inout SessionStreamState) -> Void) {
         let wasStreaming = sessionStates[key]?.isStreaming ?? false
         defer {
-            if wasStreaming != (sessionStates[key]?.isStreaming ?? false), !mobileSyncObservers.isEmpty,
-               agentContext(forSession: key)?.agent.petLookId != nil {
-                scheduleAgentHubBroadcast()
+            if let state = sessionStates[key], wasStreaming != state.isStreaming,
+               let owner = agentContext(forSession: key), owner.agent.petLookId != nil {
+                if !mobileSyncObservers.isEmpty { scheduleAgentHubBroadcast() }
+                if owner.role == .conversation,
+                   let message = AgentConversationProjection.visibleMessages(Array(state.messages.suffix(12)))
+                       .last(where: { $0.role == (state.isStreaming ? .user : .assistant) }) {
+                    PetController.shared.react(to: message.content, agent: owner.agent, in: self,
+                                               fallback: state.isStreaming ? "thinking" : "happy")
+                }
             }
         }
         let prevMessages = sessionStates[key]?.messages ?? []

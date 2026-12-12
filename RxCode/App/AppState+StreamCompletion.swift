@@ -8,6 +8,15 @@ import SwiftUI
 extension AppState {
     // MARK: - Stream Completion (cross-project MCP)
 
+    /// Result of a finished stream. Used by `ide__send_to_thread` to surface
+    /// the assistant's reply back through the MCP tool call.
+    struct StreamCompletion: Sendable {
+        let sessionId: String
+        let assistantText: String
+        let error: String?
+        let isFinal: Bool
+    }
+
     /// Record that the stream `streamId` finished. If a caller is already
     /// waiting via `awaitStreamCompletion(...)`, the result is handed to it
     /// directly so it can return immediately; otherwise it's parked in
@@ -221,6 +230,10 @@ extension AppState {
             renameDraftState(from: oldID, to: newID, in: target)
             target.removePendingPlaceholder(oldID)
             if target.currentSessionId == oldID { target.currentSessionId = newID }
+            // Inactive inspector tabs have no mounted chat view to observe the change.
+            if let tab = target.inspectorLayout.tabs.allTabs.first(where: { $0.kind.threadID == oldID }) {
+                target.inspectorLayout.tabs.updateThreadID(newID, for: tab.id)
+            }
         }
         broadcastMobileSessionRedirect(from: oldID, to: newID)
     }

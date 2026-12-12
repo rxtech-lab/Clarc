@@ -39,7 +39,7 @@ extension CodexAppServer {
         return params
     }
 
-    nonisolated func turnParams(threadId: String, prompt: String, images: [BackendSendRequest.Image] = [], cwd: String, model: String?, permissionMode: PermissionMode, planMode: Bool) -> [String: JSONValue] {
+    nonisolated func turnParams(threadId: String, prompt: String, images: [BackendSendRequest.Image] = [], cwd: String, model: String?, permissionMode: PermissionMode, planMode: Bool, fastMode: Bool? = nil) -> [String: JSONValue] {
         var params: [String: JSONValue] = [
             "threadId": .string(threadId),
             "cwd": .string(cwd),
@@ -48,18 +48,19 @@ extension CodexAppServer {
             ] + images.map(\.codexInput))
         ]
         if let model { params["model"] = .string(model) }
+        if let fastMode { params["serviceTierForTurn"] = .string(fastMode ? "priority" : "default") }
         params["approvalPolicy"] = .string(Self.codexApprovalPolicy(permissionMode: permissionMode, planMode: planMode))
         params["sandboxPolicy"] = Self.codexSandboxPolicy(permissionMode: permissionMode, planMode: planMode)
         params["approvalsReviewer"] = .string(Self.codexApprovalsReviewer(permissionMode: permissionMode, planMode: planMode))
         return params
     }
 
-    /// Config for a main agent's turn: no shell, no nested agents, no other way to
-    /// act on the Mac. Servers besides RxCode's own are already disabled.
-    static func toolRoleOverrides(_ role: AgentToolRole) -> [String] {
+    /// Main agents coordinate work, with native Computer Use available by opt-in.
+    static func toolRoleOverrides(_ role: AgentToolRole, allowsComputerUse: Bool = false) -> [String] {
         guard role == .mainAgent else { return [] }
-        let features = ["shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "in_app_browser",
-                        "computer_use", "image_generation", "code_mode", "hooks"]
+        var features = ["shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "apps", "remote_plugin",
+                        "browser_use", "browser_use_external", "in_app_browser", "image_generation", "code_mode", "hooks"]
+        if !allowsComputerUse { features += ["plugins", "computer_use"] }
         return features.flatMap { ["-c", "features.\($0)=false"] }
     }
 

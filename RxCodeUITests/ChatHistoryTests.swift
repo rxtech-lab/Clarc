@@ -67,6 +67,101 @@ final class ChatHistoryTests: XCTestCase {
         assertPreviewCommand(enabled: false)
     }
 
+    @MainActor
+    func testOpenThreadInRightSidebarAndDragToRevealDraft() throws {
+        continueAfterFailure = false
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        let app = XCUIApplication()
+        defer {
+            app.terminate()
+            try? FileManager.default.removeItem(at: support)
+        }
+        app.launchArguments = [
+            "-onboardingCompleted", "YES", "-showMenuBarExtra", "NO",
+            "-SUEnableAutomaticChecks", "NO", "-ApplePersistenceIgnoreState", "YES",
+            "-AppleLanguages", "(en)", "-historyShowAllProjects", "YES",
+            "-showRightSidebar", "NO", "-rightInspectorLayout", "",
+            "-com.apple.TipKit.HideAllTips", "1",
+            "-agentHubSidebarVisible", "YES", "-autoArchiveEnabled", "NO",
+        ]
+        app.launchEnvironment = [
+            "RXCODE_APP_SUPPORT_DIR": support.path, "RXCODE_UNIT_TESTING": "1",
+            "RXCODE_UI_TESTING": "1", "RXCODE_UI_TEST_AGENTS_HISTORY": "1",
+        ]
+        app.launch()
+        let notes = app.sheets.containing(.staticText, identifier: "New in RxCode").firstMatch
+        if notes.waitForExistence(timeout: 3) { notes.buttons["xmark"].click() }
+        let agents = app.buttons["general-route-agents"]
+        XCTAssertTrue(agents.waitForExistence(timeout: 30))
+        agents.click()
+
+        let elements = app.descendants(matching: .any)
+        let global = elements["history-thread-global-chat"].firstMatch
+        let repository = elements["history-thread-project-chat"].firstMatch
+        XCTAssertTrue(global.waitForExistence(timeout: 10))
+        global.click()
+        let main = app.staticTexts["Global transcript content"].firstMatch
+        XCTAssertTrue(main.waitForExistence(timeout: 10))
+        let mainInput = elements["agents-conversation-view"].firstMatch.textViews["chat-input-text-view"].firstMatch
+        mainInput.click()
+        app.typeText("Main draft")
+        XCTAssertTrue(repository.waitForExistence(timeout: 10))
+        repository.rightClick()
+        let open = app.menuItems["Open in Right Sidebar"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.click()
+
+        let pane = elements["inspector-pane"].firstMatch
+        let transcript = pane.staticTexts["Repository transcript content"].firstMatch
+        XCTAssertTrue(transcript.waitForExistence(timeout: 10))
+        XCTAssertTrue(main.waitForExistence(timeout: 5))
+        let input = pane.textViews["chat-input-text-view"].firstMatch
+        XCTAssertLessThanOrEqual(mainInput.frame.maxX, pane.frame.minX)
+        input.click()
+        app.typeText("Sidebar draft")
+        func capture(_ name: String) {
+            guard ProcessInfo.processInfo.environment["RXCODE_THREAD_SCREENSHOTS"] == "1" else { return }
+            let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+            screenshot.name = name
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+        }
+        capture("Side-by-side threads")
+        app.buttons["inspector-tab-changes"].firstMatch.click()
+        XCTAssertTrue(transcript.waitForNonExistence(timeout: 5))
+
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        repository.coordinate(withNormalizedOffset: center)
+            .click(forDuration: 0.2, thenDragTo: pane.coordinate(withNormalizedOffset: center),
+                   withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(transcript.waitForExistence(timeout: 10))
+        XCTAssertEqual(elements.matching(identifier: "inspector-tab-thread").count, 1)
+        XCTAssertTrue(main.exists)
+        XCTAssertLessThan(main.frame.midX, transcript.frame.midX)
+        XCTAssertEqual(mainInput.value as? String, "Main draft")
+        XCTAssertEqual(input.value as? String, "Sidebar draft")
+
+        let tab = app.buttons["inspector-tab-thread"].firstMatch
+        tab.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -13, dy: 0)).click()
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        capture("Close inspector tab")
+        cancel.click()
+        XCTAssertTrue(tab.exists)
+        XCTAssertEqual(input.value as? String, "Sidebar draft")
+
+        tab.rightClick()
+        app.menuItems["Close Tab"].firstMatch.click()
+        let confirm = app.buttons["Close Tab"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.click()
+        XCTAssertTrue(tab.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(main.exists)
+        XCTAssertTrue(repository.exists)
+    }
+
     func testBrowseHistoryInsideAgents() {
         continueAfterFailure = false
         let app = XCUIApplication()

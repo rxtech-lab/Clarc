@@ -466,6 +466,7 @@ extension MobileAppState {
                 agentHistoryCache.save(update.snapshot, peer: inbound.fromHex)
             }
             receivedLiveAgentHub = true
+            synchronizePets(from: inbound.fromHex)
         case .agentResult(let result):
             guard isPaired, inbound.fromHex == pairedDesktopPubkey else { return }
             latestAgentResult = result

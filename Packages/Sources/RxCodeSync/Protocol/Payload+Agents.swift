@@ -10,6 +10,10 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
     /// Custom pet animation, three frames across each of the eight desktop motion rows.
     public private(set) var petSpritePNG: Data?
     public let petActivity: AgentActivitySnapshot?
+    /// The paired phone fetches this immutable model separately from the thumbnail.
+    public let petModelID: String?
+    public let petReaction: PetReaction?
+    public let petCustomPoses: [String]?
     public var capacities: [String]?
     public var profile: AgentProfile
     /// "Opus · high" style label of the agent's model.
@@ -38,12 +42,18 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
         avatarPNG: Data? = nil,
         petSpritePNG: Data? = nil,
         petActivity: AgentActivitySnapshot? = nil,
+        petModelID: String? = nil,
+        petReaction: PetReaction? = nil,
+        petCustomPoses: [String]? = nil,
         isUsingComputer: Bool = false,
         capacities: [String]? = nil
     ) {
         self.capacities = capacities
         self.avatarPNG = avatarPNG.flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
         self.petActivity = petActivity
+        self.petModelID = petModelID
+        self.petReaction = petReaction
+        self.petCustomPoses = petCustomPoses
         self.petSpritePNG = petSpritePNG.flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
         self.profile = profile
         self.modelLabel = modelLabel
@@ -56,12 +66,16 @@ public struct AgentHubAgent: Codable, Sendable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case petModelID, petReaction, petCustomPoses
         case capacities, avatarPNG, petSpritePNG, petActivity, profile, modelLabel, primarySessionId, lastMessagePreview, lastActivityAt, isStreaming, hasUnread, isUsingComputer
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         avatarPNG = (try? c.decode(Data.self, forKey: .avatarPNG)).flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
+        petModelID = try? c.decode(String.self, forKey: .petModelID)
+        petReaction = try? c.decode(PetReaction.self, forKey: .petReaction)
+        petCustomPoses = try? c.decode([String].self, forKey: .petCustomPoses)
         petActivity = try? c.decode(AgentActivitySnapshot.self, forKey: .petActivity)
         petSpritePNG = (try? c.decode(Data.self, forKey: .petSpritePNG)).flatMap { $0.count <= Self.maximumAvatarBytes ? $0 : nil }
         capacities = try c.decodeIfPresent([String].self, forKey: .capacities)
@@ -211,6 +225,7 @@ public struct AgentRequestPayload: Codable, Sendable {
         case refresh
         case projectGroup, groupDirectory
         case createAgent
+        case avatarStudio
         case updateAgent
         case clearMessages
         case deleteMessage
@@ -226,6 +241,7 @@ public struct AgentRequestPayload: Codable, Sendable {
         /// Creates a project thread with the supplied files on its first turn.
         case startThreadWithAttachments
         case fetchChatImage
+        case fetchPetModel
         case addMemory
         case updateMemory
         case deleteMemory
@@ -253,6 +269,22 @@ public struct AgentRequestPayload: Codable, Sendable {
     }
 
     public let clientRequestID: UUID
+    public enum AvatarCommand: Codable, Sendable {
+        case imageModels
+        case generate(prompt: String, referenceID: String?)
+        case design(prompt: String, referenceID: String?, images: [Data], poses: [String], single: String?)
+        case approve(id: String)
+        case resume(referenceID: String?)
+        case status
+        case save(lookID: String)
+        case stop, close
+    }
+
+    public var avatarCommand: AvatarCommand?
+    public var avatarSessionID: UUID?
+    public var avatarFormat: String?
+    public var avatarDesignerKey: String?
+    public var avatarImageKey: String?
     public var groupCommand: GroupCommand?
     public let operation: Operation
     public var agent: AgentProfile?
@@ -389,6 +421,13 @@ public struct AgentResultPayload: Codable, Sendable {
     public var memoryCatalog: MemoryCatalog?
     public var memoryPage: MemoryDatabasePage?
     public var memoryGraph: AgentMemoryGraph?
+    public var avatarImageModels: [String: String]?
+    public var avatarCatalogError: String?
+    public var avatarProgress: String?
+    public var avatarLookID: String?
+    public var avatarSpritePNG: Data?
+    public var avatarDesign: AvatarDesign?
+    public var avatarCustomPoses: [String]?
 
     public init(clientRequestID: UUID, ok: Bool, error: String? = nil, agentID: UUID? = nil, sessionID: String? = nil, attachment: AgentAttachmentReference? = nil) {
         self.attachment = attachment

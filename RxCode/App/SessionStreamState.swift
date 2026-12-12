@@ -136,6 +136,7 @@ struct SessionStreamState {
     // Per-session overrides (persisted in memory across session switches)
     var agentProvider: AgentProvider?
     var model: String?
+    var fastModeByModel: [String: Bool] = [:]
     /// Per-provider native resume ids for this session, keyed by
     /// `AgentProvider.rawValue`. Mirrors `ChatThread.providerSessionIds`; seeded
     /// on session load and refreshed as each backend reports its native session

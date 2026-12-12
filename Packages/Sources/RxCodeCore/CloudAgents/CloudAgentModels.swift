@@ -19,6 +19,7 @@ public struct CloudAgentContact: Codable, Identifiable, Hashable, Sendable {
     public let tag: String
     public let initials: String
     public let flowcyToolsEnabled: Bool?
+    public let avatarLive2D: Live2DAvatar?
     public let avatarSticker: CloudStickerPack?
     public let avatarStatus: String
     public let avatarUrl: String?
@@ -95,6 +96,25 @@ public struct CloudMessage: Codable, Identifiable, Hashable, Sendable {
     public let metadata: [String: JSONValue]?
     public let attachments: [CloudMessageAttachment]
     public let createdAt: String
+    public private(set) var agentReadAt: Date?
+
+    /// A POST response or stream echo can arrive after the first read.
+    public func preservingRead(from previous: CloudMessage?) -> CloudMessage {
+        guard let previous, previous.id == id, previous.conversationId == conversationId,
+              let date = previous.agentReadAt, date < (agentReadAt ?? .distantFuture) else { return self }
+        var copy = self
+        copy.agentReadAt = date
+        return copy
+    }
+
+    public func applying(_ receipt: CloudAgentReadReceipt) -> CloudMessage? {
+        guard senderType == "user", !isDeleted, id == receipt.messageId,
+              receipt.seq == nil || receipt.seq == seq,
+              let date = receipt.date, date < (agentReadAt ?? .distantFuture) else { return nil }
+        var copy = self
+        copy.agentReadAt = date
+        return copy
+    }
 
     public init(
         id: String,
@@ -149,6 +169,19 @@ public struct CloudContactsPayload: Codable, Sendable {
     }
 }
 
+/// The first turn started for this specific user message. Older activity
+/// broadcasts supply the message ID without a sequence number.
+public struct CloudAgentReadReceipt: Codable, Equatable, Sendable {
+    public let messageId: String
+    public let seq: Int?
+    public let readAt: String
+
+    var date: Date? {
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(readAt))
+            ?? (try? Date.ISO8601FormatStyle().parse(readAt))
+    }
+}
+
 public struct CloudAgentReplyState: Codable, Equatable, Sendable {
     public struct Turn: Codable, Equatable, Sendable {
         public let agentId: String
@@ -162,8 +195,10 @@ public struct CloudAgentReplyState: Codable, Equatable, Sendable {
 
     public let messageId: String
     public let turns: [Turn]
+    public let latestRead: CloudAgentReadReceipt?
 
-    public init(messageId: String, turns: [Turn]) {
+    public init(messageId: String, turns: [Turn], latestRead: CloudAgentReadReceipt? = nil) {
+        self.latestRead = latestRead
         self.messageId = messageId
         self.turns = turns
     }
@@ -216,9 +251,12 @@ public extension CloudMessage {
 
 public enum CloudConversationEvent: Equatable, Sendable {
     case messages([CloudMessage], lastReceivedSeq: Int)
+    case agentRead(CloudAgentReadReceipt)
     case messagesDeleted([String])
     case cleared(upToSeq: Int)
     case typing(Bool)
+    /// Ephemeral pose IDs for the current conversation, keyed by agent ID.
+    case agentPoses([String: String])
     case connected
     case reconnecting(String)
     case stopped

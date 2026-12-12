@@ -206,7 +206,9 @@ actor FlowcyCloudBackend: AgentBackend {
         var round = 1
         var questionEnabled = request.askUser != nil
         let availableMCPTools = request.isEphemeral || request.planMode ? [] : (request.inProcessTools?.tools ?? []).filter {
-            ($0.name.hasPrefix("mcp_route_") || $0.name == GroupTurnTools.name) && $0.inputSchema["type"]?.stringValue == "object"
+            ($0.name.hasPrefix("mcp_route_") || $0.name == GroupTurnTools.name
+                || (request.toolPolicy.role == .mainAgent && $0.name == IDEToolRegistry.agentSendEmailTool.name))
+                && $0.inputSchema["type"]?.stringValue == "object"
         }
         let slots = 32 - (terminalEnabled ? 1 : 0) - (questionEnabled ? 1 : 0)
         let offersMCPSearch = availableMCPTools.count > slots

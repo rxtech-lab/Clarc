@@ -13,6 +13,16 @@
     "·" : {
 
     },
+    "“%@” and “%@” have diverged. Check out the branch to merge or rebase." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” and “%2$@” have diverged. Check out the branch to merge or rebase."
+          }
+        }
+      }
+    },
     "%@\n\nAlready deleted\n%@" : {
       "localizations" : {
         "en" : {
@@ -289,6 +299,9 @@
 
     },
     "Concise" : {
+
+    },
+    "Confirm force deletion to discard local files." : {
 
     },
     "Couldn’t delete “%@”.\n%@" : {
@@ -574,6 +587,9 @@
     "Needs Your Approval" : {
 
     },
+    "New Tab" : {
+
+    },
     "Next check at %@" : {
 
     },
@@ -777,6 +793,9 @@
     "Review" : {
 
     },
+    "Review the worktree files before forcing deletion." : {
+
+    },
     "Reviewed by %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -814,6 +833,9 @@
     "Scheduled task finished" : {
 
     },
+    "Select a branch with a remote upstream that is not checked out." : {
+
+    },
     "Select a local branch to delete." : {
 
     },
@@ -834,6 +856,9 @@
 
     },
     "Show profile for %@" : {
+
+    },
+    "Side Chat" : {
 
     },
     "Sign in and refresh the project to load its team members." : {
@@ -961,7 +986,13 @@
     "The branch is checked out in a worktree. Review its checkout before deleting it." : {
 
     },
+    "The branch or its upstream changed, or the branch is checked out in a worktree. Refresh and try again." : {
+
+    },
     "The checkout changed. Open Amend Commit again." : {
+
+    },
+    "The files in this worktree changed. Review the changes again before deleting it." : {
 
     },
     "The first kept commit can’t be squashed or fixed up." : {
@@ -992,6 +1023,9 @@
 
     },
     "This project, this machine only" : {
+
+    },
+    "Thread" : {
 
     },
     "Title" : {

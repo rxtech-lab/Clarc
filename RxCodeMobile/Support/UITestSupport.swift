@@ -49,6 +49,10 @@ enum UITestSupport {
             }
         }
         let defaults = UserDefaults.standard
+        if !ProcessInfo.processInfo.arguments.contains("-uitest-restore-agent-chat"),
+           defaults.string(forKey: MobileAssistantView.selectionKey)?.hasPrefix("{") == true {
+            defaults.removeObject(forKey: MobileAssistantView.selectionKey)
+        }
         if ProcessInfo.processInfo.arguments.contains("-uitest-reset-column-order") {
             defaults.removeObject(forKey: "mobile.tasks.columnOrder")
         }

@@ -1,10 +1,14 @@
 import AppKit
+import RxCodeCore
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct PetLooksPane: View {
     let controller: PetController
     @State private var editing: PetLook?
+    // The classic pet has no agent record. Its private studio still remembers
+    // work in progress if the settings sheet closes during generation.
+    private static let desktopPet = AgentProfile(name: "Classic Pet")
     @State private var creating: PetLookCreationSession?
     @State private var previewing: PetLook?
     @State private var removing: PetLook?
@@ -15,12 +19,14 @@ struct PetLooksPane: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Choose a look, or ask your pet to create one in chat.")
+                Text("Choose a look or design a Live2D avatar.")
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Create with Prompt…") { creating = PetLookCreationSession() }
+                Button("Avatar Studio…", systemImage: "sparkles") {
+                    creating = PetLookCreationSession.studio(for: Self.desktopPet, base: nil)
+                }
                 Button("Import Pack…") { importing = true }
-                Button("New Look…") { duplicate(controller.looks.selected) }
+                Button("Duplicate…") { duplicate(controller.looks.selected) }
             }
             .padding()
             List(controller.looks.looks) { look in
@@ -35,7 +41,9 @@ struct PetLooksPane: View {
                     }
                     Menu {
                         Button("Preview Poses…") { previewing = look }
-                        Button("Revise with Prompt…") { creating = PetLookCreationSession(base: look) }
+                        Button("Open in Avatar Studio…") {
+                            creating = PetLookCreationSession.studio(for: Self.desktopPet, base: look)
+                        }
                         Button("Export to Desktop") {
                             Task {
                                 status = "Exporting pack…"
@@ -60,7 +68,7 @@ struct PetLooksPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $creating) { session in
-            PetLookCreationSheet(session: session, controller: controller) { look in
+            AgentAvatarStudio(local: Self.desktopPet, session: session) { look in
                 try controller.looks.save(look)
                 showStatus("Look saved and applied")
             }

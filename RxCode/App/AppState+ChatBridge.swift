@@ -47,6 +47,10 @@ extension AppState {
             guard let self, let window else { return }
             await self.send(in: window)
         }
+        bridge.askAboutSelectionHandler = { [weak self, weak window] text, destination in
+            guard let self, let window else { return }
+            self.askAboutSelection(text, destination: destination, in: window)
+        }
         bridge.cancelStreamingHandler = { [weak self, weak window] in
             guard let self, let window else { return }
             await self.cancelStreaming(in: window)

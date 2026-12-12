@@ -48,6 +48,19 @@ final class PetController {
         return result
     }
     var petState = PetState()
+    let reactions = PetReactions()
+
+    func reaction(for agent: AgentProfile?, look: PetLook) -> PetReaction? {
+        reactions[(agent?.id.uuidString ?? "companion") + "/" + look.id]
+    }
+
+    func react(to text: String, agent: AgentProfile?, in app: AppState, fallback: String) {
+        let look = look(for: agent)
+        reactions.respond(to: text, key: (agent?.id.uuidString ?? "companion") + "/" + look.id,
+                          poses: AvatarPoseDecision.available(extras: look.customPoses), fallback: fallback) { [weak app] in
+            if agent != nil { app?.scheduleAgentHubBroadcast() }
+        }
+    }
 
     struct ChatEntry: Identifiable {
         let id = UUID()
@@ -569,6 +582,8 @@ final class PetController {
         let sessionKey = "pet-chat-\(conversationID.uuidString.lowercased())"
         let user = ChatEntry(isUser: true, text: trimmed)
         chatTranscript = [user]
+        let petAgent = agentProfile(in: appState)
+        react(to: trimmed, agent: petAgent, in: appState, fallback: "thinking")
         let reply = ChatEntry(isUser: false, text: "")
         chatTranscript.append(reply)
         defer {
@@ -600,6 +615,7 @@ final class PetController {
                     handlePetToolEvent(event)
                     if !result.isError, !result.isBackgroundFollowUp,
                        let entry = chatTranscript.first(where: { $0.id == reply.id }) {
+                        react(to: entry.text, agent: petAgent, in: appState, fallback: "happy")
                         let saved = try await voiceHistoryStore.append(scope: scope, conversationID: archive.id, turns: [
                             .init(id: reply.id, sessionID: conversationID, isUser: false, text: entry.text, receivedAt: .now)
                         ])

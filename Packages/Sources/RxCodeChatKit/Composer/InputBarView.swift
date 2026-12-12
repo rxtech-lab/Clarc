@@ -67,6 +67,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     @State var isInputFocused: Bool = false
     @State var inputFocusTrigger: UUID? = nil
     @State var inputEditor = ChatInputEditor()
+    @State private var voice = ComposerVoiceSession()
 
     private let accessory: Accessory
     private let leadingAccessory: AnyView?
@@ -93,7 +94,6 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     @State var messageHistory = ComposerMessageHistory()
     @State var recalledHistoryText: String?
     @State var textFieldLayoutID = 0
-    @State var measuredInputHeight: CGFloat = 20
     @State var inputHasMarkedText = false
     /// Queued messages whose "steer now" was declined by the running turn.
     /// Non-private because the queue UI lives in an InputBarView extension in
@@ -122,6 +122,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
     init(
         windowState: WindowState,
         chatBridge: ChatBridge,
+        voice: ComposerVoiceSession = ComposerVoiceSession(),
         accessory: Accessory,
         @ViewBuilder topAccessory: () -> TopAccessory
     ) {
@@ -129,6 +130,7 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
         self.footerAccessory = nil
         self.accessory = accessory
         self.topAccessory = topAccessory()
+        _voice = State(initialValue: voice)
         self.injectedChatBridge = chatBridge
         self.injectedWindowState = windowState
     }
@@ -262,7 +264,9 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                 windowState.requestInputFocus = false
             }
         }
+        .onChange(of: windowState.selectedProject?.id) { voice.reset() }
         .onChange(of: windowState.currentSessionId) { _, _ in
+            voice.reset()
             messageHistory = ComposerMessageHistory()
             recalledHistoryText = nil
             showAtPopup = false
@@ -333,6 +337,9 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("video-start-image-required")
             }
+            ComposerSelectionStrip(selections: windowState.attachments.filter(\.isSelection)) {
+                windowState.removeAttachment($0)
+            }
             inputTextField
             ComposerActionRowIdealWidthLayout {
                 composerActionRow
@@ -345,6 +352,10 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                         expandedActionRowWidth = width
                     }
             }
+        }
+        .desktopVoiceInput(session: voice, text: Bindable(windowState).inputText,
+                           canSend: !needsVideoStartImage, onSend: sendMessage) {
+            inputFocusTrigger = UUID()
         }
         .disabled(awaitingPlanDecision)
         .opacity(awaitingPlanDecision ? 0.55 : 1.0)
@@ -418,13 +429,15 @@ struct InputBarView<Accessory: View, TopAccessory: View>: View {
                 } label: {
                     Label("Resume", systemImage: "play.fill")
                 }
-                .controlSize(.small)
+                .buttonStyle(ComposerPillButtonStyle())
+                .fixedSize(horizontal: true, vertical: false)
                 .help("Resume the interrupted conversation")
                 .accessibilityIdentifier("resume-interrupted-turn")
             }
-            // While streaming, show the send button only when the user has typed
-            // something to enqueue. When idle, always show send (disabled when empty).
-            if isAgentConversation || (!chatBridge.isStreaming && chatBridge.interruptedSessionID == nil) || hasComposerContent {
+            // The waveform takes the empty Send slot, leaving Stop available mid-turn.
+            if !hasComposerContent {
+                DesktopVoiceButton(session: voice, draft: windowState.inputText)
+            } else {
                 if !showSlashPopup {
                     ClaudeSendButton(
                         isEnabled: hasComposerContent && !needsVideoStartImage,

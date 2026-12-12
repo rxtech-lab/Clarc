@@ -47,12 +47,75 @@ final class ReasoningLevelTests: XCTestCase {
                        [ReasoningLevel(id: "new", displayName: "New", levelDescription: "Client description")])
     }
 
+    func testFastModeUsesAdvertisedTiersAndDoesNotChangeTheCodexThread() throws {
+        let json = """
+        {"models":[
+          {"slug":"standard","service_tiers":[]},
+          {"slug":"supported","service_tiers":[{"id":"priority"}]},
+          {"slug":"fast","service_tiers":[{"id":"priority"}],"default_service_tier":"priority"},
+          {"slug":"legacy","additional_speed_tiers":["fast"]}
+        ]}
+        """
+        let catalog = try XCTUnwrap(CodexAppServer.decodeJSONValue(json))
+        XCTAssertEqual(CodexAppServer.fastModeDefaults(fromCatalog: catalog),
+                       ["supported": false, "fast": true, "legacy": false])
+        for fast in [nil, true, false] as [Bool?] {
+            let params = appState.codex.turnParams(threadId: "test", prompt: "hello", cwd: "/",
+                                                   model: "supported", permissionMode: .default,
+                                                   planMode: false, fastMode: fast)
+            XCTAssertEqual(params["serviceTierForTurn"]?.stringValue, fast.map { $0 ? "priority" : "default" })
+            XCTAssertNil(params["serviceTier"])
+        }
+    }
+
+    func testClaudeFastModePreservesHookSettings() throws {
+        let reply = #"{"type":"control_response","response":{"request_id":"rxcode-models","response":{"models":[{"value":"a","supportsFastMode":true},{"value":"b"}]}}}"#
+        let catalog = try XCTUnwrap(ClaudeCodeServer.ModelCatalog(line: reply))
+        XCTAssertEqual(catalog.fastModeDefaults, ["a": false])
+        let original = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let hooks = Data(#"{"hooks":{"PreToolUse":[]}}"#.utf8)
+        try hooks.write(to: original)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let url = try ClaudeCodeServer.settingsForTurn(fastMode: true, hookSettingsPath: original.path)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let result = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url))
+        XCTAssertEqual(result["fastMode"], .bool(true))
+        XCTAssertEqual(result["hooks"]?["PreToolUse"], .array([]))
+        XCTAssertEqual(try Data(contentsOf: original), hooks)
+    }
+
     func testCodexEffortIsValidatedForTheSelectedModel() async {
         appState.codexLevelsByModel = ["first": .levels(["high", "ultra"]), "second": .levels(["high"])]
         let accepted = await appState.sanitizedEffort("ultra", for: .codex, model: "first")
         let rejected = await appState.sanitizedEffort("ultra", for: .codex, model: "second")
         XCTAssertEqual(accepted, "ultra")
         XCTAssertNil(rejected)
+    }
+
+    func testCodexModelDoesNotInheritAnotherModelsLevels() async {
+        await appState.loadReasoningLevels(for: .codex)
+        appState.codexLevelsByModel = ["first": .levels(["high", "ultra"]), "second": []]
+        XCTAssertFalse(appState.reasoningLevels(for: .codex).isEmpty)
+        XCTAssertTrue(appState.reasoningLevels(for: .codex, model: "second").isEmpty)
+        XCTAssertTrue(appState.reasoningLevels(for: .codex, model: "unknown").isEmpty)
+        let unsupported = await appState.sanitizedEffort("high", for: .codex, model: "unknown")
+        XCTAssertNil(unsupported)
+    }
+
+    func testClaudeLevelsRespectBothTheAgentAndModel() async throws {
+        let reply = #"{"type":"control_response","response":{"request_id":"rxcode-models","response":{"models":[{"value":"a","supportedEffortLevels":["low","high","unknown"]},{"value":"b","supportsEffort":false},{"value":"c","supportedEffortLevels":[]},{"value":"legacy"}]}}}"#
+        let catalog = try XCTUnwrap(ClaudeCodeServer.ModelCatalog(line: reply))
+        appState.claudeModels = catalog.models
+        appState.claudeEffortsByModel = catalog.efforts
+        await appState.loadReasoningLevels(for: .claudeCode)
+        XCTAssertEqual(appState.reasoningLevels(for: .claudeCode, model: "a").map(\.id), ["low", "high"])
+        XCTAssertTrue(appState.reasoningLevels(for: .claudeCode, model: "b").isEmpty)
+        XCTAssertTrue(appState.reasoningLevels(for: .claudeCode, model: "c").isEmpty)
+        XCTAssertTrue(appState.reasoningLevels(for: .claudeCode, model: "unknown").isEmpty)
+        XCTAssertEqual(appState.reasoningLevels(for: .claudeCode, model: "legacy"),
+                       appState.reasoningLevels(for: .claudeCode))
+        let unsupported = await appState.sanitizedEffort("max", for: .claudeCode, model: "a")
+        XCTAssertNil(unsupported)
     }
 
     func testACPLevelsAreEmptyWithoutASelectedModel() {

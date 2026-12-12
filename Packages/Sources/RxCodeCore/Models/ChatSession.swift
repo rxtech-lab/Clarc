@@ -3,6 +3,9 @@ import Foundation
 public struct ChatSession: Identifiable, Codable, Sendable {
     public static let codingPlanLabel = "Plan"
     public static let implementationLabel = "Implementation"
+    /// Label of a side chat's hidden thread. Side chats live in the inspector
+    /// beside their parent thread and never appear in the thread list.
+    public static let sideChatLabel = "Side Chat"
     public static let defaultTitle = "New Session"
 
     public let id: String
@@ -110,6 +113,7 @@ public struct ChatSession: Identifiable, Codable, Sendable {
         public var implementationParentID: String? {
             threadLabel == ChatSession.implementationLabel ? parentThreadId : nil
         }
+        public var isSideChat: Bool { threadLabel == ChatSession.sideChatLabel }
         public var id: String
         public let projectId: UUID
         public var title: String
