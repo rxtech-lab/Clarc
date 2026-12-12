@@ -9,7 +9,16 @@ struct FlowcyCloudChatView: View {
     @Environment(FlowcyAgentState.self) private var agent
     @Environment(\.scenePhase) private var scenePhase
 
-    let conversation: CloudConversation
+    private let initialConversation: CloudConversation
+
+    init(conversation: CloudConversation) {
+        initialConversation = conversation
+    }
+
+    private var conversation: CloudConversation {
+        guard initialConversation.kind == "group" else { return initialConversation }
+        return agent.cloudGroups.first { $0.id == initialConversation.id } ?? initialConversation
+    }
 
     @Environment(MobileCloudState.self) private var cloud
     @State private var projects: [ProjectMentionSelection] = []
@@ -24,6 +33,8 @@ struct FlowcyCloudChatView: View {
     @State private var confirmingArchive = false
     @State private var confirmingDiscard = false
     @State private var confirmingClear = false
+    @State private var renamingGroup = false
+    @State private var confirmingDeleteGroup = false
     @State private var replyQuote: String?
     @State private var replyToMessageID: String?
     @State private var action = FlowcyCloudAction()
@@ -174,11 +185,21 @@ struct FlowcyCloudChatView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button("Rename Group…", systemImage: "pencil") {
+                            MobileHaptics.buttonTap()
+                            renamingGroup = true
+                        }
+                        .disabled(connection == .revoked)
                         Button("Clear All Messages…", systemImage: "trash", role: .destructive) {
                             MobileHaptics.buttonTap()
                             confirmingClear = true
                         }
                         .disabled(connection == .revoked || messages.isEmpty)
+                        Button("Delete Group…", systemImage: "trash", role: .destructive) {
+                            MobileHaptics.buttonTap()
+                            confirmingDeleteGroup = true
+                        }
+                        .disabled(connection == .revoked)
                     } label: { Image(systemName: "ellipsis.circle") }
                     .accessibilityLabel("Group actions")
                     .accessibilityIdentifier("flowcy-group-actions")
@@ -193,6 +214,17 @@ struct FlowcyCloudChatView: View {
         .sheet(item: $editing) { contact in
             FlowcyNewCloudAgentSheet(editing: contact) { _ in }
         }
+        .sheet(isPresented: $renamingGroup) {
+            CloudGroupRenameSheet(name: conversation.title ?? "") { title in
+                do {
+                    try await agent.renameCloudGroup(conversation.id, title: title)
+                    MobileHaptics.connected()
+                } catch {
+                    MobileHaptics.connectionError()
+                    throw error
+                }
+            }
+        }
         .confirmationDialog("Archive Agent?", isPresented: $confirmingArchive) {
             Button("Archive Agent", role: .destructive) {
                 guard let contact, contact.allows(.archiveAgent) else { return }
@@ -202,6 +234,16 @@ struct FlowcyCloudChatView: View {
                     dismiss()
                 }
             }
+        }
+        .confirmationDialog("Delete Group?", isPresented: $confirmingDeleteGroup, titleVisibility: .visible) {
+            Button("Delete Group", role: .destructive) {
+                action.run("Deleting group…") {
+                    try await agent.deleteCloudGroup(conversation.id)
+                    dismiss()
+                }
+            }
+        } message: {
+            Text("This permanently deletes the group and its message history.")
         }
         .task(id: scenePhase) {
             if scenePhase == .active {
@@ -219,6 +261,8 @@ struct FlowcyCloudChatView: View {
             previewedFile = nil
             confirmingDiscard = false
             confirmingClear = false
+            renamingGroup = false
+            confirmingDeleteGroup = false
         }
         .confirmationDialog("Discard the unsent message?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
             Button("Discard Message", role: .destructive) {

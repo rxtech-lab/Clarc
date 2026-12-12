@@ -222,6 +222,7 @@ actor CodexAppServer {
         isEphemeral: Bool = false,
         mcpConfigOverrides: [String] = [],
         toolRole: AgentToolRole = .direct,
+        allowsComputerUse: Bool = false,
         hasFallbackModel: Bool = false,
         permissionServer: PermissionServer
     ) -> AsyncStream<StreamEvent> {
@@ -243,6 +244,7 @@ actor CodexAppServer {
                     isEphemeral: isEphemeral,
                     mcpConfigOverrides: mcpConfigOverrides,
                     toolRole: toolRole,
+                    allowsComputerUse: allowsComputerUse,
                     hasFallbackModel: hasFallbackModel,
                     permissionServer: permissionServer,
                     continuation: continuation
@@ -365,9 +367,9 @@ extension CodexAppServer: AgentBackend {
             permissionMode: request.permissionMode,
             planMode: request.planMode,
             isEphemeral: request.isEphemeral,
-            mcpConfigOverrides: request.mcpCodexOverrides + Self.effortOverrides(request.effort)
-                + Self.toolRoleOverrides(request.toolPolicy.role),
+            mcpConfigOverrides: request.mcpCodexOverrides + Self.effortOverrides(request.effort),
             toolRole: request.toolPolicy.role,
+            allowsComputerUse: request.toolPolicy.allowsCodexComputerUse,
             hasFallbackModel: request.hasFallbackModel,
             permissionServer: permissionServer
         )

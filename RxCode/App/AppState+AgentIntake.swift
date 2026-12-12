@@ -342,6 +342,18 @@ extension AppState {
     func agentTurnAccepted(_ turnID: UUID) {
         removeAgentBatch(turnID)
         assignmentTurnAccepted(turnID)
+        retryChatDuringReport(turnID)
+    }
+
+    /// A chat that arrived during startup may have tried to steer before the
+    /// provider had a live turn. Give it another chance as soon as input is safe.
+    func retryChatDuringReport(_ turnID: UUID) {
+        guard agentReportTurns.contains(turnID), !agentFallbackTurns.contains(turnID),
+              let batch = agentMessageBatches.first(where: {
+                  $0.isClosed && !$0.isDispatched &&
+                  sessionStates[resolveCurrentSessionId($0.sessionId)]?.activeStreamId == turnID
+              }) else { return }
+        Task { await deliverAgentBatches(batch.agentId) }
     }
 
     /// A turn is over, with everything RxCode does after one.

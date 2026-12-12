@@ -10,7 +10,7 @@ extension InputBarView {
         DesktopChatInputField(
             text: Bindable(windowState).inputText, isFocused: $isInputFocused,
             hasMarkedText: $inputHasMarkedText, focusTrigger: inputFocusTrigger,
-            placeholder: composerPlaceholder, attachments: windowState.attachments,
+            placeholder: composerPlaceholder, attachments: windowState.attachments.filter { !$0.isSelection },
             onReturn: handleReturnKey,
             onUpArrow: { handleUpArrow() == .handled },
             onDownArrow: { handleDownArrow() == .handled },

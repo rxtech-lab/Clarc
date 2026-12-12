@@ -35,7 +35,8 @@ extension CodexAppServer {
             discardAgentConnection(oldest)
         }
         let expiry = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(180)) } catch { return }
+            // Keep the coordinator warm while its helpers work between messages.
+            do { try await Task.sleep(for: .seconds(900)) } catch { return }
             await self?.expireAgentConnection(threadId)
         }
         idleAgents[threadId] = AgentConnection(configuration: configuration, handles: handles, lines: lines, expiry: expiry)
@@ -61,7 +62,7 @@ extension CodexAppServer {
     /// trip also drains trailing notifications from the preceding turn. A
     /// failed check can safely fall back to a fresh process before turn/start.
     func checkoutAgentConnection(
-        streamId: UUID, threadId: String, configuration: AgentConfiguration, hasIDEBridge: Bool
+        streamId: UUID, threadId: String, configuration: AgentConfiguration, hasIDEBridge: Bool, allowsComputerUse: Bool
     ) async throws -> AgentConnection? {
         guard let idle = idleAgents.removeValue(forKey: threadId) else { return nil }
         idle.expiry.cancel()
@@ -76,7 +77,7 @@ extension CodexAppServer {
         }
         defer { timeout.cancel() }
         do {
-            var inventory = BridgedMCPInventory(requiresBridge: hasIDEBridge)
+            var inventory = BridgedMCPInventory(requiresBridge: hasIDEBridge, allowsComputerUse: allowsComputerUse)
             var params: [String: JSONValue] = ["threadId": .string(threadId), "detail": .string("toolsAndAuthOnly")]
             try Self.writeJSONLine(Self.request(id: 5, method: "mcpServerStatus/list", params: params), to: idle.handles.stdin)
             for await line in idle.lines {

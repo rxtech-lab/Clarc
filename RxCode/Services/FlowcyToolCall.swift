@@ -115,7 +115,7 @@ nonisolated struct FlowcyToolCall {
         id = String(parts[2])
         if saved.name == "Bash", let command = saved.input["command"]?.stringValue {
             action = .terminal(command)
-        } else if saved.name.hasPrefix("mcp_route_") || saved.name == GroupTurnTools.name {
+        } else if saved.name.hasPrefix("mcp_route_") || saved.name == GroupTurnTools.name || saved.name == IDEToolRegistry.agentSendEmailTool.name {
             action = .managed(saved.name, saved.input)
         } else {
             return nil
@@ -138,7 +138,8 @@ nonisolated struct FlowcyToolCall {
         switch action {
         case .managed(let name, let arguments):
             guard let tools = request.inProcessTools else { throw IDEToolError.notSupported("This turn has no MCP tools.") }
-            if request.permissionMode != .bypassPermissions {
+            // The agent mailbox handler confirms recipients outside the user's account.
+            if name != IDEToolRegistry.agentSendEmailTool.name && request.permissionMode != .bypassPermissions {
                 let decision = await permission.requestDecision(
                     toolUseId: localID, sessionId: sessionID, toolName: name, toolInput: arguments,
                     mode: request.permissionMode

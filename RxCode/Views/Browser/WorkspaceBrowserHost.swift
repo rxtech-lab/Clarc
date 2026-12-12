@@ -68,8 +68,8 @@ struct WorkspaceBrowserHost: ViewModifier {
         return design.inspectorBrowser
     }
 
-    private func revealInspector(_ mode: InspectorMode) {
-        windowState.inspectorMode = mode
+    private func revealInspector(_ kind: InspectorTabKind) {
+        windowState.revealInspector(kind)
         appState.showRightSidebar = true
     }
 }

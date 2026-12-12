@@ -95,6 +95,18 @@ public enum InspectorTab: String, CaseIterable, Codable, Sendable {
     }
 }
 
+// MARK: - ChatSelectionRequest
+
+/// Text selected in a chat transcript, to attach to a composer.
+public struct ChatSelectionRequest: Equatable, Sendable {
+    public let id = UUID()
+    public let text: String
+
+    public init(text: String) {
+        self.text = text
+    }
+}
+
 // MARK: - InspectorMode
 
 public enum InspectorMode: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -332,10 +344,7 @@ public final class WindowState {
 
     public var interactiveTerminal: InteractiveTerminalState?
     @ObservationIgnored private var inspectorLayoutKey: String?
-    public var inspectorLayout = InspectorLayout(
-        selected: UserDefaults.standard.string(forKey: "inspectorMode").flatMap(InspectorMode.init(rawValue:)) ?? .changes,
-        tool: UserDefaults.standard.string(forKey: "inspectorTab").flatMap(InspectorTab.init(rawValue:)) ?? .terminal
-    ) {
+    public var inspectorLayout = InspectorLayout() {
         didSet {
             guard let inspectorLayoutKey, oldValue != inspectorLayout,
                   let data = try? JSONEncoder().encode(inspectorLayout) else { return }
@@ -357,20 +366,27 @@ public final class WindowState {
         inspectorLayoutKey = key
     }
 
-    public var inspectorMode: InspectorMode {
-        get { inspectorLayout.mode }
-        set { inspectorLayout.mode = newValue }
+    /// The selected tab's kind in the focused inspector pane.
+    public var inspectorSelection: InspectorTabKind? { inspectorLayout.selection }
+
+    /// Selects the inspector tab showing `kind`, opening one if needed.
+    @discardableResult
+    public func revealInspector(_ kind: InspectorTabKind) -> UUID {
+        inspectorLayout.tabs.reveal(kind)
     }
 
-    public var inspectorTab: InspectorTab {
-        get { inspectorLayout.tools.selectedTab?.tool ?? .terminal }
-        set {
-            var layout = inspectorLayout
-            layout.mode = .inspector
-            layout.tools.reveal(newValue)
-            inspectorLayout = layout
-        }
+    /// Opens a new inspector tab. Singleton kinds reveal their existing tab.
+    @discardableResult
+    public func openInspectorTab(_ kind: InspectorTabKind) -> UUID {
+        inspectorLayout.tabs.open(kind)
     }
+
+    /// The main thread a side chat window belongs to. Set only on the
+    /// `WindowState` that backs a side chat in the inspector.
+    public var sideChatParentSessionID: String?
+
+    /// Text the user chose to ask about in a side chat. The inspector consumes it.
+    public var sideChatSelectionRequest: ChatSelectionRequest?
 
     /// The right inspector covers the chat, which floats above it as a compact bubble.
     public var inspectorExpanded = false

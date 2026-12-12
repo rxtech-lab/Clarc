@@ -152,7 +152,10 @@ extension AppState {
         }
 
         let (resolvedAttachments, tempFilePaths) = AttachmentFactory.resolvingClipboardImages(currentAttachments)
-        let fullPrompt = buildPromptWithAttachments(prompt, attachments: resolvedAttachments)
+        var fullPrompt = buildPromptWithAttachments(prompt, attachments: resolvedAttachments)
+        if let context = sideChatContext(in: window) {
+            fullPrompt = context + "\n\n" + fullPrompt
+        }
 
         await sendPrompt(fullPrompt, displayText: prompt, attachments: resolvedAttachments,
                          tempFilePaths: tempFilePaths, useProjectEffortForNewChat: true,
@@ -252,10 +255,10 @@ extension AppState {
     }
 
     func openTerminal(in window: WindowState) async {
-        if showRightSidebar, window.inspectorMode == .inspector, window.inspectorLayout.tools.selectedTab?.tool == .terminal {
+        if showRightSidebar, window.inspectorSelection == .tool(.terminal) {
             showRightSidebar = false
         } else {
-            window.inspectorTab = .terminal
+            window.revealInspector(.tool(.terminal))
             showRightSidebar = true
         }
     }
@@ -557,8 +560,10 @@ extension AppState {
                 worktreeBranch: sessionStates[sessionKey]?.worktreeBranch,
                 isArchived: startArchived,
                 archivedAt: startArchived ? Date() : nil,
-                parentThreadId: implementationPlan?.id.uuidString,
-                threadLabel: benchmark.map { "Benchmark · \($0.name)" } ?? (implementationPlan == nil ? nil : ChatSession.implementationLabel),
+                parentThreadId: implementationPlan?.id.uuidString ?? window.sideChatParentSessionID,
+                threadLabel: benchmark.map { "Benchmark · \($0.name)" }
+                    ?? (implementationPlan != nil ? ChatSession.implementationLabel : nil)
+                    ?? (window.sideChatParentSessionID != nil ? ChatSession.sideChatLabel : nil),
                 benchmarkID: benchmark?.id
             )
             if let implementationPlan {

@@ -135,6 +135,17 @@ extension IDEToolRegistry {
         ], required: ["path"])
     )
 
+    public static let agentSendEmailTool = IDETool(
+        name: "ide__agent_send_email",
+        description: "Send one plain-text email from your assigned Flowcy mailbox only when the user has requested it. Omit to for the signed-in user's email. Other recipients require confirmation. Do not retry an uncertain send.",
+        visibility: .alwaysIDEOnly,
+        inputSchema: object([
+            "to": string("One recipient email address. Defaults to the signed-in user."),
+            "subject": string("Email subject, up to 300 characters."),
+            "text": string("Plain-text body, up to 50,000 characters."),
+        ], required: ["subject", "text"])
+    )
+
     public static let agentNotifyUserTool = IDETool(
         name: "ide__agent_notify_user",
         description: "Send the user a short message as a notification on their Mac and/or paired phone (whichever they chose in RxCode's notification settings). Opening it shows your conversation. Use it when something needs their attention while they may be away from the Mac. The message also appears in your conversation. When you are answering a helper's report, at most one message is sent.",
@@ -278,6 +289,7 @@ extension IDEToolRegistry {
         var tools = [agentMemoryTool]
         if isConversation {
             if chatsWithUser { tools += agentMessagingTools }
+            if chatsWithUser && role == .mainAgent { tools.append(agentSendEmailTool) }
             tools += [agentRenameTool, agentSpawnSubagentTool, agentJobsTool, agentScheduleTool, agentHooksTool]
             if hasTeammates { tools.append(agentContactTool) }
             if canSendAttachments { tools.append(sendAttachmentTool) }
@@ -305,6 +317,6 @@ extension IDEToolRegistry {
     public static let agentHubToolNames: Set<String> = Set([
         agentMemoryTool.name, agentRenameTool.name, agentSpawnSubagentTool.name, agentRunBackgroundTaskTool.name, agentJobsTool.name,
         agentScheduleTool.name, agentHooksTool.name, agentContactTool.name, agentNotifyUserTool.name, computerScreenshotTool.name, computerActionTool.name,
-        computerDelegateTool.name, sendAttachmentTool.name,
+        computerDelegateTool.name, sendAttachmentTool.name, agentSendEmailTool.name,
     ]).union(AgentMessagingTool.names)
 }

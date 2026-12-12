@@ -4,9 +4,9 @@ import Foundation
 /// Saved on every change, so a quit during the pause loses nothing.
 public struct AgentMessageBatch: Identifiable, Codable, Sendable {
     /// How long after the latest message the agent starts reading.
-    public static let quietPeriod: TimeInterval = 2
+    public static let quietPeriod: TimeInterval = 0.35
     /// Longest the first message waits, however many follow it.
-    public static let maximumDelay: TimeInterval = 8
+    public static let maximumDelay: TimeInterval = 1.5
 
     public struct Message: Identifiable, Codable, Sendable {
         /// Chosen by the sending device. A retry carries the same id.

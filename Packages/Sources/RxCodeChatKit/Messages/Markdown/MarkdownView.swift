@@ -84,6 +84,7 @@ public struct MarkdownContentView: View {
     private var strikeProgress: CGFloat?
     private var openAnnotation: ((Int, CGRect) -> Void)?
     private var selectionHandler: ((MarkdownTextSelection?) -> Void)?
+    private var selectionMenuItems: [MarkdownSelectionMenuItem] = []
     private var imagePreviewHeight: CGFloat?
 
     /// Limits images in the selectable renderer and lets readers open the originals.
@@ -97,6 +98,13 @@ public struct MarkdownContentView: View {
     public func onTextSelection(_ handler: @escaping (MarkdownTextSelection?) -> Void) -> Self {
         var copy = self
         copy.selectionHandler = handler
+        return copy
+    }
+
+    /// Adds items to the top of the context menu shown for selected text.
+    public func selectionMenu(_ items: [MarkdownSelectionMenuItem]) -> Self {
+        var copy = self
+        copy.selectionMenuItems = items
         return copy
     }
 
@@ -199,7 +207,7 @@ public struct MarkdownContentView: View {
     @ViewBuilder
     private var content: some View {
         #if os(macOS)
-        if !markedRanges.isEmpty || selectionHandler != nil ||
+        if !markedRanges.isEmpty || selectionHandler != nil || !selectionMenuItems.isEmpty ||
             (!showsTrailingCursor && !fadeNewText && (imagePreviewHeight != nil || text.contains(where: \.isNewline))) {
             SelectableMarkdownView(
                 text: text,
@@ -211,7 +219,8 @@ public struct MarkdownContentView: View {
                 markedRanges: markedRanges,
                 strikeProgress: strikeProgress,
                 openAnnotation: openAnnotation,
-                onSelect: selectionHandler
+                onSelect: selectionHandler,
+                selectionMenuItems: selectionMenuItems
             )
         } else {
             swiftUIMarkdown

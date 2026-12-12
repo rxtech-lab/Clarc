@@ -274,6 +274,30 @@ final class AntigravitySupportTests: XCTestCase {
 
     // MARK: - Protocol: Verified Resume, Replay-Suppressed Load, Restore Failure, Fail-Closed Mode
 
+    func testMainAgentCanStartAntigravityThroughBothBackends() async throws {
+        let (native, spec, cwd) = try makeMockAntigravityFixture(behavior: "main_agent")
+        let backends = SDKBackendFactory.makeBackends(
+            permissionServer: PermissionServer(), claudeBinary: { nil }, codexBinary: { nil },
+            acpClients: { [spec] }
+        )
+        let sdk = try XCTUnwrap(backends[.acp])
+        for backend in [native as any AgentBackend, sdk] {
+            let id = UUID()
+            let stream = await backend.send(BackendSendRequest(
+                streamId: id, prompt: "Hello", cwd: cwd.path, sessionId: nil, model: nil,
+                permissionMode: .default, acpSpec: spec, clientSessionKey: id.uuidString,
+                toolPolicy: .init(role: .mainAgent)
+            ))
+            var result: ResultEvent?
+            for await event in stream {
+                if case .result(let value) = event { result = value }
+            }
+            await backend.finalize(streamId: id)
+            XCTAssertEqual(result?.isError, false)
+            XCTAssertEqual(result?.sessionId, "new-sess-1")
+        }
+    }
+
     func testVerifiedSessionResumePreservesSessionIdWhenAgentOmitsIt() async throws {
         let (service, spec, cwd) = try makeMockAntigravityFixture(behavior: "resume_omit_id")
         let stream = await service.send(BackendSendRequest(

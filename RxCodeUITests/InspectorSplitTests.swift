@@ -49,7 +49,6 @@ final class InspectorSplitTests: XCTestCase {
             "-workspace.\(workspace).rightInspectorLayout", "",
             "-workspace.\(workspace).onboardingCompleted", "YES", "-showMenuBarExtra", "NO", "-SUEnableAutomaticChecks", "NO",
             "-workspace.\(workspace).showRightSidebar", "YES", "-workspace.\(workspace).rightInspectorWidth", String(width),
-            "-inspectorMode", "Inspector", "-inspectorTab", "Run",
         ]
         if composerFixture {
             // SDK thinking levels are available without an installed or signed-in CLI.
@@ -62,7 +61,7 @@ final class InspectorSplitTests: XCTestCase {
         app.launch()
         app.activate()
 
-        let panes = app.descendants(matching: .any).matching(identifier: "inspector-destination-pane")
+        let panes = app.descendants(matching: .any).matching(identifier: "inspector-pane")
         XCTAssertTrue(panes.firstMatch.waitForExistence(timeout: 30))
         let whatsNew = app.sheets.containing(.button, identifier: "xmark").firstMatch
         if whatsNew.waitForExistence(timeout: 2) {
@@ -210,12 +209,12 @@ final class InspectorSplitTests: XCTestCase {
         XCTAssertTrue(changes.waitForExistence(timeout: 10))
         changes.click()
 
-        let changesTab = app.buttons["inspector-destination-review"]
+        let changesTab = app.buttons["inspector-tab-changes"]
         XCTAssertTrue(changesTab.wait(for: \.isSelected, toEqual: true, timeout: 5))
         assertInspectorNavigationIsVisible(in: app)
-        app.buttons["inspector-destination-inspector"].click()
+        openInspectorTab("run", in: app)
 
-        let run = app.descendants(matching: .any).matching(identifier: "inspector-tool-run").firstMatch
+        let run = app.descendants(matching: .any).matching(identifier: "inspector-tab-run").firstMatch
         XCTAssertTrue(run.wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 
@@ -457,14 +456,14 @@ final class InspectorSplitTests: XCTestCase {
     func testInspectorToolbarShortcutsKeepTheSameSidebarLayout() throws {
         let app = try launchInspector(width: 420)
         let toggle = app.buttons["toggle-inspector-button"]
-        let panel = app.descendants(matching: .any).matching(identifier: "inspector-destination-pane").firstMatch
-        let tools = app.buttons["inspector-destination-inspector"]
+        let panel = app.descendants(matching: .any).matching(identifier: "inspector-pane").firstMatch
+        let tools = app.buttons["inspector-new-tab"]
 
         for (shortcut, tool) in [("open-terminal-button", "terminal"), ("open-views-button", "views")] {
             toggle.click()
             XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
             app.buttons[shortcut].click()
-            let selected = app.buttons["inspector-tool-\(tool)"]
+            let selected = app.buttons["inspector-tab-\(tool)"]
             XCTAssertTrue(selected.wait(for: \.isSelected, toEqual: true, timeout: 5))
             assertInspectorNavigationIsVisible(in: app)
             let shortcutFrame = panel.frame
@@ -480,9 +479,48 @@ final class InspectorSplitTests: XCTestCase {
         }
     }
 
+    func testNewTabPageOpensToolsBesideTheFixedChangesTab() throws {
+        let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
+        let app = try launchInspector(project: project, width: 560)
+        let window = app.windows.firstMatch
+
+        XCTAssertTrue(app.buttons["inspector-tab-changes"].waitForExistence(timeout: 10))
+        app.buttons["inspector-new-tab"].firstMatch.click()
+        let launcher = app.descendants(matching: .any).matching(identifier: "inspector-launcher").firstMatch
+        XCTAssertTrue(launcher.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["inspector-launcher-side-chat"].isEnabled, "Side chats need a main thread")
+        let launcherShot = XCTAttachment(screenshot: window.screenshot())
+        launcherShot.name = "inspector-new-tab"
+        launcherShot.lifetime = .keepAlways
+        add(launcherShot)
+
+        app.buttons["inspector-launcher-terminal"].click()
+        let terminal = app.buttons["inspector-tab-terminal"]
+        XCTAssertTrue(terminal.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        openInspectorTab("browser", in: app)
+        XCTAssertTrue(app.buttons["inspector-tab-browser"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        let tabsShot = XCTAttachment(screenshot: window.screenshot())
+        tabsShot.name = "inspector-tabs"
+        tabsShot.lifetime = .keepAlways
+        add(tabsShot)
+
+        app.buttons["inspector-tab-changes"].click()
+        XCTAssertTrue(app.buttons["inspector-tab-changes"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+    }
+
+    /// Opens a New Tab and turns it into the launcher destination `name`.
+    private func openInspectorTab(_ name: String, in app: XCUIApplication) {
+        app.buttons["inspector-new-tab"].firstMatch.click()
+        let card = app.buttons["inspector-launcher-\(name)"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.click()
+    }
+
     private func assertInspectorNavigationIsVisible(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let tools = app.buttons["inspector-destination-inspector"]
-        let panel = app.descendants(matching: .any).matching(identifier: "inspector-destination-pane").firstMatch
+        let tools = app.buttons["inspector-new-tab"].firstMatch
+        let panel = app.descendants(matching: .any).matching(identifier: "inspector-pane").firstMatch
         XCTAssertGreaterThanOrEqual(tools.frame.minY, app.toolbars.firstMatch.frame.maxY, file: file, line: line)
         XCTAssertEqual(panel.frame.maxX, app.windows.firstMatch.frame.maxX, accuracy: 1, file: file, line: line)
         XCTAssertTrue(tools.isHittable, file: file, line: line)
@@ -503,7 +541,7 @@ final class InspectorSplitTests: XCTestCase {
         sheet.buttons["Close"].click()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
 
-        let run = app.descendants(matching: .any).matching(identifier: "inspector-tool-run").firstMatch
+        let run = app.descendants(matching: .any).matching(identifier: "inspector-tab-changes").firstMatch
         XCTAssertTrue(run.wait(for: \.isSelected, toEqual: true, timeout: 5))
 
         let branches = app.buttons["sidebar-git-branches"]
@@ -515,7 +553,7 @@ final class InspectorSplitTests: XCTestCase {
         XCTAssertTrue(run.isSelected)
 
         app.buttons["toggle-inspector-button"].click()
-        let panel = app.descendants(matching: .any).matching(identifier: "inspector-destination-pane").firstMatch
+        let panel = app.descendants(matching: .any).matching(identifier: "inspector-pane").firstMatch
         XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
         branches.click()
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
@@ -525,13 +563,14 @@ final class InspectorSplitTests: XCTestCase {
         XCTAssertTrue(branches.isHittable)
     }
 
-    func testDragEachDestinationIntoASplitAndBackToTheTabBar() throws {
+    func testDragEachTabIntoASplitAndBackToTheTabBar() throws {
         let app = try launchInspector()
-        let panes = app.descendants(matching: .any).matching(identifier: "inspector-destination-pane")
+        let panes = app.descendants(matching: .any).matching(identifier: "inspector-pane")
         let center = CGVector(dx: 0.5, dy: 0.5)
-        for (index, mode) in ["preview", "inspector", "review", "browser"].enumerated() {
-            let tab = app.buttons["inspector-destination-\(mode)"]
-            let companion = app.buttons[mode == "browser" ? "inspector-destination-preview" : "inspector-destination-browser"]
+        for name in ["preview", "browser", "run"] { openInspectorTab(name, in: app) }
+        for (index, mode) in ["preview", "run", "changes", "browser"].enumerated() {
+            let tab = app.buttons["inspector-tab-\(mode)"]
+            let companion = app.buttons[mode == "browser" ? "inspector-tab-preview" : "inspector-tab-browser"]
             companion.click()
             XCTAssertTrue(companion.wait(for: \.isSelected, toEqual: true, timeout: 5))
             let above = index.isMultiple(of: 2)

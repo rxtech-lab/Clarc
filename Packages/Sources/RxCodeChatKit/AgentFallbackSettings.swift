@@ -90,10 +90,8 @@ struct AgentFallbackEditor: View {
             Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
             VStack(alignment: .leading) {
                 Text(model.displayName)
-                HStack {
-                    Text(section?.title ?? model.provider.displayNameText)
-                    if !model.provider.supportsMainAgentRole { Text("Helpers only") }
-                }.font(.caption).foregroundStyle(.secondary)
+                Text(section?.title ?? model.provider.displayNameText)
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Button("Move up", systemImage: "arrow.up") {
@@ -125,9 +123,6 @@ struct AgentFallbackEditor: View {
                             HStack {
                                 Text(model.displayName)
                                 Spacer()
-                                if !model.provider.supportsMainAgentRole {
-                                    Text("Helpers only").font(.caption).foregroundStyle(.secondary)
-                                }
                                 if primaryModel { Text("Primary").foregroundStyle(.secondary) }
                                 else if selected { Image(systemName: "checkmark") }
                             }

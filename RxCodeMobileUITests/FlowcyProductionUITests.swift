@@ -453,6 +453,55 @@ final class FlowcyProductionUITests: XCTestCase {
     }
 
     @MainActor
+    func testCreateRenameAndDeleteCloudGroup() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy"]
+        app.launch()
+        let agent = app.buttons["Agent"].firstMatch
+        XCTAssertTrue(agent.waitForExistence(timeout: 15))
+        agent.tap()
+        let create = app.buttons["New Group Chat"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+        let name = app.textFields["Group name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Launch Team")
+        let member = app.switches["new-cloud-group-agent-nova"].firstMatch
+        let toggle = member.switches.firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+        let createGroup = app.buttons["Create"]
+        XCTAssertTrue(createGroup.isEnabled)
+        createGroup.tap()
+
+        let actions = app.buttons["flowcy-group-actions"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 5))
+        actions.tap()
+        app.buttons["Rename Group…"].tap()
+        let rename = app.textFields["cloud-group-rename-name"]
+        let save = app.buttons["cloud-group-rename-save"]
+        XCTAssertTrue(rename.waitForExistence(timeout: 5))
+        XCTAssertEqual(rename.value as? String, "Launch Team")
+        XCTAssertFalse(save.isEnabled)
+        capture("iPhone Rename Group")
+        rename.tap()
+        rename.typeText(" Review")
+        save.tap()
+        XCTAssertTrue(app.navigationBars["Launch Team Review"].waitForExistence(timeout: 5))
+
+        actions.tap()
+        app.buttons["Delete Group…"].tap()
+        let delete = app.buttons["Delete Group"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        capture("iPhone Delete Group Confirmation")
+        delete.tap()
+        XCTAssertTrue(app.buttons["flowcy-cloud-group-cloud-group-studio"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["flowcy-cloud-group-cloud-group-created"].exists)
+    }
+
+    @MainActor
     func testCloudGroupMentionsWithoutPairedDesktop() {
         continueAfterFailure = false
         let app = XCUIApplication()

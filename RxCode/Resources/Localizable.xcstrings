@@ -665,16 +665,6 @@
         }
       }
     },
-    "%@ can’t be limited to talking and assigning work, so it can’t run an agent’s conversation. Edit the agent and choose a Claude, Codex or local model. %@ can still run its helpers." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ can’t be limited to talking and assigning work, so it can’t run an agent’s conversation. Edit the agent and choose a Claude, Codex or local model. %2$@ can still run its helpers."
-          }
-        }
-      }
-    },
     "%@ Companion" : {
 
     },
@@ -3553,9 +3543,6 @@
         }
       }
     },
-    "Add Tool Tab" : {
-
-    },
     "Add tools with MCP" : {
       "localizations" : {
         "ko" : {
@@ -4930,6 +4917,9 @@
           }
         }
       }
+    },
+    "Archiving agent…" : {
+
     },
     "Args (one per line)" : {
       "localizations" : {
@@ -6926,6 +6916,9 @@
 
     },
     "Choose a single window in the macOS sharing picker." : {
+
+    },
+    "Choose a tab above, or open a new one." : {
 
     },
     "Choose a target" : {
@@ -11021,6 +11014,15 @@
     "Delete from Graph Memory?" : {
 
     },
+    "Delete Group" : {
+
+    },
+    "Delete Group?" : {
+
+    },
+    "Delete Group…" : {
+
+    },
     "Delete Hook" : {
       "localizations" : {
         "ko" : {
@@ -11374,6 +11376,9 @@
 
     },
     "Deleting branches…" : {
+
+    },
+    "Deleting group…" : {
 
     },
     "Deleting remote branch…" : {
@@ -20139,6 +20144,9 @@
         }
       }
     },
+    "New Project Group" : {
+
+    },
     "New project…" : {
       "localizations" : {
         "ko" : {
@@ -20212,6 +20220,9 @@
       }
     },
     "New tab" : {
+
+    },
+    "New Tab" : {
 
     },
     "New tab (⌘T)" : {
@@ -21936,6 +21947,9 @@
         }
       }
     },
+    "No Tab Selected" : {
+
+    },
     "No tags in this view." : {
       "localizations" : {
         "zh-Hans" : {
@@ -22044,9 +22058,6 @@
           }
         }
       }
-    },
-    "No Tool Tabs" : {
-
     },
     "No tools advertised" : {
 
@@ -26526,6 +26537,9 @@
     "Rename Entity…" : {
 
     },
+    "Rename Group…" : {
+
+    },
     "Rename or delete types, labels, versions and milestones" : {
       "localizations" : {
         "zh-Hans" : {
@@ -28606,6 +28620,9 @@
           }
         }
       }
+    },
+    "Search files or enter a URL" : {
+
     },
     "Search Flowcy projects" : {
       "localizations" : {
@@ -31524,6 +31541,9 @@
     "Standard" : {
 
     },
+    "Start a conversation first" : {
+
+    },
     "Start a fresh chat whenever you want a separate topic." : {
       "localizations" : {
         "zh-Hans" : {
@@ -34099,6 +34119,9 @@
     "This passage was added." : {
 
     },
+    "This permanently deletes the group and its message history." : {
+
+    },
     "This profile has no extensions." : {
 
     },
@@ -35510,9 +35533,6 @@
           }
         }
       }
-    },
-    "Use the Add Tool Tab menu to open Terminal, Run, or Views." : {
-
     },
     "Use the filter button to hide providers or limits. Your choice is remembered." : {
       "extractionState" : "stale",

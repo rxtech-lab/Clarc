@@ -338,11 +338,14 @@ struct MessageBubble: View {
     private func assistantTextBubble(text: String, blockId: String, showsCursor: Bool) -> some View {
         // Images next to each other show as one stack of photos.
         ChatMarkdownWithImageStacks(text: text, message: message) { part in
-            MarkdownContentView(
-                text: part,
-                showsTrailingCursor: showsCursor && text.hasSuffix(part),
-                isCursorVisible: cursorVisible,
-                fadeNewText: message.isStreaming
+            SelectionAskableMarkdown(
+                enabled: !message.isStreaming,
+                markdown: MarkdownContentView(
+                    text: part,
+                    showsTrailingCursor: showsCursor && text.hasSuffix(part),
+                    isCursorVisible: cursorVisible,
+                    fadeNewText: message.isStreaming
+                )
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)

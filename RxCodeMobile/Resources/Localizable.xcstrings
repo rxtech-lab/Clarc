@@ -4286,6 +4286,15 @@
     "Delete from Graph Memory?" : {
 
     },
+    "Delete Group" : {
+
+    },
+    "Delete Group?" : {
+
+    },
+    "Delete Group…" : {
+
+    },
     "Delete Message" : {
       "localizations" : {
         "ko" : {
@@ -4452,6 +4461,9 @@
           }
         }
       }
+    },
+    "Deleting group…" : {
+
     },
     "Deleting webhook…" : {
 
@@ -11104,6 +11116,9 @@
     "Rename Entity…" : {
 
     },
+    "Rename Group…" : {
+
+    },
     "Rename Mac" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -14125,6 +14140,9 @@
           }
         }
       }
+    },
+    "This permanently deletes the group and its message history." : {
+
     },
     "This permanently deletes the thread and all of its messages. This cannot be undone." : {
       "localizations" : {

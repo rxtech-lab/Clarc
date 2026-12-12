@@ -113,12 +113,6 @@ nonisolated struct InspectorTabDrag: InspectorTabTransfer {
     static let contentType = UTType(exportedAs: "com.rxlab.rxcode.inspector-tab")
 }
 
-nonisolated struct InspectorDestinationDrag: InspectorTabTransfer {
-    let id: InspectorMode
-    let windowID: UUID
-    static let contentType = UTType(exportedAs: "com.rxlab.rxcode.inspector-destination")
-}
-
 struct InspectorTabDragState<ID> {
     private var sessionID: DragSession.ID?
     private(set) var tabID: ID?

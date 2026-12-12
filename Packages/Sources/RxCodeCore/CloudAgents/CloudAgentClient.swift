@@ -174,6 +174,16 @@ public struct CloudAgentClient: Sendable {
         ], as: ConversationResponse.self).conversation
     }
 
+    public func renameGroup(conversationId: String, title: String) async throws -> CloudConversation {
+        try await request(["conversations", conversationId], method: "PATCH", body: [
+            "title": .string(title.trimmingCharacters(in: .whitespacesAndNewlines)),
+        ], as: ConversationResponse.self).conversation
+    }
+
+    public func deleteGroup(conversationId: String) async throws {
+        _ = try await authenticatedData(["conversations", conversationId], method: "DELETE")
+    }
+
     public func messages(
         conversationId: String,
         afterSeq: Int = 0,

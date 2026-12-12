@@ -149,8 +149,8 @@ struct RunProfileToolbarGroup: View {
     private var runButton: some View {
         Button {
             guard let project, let profile = selectedProfile else { return }
-            _ = appState.runService.start(profile: profile, project: project)
-            openRunInspector()
+            let task = appState.runService.start(profile: profile, project: project)
+            openRunInspector(showing: task.id)
         } label: {
             Image(systemName: "play.fill")
                 .font(.system(size: 12, weight: .semibold))
@@ -221,12 +221,10 @@ struct RunProfileToolbarGroup: View {
         .contentShape(Rectangle())
     }
 
-    private func openRunInspector() {
-        windowState.inspectorTab = .run
+    private func openRunInspector(showing taskID: UUID? = nil) {
+        let tabID = windowState.revealInspector(.tool(.run))
         appState.showRightSidebar = true
-        if let tabID = windowState.inspectorLayout.tools.selectedTab?.id {
-            windowState.inspectorRunTaskIDs[tabID] = appState.runService.activeTasks.first?.id
-        }
+        windowState.inspectorRunTaskIDs[tabID] = taskID ?? appState.runService.activeTasks.first?.id
     }
 
     // MARK: - Destination picker

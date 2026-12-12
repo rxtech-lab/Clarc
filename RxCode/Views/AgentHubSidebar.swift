@@ -10,14 +10,15 @@ struct AgentHubSidebar: View {
     @Binding var page: AgentHubPage
     let onNew: () -> Void
     let onNewCloud: () -> Void
+    let onNewCloudGroup: () -> Void
     let onGroup: (ProjectGroup?) -> Void
-    let onEdit: (AgentProfile) -> Void
-    let onDelete: (AgentProfile) -> Void
+    let localAgent: (AgentProfile) -> LocalAgent
     let onRemoteAccess: () -> Void
     let cloud: DesktopCloudAgentDirectory?
     let onSelectCloud: (CloudAgentContact) -> Void
-    let onEditCloud: (CloudAgentContact) -> Void
+    let cloudAgent: (CloudAgentContact, CloudAgentClient) -> CloudAgent
     let onRetryAvatar: (CloudAgentContact) -> Void
+    let groupActions: (CloudConversation) -> DesktopCloudGroupActions
 
     private var cloudContacts: [CloudAgentContact] {
         cloud?.api == nil ? [] : (cloud?.contacts ?? [])
@@ -58,8 +59,13 @@ struct AgentHubSidebar: View {
                     }
                     Button("Local Agent", systemImage: "desktopcomputer", action: onNew)
                     Divider()
-                    Button("New Group", systemImage: "person.2.badge.plus") { onGroup(nil) }
-                        .accessibilityIdentifier("agents-new-group")
+                    Button("New Group", systemImage: "person.2.badge.plus") {
+                        if cloud != nil { onNewCloudGroup() } else { onGroup(nil) }
+                    }
+                    .accessibilityIdentifier("agents-new-group")
+                    if cloud != nil && !state.projects.isEmpty {
+                        Button("New Project Group", systemImage: "folder.badge.plus") { onGroup(nil) }
+                    }
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: ClaudeTheme.size(13), weight: .medium))
@@ -134,9 +140,7 @@ struct AgentHubSidebar: View {
     }
 
     private func cloudAgentRow(_ contact: CloudAgentContact, api: CloudAgentClient) -> some View {
-        var operations = AgentOperations()
-        operations.register(.editAgent) { onEditCloud(contact) }
-        return profileRow(contact.managedAgent(api: api, operations: operations),
+        profileRow(cloudAgent(contact, api),
                           subtitle: cloudSubtitle(contact), selected: isSelected(cloudContact: contact),
                           identifier: "cloud-agent-profile-\(contact.name)", select: { onSelectCloud(contact) }) {
             DesktopCloudTag()
@@ -233,6 +237,7 @@ struct AgentHubSidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu { groupActions(conversation) }
     }
 
     private func cloudConversationRow(_ conversation: CloudConversation, systemImage: String) -> some View {
@@ -342,10 +347,7 @@ struct AgentHubSidebar: View {
 
     private func agentRow(_ agent: AgentProfile) -> some View {
         let activity = state.agentActivity(agent.id)
-        var operations = AgentOperations()
-        operations.register(.editAgent) { onEdit(agent) }
-        operations.register(.deleteAgent) { onDelete(agent) }
-        return profileRow(agent.managedAgent(operations: operations), subtitle: subtitle(agent, activity: activity),
+        return profileRow(localAgent(agent), subtitle: subtitle(agent, activity: activity),
                           selected: page == .agent(agent.id), identifier: "agent-profile-\(agent.displayName)",
                           activity: activity, tint: Color(hex: agent.colorHex),
                           jobs: state.agentJobs(for: agent.id).filter(\.status.isActive).count,

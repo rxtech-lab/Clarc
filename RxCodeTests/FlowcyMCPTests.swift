@@ -152,6 +152,24 @@ final class FlowcyCloudBackendTests: XCTestCase {
         XCTAssertFalse(result.isError)
     }
 
+    func testMainAgentCanCallItsMailboxThroughFlowcy() async throws {
+        let tool = IDEToolRegistry.agentSendEmailTool
+        let turn = BackendSendRequest(
+            streamId: UUID(), prompt: "Email me the recap", cwd: "/project", sessionId: "mail",
+            model: nil, permissionMode: .auto, clientSessionKey: "mail", toolPolicy: .init(role: .mainAgent),
+            inProcessTools: .init(tools: [tool]) { name, arguments in
+                XCTAssertEqual(name, tool.name)
+                XCTAssertEqual(arguments, ["subject": "Recap", "text": "Hello"])
+                return ["content": [["type": "text", "text": "Mailbox accepted"]]]
+            }
+        )
+        let messages = await events(backend(token: "agent-mail"), turn)
+        XCTAssertTrue(messages.contains {
+            if case .textDelta(let text) = $0 { return text.contains("Mailbox accepted") }
+            return false
+        })
+    }
+
     private func toolLoopRequest(output: String) -> BackendSendRequest {
         let tool = IDETool(name: "mcp_route_fixture_echo", description: "Echo", visibility: .alwaysIDEOnly,
                            inputSchema: ["type": "object", "properties": [:]])
@@ -379,6 +397,20 @@ nonisolated private final class FlowcyChatFixture: URLProtocol, @unchecked Senda
                 }
                 if bearer == "Bearer long-turn" || bearer == "Bearer large-results" {
                     try respondToToolLoop(url, messages: messages, largeResults: bearer == "Bearer large-results")
+                    return
+                }
+                if bearer == "Bearer agent-mail" {
+                    XCTAssertTrue(tools.contains { $0["name"]?.stringValue == "ide__agent_send_email" })
+                    if messages.last?["role"] == .string("user") {
+                        respond(url, contentType: "application/x-ndjson", body: """
+                        {"type":"tool-call","id":"mail","name":"ide__agent_send_email","arguments":{"subject":"Recap","text":"Hello"}}
+                        {"type":"finish"}
+                        """)
+                    } else {
+                        let output = try XCTUnwrap(messages.last?["content"]?[0]?["output"]?["value"]?.stringValue)
+                        let delta: JSONValue = ["type": "text", "text": .string(output)]
+                        respond(url, contentType: "application/x-ndjson", body: delta.rawJSONString + "\n" + #"{"type":"finish"}"#)
+                    }
                     return
                 }
                 if bearer == "Bearer managed-mcp" || bearer == "Bearer managed-catalog" {

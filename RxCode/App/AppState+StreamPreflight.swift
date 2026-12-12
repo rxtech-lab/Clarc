@@ -150,14 +150,6 @@ extension AppState {
         }
         sessionStates[sessionKey]?.memoryProjectID = projectId
         let toolRole = agentToolRole(forSession: sessionKey, turnID: streamId)
-        if toolRole == .mainAgent, !agentProvider.supportsMainAgentRole {
-            let message = AgentHubError.mainAgentProvider(agentProvider).localizedDescription
-            return StreamPreflight(
-                mcpCodexOverrides: [], acpMCPServers: [], resolvedPrompt: prompt, resolvedModel: model,
-                resolvedEffort: nil, resolvedSendMode: permissionMode,
-                earlyStream: Self.failedStream(message, sessionId: cliSessionId)
-            )
-        }
         if includeIDEMCP {
             let acpID = acpSelectionParts(for: model)?.clientId
                 ?? sessionStates[sessionKey]?.acpClientId ?? selectedACPClientId
@@ -169,14 +161,23 @@ extension AppState {
             managedMCPBindings[sessionKey] = nil
         }
         if agentProvider == .flowcy {
-            let tools = includeIDEMCP ? await managedMCPTools(sessionKey: sessionKey) : []
+            let context = toolRole == .mainAgent ? agentPromptContext(
+                projectId: projectId, sessionKey: sessionKey, provider: agentProvider,
+                model: model, hasIDETools: false, resumesNativeSession: cliSessionId != nil
+            ) : ""
+            var tools = includeIDEMCP ? await managedMCPTools(sessionKey: sessionKey) : []
+            if includeIDEMCP && toolRole == .mainAgent {
+                tools.insert(IDEToolRegistry.agentSendEmailTool, at: 0)
+            }
             let bridge: BackendSendRequest.InProcessTools? = tools.isEmpty ? nil : .init(tools: tools) { [weak self] name, arguments in
                 guard let self else { throw CancellationError() }
-                return try await self.dispatchManagedMCP(name: name, arguments: arguments, sessionKey: sessionKey)
+                return try await self.ideHandleToolCall(name: name, arguments: arguments, sessionKey: sessionKey)
             }
             return StreamPreflight(
-                mcpCodexOverrides: [], acpMCPServers: [], resolvedPrompt: prompt, resolvedModel: model,
-                resolvedEffort: nil, resolvedSendMode: permissionMode, inProcessTools: groupTools?.inProcess ?? bridge
+                mcpCodexOverrides: [], acpMCPServers: [],
+                resolvedPrompt: Self.promptWithBackgroundContext([context], prompt: prompt), resolvedModel: model,
+                resolvedEffort: nil, resolvedSendMode: permissionMode, toolPolicy: BackendToolPolicy(role: toolRole),
+                inProcessTools: groupTools?.inProcess ?? bridge
             )
         }
 
@@ -276,6 +277,16 @@ extension AppState {
             global: UserDefaults.standard.string(forKey: "globalAgentPrompt"),
             project: projects.first(where: { $0.id == projectId })?.customPrompt
         )
+        let allowsCodexComputerUse: Bool
+        if agentProvider == .codex && shouldIncludeIDEMCP && permissionMode != .plan {
+            if let owner = self.agentContext(forSession: sessionKey) ?? agentOwning(projectId: projectId) {
+                allowsCodexComputerUse = owner.agent.computerUse.resolvedDriver(provider: .codex, model: model) == .native
+            } else {
+                allowsCodexComputerUse = toolRole == .direct
+            }
+        } else {
+            allowsCodexComputerUse = false
+        }
         // Identity, personality, memory, jobs and tools of an Agents-tab agent.
         let agentContext = isGroupTurn ? "" : agentPromptContext(
             projectId: projectId, sessionKey: sessionKey, provider: agentProvider,
@@ -283,7 +294,8 @@ extension AppState {
             // A thread whose model or provider changed starts a fresh native
             // session; the agent then gets the recent messages replayed.
             resumesNativeSession: cliSessionId != nil || agentProvider == .flowcy,
-            forVoiceCall: voiceCallKey != nil
+            forVoiceCall: voiceCallKey != nil,
+            allowsCodexComputerUse: allowsCodexComputerUse
         )
 
         // The IDE-MCP port is provider-agnostic at allocation time — the
@@ -345,7 +357,7 @@ extension AppState {
             : ""
         let scope = managedMCPScope(sessionKey: sessionKey)
         let records = if let scope { await mcp.agentRecords(agentID: scope.agentID, projectPath: scope.projectPath) } else { [MCPServerRecord]() }
-        let toolPolicy = BackendToolPolicy(role: toolRole)
+        let toolPolicy = BackendToolPolicy(role: toolRole, allowsCodexComputerUse: allowsCodexComputerUse)
         let assignmentContext = isGroupTurn ? "" : assignmentPromptContext(
             turnID: streamId, provider: agentProvider, sessionKey: sessionKey,
             hasIDETools: bridge != nil || (agentProvider == .localAgent && shouldIncludeIDEMCP)

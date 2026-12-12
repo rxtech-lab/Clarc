@@ -54,12 +54,12 @@ extension CodexAppServer {
         return params
     }
 
-    /// Config for a main agent's turn: no shell, no nested agents, no other way to
-    /// act on the Mac. Servers besides RxCode's own are already disabled.
-    static func toolRoleOverrides(_ role: AgentToolRole) -> [String] {
+    /// Main agents coordinate work, with native Computer Use available by opt-in.
+    static func toolRoleOverrides(_ role: AgentToolRole, allowsComputerUse: Bool = false) -> [String] {
         guard role == .mainAgent else { return [] }
-        let features = ["shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "in_app_browser",
-                        "computer_use", "image_generation", "code_mode", "hooks"]
+        var features = ["shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "apps", "remote_plugin",
+                        "browser_use", "browser_use_external", "in_app_browser", "image_generation", "code_mode", "hooks"]
+        if !allowsComputerUse { features += ["plugins", "computer_use"] }
         return features.flatMap { ["-c", "features.\($0)=false"] }
     }
 

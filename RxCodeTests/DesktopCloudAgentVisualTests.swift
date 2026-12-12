@@ -25,7 +25,8 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
         ], lastReceivedSeq: 2, in: group.id)
         let context = DesktopCloudConversationContext(
             conversation: group, contacts: directory.contacts, directory: directory, api: api,
-            onUpdate: { _ in }, onRefreshDirectory: {}, onRevoke: {}, onBack: {}
+            groupActions: .init(rename: {}, editMembers: {}, delete: {}),
+            onRefreshDirectory: {}, onRevoke: {}, onBack: {}
         )
         let appState = AppState(persistence: MockAppStatePersistence(), startBackgroundServices: false)
         appState.cloudProjects = [.init(id: "workspace", name: "Cloud Workspace")]
@@ -84,7 +85,8 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
         ], lastReceivedSeq: 2, in: direct.id)
         let directContext = DesktopCloudConversationContext(
             conversation: direct, contacts: directory.contacts, directory: directory, api: api,
-            onUpdate: { _ in }, onRefreshDirectory: {}, onRevoke: {}, onBack: {}
+            groupActions: .init(rename: {}, editMembers: {}, delete: {}),
+            onRefreshDirectory: {}, onRevoke: {}, onBack: {}
         )
         let chat = DesktopCloudConversationView(sidebarVisible: .constant(true), context: directContext)
             .environment(appState)
@@ -135,6 +137,12 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
         }
     }
 
+    func testGroupRenameSheet() async throws {
+        try await checkAgentSheet("macOS Rename Group", minimumSize: NSSize(width: 420, height: 300)) {
+            CloudGroupRenameSheet(name: "Release Group") { _ in }
+        }
+    }
+
     func testTeamShowsCloudContactsAndNewAgentUsesAFullHeightSheet() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [DesktopCloudAgentFixtureProtocol.self]
@@ -154,7 +162,9 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
         let content = AgentTeamOverview(
             sidebarVisible: .constant(true), onSelect: { _ in }, onNew: {},
             cloud: directory, onNewCloud: { presentation.isPresented = true }, onNewGroup: {}, onSignIn: {},
-            onSelectCloud: { _ in }, onEditCloud: { _ in }, onRetryAvatar: { _ in }, onSelectGroup: { _ in }
+            onSelectCloud: { _ in }, cloudAgent: { contact, api in contact.managedAgent(api: api) },
+            onRetryAvatar: { _ in }, onSelectGroup: { _ in }, localAgent: { $0.managedAgent() },
+            groupActions: { _ in .init(rename: {}, editMembers: {}, delete: {}) }
         )
         .environment(state)
         .environment(WindowState())
@@ -216,17 +226,18 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
                 page: Bindable(edits).page,
                 onNew: {},
                 onNewCloud: {},
+                onNewCloudGroup: {},
                 onGroup: { _ in },
-                onEdit: { edits.local = $0 },
-                onDelete: { _ in },
+                localAgent: { profile in profile.editableAgent { edits.local = profile } },
                 onRemoteAccess: {},
                 cloud: directory,
                 onSelectCloud: { selected in
                     XCTAssertEqual(selected.id, contact.id)
                     edits.page = .cloudConversation(selectedConversationID)
                 },
-                onEditCloud: { edits.cloud = $0 },
-                onRetryAvatar: { _ in }
+                cloudAgent: { contact, api in contact.editableAgent(api: api) { edits.cloud = contact } },
+                onRetryAvatar: { _ in },
+                groupActions: { _ in .init(rename: {}, editMembers: {}, delete: {}) }
             )
             .frame(width: 272)
             Rectangle().fill(ClaudeTheme.divider).frame(width: 1)
@@ -356,7 +367,8 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
         }
     }
 
-    private func checkAgentSheet(_ name: String, @ViewBuilder sheet: () -> some View) async throws {
+    private func checkAgentSheet(_ name: String, minimumSize: NSSize = NSSize(width: 540, height: 560),
+                                 @ViewBuilder sheet: () -> some View) async throws {
         let presentation = DesktopCloudAgentSheetState()
         let view = sheet()
         let content = Color.clear.frame(width: 1000, height: 800)
@@ -368,10 +380,11 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
             if let sheet = window.attachedSheet { window.endSheet(sheet) }
             window.close()
         }
-        try await checkSheet(in: window, presentation: presentation, named: name)
+        try await checkSheet(in: window, presentation: presentation, named: name, minimumSize: minimumSize)
     }
 
-    private func checkSheet(in window: NSWindow, presentation: DesktopCloudAgentSheetState, named name: String) async throws {
+    private func checkSheet(in window: NSWindow, presentation: DesktopCloudAgentSheetState, named name: String,
+                            minimumSize: NSSize = NSSize(width: 540, height: 560)) async throws {
         presentation.isPresented = true
         let deadline = ContinuousClock.now + .seconds(4)
         while window.attachedSheet == nil, ContinuousClock.now < deadline {
@@ -381,8 +394,8 @@ final class DesktopCloudAgentVisualTests: XCTestCase {
         let sheetContent = try XCTUnwrap(sheet.contentView)
         try await Task.sleep(for: .milliseconds(550))
         sheetContent.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThanOrEqual(sheet.contentLayoutRect.height, 560)
-        XCTAssertGreaterThanOrEqual(sheet.contentLayoutRect.width, 540)
+        XCTAssertGreaterThanOrEqual(sheet.contentLayoutRect.height, minimumSize.height)
+        XCTAssertGreaterThanOrEqual(sheet.contentLayoutRect.width, minimumSize.width)
         try attachScreenshot(of: sheetContent.superview ?? sheetContent, named: name)
     }
 

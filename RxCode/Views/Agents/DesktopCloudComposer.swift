@@ -22,13 +22,19 @@ struct DesktopCloudComposer<Transcript: View>: View {
     let waitingForSync: Bool
     let stopped: Bool
     let isBusy: Bool
-    let canSend: Bool
+    let conversationID: String
+    let allowsSending: Bool
+    private var canSend: Bool {
+        allowsSending && (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty)
+    }
     let send: () -> Void
     let upload: ([URL], Data?) -> Void
     @ViewBuilder var transcript: () -> Transcript
 
     @State private var mention: CloudAgentMention?
     @State private var focused = false
+    @State private var voice = ComposerVoiceSession()
+    @State private var focusTrigger: UUID?
     @State private var marked = false
     @State private var highlightedMention = 0
     @Environment(AppState.self) private var app
@@ -46,7 +52,9 @@ struct DesktopCloudComposer<Transcript: View>: View {
             composer
         }
         .task(id: projectSearch) { await loadMentionProjects() }
+        .onChange(of: conversationID) { voice.reset() }
         .onChange(of: accountID) {
+            voice.reset()
             draft.selectedProjects = []
             projectResults = nil
             mention = nil
@@ -160,7 +168,7 @@ struct DesktopCloudComposer<Transcript: View>: View {
 
                 DesktopChatInputField(
                     text: $draft.text, isFocused: $focused, hasMarkedText: $marked,
-                    focusTrigger: nil, placeholder: String(localized: "Type a message..."),
+                    focusTrigger: focusTrigger, placeholder: String(localized: "Type a message..."),
                     onReturn: { if !acceptMention(), canSend { send() } },
                     onUpArrow: { moveMention(-1) },
                     onDownArrow: { moveMention(1) },
@@ -204,10 +212,17 @@ struct DesktopCloudComposer<Transcript: View>: View {
                     .disabled(draft.attachments.count >= 10)
                     .help("Attach files or images (up to 10)")
                     Spacer()
-                    ClaudeSendButton(isEnabled: canSend, action: send)
-                        .keyboardShortcut(.return, modifiers: .command)
+                    if !canSend && !marked && allowsSending {
+                        DesktopVoiceButton(session: voice, draft: draft.text)
+                    } else {
+                        ClaudeSendButton(isEnabled: canSend, action: send)
+                            .keyboardShortcut(.return, modifiers: .command)
+                    }
                 }
                 .frame(height: 32)
+            }
+            .desktopVoiceInput(session: voice, text: $draft.text, canSend: allowsSending, onSend: send) {
+                focusTrigger = UUID()
             }
             .padding(.horizontal, 14)
             .padding(.top, 16)

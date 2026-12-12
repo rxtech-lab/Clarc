@@ -18,10 +18,12 @@ public struct BackendToolPolicy: Sendable, Equatable {
     public let role: AgentToolRole
     /// Provider-facing names withheld from the turn, such as `mcp__phone__call`.
     public let disallowedTools: [String]
+    public let allowsCodexComputerUse: Bool
 
-    public init(role: AgentToolRole = .direct, disallowedTools: [String] = []) {
+    public init(role: AgentToolRole = .direct, disallowedTools: [String] = [], allowsCodexComputerUse: Bool = false) {
         self.role = role
         self.disallowedTools = disallowedTools
+        self.allowsCodexComputerUse = allowsCodexComputerUse
     }
 
     public static let unrestricted = BackendToolPolicy()
@@ -39,25 +41,13 @@ public struct BackendToolPolicy: Sendable, Equatable {
     public static let mainAgentLocalTools = ["read", "glob", "grep", "list", "webfetch", "websearch", "todowrite", "question"]
 }
 
-extension AgentProvider {
-    /// Whether RxCode can hold this provider to the main agent's limits. ACP
-    /// clients run their own tools without telling RxCode first, and Flowcy has
-    /// no way to assign work, so both can only run helpers or ordinary chats.
-    public var supportsMainAgentRole: Bool {
-        switch self {
-        case .claudeCode, .codex, .localAgent: true
-        case .acp, .flowcy: false
-        }
-    }
-}
-
 /// Which of RxCode's own tools each role is offered. The same check runs again
 /// when a tool is called.
 public enum AgentToolRoles {
     /// Ways to reach the user directly. A helper reports to its main agent instead.
     public static let contactTools: Set<String> = Set([
         IDEToolRegistry.agentNotifyUserTool.name, IDEToolRegistry.callUserTool.name,
-        IDEToolRegistry.sendAttachmentTool.name, "ide__send_notification",
+        IDEToolRegistry.sendAttachmentTool.name, IDEToolRegistry.agentSendEmailTool.name, "ide__send_notification",
     ]).union(AgentMessagingTool.names)
 
     /// Tools only a turn doing assigned work can use.
@@ -69,7 +59,7 @@ public enum AgentToolRoles {
     static let mainAgentTools: Set<String> = [
         IDEToolRegistry.agentSpawnSubagentTool.name, IDEToolRegistry.agentJobsTool.name,
         IDEToolRegistry.agentScheduleTool.name, IDEToolRegistry.agentHooksTool.name,
-        IDEToolRegistry.agentRenameTool.name, IDEToolRegistry.agentContactTool.name,
+        IDEToolRegistry.agentRenameTool.name, IDEToolRegistry.agentContactTool.name, IDEToolRegistry.agentSendEmailTool.name,
     ]
 
     private static let conversationTools = mainAgentTools.union(AgentMessagingTool.names).union([

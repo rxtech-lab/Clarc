@@ -15,6 +15,7 @@ extension CodexAppServer {
         isEphemeral: Bool = false,
         mcpConfigOverrides: [String],
         toolRole: AgentToolRole = .direct,
+        allowsComputerUse: Bool = false,
         hasFallbackModel: Bool = false,
         permissionServer: PermissionServer,
         continuation: AsyncStream<StreamEvent>.Continuation
@@ -24,10 +25,15 @@ extension CodexAppServer {
         do {
             guard let binary = await findCodexBinary() else { throw CodexError.binaryNotFound }
             let hasIDEBridge = Self.includesIDEServer(mcpConfigOverrides)
+            let allowNativeComputerUse = allowsComputerUse && hasIDEBridge && !planMode && !isEphemeral
             let isolateMCP = hasIDEBridge || isEphemeral || mcpConfigOverrides.contains("plugins") || toolRole == .mainAgent
-            let isolation = isolateMCP ? try await mcpLaunchOverrides(binary: binary, cwd: cwd, overrides: mcpConfigOverrides) : []
+            let launchOverrides = mcpConfigOverrides + Self.toolRoleOverrides(toolRole, allowsComputerUse: allowNativeComputerUse)
+            let isolation = isolateMCP ? try await mcpLaunchOverrides(
+                binary: binary, cwd: cwd, overrides: launchOverrides, allowsComputerUse: allowNativeComputerUse,
+                computerUsePluginOnly: allowNativeComputerUse && toolRole == .mainAgent
+            ) : []
             try Task.checkCancellation()
-            let overrides = mcpConfigOverrides + isolation
+            let overrides = launchOverrides + isolation
             let reusable = toolRole == .mainAgent && !isEphemeral && !planMode
             let configuration = AgentConfiguration(
                 binary: binary, cwd: cwd, model: model, permissionMode: permissionMode,
@@ -36,7 +42,8 @@ extension CodexAppServer {
             let cached: AgentConnection?
             if reusable, let threadId {
                 cached = try await checkoutAgentConnection(streamId: streamId, threadId: threadId,
-                                                           configuration: configuration, hasIDEBridge: hasIDEBridge)
+                                                           configuration: configuration, hasIDEBridge: hasIDEBridge,
+                                                           allowsComputerUse: allowNativeComputerUse)
             } else {
                 if let threadId { await discardAgentConnection(threadId) }
                 cached = nil
@@ -74,7 +81,7 @@ extension CodexAppServer {
             var planItems: [TodoItem] = []
             var assistantTextBuffer = ""
             var rawLineCount = 0
-            var inventoryCheck = BridgedMCPInventory(requiresBridge: hasIDEBridge)
+            var inventoryCheck = BridgedMCPInventory(requiresBridge: hasIDEBridge, allowsComputerUse: allowNativeComputerUse)
 
             var threadConfig: [String: JSONValue]?
             var resumingThread = false
@@ -87,7 +94,15 @@ extension CodexAppServer {
                     ? threadStartParams(threadId: nil, cwd: cwd, permissionMode: permissionMode, planMode: planMode,
                                         ideInstructions: ideInstructions, isEphemeral: isEphemeral)
                     : threadParams(threadId: activeThreadId, cwd: cwd)
-                if toolRole == .mainAgent { params["sandbox"] = .string("read-only") }
+                if toolRole == .mainAgent {
+                    params["sandbox"] = .string("read-only")
+                    // RxCode already owns the chat transcript. Resume the native
+                    // session without serializing its full history back to us.
+                    if resumingThread { params["excludeTurns"] = .bool(true) }
+                }
+                if allowNativeComputerUse && permissionMode == .bypassPermissions {
+                    params["approvalPolicy"] = .string("on-request")
+                }
                 if let config { params["config"] = .object(config) }
                 try Self.writeJSONLine(Self.request(id: 2, method: method, params: params), to: stdin)
             }
@@ -97,6 +112,9 @@ extension CodexAppServer {
                                         model: model, permissionMode: permissionMode, planMode: planMode)
                 if isEphemeral { params["approvalPolicy"] = .string("never") }
                 if toolRole == .mainAgent { Self.restrictToMainAgent(&params) }
+                if allowNativeComputerUse && permissionMode == .bypassPermissions {
+                    params["approvalPolicy"] = .string("on-request")
+                }
                 try Self.writeJSONLine(Self.request(id: 3, method: "turn/start", params: params), to: stdin)
                 turnStarted = true
             }
@@ -210,6 +228,7 @@ extension CodexAppServer {
                             planMode: planMode,
                             toolRole: toolRole,
                             hasIDEBridge: hasIDEBridge && !isEphemeral,
+                            allowsComputerUse: allowNativeComputerUse,
                             permissionServer: permissionServer,
                             stdin: stdin
                         )
@@ -335,7 +354,10 @@ extension CodexAppServer {
         let error = params["turn"]?["error"] ?? params["error"]
         let detail = error?["additionalDetails"]?.stringValue
         let message = error?["message"]?.stringValue ?? error?.stringValue ?? params["message"]?.stringValue
-        let code = error?["codexErrorInfo"]?.stringValue
+        let info = error?["codexErrorInfo"]
+        // Connection and stream errors carry the HTTP status inside the variant.
+        let status = info?.objectValue?.values.compactMap { $0["httpStatusCode"]?.numberValue }.first
+        let code = info?.stringValue ?? status.flatMap { Int(exactly: $0) }.map { "HTTP \($0)" }
         let parts = [message, detail, code].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
@@ -484,6 +506,7 @@ extension CodexAppServer {
         planMode: Bool,
         toolRole: AgentToolRole = .direct,
         hasIDEBridge: Bool,
+        allowsComputerUse: Bool = false,
         permissionServer: PermissionServer,
         stdin: FileHandle
     ) async throws {
@@ -499,6 +522,7 @@ extension CodexAppServer {
                 // Bypass means no prompts. The read-only sandbox needs an approval
                 // policy that asks, so RxCode answers for its own server.
                 let server = Self.firstString(in: params, keys: ["serverName", "server_name", "server"])
+                if allowsComputerUse && server == Self.computerUseServerName { break }
                 let accepted = server == "rxcode-ide"
                 try Self.writeJSONLine(Self.response(id: requestId, result: [
                     "action": .string(accepted ? "accept" : "decline"), "content": accepted ? .object([:]) : .null, "_meta": .null,

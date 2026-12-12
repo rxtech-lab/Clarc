@@ -1,4 +1,5 @@
 import AppKit
+import RxCodeChatKit
 import RxCodeCore
 import SwiftUI
 
@@ -8,6 +9,7 @@ import SwiftUI
 struct InspectorWorkspaceLayout<Content: View>: View {
     @Environment(AppState.self) private var appState
     @Environment(WindowState.self) private var windowState
+    @Environment(ChatBridge.self) private var chatBridge
     @GestureState private var resizeTranslation: CGFloat = 0
     @State private var toolbarInset: CGFloat = 0
     let inspectorStarted: Bool
@@ -63,6 +65,8 @@ struct InspectorWorkspaceLayout<Content: View>: View {
             }
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: expanded)
         }
+        // This window has an inspector to host side chats.
+        .onAppear { chatBridge.supportsSideChat = true }
     }
 
     private func resizeHandle(savedWidth: CGFloat, maxWidth: CGFloat) -> some View {

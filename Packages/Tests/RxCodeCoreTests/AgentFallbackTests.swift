@@ -21,7 +21,7 @@ struct AgentFallbackTests {
     }
 
     @Test func availabilityErrorsOnly() {
-        for error in ["server_overloaded", "Rate limit reached", "HTTP 503", "Model not found", "Too many requests"] {
+        for error in ["server_overloaded", "Rate limit reached", "HTTP 429", "HTTP 503", "Model not found", "Too many requests"] {
             #expect(AgentFallback.isUnavailable(error))
         }
         for error in ["Cancelled", "Permission denied", "Authentication failed", "Approval timed out", "Tool failed"] {

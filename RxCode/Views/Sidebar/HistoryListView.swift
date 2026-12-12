@@ -472,6 +472,8 @@ struct HistoryListView: View {
         projectId: UUID?,
         showArchived: Bool
     ) -> [ChatSession.Summary] {
+        // Side chats belong to their main thread's inspector, not the thread list.
+        let summaries = summaries.filter { !$0.isSideChat }
         if let projectId {
             return summaries
                 .filter { $0.projectId == projectId && $0.isArchived == showArchived }

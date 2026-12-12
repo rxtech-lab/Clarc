@@ -11,10 +11,22 @@ struct DesktopCloudConversationContext {
     let contacts: [CloudAgentContact]
     let directory: DesktopCloudAgentDirectory
     let api: CloudAgentClient
-    let onUpdate: (CloudConversation) -> Void
+    let groupActions: DesktopCloudGroupActions
     let onRefreshDirectory: () async -> Void
     let onRevoke: () -> Void
     let onBack: () -> Void
+}
+
+struct DesktopCloudGroupActions: View {
+    let rename: () -> Void
+    let editMembers: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        Button("Rename Group…", systemImage: "pencil", action: rename)
+        Button("Edit Members…", systemImage: "person.2", action: editMembers)
+        Button("Delete Group…", systemImage: "trash", role: .destructive, action: delete)
+    }
 }
 
 struct DesktopCloudConversationView: View {
@@ -58,7 +70,6 @@ struct DesktopCloudConversationView: View {
     }
 
     private enum ConversationSheet: Identifiable {
-        case editMembers
         case editAgent(CloudAgentContact)
         case setup(CloudAgentContact)
         case memory(CloudAgentContact)
@@ -70,7 +81,6 @@ struct DesktopCloudConversationView: View {
 
         var id: String {
             switch self {
-            case .editMembers: "edit-members"
             case .setup(let c): "setup-\(c.id)"
             case .editAgent(let c): "edit-\(c.id)"
             case .memory(let c): "memory-\(c.id)"
@@ -111,10 +121,11 @@ struct DesktopCloudConversationView: View {
         guard !isGroup, let member = members.first else { return nil }
         return context.contacts.first { $0.id == member.memberId }
     }
+    private var allowsSending: Bool {
+        (isGroup || directContact?.allows(.chat) == true) && activity == nil
+    }
     private var canSend: Bool {
-        (isGroup || directContact?.allows(.chat) == true)
-            && activity == nil
-            && (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty)
+        allowsSending && (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty)
     }
 
     var body: some View {
@@ -130,7 +141,7 @@ struct DesktopCloudConversationView: View {
             DesktopCloudComposer(
                 draft: $draft, mentionMembers: mentionMembers, accountID: context.directory.accountID,
                 waitingForSync: acceptedSequence != nil, stopped: stopped, isBusy: activity != nil,
-                canSend: canSend, send: send, upload: upload
+                conversationID: context.conversation.id, allowsSending: allowsSending, send: send, upload: upload
             ) {
                 transcript(projection: projection)
             }
@@ -240,7 +251,8 @@ struct DesktopCloudConversationView: View {
                 if connection == .reconnecting { Text("Reconnecting…").font(.caption) }
                 if isGroup {
                     Menu {
-                        Button("Edit Members…", systemImage: "person.2") { activeSheet = .editMembers }
+                        context.groupActions
+                            .disabled(activity != nil)
                         Button("Clear All Messages…", systemImage: "trash", role: .destructive) { confirmsClear = true }
                     } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton)
@@ -268,8 +280,6 @@ struct DesktopCloudConversationView: View {
     @ViewBuilder
     private func sheetContent(_ sheet: ConversationSheet) -> some View {
         switch sheet {
-        case .editMembers:
-            DesktopCloudGroupEditor(contacts: context.contacts, api: context.api, group: conversation, onSaved: context.onUpdate)
         case .setup(let contact):
             CloudAgentSetupView(agent: contact, api: context.api, onUpdated: context.onRefreshDirectory)
         case .editAgent(let contact):

@@ -20,6 +20,7 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
     ]
     nonisolated(unsafe) private static var localMailboxes: [String: [String: String]] = [:]
     nonisolated(unsafe) private static var createdAgents: [[String: Any]] = []
+    nonisolated(unsafe) private static var testGroup: [String: Any]?
     nonisolated(unsafe) private static var tasks: [[String: Any]] = []
     nonisolated(unsafe) private static var stories: [[String: Any]] = []
     nonisolated(unsafe) private static var interruptedActivityReads = 0
@@ -73,11 +74,38 @@ final class CloudUITestProtocol: URLProtocol, @unchecked Sendable {
                 "memberType": "agent", "memberId": agent.slug, "name": agent.name,
                 "memberKey": "agent:\(agent.slug)", "role": "member", "slug": agent.slug, "status": "active"
             ] }
-            object = ["contacts": contacts + Self.createdAgents, "directConversations": [], "groups": [[
+            var groups: [[String: Any]] = [[
                 "id": "cloud-group-studio", "kind": "group", "title": "Studio Planning",
                 "members": members, "lastSeq": 2, "lastReadSeq": 0, "maxExchangeTurns": 6,
                 "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
-            ]]]
+            ]]
+            if let group = Self.testGroup { groups.append(group) }
+            object = ["contacts": contacts + Self.createdAgents, "directConversations": [], "groups": groups]
+        } else if path == "/api/v1/agent/cloud/conversations/groups", request.httpMethod == "POST" {
+            let body = requestBody()
+            let ids = body["agentIds"] as? [String] ?? []
+            let members = Self.agents.filter { ids.contains($0.slug) }.map { agent in [
+                "memberType": "agent", "memberId": agent.slug, "name": agent.name,
+                "memberKey": "agent:\(agent.slug)", "role": "member"
+            ] }
+            let group: [String: Any] = [
+                "id": "cloud-group-created", "kind": "group", "title": body["title"] as? String ?? "",
+                "members": members, "lastSeq": 0, "lastReadSeq": 0, "maxExchangeTurns": 6,
+                "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+            ]
+            Self.testGroup = group
+            object = ["conversation": group]
+        } else if path == "/api/v1/agent/cloud/conversations/cloud-group-created", var group = Self.testGroup {
+            if request.httpMethod == "DELETE" {
+                Self.testGroup = nil
+                object = ["id": "cloud-group-created", "deleted": true]
+            } else {
+                group["title"] = requestBody()["title"] as? String
+                Self.testGroup = group
+                object = ["conversation": group]
+            }
+        } else if path.hasPrefix("/api/v1/agent/cloud/conversations/cloud-group-created/") {
+            object = ["messages": [], "lastSeq": 0]
         } else if path.contains("/local-agents/"), path.hasSuffix("/mailbox") {
             if request.httpMethod == "POST" {
                 let name = requestBody()["localPart"] as? String ?? ""

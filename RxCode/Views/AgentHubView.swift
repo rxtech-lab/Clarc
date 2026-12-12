@@ -16,6 +16,8 @@ struct AgentHubView: View {
     @State private var page: AgentHubPage = .team
     @State private var draft: AgentProfile?
     @State private var deleting: AgentProfile?
+    @State private var archiving: CloudAgentContact?
+    @State private var deletingGroup: CloudConversation?
     @State private var showsRemoteAccess = false
     @State private var status: String?
     @State private var cloud = DesktopCloudAgentDirectory()
@@ -34,6 +36,8 @@ struct AgentHubView: View {
         case newAgent, newGroup, signIn
         case edit(CloudAgentContact)
         case setup(CloudAgentContact)
+        case renameGroup(CloudConversation)
+        case editGroupMembers(CloudConversation)
 
         var id: String {
             switch self {
@@ -42,6 +46,8 @@ struct AgentHubView: View {
             case .signIn: "sign-in"
             case .setup(let contact): "setup-\(contact.id)"
             case .edit(let contact): "edit-\(contact.id)"
+            case .renameGroup(let group): "rename-\(group.id)"
+            case .editGroupMembers(let group): "members-\(group.id)"
             }
         }
     }
@@ -57,20 +63,47 @@ struct AgentHubView: View {
     }
 
     var body: some View {
+        workspace
+            .confirmationDialog("Archive Agent?", isPresented: Binding(
+                get: { archiving != nil }, set: { if !$0 { archiving = nil } }
+            ), presenting: archiving) { contact in
+                Button("Archive Agent", role: .destructive) { archive(contact) }
+            }
+            .confirmationDialog("Delete Group?", isPresented: Binding(
+                get: { deletingGroup != nil }, set: { if !$0 { deletingGroup = nil } }
+            ), presenting: deletingGroup) { group in
+                Button("Delete Group", role: .destructive) { deleteGroup(group) }
+            } message: { _ in
+                Text("This permanently deletes the group and its message history.")
+            }
+            .alert("Cloud Agents", isPresented: Binding(
+                get: { cloudError != nil }, set: { if !$0 { cloudError = nil } }
+            )) {
+                Button("OK", role: .cancel) { cloudError = nil }
+            } message: {
+                Text(cloudError ?? "")
+            }
+            .overlay { if let message = status ?? cloud.status { PetActionStatusOverlay(message: message) } }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("agent-hub-view")
+    }
+
+    private var workspace: some View {
         HStack(spacing: 0) {
             if showsSidebar {
                 AgentHubSidebar(
                     page: selection,
                     onNew: newAgent,
                     onNewCloud: { cloudSheet = .newAgent },
+                    onNewCloudGroup: { cloudSheet = .newGroup },
                     onGroup: openProjectGroup,
-                    onEdit: { draft = $0 },
-                    onDelete: { deleting = $0 },
+                    localAgent: managedAgent,
                     onRemoteAccess: { showsRemoteAccess = true },
                     cloud: cloudAPI == nil ? nil : cloud,
                     onSelectCloud: openCloudConversation,
-                    onEditCloud: { cloudSheet = .edit($0) },
-                    onRetryAvatar: retryAvatar
+                    cloudAgent: managedAgent,
+                    onRetryAvatar: retryAvatar,
+                    groupActions: groupActions
                 )
                 .frame(width: 272)
                 .transition(.move(edge: .leading))
@@ -105,6 +138,8 @@ struct AgentHubView: View {
                 if case .cloudConversation = page { page = .team }
                 if cloudSheet?.id != "sign-in" { cloudSheet = nil }
                 cloudError = nil
+                archiving = nil
+                deletingGroup = nil
                 let account = cloudAccountID
                 cloud.setAccount(account, api: account.map(state.makeCloudAPI(accountID:)))
             }
@@ -144,16 +179,6 @@ struct AgentHubView: View {
         } message: { _ in
             Text("Its conversations stay in history and search.")
         }
-        .alert("Cloud Agents", isPresented: Binding(
-            get: { cloudError != nil }, set: { if !$0 { cloudError = nil } }
-        )) {
-            Button("OK", role: .cancel) { cloudError = nil }
-        } message: {
-            Text(cloudError ?? "")
-        }
-        .overlay { if let message = status ?? cloud.status { PetActionStatusOverlay(message: message) } }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("agent-hub-view")
     }
 
     @ViewBuilder
@@ -182,10 +207,11 @@ struct AgentHubView: View {
                 onNewGroup: { cloudSheet = .newGroup },
                 onSignIn: { cloudSheet = .signIn },
                 onSelectCloud: openCloudConversation,
-                onEditCloud: { cloudSheet = .edit($0) },
+                cloudAgent: managedAgent,
                 onRetryAvatar: retryAvatar,
                 onSelectGroup: { selectPage(.cloudConversation($0.id)) },
-                onEditLocal: { draft = $0 }
+                localAgent: managedAgent,
+                groupActions: groupActions
             )
         case .cloudConversation(let id):
             if let api = cloudAPI, let conversation = cloud.conversation(id) {
@@ -196,14 +222,13 @@ struct AgentHubView: View {
                         contacts: cloud.contacts,
                         directory: cloud,
                         api: api,
-                        onUpdate: { [account = cloudAccountID] conversation in
-                            if cloudAccountID == account { cloud.replace(conversation) }
-                        },
+                        groupActions: groupActions(conversation),
                         onRefreshDirectory: { [account = cloudAccountID] in
                             if cloudAccountID == account { await cloud.refresh() }
                         },
                         onRevoke: { [account = cloudAccountID] in
-                            if cloudAccountID == account { cloud.removeConversation(id) }
+                            guard cloudAccountID == account else { return }
+                            removeCloudConversation(id)
                         },
                         onBack: { selectPage(.team) }
                     )
@@ -269,10 +294,81 @@ struct AgentHubView: View {
                     cloud.replace(group)
                     selectPage(.cloudConversation(group.id))
                 }
+            case .renameGroup(let group):
+                CloudGroupRenameSheet(name: group.title ?? "") { [account = cloudAccountID] title in
+                    let updated = try await api.renameGroup(conversationId: group.id, title: title)
+                    if cloudAccountID == account { cloud.replace(updated) }
+                }
+            case .editGroupMembers(let group):
+                DesktopCloudGroupEditor(contacts: cloud.contacts, api: api, group: group) { [account = cloudAccountID] updated in
+                    if cloudAccountID == account { cloud.replace(updated) }
+                }
             case .signIn:
                 EmptyView()
             }
         }
+    }
+
+    private func managedAgent(_ agent: AgentProfile) -> LocalAgent {
+        var operations = AgentOperations()
+        operations.register(.chat) { selectPage(.agent(agent.id)) }
+        operations.register(.editAgent) { draft = agent }
+        operations.register(.deleteAgent) { deleting = agent }
+        return agent.managedAgent(operations: operations)
+    }
+
+    private func managedAgent(_ contact: CloudAgentContact, api: CloudAgentClient) -> CloudAgent {
+        var operations = AgentOperations()
+        operations.register(.chat) { openCloudConversation(contact) }
+        operations.register(.editAgent) { cloudSheet = .edit(contact) }
+        operations.register(.archiveAgent, enabled: status == nil) { archiving = contact }
+        return contact.managedAgent(api: api, operations: operations)
+    }
+
+    private func groupActions(_ group: CloudConversation) -> DesktopCloudGroupActions {
+        DesktopCloudGroupActions(
+            rename: { cloudSheet = .renameGroup(group) },
+            editMembers: { cloudSheet = .editGroupMembers(group) },
+            delete: { deletingGroup = group }
+        )
+    }
+
+    private func archive(_ contact: CloudAgentContact) {
+        guard let api = cloudAPI, contact.allows(.archiveAgent), status == nil else { return }
+        let account = cloudAccountID
+        status = String(localized: "Archiving agent…")
+        Task {
+            defer { status = nil }
+            do {
+                try await api.deleteAgent(agentId: contact.id)
+                guard cloudAccountID == account else { return }
+                if let conversation = cloud.existingDirectConversation(for: contact),
+                   page == .cloudConversation(conversation.id) { selectPage(.team) }
+                await cloud.refresh()
+            } catch {
+                if cloudAccountID == account { cloudError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func deleteGroup(_ group: CloudConversation) {
+        guard let api = cloudAPI, status == nil else { return }
+        let account = cloudAccountID
+        status = String(localized: "Deleting group…")
+        Task {
+            defer { status = nil }
+            do {
+                try await api.deleteGroup(conversationId: group.id)
+                if cloudAccountID == account { removeCloudConversation(group.id) }
+            } catch {
+                if cloudAccountID == account { cloudError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func removeCloudConversation(_ id: String) {
+        cloud.removeConversation(id)
+        if page == .cloudConversation(id) { selectPage(.team) }
     }
 
     private func openProjectGroup(_ group: ProjectGroup?) {

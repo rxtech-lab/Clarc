@@ -233,6 +233,42 @@ extension FlowcyAgentState {
         return group
     }
 
+    func renameCloudGroup(_ conversationID: String, title: String) async throws {
+        let updated = try await manageCloudAgent {
+            try await $0.renameGroup(conversationId: conversationID, title: title)
+        }
+        invalidateDirectoryRead()
+        if let index = cloudGroups.firstIndex(where: { $0.id == updated.id }) {
+            cloudGroups[index] = updated
+        } else {
+            cloudGroups.insert(updated, at: 0)
+        }
+        await saveCloudDirectory()
+    }
+
+    func deleteCloudGroup(_ id: String) async throws {
+        try await manageCloudAgent { try await $0.deleteGroup(conversationId: id) }
+        invalidateDirectoryRead()
+        cloudGroups.removeAll { $0.id == id }
+        unsubscribeCloudConversation(id)
+        cloudSendTasks.removeValue(forKey: id)?.task.cancel()
+        pendingCloudSends.removeValue(forKey: id)
+        cloudMessages.removeValue(forKey: id)
+        lastReceivedSeq.removeValue(forKey: id)
+        cloudTypingConversations.remove(id)
+        cloudStoppedConversations.remove(id)
+        let account = activeAccountID
+        await saveCloudDirectory()
+        if let account { await cloudCache.removeConversation(accountID: account, conversationId: id) }
+    }
+
+    private func saveCloudDirectory() async {
+        guard let account = activeAccountID else { return }
+        let directory = CloudContactsPayload(contacts: cloudContacts, groups: cloudGroups,
+                                             directConversations: cloudDirectConversations)
+        await cloudCache.saveDirectory(directory, accountID: account)
+    }
+
     func directConversation(for contact: CloudAgentContact) -> CloudConversation? {
         cloudDirectConversations.first {
             $0.id == contact.directConversationId || $0.members.contains {

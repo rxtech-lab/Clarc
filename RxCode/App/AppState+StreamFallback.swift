@@ -27,16 +27,7 @@ extension AppState {
         assistantMessageID: UUID? = nil,
         window: WindowState
     ) async {
-        let owner = agentOwning(projectId: projectId)
-        let models: [AgentModel]
-        if let owner, owner.agent.fallbackModels?.isEmpty == false {
-            let role = agentToolRole(forSession: internalSessionKey, turnID: streamId)
-            models = owner.agent.orderedFallbacks(after: agentProvider, model: model).filter {
-                role != .mainAgent || $0.provider.supportsMainAgentRole
-            }
-        } else {
-            models = []
-        }
+        let models = agentOwning(projectId: projectId)?.agent.orderedFallbacks(after: agentProvider, model: model) ?? []
         // Keep one logical turn, job, user bubble and completion across provider attempts.
         // Follow-ups wait in the existing queue while a request can still be replayed.
         if !models.isEmpty { agentFallbackTurns.insert(streamId) }

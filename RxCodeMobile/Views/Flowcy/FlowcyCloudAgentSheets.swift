@@ -163,6 +163,7 @@ struct FlowcyNewCloudGroupSheet: View {
                             FlowcyCloudContactRow(contact: contact)
                         }
                         .disabled(selection.count >= 20 && !selection.contains(contact.id))
+                        .accessibilityIdentifier("new-cloud-group-agent-\(contact.id)")
                     }
                 }
             }

@@ -508,7 +508,8 @@ extension AppState {
         model: String?,
         hasIDETools: Bool,
         resumesNativeSession: Bool = true,
-        forVoiceCall: Bool = false
+        forVoiceCall: Bool = false,
+        allowsCodexComputerUse: Bool = false
     ) -> String {
         guard let owner = agentOwning(projectId: projectId) else { return "" }
         registerAgentSession(sessionKey, projectId: projectId)
@@ -541,7 +542,8 @@ extension AppState {
             toolRole: agentToolRole(forSession: sessionKey),
             // Teammate requests have no continuity and go to another agent.
             chatsWithUser: continuity != nil,
-            forVoiceCall: forVoiceCall
+            forVoiceCall: forVoiceCall,
+            allowsCodexComputerUse: allowsCodexComputerUse
         )
         // A schedule or a previous voice session may have made this call.
         // Its message is absent from the conversation's text history.
@@ -696,7 +698,6 @@ enum AgentHubError: LocalizedError {
     case workerThreadDeleted
     case workerThreadArchived
     case workerProjectRemoved
-    case mainAgentProvider(AgentProvider)
     case emptyMessage
     case emptyMemory
     case contactSelf
@@ -715,8 +716,6 @@ enum AgentHubError: LocalizedError {
         case .workerThreadDeleted: String(localized: "The helper’s thread was deleted.")
         case .workerThreadArchived: String(localized: "The helper’s thread was archived.")
         case .workerProjectRemoved: String(localized: "The helper’s project was removed from RxCode.")
-        case .mainAgentProvider(let provider):
-            String(localized: "\(provider.displayNameText) can’t be limited to talking and assigning work, so it can’t run an agent’s conversation. Edit the agent and choose a Claude, Codex or local model. \(provider.displayNameText) can still run its helpers.")
         case .emptyMessage: String(localized: "Write a message first.")
         case .emptyMemory: String(localized: "A memory note can't be empty.")
         case .contactSelf: String(localized: "An agent can't send a request to itself.")

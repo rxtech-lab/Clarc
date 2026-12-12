@@ -467,23 +467,24 @@ struct AgentHubModelTests {
 }
 
 extension AgentHubModelTests {
-    @Test("a batch survives restart and closes at the earlier of two seconds idle and eight seconds total")
+    @Test("a batch survives restart and closes after 350 ms idle or 1.5 seconds total")
     func intakeDeadline() throws {
         let start = Date(timeIntervalSince1970: 1000)
-        func message(_ second: Int) -> AgentMessageBatch.Message {
-            .init(id: UUID(), prompt: "Message \(second)", text: "Message \(second)", receivedAt: start.addingTimeInterval(Double(second)))
+        func message(_ second: TimeInterval) -> AgentMessageBatch.Message {
+            .init(id: UUID(), prompt: "Message \(second)", text: "Message \(second)", receivedAt: start.addingTimeInterval(second))
         }
         var batch = AgentMessageBatch(agentId: UUID(), sessionId: "main", first: message(0))
-        let atQuietDeadline = batch.append(message(2))
+        #expect(batch.cutoff == start.addingTimeInterval(0.35))
+        let atQuietDeadline = batch.append(message(0.35))
         #expect(!atQuietDeadline)
-        for second in 1...7 {
-            let appended = batch.append(message(second))
+        for index in 1...5 {
+            let appended = batch.append(message(Double(index) * 0.25))
             #expect(appended)
         }
         let restored = try JSONDecoder().decode(AgentMessageBatch.self, from: JSONEncoder().encode(batch))
         #expect(restored.messages.map(\.id) == batch.messages.map(\.id))
-        #expect(restored.cutoff == start.addingTimeInterval(8))
-        let atMaximumDelay = batch.append(message(8))
+        #expect(restored.cutoff == start.addingTimeInterval(1.5))
+        let atMaximumDelay = batch.append(message(1.5))
         #expect(!atMaximumDelay)
     }
 }

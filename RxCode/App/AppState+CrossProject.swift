@@ -258,7 +258,10 @@ extension AppState {
 
                 if retryAllowed, AgentFallback.startedWork(event) {
                     retryAllowed = false
-                    if !isFallback { agentFallbackTurns.remove(streamId) }
+                    if !isFallback {
+                        agentFallbackTurns.remove(streamId)
+                        if promptAccepted { retryChatDuringReport(streamId) }
+                    }
                 }
                 defer { scheduleTurnCheckpoint(sessionID: sessionKey, streamID: streamId) }
                 switch event {

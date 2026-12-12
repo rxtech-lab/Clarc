@@ -587,6 +587,9 @@
     "Needs Your Approval" : {
 
     },
+    "New Tab" : {
+
+    },
     "Next check at %@" : {
 
     },
@@ -853,6 +856,9 @@
 
     },
     "Show profile for %@" : {
+
+    },
+    "Side Chat" : {
 
     },
     "Sign in and refresh the project to load its team members." : {

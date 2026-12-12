@@ -1153,6 +1153,12 @@
     "Ask again with these options" : {
 
     },
+    "Ask in Chat" : {
+
+    },
+    "Ask in Side Chat" : {
+
+    },
     "Aspect Ratio" : {
 
     },
@@ -2221,6 +2227,9 @@
           }
         }
       }
+    },
+    "Couldn’t Rename Group" : {
+
     },
     "Couldn’t Save Address" : {
 
@@ -3571,9 +3580,6 @@
 
     },
     "Height: %lld px" : {
-
-    },
-    "Helpers only" : {
 
     },
     "Hidden Views" : {
@@ -5716,6 +5722,12 @@
     "Remove reference %lld" : {
 
     },
+    "Remove Selection" : {
+
+    },
+    "Rename Group" : {
+
+    },
     "Rename session" : {
       "localizations" : {
         "en" : {
@@ -5737,6 +5749,9 @@
           }
         }
       }
+    },
+    "Renaming group…" : {
+
     },
     "Repeat execution (e.g. /loop 5m /foo)" : {
       "localizations" : {
@@ -6332,6 +6347,12 @@
           }
         }
       }
+    },
+    "Selection" : {
+
+    },
+    "Selection: %@" : {
+
     },
     "Send" : {
       "localizations" : {
