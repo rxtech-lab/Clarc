@@ -242,6 +242,25 @@ struct AgentHubModelTests {
         #expect(!subagent.contains("# How you write"))
     }
 
+    @Test("voice replies use agent tools without text delivery instructions")
+    func voiceTools() {
+        for provider in [AgentProvider.codex, .claudeCode, .localAgent] {
+            let voice = AgentPromptBuilder.context(
+                agent: AgentProfile(name: "Atlas"), role: .conversation, memory: [], jobs: [], schedules: [],
+                provider: provider, model: nil, hasIDETools: true, hasPairedPhone: true, canCallPhone: true,
+                forVoiceCall: true
+            )
+            let prefix = provider == .claudeCode ? "mcp__rxcode-ide__" : ""
+            #expect(voice.contains("\(prefix)ide__agent_schedule with action=create"))
+            #expect(voice.contains("run_at") && voice.contains("cron"))
+            #expect(voice.contains("\(prefix)ide__agent_memory with action=add"))
+            #expect(voice.contains("kind=note"))
+            #expect(!voice.contains("ide__agent_send_text"))
+            #expect(!voice.contains("ide__call_user"))
+            #expect(!voice.contains("plain reply text is private"))
+        }
+    }
+
     @Test("the call tool is described only when the conversation can ring a phone")
     func callTool() {
         let agent = AgentProfile(name: "Atlas")

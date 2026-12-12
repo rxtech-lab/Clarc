@@ -1,8 +1,15 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import Foundation
 import Intents
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 import UserNotifications
+import os
+
+private let notificationLogger = Logger(subsystem: "app.rxlab.rxcode", category: "AgentNotification")
 
 public extension AlertPlaintext {
     /// Applies the sender's artwork using the system's communication notification layout.
@@ -31,10 +38,18 @@ public extension UNNotificationContent {
     }
 }
 
-private extension NotificationAgentAvatar {
+public extension NotificationAgentAvatar {
     @MainActor
     func applying(to content: UNNotificationContent, agentID: String, conversationID: String) async -> UNNotificationContent {
-        guard let png = UIImage(data: webP)?.pngData() else { return content }
+        #if os(iOS)
+        let image = UIImage(data: webP)?.pngData()
+        #else
+        let image = NSBitmapImageRep(data: webP)?.representation(using: .png, properties: [:])
+        #endif
+        guard let png = image else {
+            notificationLogger.error("Unable to decode notification avatar")
+            return content
+        }
         let sender = INPerson(
             personHandle: INPersonHandle(value: agentID, type: .unknown),
             nameComponents: nil,
@@ -56,6 +71,7 @@ private extension NotificationAgentAvatar {
             try await interaction.donate()
             return try content.updating(from: intent)
         } catch {
+            notificationLogger.error("Unable to apply notification avatar: \(error.localizedDescription, privacy: .private)")
             return content
         }
     }

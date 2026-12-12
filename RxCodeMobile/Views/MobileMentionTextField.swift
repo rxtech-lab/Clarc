@@ -17,6 +17,7 @@ struct MobileMentionTextField: View {
     @Binding var text: String
     @Binding var selection: TextSelection?
     var mentions: [ProjectMentionSelection] = []
+    var agentNames: [String] = []
     @Binding var isFocused: Bool
     let accessibilityIdentifier: String
     var historyAction: MobileComposerHistoryAction? = nil
@@ -27,6 +28,7 @@ struct MobileMentionTextField: View {
             text: $text,
             selection: $selection,
             mentions: mentions,
+            agentNames: agentNames,
             isFocused: $isFocused,
             maxLines: verticalSizeClass == .compact ? 3 : 6,
             placeholder: placeholder,
@@ -51,6 +53,7 @@ private struct MobileMentionTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var selection: TextSelection?
     let mentions: [ProjectMentionSelection]
+    let agentNames: [String]
     @Binding var isFocused: Bool
     let maxLines: Int
     let placeholder: String
@@ -93,7 +96,7 @@ private struct MobileMentionTextView: UIViewRepresentable {
             uiView.text = text
             needsStyling = true
         }
-        let ranges = Self.mentionRanges(mentions, in: uiView.text ?? "")
+        let ranges = mentionRanges(in: uiView.text ?? "")
         if uiView.mentionRanges != ranges {
             uiView.mentionRanges = ranges
             needsStyling = true
@@ -137,9 +140,9 @@ private struct MobileMentionTextView: UIViewRepresentable {
     }
 
     /// UTF-16 ranges of tracked mentions whose `@name` token is still intact in `text`.
-    static func mentionRanges(_ mentions: [ProjectMentionSelection], in text: String) -> [NSRange] {
+    func mentionRanges(in text: String) -> [NSRange] {
         let string = text as NSString
-        return mentions.compactMap { mention in
+        let projects: [NSRange] = mentions.compactMap { mention in
             guard let location = mention.utf16Location else { return nil }
             let token = "@" + mention.name
             let range = NSRange(location: location, length: (token as NSString).length)
@@ -147,6 +150,9 @@ private struct MobileMentionTextView: UIViewRepresentable {
                   string.substring(with: range).caseInsensitiveCompare(token) == .orderedSame else { return nil }
             return range
         }
+        guard !agentNames.isEmpty else { return projects }
+        let agents = MCPServerMentions(names: agentNames, chatMentions: true).ranges(in: text)
+        return projects + agents.filter { agent in !projects.contains { NSIntersectionRange(agent, $0).length > 0 } }
     }
 
     static func nsRange(_ selection: TextSelection?, in text: String) -> NSRange? {
@@ -181,7 +187,7 @@ private struct MobileMentionTextView: UIViewRepresentable {
             if parent.text != current { parent.text = current }
             publishSelection(of: textView)
             if let chipView = textView as? MentionChipTextView {
-                chipView.mentionRanges = MobileMentionTextView.mentionRanges(parent.mentions, in: current)
+                chipView.mentionRanges = parent.mentionRanges(in: current)
                 chipView.applyStyling()
             }
         }
@@ -324,6 +330,10 @@ final class MentionChipTextView: UITextView {
         storage.setAttributes(Self.baseAttributes, range: NSRange(location: 0, length: length))
         for range in mentionRanges where NSMaxRange(range) <= length {
             storage.addAttributes([.font: Self.chipFont, .foregroundColor: tintColor as Any], range: range)
+            let end = NSMaxRange(range)
+            if end < length, (storage.string as NSString).character(at: end) == 32 {
+                storage.addAttribute(.kern, value: 5, range: NSRange(location: end, length: 1))
+            }
         }
         storage.endEditing()
         if selectedRange != selected, NSMaxRange(selected) <= length { selectedRange = selected }
@@ -345,12 +355,13 @@ final class MentionChipTextView: UITextView {
         let fill = tintColor.withAlphaComponent(0.16).resolvedColor(with: traitCollection).cgColor
         for (chip, range) in zip(chipLayers, ranges) {
             let path = UIBezierPath()
-            if let start = position(from: beginningOfDocument, offset: range.location),
-               let end = position(from: start, offset: range.length),
-               let textRange = textRange(from: start, to: end) {
-                for rect in selectionRects(for: textRange).map(\.rect) where rect.width > 0 && rect.height > 0 {
-                    path.append(UIBezierPath(roundedRect: rect.insetBy(dx: -3, dy: 0), cornerRadius: 6))
-                }
+            // Selection rects extend to the margin at soft wraps. Bound each line to the actual glyphs.
+            let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, line, _ in
+                let part = NSIntersectionRange(glyphs, line)
+                let bounds = self.layoutManager.boundingRect(forGlyphRange: part, in: self.textContainer)
+                let rect = CGRect(x: bounds.minX, y: used.minY, width: bounds.width, height: used.height)
+                path.append(UIBezierPath(roundedRect: rect.insetBy(dx: -2, dy: 0), cornerRadius: 5))
             }
             chip.path = path.cgPath
             chip.fillColor = fill

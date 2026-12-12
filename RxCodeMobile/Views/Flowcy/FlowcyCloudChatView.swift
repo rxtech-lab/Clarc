@@ -11,6 +11,9 @@ struct FlowcyCloudChatView: View {
 
     let conversation: CloudConversation
 
+    @Environment(MobileCloudState.self) private var cloud
+    @State private var projects: [ProjectMentionSelection] = []
+    private var mentionMembers: [CloudConversationMember] { conversation.mentionMembers(contacts: agent.cloudContacts) }
     @State private var prompt = ""
     @State private var draft = MobileAgentAttachmentDraft()
     @Environment(\.openURL) private var openURL
@@ -33,6 +36,9 @@ struct FlowcyCloudChatView: View {
 
     private var messages: [CloudMessage] { agent.cloudMessages[conversation.id] ?? [] }
     private var pending: FlowcyCloudPendingSend? { agent.pendingCloudSends[conversation.id] }
+    private var livePoses: [String: String] {
+        agent.activeCloudConversationID == conversation.id ? agent.cloudAgentPoses : [:]
+    }
     private var isTyping: Bool {
         agent.cloudTypingConversations.contains(conversation.id)
             && !agent.cloudStoppedConversations.contains(conversation.id)
@@ -64,7 +70,8 @@ struct FlowcyCloudChatView: View {
                 } else { startSession(feature, for: contact) }
             }
         }
-        return contact.managedAgent(api: agent.cloudTransport as? CloudAgentClient, operations: ops)
+        return contact.managedAgent(api: agent.cloudTransport as? CloudAgentClient, operations: ops,
+                                    livePose: livePoses[contact.id])
     }
 
     private func startSession(_ feature: CloudAgentClient.LiveFeature, for contact: CloudAgentContact) {
@@ -112,6 +119,21 @@ struct FlowcyCloudChatView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if connection != .revoked { composerBar }
         }
+        .environment(\.cloudMentionNames, CloudChatMentions.names(members: mentionMembers, messages: messages))
+        .onChange(of: cloud.projectSearchAccountID) { projects = [] }
+        .overlayPreferenceValue(MobileAgentMentionPreference.self) { suggestions in
+            if let suggestions {
+                GeometryReader { proxy in
+                    let available = proxy[suggestions.bounds].minY
+                    if available > 0 {
+                        AgentMentionMenu(matches: suggestions.matches, onSelect: suggestions.select)
+                            .frame(maxWidth: 480)
+                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity, minHeight: available, maxHeight: available, alignment: .bottom)
+                    }
+                }
+            }
+        }
         .navigationTitle(contact == nil ? conversation.mobileTitle : "")
         .navigationBarBackButtonHidden(contact != nil)
         .navigationBarTitleDisplayMode(.inline)
@@ -124,7 +146,13 @@ struct FlowcyCloudChatView: View {
             }
             if let contact {
                 ToolbarItem(placement: .topBarLeading) {
-                    MobileAgentTitleButton(name: contact.name, onOpen: { dismiss() }) {
+                    MobileAgentBackButton {
+                        MobileHaptics.buttonTap()
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    MobileAgentTitleButton(name: contact.name, onOpen: { showingActions = true }) {
                         AgentManagementUI.AgentAvatarView(avatar: managed(contact).avatar,
                                                           activity: isTyping ? .working : .idle, size: 40)
                             .clipShape(Circle())
@@ -136,14 +164,14 @@ struct FlowcyCloudChatView: View {
                         Button("Voice Chat", systemImage: "phone", action: managed(contact).startVoiceChat)
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Agent actions", systemImage: "ellipsis") {
-                        MobileHaptics.buttonTap()
-                        showingActions = true
-                    }
-                    .accessibilityIdentifier("agent-actions-menu")
-                }
             } else if conversation.kind == "group" {
+                if livePoses.values.contains(where: { $0 != "idle" }) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        CloudGroupActivityAvatars(contacts: agent.cloudContacts, poses: livePoses,
+                                                  api: agent.cloudTransport as? CloudAgentClient)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Clear All Messages…", systemImage: "trash", role: .destructive) {
@@ -229,6 +257,8 @@ struct FlowcyCloudChatView: View {
             }
         }
         .environment(\.isAgentConversation, true)
+        .cloudGroupAvatars(contacts: conversation.kind == "group" ? agent.cloudContacts : [],
+                           api: agent.cloudTransport as? CloudAgentClient)
         .environment(\.agentConversationActions, conversationActions(projection: projection))
         .environment(\.openAgentAttachment, { info in
             guard let attachment = projection.attachmentByPath[info.path] else { return }
@@ -358,7 +388,8 @@ struct FlowcyCloudChatView: View {
                 text: $prompt, isStreaming: false, onSend: { _ in sendPrompt() }, onStop: {},
                 canSendWithoutText: !draft.files.isEmpty, clearsTextOnSend: false,
                 attachmentDraft: draft,
-                groupMembers: conversation.kind == "group" ? conversation.agentMembers : [],
+                projectSearchAccountID: cloud.projectSearchAccountID,
+                selectedProjectMentions: $projects, cloudMembers: mentionMembers,
                 sendEnabled: canSend, fieldIdentifier: "flowcy-agent-composer", sendIdentifier: "flowcy-agent-send"
             )
         }
@@ -367,16 +398,18 @@ struct FlowcyCloudChatView: View {
 
     private func sendPrompt() {
         guard canSend else { return }
-        let mentions = conversation.kind == "group" ? conversation.agentMembers.filter { $0.isMentioned(in: prompt) }.map(\.memberId) : []
+        let mentions = CloudChatMentions(text: prompt, members: mentionMembers, projects: projects,
+                                         accountID: cloud.projectSearchAccountID)
         guard agent.sendCloudMessage(
             prompt,
             files: draft.files,
-            mentionedAgentIDs: mentions,
+            mentionedAgentIDs: mentions.agentIDs, projects: mentions.projects,
             replyToMessageID: replyToMessageID,
             replyQuote: replyQuote,
             in: conversation.id
         ) else { return }
         prompt = ""
+        projects = []
         draft.files.removeAll()
         replyQuote = nil
         replyToMessageID = nil
@@ -475,6 +508,9 @@ private struct CloudAgentActionsSheet: View {
         } destination: { feature in
             if feature == .events, let api = state.cloudTransport as? CloudAgentClient {
                 CloudAgentEventsView(agent: contact, api: api)
+            } else if feature == .mcp, let api = state.cloudTransport as? CloudAgentClient {
+                CloudToolsMarketplace(agent: state.cloudContacts.first { $0.id == contact.id } ?? contact,
+                                      api: api, onUpdated: state.loadCloudDirectory)
             } else {
                 CloudAgentResourcePage(contact: contact, feature: feature)
             }
@@ -548,10 +584,6 @@ private struct CloudAgentResourcePage: View {
                 case .email:
                     return try await api.emails(agentId: id).map {
                         Entry(id: $0.id, title: $0.subject, detail: $0.textBody ?? $0.status)
-                    }
-                case .mcp:
-                    return try await api.mcpGrants(agentId: id).map {
-                        Entry(id: $0.id, title: $0.entry.title, detail: $0.connection.label + " · " + $0.connection.status)
                     }
                 default: throw CloudAgentClientError.invalidResponse
                 }

@@ -1168,9 +1168,6 @@
         }
       }
     },
-    "Agent actions" : {
-
-    },
     "Agent Clients" : {
       "localizations" : {
         "en" : {
@@ -1255,6 +1252,9 @@
       }
     },
     "Agent sessions in this billing period." : {
+
+    },
+    "Agent settings" : {
 
     },
     "Agent Spend" : {
@@ -1398,6 +1398,9 @@
 
     },
     "Allowances for automation and release tools." : {
+
+    },
+    "Animation frame" : {
 
     },
     "Another call is already in progress on your Mac." : {
@@ -1854,7 +1857,16 @@
     "Avatar" : {
 
     },
+    "Avatar Studio" : {
+
+    },
     "Awaiting the Draft" : {
+
+    },
+    "Back to Agents" : {
+
+    },
+    "Backdrop" : {
 
     },
     "Bash" : {
@@ -2300,6 +2312,9 @@
     "Channel" : {
 
     },
+    "Character description (optional)" : {
+
+    },
     "Chat Access Removed" : {
 
     },
@@ -2402,6 +2417,9 @@
     "Choose Scan CI Updates from the repository's actions menu to run the first scan." : {
 
     },
+    "Choose the events each local or cloud agent follows." : {
+
+    },
     "Choose the root or each child project to include in dependency updates." : {
 
     },
@@ -2426,9 +2444,6 @@
           }
         }
       }
-    },
-    "Choose what each of your Mac's agents hears about, such as a task moving to Done." : {
-
     },
     "Choose Workflow" : {
 
@@ -3605,9 +3620,6 @@
     "Create a webhook to receive Flowcy events." : {
 
     },
-    "Create an agent in the Agent tab to choose the events it follows." : {
-
-    },
     "Create an agent to start a conversation." : {
 
     },
@@ -3870,6 +3882,9 @@
           }
         }
       }
+    },
+    "Current" : {
+
     },
     "Current branch" : {
       "localizations" : {
@@ -4537,6 +4552,9 @@
         }
       }
     },
+    "Describe the character, outfit and style" : {
+
+    },
     "Describe what to build…" : {
       "localizations" : {
         "en" : {
@@ -4587,6 +4605,12 @@
           }
         }
       }
+    },
+    "Designer" : {
+
+    },
+    "Desk" : {
+
     },
     "Desktop Behavior" : {
       "localizations" : {
@@ -6143,6 +6167,9 @@
         }
       }
     },
+    "Flip" : {
+
+    },
     "Flowcy" : {
       "localizations" : {
         "ko" : {
@@ -6350,10 +6377,16 @@
     "Generate" : {
 
     },
-    "Generate Portrait" : {
+    "Generate Live2D Avatar" : {
 
     },
     "Generating draft…" : {
+
+    },
+    "Generation History" : {
+
+    },
+    "Generation Models" : {
 
     },
     "ghp_… or github_pat_…" : {
@@ -6486,6 +6519,9 @@
 
     },
     "Graph Memory" : {
+
+    },
+    "Group actions" : {
 
     },
     "Group Chats" : {
@@ -6636,6 +6672,9 @@
       }
     },
     "Idle" : {
+
+    },
+    "Image Model" : {
 
     },
     "Images" : {
@@ -7155,6 +7194,9 @@
         }
       }
     },
+    "Live Generation" : {
+
+    },
     "Live plan" : {
 
     },
@@ -7178,6 +7220,9 @@
 
     },
     "Loading agent usage…" : {
+
+    },
+    "Loading avatar…" : {
 
     },
     "Loading changes…" : {
@@ -7278,6 +7323,9 @@
 
     },
     "Loading Graph…" : {
+
+    },
+    "Loading image models…" : {
 
     },
     "Loading image…" : {
@@ -7503,6 +7551,9 @@
           }
         }
       }
+    },
+    "Mac Default" : {
+
     },
     "Mac name" : {
       "extractionState" : "stale",
@@ -7873,9 +7924,6 @@
     "Memory Type" : {
 
     },
-    "Mention Agent" : {
-
-    },
     "Merge Settings" : {
       "localizations" : {
         "ko" : {
@@ -7893,9 +7941,6 @@
       }
     },
     "Merged" : {
-
-    },
-    "Message %@…" : {
 
     },
     "Message the debate…" : {
@@ -7952,6 +7997,9 @@
 
     },
     "Microphone stopped" : {
+
+    },
+    "Midnight" : {
 
     },
     "Milestone" : {
@@ -8324,6 +8372,9 @@
     "No %@" : {
 
     },
+    "No %@ animation yet." : {
+
+    },
     "No Activity Yet" : {
 
     },
@@ -8681,6 +8732,9 @@
           }
         }
       }
+    },
+    "No Generations Yet" : {
+
     },
     "No Items" : {
 
@@ -10171,6 +10225,9 @@
     "Paste or import a GitHub ruleset JSON file with name, target, enforcement, and rules. Importing replaces the ruleset in this draft; save the template to apply it." : {
 
     },
+    "Pause" : {
+
+    },
     "Paused" : {
 
     },
@@ -10285,13 +10342,16 @@
     "Planning request" : {
 
     },
-    "Portrait" : {
-
-    },
-    "Portrait description (optional)" : {
+    "Play" : {
 
     },
     "Preparing attachment" : {
+
+    },
+    "Preparing design…" : {
+
+    },
+    "Preview Front View" : {
 
     },
     "Previous change" : {
@@ -10478,6 +10538,9 @@
     "Projects, automation, and your agent. Sign in with your RxLab account." : {
 
     },
+    "Prompt" : {
+
+    },
     "Properties" : {
 
     },
@@ -10608,6 +10671,9 @@
 
     },
     "Queuing portrait…" : {
+
+    },
+    "Queuing poses…" : {
 
     },
     "Quick Actions" : {
@@ -11243,7 +11309,19 @@
         }
       }
     },
+    "Restore Avatar" : {
+
+    },
     "Restore cards from Project Cards." : {
+
+    },
+    "Restore this avatar?" : {
+
+    },
+    "Restore…" : {
+
+    },
+    "Restoring avatar…" : {
 
     },
     "Restoring session…" : {
@@ -11654,6 +11732,9 @@
         }
       }
     },
+    "Save & Use" : {
+
+    },
     "Saved conversation" : {
 
     },
@@ -11696,6 +11777,9 @@
 
     },
     "Saving template…" : {
+
+    },
+    "Saving to Mac…" : {
 
     },
     "Saving webhook…" : {
@@ -13065,6 +13149,9 @@
     "Starting implementation…" : {
 
     },
+    "Starting Live2D build…" : {
+
+    },
     "Starting on %@…" : {
 
     },
@@ -13161,13 +13248,7 @@
         }
       }
     },
-    "Stop Exchange" : {
-
-    },
     "Stop Recording" : {
-
-    },
-    "Stop this exchange?" : {
 
     },
     "Stop watching %@?" : {
@@ -13189,9 +13270,6 @@
           }
         }
       }
-    },
-    "Stopping exchange…" : {
-
     },
     "Stopping…" : {
 
@@ -13261,6 +13339,12 @@
     "Stream Quality" : {
 
     },
+    "Studio" : {
+
+    },
+    "Studio Draft" : {
+
+    },
     "Subagents" : {
 
     },
@@ -13325,9 +13409,6 @@
       }
     },
     "Swift Filter" : {
-
-    },
-    "Switch Agent" : {
 
     },
     "Switch branch" : {

@@ -221,6 +221,7 @@ extension MobileAppState {
                     threadHistoryAnchors[update.sessionID] = m.id
                 }
                 messagesBySession[update.sessionID, default: []].append(m)
+                if !m.isStreaming { reactToMessage(m, session: update.sessionID) }
                 saveThreadHistoryAfterMessageUpdate(session: update.sessionID, isStreaming: m.isStreaming)
             }
         case .messageUpdated:
@@ -228,6 +229,7 @@ extension MobileAppState {
                var list = messagesBySession[update.sessionID],
                let idx = list.firstIndex(where: { $0.id == m.id }),
                list[idx] != m {
+                if list[idx].isStreaming && !m.isStreaming { reactToMessage(m, session: update.sessionID) }
                 var merged = m
                 merged.mergeAgentBubbleDeletions(list[idx].deletedAgentBubbles)
                 list[idx] = merged

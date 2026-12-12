@@ -98,9 +98,10 @@ public actor CloudAgentCache {
     /// Multiple views and poses can request the same sheet. Keep the load alive
     /// when one view disappears, and only persist images that decode successfully.
     func avatarImage(accountID: String, agentId: String, revision: String,
+                     decode: @escaping @Sendable (Data) throws -> CGImage = CloudAgentCache.decodeAvatar,
                      download: @escaping @Sendable () async throws -> Data) async throws -> CGImage {
         try Task.checkCancellation()
-        guard !accountID.isEmpty else { return try Self.decodeAvatar(await download()) }
+        guard !accountID.isEmpty else { return try decode(await download()) }
         let url = avatarURL(accountID: accountID, agentId: agentId, revision: revision)
         if let image = avatars.object(forKey: url as NSURL) { return image }
         if let load = avatarLoads[url] { return try await load.value }
@@ -108,12 +109,12 @@ public actor CloudAgentCache {
             defer { if !Task.isCancelled { avatarLoads[url] = nil } }
             try Task.checkCancellation()
             let image: CGImage
-            if let data = try? Data(contentsOf: url), let cached = try? Self.decodeAvatar(data) {
+            if let data = try? Data(contentsOf: url), let cached = try? decode(data) {
                 image = cached
             } else {
                 let data = try await download()
                 try Task.checkCancellation()
-                image = try Self.decodeAvatar(data)
+                image = try decode(data)
                 _ = writeData(data, to: url)
             }
             avatars.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
@@ -123,7 +124,7 @@ public actor CloudAgentCache {
         return try await load.value
     }
 
-    private static func decodeAvatar(_ data: Data) throws -> CGImage {
+    nonisolated private static func decodeAvatar(_ data: Data) throws -> CGImage {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw CloudAgentClientError.invalidResponse

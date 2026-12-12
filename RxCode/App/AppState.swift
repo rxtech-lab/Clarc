@@ -85,15 +85,6 @@ final class AppState: IDEToolHandling {
 
     // MARK: - Stream Completion Tracking (cross-project MCP)
 
-    /// Result of a finished stream. Used by `ide__send_to_thread` to surface
-    /// the assistant's reply back through the MCP tool call.
-    struct StreamCompletion: Sendable {
-        let sessionId: String
-        let assistantText: String
-        let error: String?
-        let isFinal: Bool
-    }
-
     /// Completed streams whose owners (callers of `awaitStreamCompletion`)
     /// have not yet picked up the result. Keyed by `streamId`.
     var pendingStreamCompletions: [UUID: StreamCompletion] = [:]
@@ -300,6 +291,7 @@ final class AppState: IDEToolHandling {
     @ObservationIgnored var agentSessionOwners: [String: UUID] = [:]
     @ObservationIgnored var pendingAgentPhotoMessages: Set<UUID> = []
     @ObservationIgnored var agentPhotoUploader: (@Sendable (Data) async throws -> AgentPhotoReference)?
+    @ObservationIgnored var phoneAvatarStudios: [String: PhoneAvatarStudio] = [:]
     @ObservationIgnored var agentHubBroadcastTask: Task<Void, Never>?
     @ObservationIgnored var agentHubPersistenceTask: Task<Void, Never>?
     var agentHubLoaded = false
@@ -364,26 +356,7 @@ final class AppState: IDEToolHandling {
     }
 
     var openAISummarizationAPIKey: String = "" {
-        didSet {
-            guard !AppSupport.isTestProcess else { return }
-            let trimmed = openAISummarizationAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            do {
-                if trimmed.isEmpty {
-                    try KeychainHelper.delete(
-                        service: AppState.openAISummarizationKeychainService,
-                        account: activeWorkspace.openAISummarizationKeychainAccount
-                    )
-                } else if let data = trimmed.data(using: .utf8) {
-                    try KeychainHelper.save(
-                        data,
-                        service: AppState.openAISummarizationKeychainService,
-                        account: activeWorkspace.openAISummarizationKeychainAccount
-                    )
-                }
-            } catch {
-                logger.warning("Failed to update OpenAI summarization API key: \(error.localizedDescription)")
-            }
-        }
+        didSet { persistSummarizationAPIKey() }
     }
 
     var openAISummarizationModel: String = "" {
@@ -857,6 +830,10 @@ final class AppState: IDEToolHandling {
     /// returns the override if one is registered, otherwise falls through to
     /// the real service. Production code never writes to this dictionary.
     var agentBackendOverrides: [AgentProvider: any AgentBackend] = [:]
+    /// Providers clean up asynchronously. Each fallback needs its own process identity
+    /// even though the job, transcript and completion keep the original turn ID.
+    @ObservationIgnored var fallbackAttemptIDs: [UUID: UUID] = [:]
+    @ObservationIgnored var agentFallbackTurns: Set<UUID> = []
     @ObservationIgnored var activeTurnBackends: [UUID: any AgentBackend] = [:]
 
     #if DEBUG

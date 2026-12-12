@@ -24,7 +24,7 @@ struct HooksSettingsSection: View {
             Text("Hooks")
                 .font(.system(size: ClaudeTheme.size(13), weight: .semibold))
 
-            Text("Run commands automatically at session lifecycle points. Hooks are configured per project.")
+            Text("Run commands or built-in actions when a session starts or stops. Hooks are configured per project.")
                 .font(.system(size: ClaudeTheme.size(11)))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

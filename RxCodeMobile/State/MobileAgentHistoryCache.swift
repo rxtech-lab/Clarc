@@ -119,6 +119,7 @@ extension MobileAppState {
                 saved.agents[index].isUsingComputer = false
             }
             agentHub = saved
+            synchronizePets(from: peer)
         }
     }
 

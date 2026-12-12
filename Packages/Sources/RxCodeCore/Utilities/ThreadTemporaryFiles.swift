@@ -87,17 +87,18 @@ public struct ThreadTemporaryFiles: Sendable {
 
     @concurrent public func candidates(
         messages: [ChatMessage], through end: Date,
-        protectedPaths: [String] = [], activeThreads: [[ChatMessage]] = []
+        protectedPaths: [String] = [], activeThreads: [[ChatMessage]] = [],
+        managedOnly: Bool = false
     ) async -> [Item] {
         let turns = messages.filter { $0.role == .user }
         guard let start = turns.first?.timestamp, !Task.isCancelled else { return [] }
         var managed = Set(turns.map { workspace(for: $0.id) })
-        var legacy = Self.references(in: messages)
+        var legacy = managedOnly ? [] : Self.references(in: messages)
         managed = managed.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !managed.isEmpty || !legacy.isEmpty else { return [] }
         for other in activeThreads {
             managed.subtract(other.filter { $0.role == .user }.map { workspace(for: $0.id) })
-            legacy.subtract(Self.references(in: other))
+            if !legacy.isEmpty { legacy.subtract(Self.references(in: other)) }
         }
         let urls = managed.union(legacy.map { sharedRoot.appending(component: $0, directoryHint: .notDirectory) })
         let items = urls.compactMap { Item(url: $0, managed: managed.contains($0), since: start, until: end) }
@@ -112,15 +113,20 @@ public struct ThreadTemporaryFiles: Sendable {
         }.sorted { $0.url.lastPathComponent < $1.url.lastPathComponent }
     }
 
-    /// The caller must confirm the exact reviewed items. Re-discover after
-    /// confirmation so stale selections, replacements and busy paths fail closed.
+    /// Manual cleanup requires confirmation. Opt-in hooks may select only managed
+    /// scratch folders. Recheck identities and protected paths before moving.
     @concurrent public func moveToTrash(
         _ selected: [Item], messages: [ChatMessage], through end: Date,
-        protectedPaths: [String] = [], activeThreads: [[ChatMessage]] = []
+        protectedPaths: [String] = [], activeThreads: [[ChatMessage]] = [],
+        canMove: (@MainActor @Sendable () -> Bool)? = nil
     ) async -> [Item] {
-        let current = await candidates(messages: messages, through: end, protectedPaths: protectedPaths, activeThreads: activeThreads)
+        let current = await candidates(
+            messages: messages, through: end, protectedPaths: protectedPaths, activeThreads: activeThreads,
+            managedOnly: selected.allSatisfy(\.isManaged)
+        )
         var moved = [Item]()
         for item in selected {
+            if let canMove, await !canMove() { break }
             guard !Task.isCancelled, current.contains(item),
                   Item(url: item.url, managed: item.isManaged, since: .distantPast, until: .distantFuture) == item else { continue }
             do {

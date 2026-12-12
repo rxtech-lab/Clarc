@@ -188,7 +188,7 @@ extension MobileAgentConversationUITests {
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
         tab.tap()
         XCTAssertTrue(app.staticTexts[question.content].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertEqual(app.buttons["assistant-picker"].value as? String, agent.name)
+        XCTAssertEqual(app.buttons["agent-actions-menu"].value as? String, agent.name)
         XCTAssertFalse(app.staticTexts["Working…"].exists)
         let typing = app.descendants(matching: .any)["agent-typing-indicator"].firstMatch
         XCTAssertFalse(app.buttons["stop-button"].exists)

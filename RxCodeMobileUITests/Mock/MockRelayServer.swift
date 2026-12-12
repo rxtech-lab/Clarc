@@ -365,6 +365,25 @@ nonisolated final class MockRelayServer: @unchecked Sendable {
                  on: connection)
         case .agentRequest(let request) where request.operation == .refresh:
             sendAgentHub(on: connection)
+        case .agentRequest(let request) where request.operation == .avatarStudio:
+            var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true)
+            let preview = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAMAAAAICAIAAACzjdIrAAAAEUlEQVR4nGMwSvgPQQxUYQEAzSMlmT9nbDQAAAAASUVORK5CYII=")!
+            switch request.avatarCommand {
+            case .resume: break
+            case .design(let prompt, _, _, _, _) where prompt == "Blue scarf":
+                result.avatarDesign = AvatarDesign(id: "review", image: preview, prompt: prompt, poses: AvatarDesign.presets)
+            case .approve(let id) where id == "review":
+                result.avatarProgress = "Creating poses…"
+            case .status:
+                result.avatarLookID = "test-draft"
+                result.avatarSpritePNG = preview
+            case .save(let id):
+                result.avatarLookID = id
+            case .close, .stop: break
+            default:
+                result = .init(clientRequestID: request.clientRequestID, ok: false, error: "Unexpected studio request.")
+            }
+            send(.agentResult(result), on: connection)
         case .agentRequest(let request) where request.operation == .attachmentService:
             if case .register(let size) = request.attachmentService {
                 registerUpload(size: size, requestID: request.clientRequestID, relay: connection)

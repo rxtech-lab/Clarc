@@ -9,7 +9,7 @@ import RxCodeCore
 import RxCodeSync
 import SwiftUI
 
-/// The Agent tab and the in-chat switcher share one directory.
+/// The Agents directory is the root for both paired and cloud conversations.
 struct MobileAssistantView: View {
     static let selectionKey = "flowcy.assistant.selection"
 
@@ -23,10 +23,6 @@ struct MobileAssistantView: View {
     @State private var deleting: AgentHubAgent?
     @State private var status: String?
     @State private var error: String?
-    @State private var showingAssistantPicker = false
-    /// Runs after the picker sheet finishes dismissing, so the next sheet
-    /// (agent editor or pairing) isn't presented on top of it.
-    @State private var afterPickerDismiss: (() -> Void)?
     @State private var showingAgentActions = false
     @State private var showingPairedComputers = false
     /// Runs after the paired-computers sheet finishes dismissing, so the next
@@ -46,25 +42,13 @@ struct MobileAssistantView: View {
         FlowcyAgentView(
             macAgents: state.isPaired ? state.agentHub.agents.map { .init(agent: $0, state: state) } : [],
             desktopName: state.isPaired ? state.pairedDesktopName : nil,
-            selectedID: selectedAgent?.id,
-            onSelectMac: { id in finishPicking { selection = id.uuidString } },
-            onNewMac: { finishPicking(newAgent) },
+            onSelectMac: { selection = $0.uuidString },
+            onNewMac: newAgent,
             onOpen: { chat in
-                finishPicking {
-                    selection = ""
-                    destination = chat
-                }
+                selection = ""
+                destination = chat
             }
         )
-    }
-
-    private func finishPicking(_ action: @escaping () -> Void) {
-        if showingAssistantPicker {
-            afterPickerDismiss = action
-            showingAssistantPicker = false
-        } else {
-            action()
-        }
     }
 
     var body: some View {
@@ -74,7 +58,6 @@ struct MobileAssistantView: View {
                 MobileAgentConversationView(
                     agent: agent,
                     action: $agentAction,
-                    onShowActions: { showingAgentActions = true },
                     onEdit: { editing = MobileAgentEditorDraft(profile: agent.profile, isNew: false) },
                     onDelete: { deleting = agent }
                 )
@@ -88,8 +71,11 @@ struct MobileAssistantView: View {
         .toolbar {
             if let selectedAgent {
                 ToolbarItem(placement: .topBarLeading) {
+                    MobileAgentBackButton { selection = "" }
+                }
+                ToolbarItem(placement: .topBarLeading) {
                     MobileAssistantPicker(item: .init(agent: selectedAgent, state: state)) {
-                        showingAssistantPicker = true
+                        showingAgentActions = true
                     }
                     .equatable()
                 }
@@ -108,33 +94,10 @@ struct MobileAssistantView: View {
         }
         .onChange(of: cloud.activeAccountID) {
             destination = nil
-            afterPickerDismiss = nil
-            showingAssistantPicker = false
-        }
-        .onChange(of: state.isPaired) { _, paired in
-            if !paired { showingAssistantPicker = false }
         }
         .onChange(of: selection) { _, _ in MobileHaptics.buttonTap() }
         .task(id: state.pairedDesktopPubkey) {
             if state.isPaired { try? await state.sendAgentPayload(.agentRequest(.init(operation: .refresh))) }
-        }
-        .sheet(isPresented: $showingAssistantPicker, onDismiss: {
-            let action = afterPickerDismiss
-            afterPickerDismiss = nil
-            action?()
-        }) {
-            NavigationStack {
-                directory
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") {
-                                MobileHaptics.buttonTap()
-                                showingAssistantPicker = false
-                            }
-                        }
-                    }
-            }
-            .mobileSheetPresentation([.large])
         }
         // Presented from here, not from the conversation's toolbar: every
         // streamed message re-renders the conversation and its toolbar, which
@@ -271,7 +234,6 @@ private struct MobileAgentConversationView: View {
     let agent: AgentHubAgent
     /// An action picked in the agent actions sheet, performed here.
     @Binding var action: MobileAgentAction?
-    let onShowActions: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
     /// The thread the first message started, until the Mac's hub update links it.
@@ -311,16 +273,6 @@ private struct MobileAgentConversationView: View {
                         title: session.title, agentProfileID: agent.id
                     ), name: agent.profile.displayName, desktop: desktop, agent: agent)
                 }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    MobileHaptics.buttonTap()
-                    onShowActions()
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .accessibilityLabel("Agent actions")
-                .accessibilityIdentifier("agent-actions-menu")
             }
         }
         .onChange(of: action) { _, picked in

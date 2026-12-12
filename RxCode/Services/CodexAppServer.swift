@@ -222,6 +222,7 @@ actor CodexAppServer {
         isEphemeral: Bool = false,
         mcpConfigOverrides: [String] = [],
         toolRole: AgentToolRole = .direct,
+        hasFallbackModel: Bool = false,
         permissionServer: PermissionServer
     ) -> AsyncStream<StreamEvent> {
         AsyncStream<StreamEvent> { continuation in
@@ -242,11 +243,13 @@ actor CodexAppServer {
                     isEphemeral: isEphemeral,
                     mcpConfigOverrides: mcpConfigOverrides,
                     toolRole: toolRole,
+                    hasFallbackModel: hasFallbackModel,
                     permissionServer: permissionServer,
                     continuation: continuation
                 )
             }
-            continuation.onTermination = { _ in
+            continuation.onTermination = { reason in
+                guard case .cancelled = reason else { return }
                 task.cancel()
                 Task { await self.finalize(streamId: streamId) }
             }
@@ -365,6 +368,7 @@ extension CodexAppServer: AgentBackend {
             mcpConfigOverrides: request.mcpCodexOverrides + Self.effortOverrides(request.effort)
                 + Self.toolRoleOverrides(request.toolPolicy.role),
             toolRole: request.toolPolicy.role,
+            hasFallbackModel: request.hasFallbackModel,
             permissionServer: permissionServer
         )
     }

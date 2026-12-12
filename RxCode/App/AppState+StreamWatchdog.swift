@@ -69,10 +69,11 @@ extension AppState {
                 self.logger.error("[Stream:Watchdog] no events for \(Int(gap))s on session=\(currentKey, privacy: .public) stream=\(streamId) — force-cleaning")
 
                 let turnBackend = self.backend(for: agentProvider, streamID: streamId)
+                let attemptID = self.backendStreamID(streamId)
                 self.sessionStates[currentKey]?.streamTask?.cancel()
                 let message = "Agent stopped responding after \(Int(gap))s of silence."
                 await self.interruptStream(sessionID: currentKey, streamID: streamId, projectID: projectID, message: message)
-                await turnBackend.cancel(streamId: streamId)
+                await turnBackend.cancel(streamId: attemptID)
                 if window.currentSessionId == currentKey {
                     window.errorMessage = message
                     window.showError = true

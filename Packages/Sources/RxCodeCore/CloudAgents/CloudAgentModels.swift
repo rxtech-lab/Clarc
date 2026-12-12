@@ -19,6 +19,7 @@ public struct CloudAgentContact: Codable, Identifiable, Hashable, Sendable {
     public let tag: String
     public let initials: String
     public let flowcyToolsEnabled: Bool?
+    public let avatarLive2D: Live2DAvatar?
     public let avatarSticker: CloudStickerPack?
     public let avatarStatus: String
     public let avatarUrl: String?
@@ -254,6 +255,8 @@ public enum CloudConversationEvent: Equatable, Sendable {
     case messagesDeleted([String])
     case cleared(upToSeq: Int)
     case typing(Bool)
+    /// Ephemeral pose IDs for the current conversation, keyed by agent ID.
+    case agentPoses([String: String])
     case connected
     case reconnecting(String)
     case stopped

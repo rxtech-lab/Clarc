@@ -53,6 +53,7 @@
         "FlowcyProductionUITests/testAgentNavigationWithoutTools()",
         "FlowcyProductionUITests/testCreateCloudAgentWithoutPairedDesktop()",
         "FlowcyProductionUITests/testCloudGroupMentionsWithoutPairedDesktop()",
+        "FlowcyProductionUITests/testLocalAndCloudAgentLayoutAndLocalEmail()",
         "CloudWorkspaceUITests/testDroppedTaskRefreshKeepsProjectsUsable()",
         "FlowcyProductionUITests/testSelectingPairedAgentsLoadsAndRetriesTheirConversations()",
         "FlowcyProductionUITests/testAgentApprovalLinkOpensTheThreadInThePairedWorkspace()",

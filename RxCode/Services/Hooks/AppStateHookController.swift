@@ -98,6 +98,29 @@ final class AppStateHookController: HookController {
         return app.hookProfiles(for: projectId).filter { $0.enabled && $0.trigger == trigger }
     }
 
+    func clearThreadTemporaryFiles(sessionKey: String, turnID: UUID) async -> (moved: Int, skipped: Int)? {
+        guard let app else { return nil }
+        // A review or another stop hook may have started a new turn since dispatch.
+        let idle: @MainActor @Sendable () -> Bool = {
+            guard let state = app.sessionStates[sessionKey], state.lastTurnID == turnID,
+                  !state.blocksThreadCleanup, !state.queueDispatchInProgress else { return false }
+            return app.threadStore.loadQueue(sessionKey: sessionKey).isEmpty
+        }
+        guard idle(), let scope = app.cleanupScope(for: sessionKey) else { return nil }
+        let files = ThreadTemporaryFiles()
+        let folders = await files.candidates(
+            messages: scope.messages, through: scope.end, protectedPaths: scope.protectedPaths,
+            activeThreads: scope.activeThreads, managedOnly: true
+        ).filter(\.isDirectory)
+        guard !folders.isEmpty, !Task.isCancelled, idle(),
+              let current = app.cleanupScope(for: sessionKey) else { return nil }
+        let moved = await files.moveToTrash(
+            folders, messages: current.messages, through: current.end, protectedPaths: current.protectedPaths,
+            activeThreads: current.activeThreads, canMove: idle
+        )
+        return (moved.count, folders.count - moved.count)
+    }
+
     // MARK: Queries
 
     var notificationsEnabled: Bool { app?.notificationsEnabled ?? false }

@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import Observation
 import RxCodeCore
+import RxAgentManagement
 
 /// A data-only appearance plugin. Packs never execute code.
 nonisolated struct PetLook: Codable, Identifiable, Equatable, Sendable {
@@ -14,6 +15,7 @@ nonisolated struct PetLook: Codable, Identifiable, Equatable, Sendable {
     var accessory: String = "none"
     var columns: Int = 6
     var rows: Int = 8
+    var customPoses: [String]?
     /// Nil uses the bundled robot; imported packs use an app-owned atlas.
     var atlasPath: String?
     var atlasPaths: [String]?
@@ -22,6 +24,12 @@ nonisolated struct PetLook: Codable, Identifiable, Equatable, Sendable {
     /// Coordinates relative to one cell, in the range 0...1.
     var mouth: PetAnimationManifest.Mouth?
     var hasSpeechFrames: Bool?
+    var live2D: Bool?
+
+    var live2DFolder: URL? {
+        guard live2D == true, let atlasPath else { return nil }
+        return URL(fileURLWithPath: atlasPath).deletingLastPathComponent().appendingPathComponent("Live2D")
+    }
 
     static let accessories = ["none", "star", "heart", "crown"]
     static let builtins: [PetLook] = [
@@ -35,10 +43,11 @@ nonisolated struct PetLook: Codable, Identifiable, Equatable, Sendable {
         guard version == 1, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               name.count <= 80, hue.isFinite, (0...360).contains(hue),
               saturation.isFinite, (0...2).contains(saturation),
-              Self.accessories.contains(accessory), (1...24).contains(columns), rows == 8,
+              Self.accessories.contains(accessory), (1...24).contains(columns), rows == 8 + (customPoses?.count ?? 0),
+              AvatarDesign.validExtras(customPoses ?? []),
               (1...4).contains(sheetCount ?? 1),
               preset == nil || ["robot", "dog", "cat", "puff"].contains(preset ?? "") else {
-            throw IDEToolError.invalidArguments("Invalid look. Use version 1, a name up to 80 characters, hue 0–360, saturation 0–2, a supported accessory, 1–24 columns and 8 motion rows.")
+            throw IDEToolError.invalidArguments("Invalid look. Use version 1, a name up to 80 characters, hue 0–360, saturation 0–2, a supported accessory, 1–24 columns and 8 standard rows followed by up to 8 named custom poses.")
         }
         if let mouth {
             guard [mouth.x, mouth.y, mouth.width, mouth.height].allSatisfy(\.isFinite),
@@ -212,6 +221,11 @@ final class PetLookStore {
             let values = try manifest.resourceValues(forKeys: [.fileSizeKey])
             guard (values.fileSize ?? 0) <= 16_384 else { throw IDEToolError.invalidArguments("Look manifest exceeds 16 KB.") }
             var look = try JSONDecoder().decode(PetLook.self, from: Data(contentsOf: manifest)).validated()
+            if look.live2D == true {
+                let directory = folder.appendingPathComponent("Live2D")
+                let files = try Self.readModel(at: directory)
+                return try Self.materializeModel(files, name: look.name, storageDirectory: storageDirectory)
+            }
             let atlases = (0..<(look.sheetCount ?? 1)).map { index in
                 folder.appendingPathComponent(index == 0 ? "atlas.png" : "atlas-\(index + 1).png")
             }
@@ -279,6 +293,7 @@ final class PetLookStore {
         let atlases = [atlas] + character.additionalSpriteSheetURLs
         let hasSpeech = character.closedMouthSheetURLs.count == atlases.count && character.openMouthSheetURLs.count == atlases.count
         look.hasSpeechFrames = hasSpeech
+        let modelFolder = look.live2DFolder
         look.atlasPath = nil
         look.atlasPaths = nil
         look.preset = nil
@@ -299,6 +314,10 @@ final class PetLookStore {
                         try FileManager.default.copyItem(at: character.closedMouthSheetURLs[index], to: folder.appendingPathComponent(stem + "-closed.png"))
                         try FileManager.default.copyItem(at: character.openMouthSheetURLs[index], to: folder.appendingPathComponent(stem + "-open.png"))
                     }
+                }
+                if let modelFolder {
+                    let files = try Self.readModel(at: modelFolder)
+                    try Self.writeModel(files, to: folder.appendingPathComponent("Live2D"))
                 }
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -348,5 +367,158 @@ final class PetLookStore {
         })]
         if let exportedPath { result["exported_path"] = .string(exportedPath) }
         return .object(result)
+    }
+}
+
+extension PetLook {
+    /// Only the newly prepared pack is writable. Keep every other row from the source,
+    /// including the matching speech variants, even if the designer redrew the whole atlas.
+    nonisolated func replacingPose(_ pose: String, with generated: PetLook) throws -> PetLook {
+        let names = ["idle", "working", "thinking", "resting", "wave", "walking", "happy", "surprised"] + (customPoses ?? [])
+        let invalid = IDEToolError.invalidArguments("The revised pose must match the original animation grid and speech sheets.")
+        guard let index = names.firstIndex(of: pose), columns == generated.columns, rows == generated.rows,
+              generated.id != id, let source = character.spriteSheetURL,
+              let destination = generated.character.spriteSheetURL, generated.atlasPath != nil else { throw invalid }
+        let original = character
+        let replacement = generated.character
+        let base = [source] + original.additionalSpriteSheetURLs
+        let output = [destination] + replacement.additionalSpriteSheetURLs
+        guard base.count == output.count else { throw invalid }
+        let inputs = base + (original.closedMouthSheetURLs.isEmpty ? base : original.closedMouthSheetURLs)
+            + (original.openMouthSheetURLs.isEmpty ? base : original.openMouthSheetURLs)
+        let outputs = output + replacement.closedMouthSheetURLs + replacement.openMouthSheetURLs
+        guard inputs.count == outputs.count, Set(inputs).isDisjoint(with: outputs) else { throw invalid }
+        func read(_ url: URL) throws -> CGImage {
+            guard let file = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(file, 0, nil) else { throw invalid }
+            return image
+        }
+        for (input, output) in zip(inputs, outputs) {
+            try autoreleasepool {
+                let old = try read(input)
+                let new = try read(output)
+                let h = old.height / rows
+                guard old.width == new.width, old.height == new.height,
+                      let strip = new.cropping(to: CGRect(x: 0, y: index * h, width: old.width, height: h)),
+                      let canvas = CGContext(data: nil, width: old.width, height: old.height, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw invalid }
+                canvas.setBlendMode(.copy)
+                canvas.draw(old, in: CGRect(x: 0, y: 0, width: old.width, height: old.height))
+                canvas.draw(strip, in: CGRect(x: 0, y: (rows - index - 1) * h, width: old.width, height: h))
+                guard let merged = canvas.makeImage(),
+                      let png = NSBitmapImageRep(cgImage: merged).representation(using: .png, properties: [:]) else {
+                    throw invalid
+                }
+                try png.write(to: output, options: .atomic)
+            }
+        }
+        var result = generated
+        result.hue = hue
+        result.saturation = saturation
+        result.accessory = accessory
+        return result
+    }
+}
+
+extension PetLookStore {
+    func prepareLive2D(_ files: [String: Data]) async throws -> PetLook {
+        let directory = storageDirectory
+        return try await Task.detached {
+            try Self.materializeModel(files, name: "Live2D", storageDirectory: directory)
+        }.value
+    }
+
+    /// Keep the Cubism manifest, moc and motions intact. Oversized rigs use smaller
+    /// textures for the phone so a single encrypted attachment still fits.
+    nonisolated static func mobileModel(at folder: URL, limit: Int) throws -> Data {
+        var files = try readModel(at: folder)
+        if files.values.reduce(0, { $0 + $1.count }) > limit - 4096 {
+            for name in Live2DAvatar.layers {
+                let path = "textures/\(name).png"
+                guard let data = files[path],
+                      let png = NSBitmapImageRep(cgImage: try Live2DAvatar.previewTexture(data, pixels: 768))
+                        .representation(using: .png, properties: [:]) else { throw CocoaError(.fileReadCorruptFile) }
+                files[path] = png
+            }
+        }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        return try encoder.encode(files)
+    }
+
+    nonisolated static func readModel(at folder: URL) throws -> [String: Data] {
+        var files = [String: Data]()
+        var limit = 128 * 1024 * 1024
+        for path in Live2DAvatar.files {
+            let file = folder.appendingPathComponent(path)
+            let values = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard values.isRegularFile == true, let size = values.fileSize, size <= limit,
+                  file.standardizedFileURL == file.resolvingSymlinksInPath().standardizedFileURL else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            limit -= size
+            files[path] = try Data(contentsOf: file, options: .mappedIfSafe)
+        }
+        try Live2DAvatar.validate(files)
+        return files
+    }
+
+    nonisolated private static func writeModel(_ files: [String: Data], to folder: URL) throws {
+        for subfolder in ["textures", "motions"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(subfolder), withIntermediateDirectories: true)
+        }
+        for path in Live2DAvatar.files {
+            guard let data = files[path] else { throw CocoaError(.fileReadCorruptFile) }
+            try data.write(to: folder.appendingPathComponent(path), options: .withoutOverwriting)
+        }
+    }
+
+    nonisolated static func previewModel(at folder: URL, pose: String) throws -> Live2DPreview {
+        guard AvatarDesign.presets.contains(pose) else { throw CocoaError(.fileReadCorruptFile) }
+        let images = try Dictionary(uniqueKeysWithValues: Live2DAvatar.layers.map { name in
+            let data = try Data(contentsOf: folder.appendingPathComponent("textures/\(name).png"), options: .mappedIfSafe)
+            return (name, try Live2DAvatar.previewTexture(data))
+        })
+        let motion = try Data(contentsOf: folder.appendingPathComponent("motions/\(pose).motion3.json"))
+        return try Live2DPreview(layers: images, motion: motion)
+    }
+
+    /// The original Cubism files are authoritative. Keep a compact contact sheet for desktop
+    /// pet surfaces and paired devices that expect the legacy 3-column thumbnail protocol.
+    nonisolated private static func materializeModel(_ files: [String: Data], name: String, storageDirectory: URL?) throws -> PetLook {
+        try Live2DAvatar.validate(files)
+        let images = try Dictionary(uniqueKeysWithValues: Live2DAvatar.layers.map { name in
+            guard let bytes = files["textures/\(name).png"] else { throw CocoaError(.fileReadCorruptFile) }
+            return (name, try Live2DAvatar.previewTexture(bytes))
+        })
+        let poses = ["idle", "working", "thinking", "resting", "wave", "walking", "happy", "surprised"]
+        let cell = 256
+        guard let canvas = CGContext(data: nil, width: cell * 3, height: cell * poses.count, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw CocoaError(.fileWriteUnknown) }
+        for (row, pose) in poses.enumerated() {
+            guard let motion = files["motions/\(pose).motion3.json"] else { throw CocoaError(.fileReadCorruptFile) }
+            let rig = try Live2DPreview(layers: images, motion: motion)
+            for (column, seconds) in [0.0, 1.0, 2.4].enumerated() {
+                let frame = CGRect(x: cell * column, y: cell * (poses.count - row - 1), width: cell, height: cell)
+                canvas.saveGState()
+                canvas.clip(to: frame)
+                rig.draw(in: canvas, rect: frame, seconds: seconds)
+                canvas.restoreGState()
+            }
+        }
+        guard let image = canvas.makeImage(),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        else { throw CocoaError(.fileWriteUnknown) }
+        let id = UUID().uuidString
+        let base = try storageDirectory ?? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+            appropriateFor: nil, create: true).appendingPathComponent("RxCode/PetLooks")
+        let folder = base.appendingPathComponent(id)
+        try writeModel(files, to: folder.appendingPathComponent("Live2D"))
+        let atlas = folder.appendingPathComponent("atlas.png")
+        try png.write(to: atlas, options: .withoutOverwriting)
+        return PetLook(id: id, name: name, columns: 3, atlasPath: atlas.path, live2D: true)
     }
 }

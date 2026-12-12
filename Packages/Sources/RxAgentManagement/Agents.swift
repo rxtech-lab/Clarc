@@ -83,6 +83,7 @@ public enum AvatarPose: String, Sendable { case idle, working, waiting, celebrat
 
 /// The atlas may represent one fixed row or an animation spanning multiple rows.
 public enum AvatarAsset: Sendable {
+    case live2D(Live2DPreview)
     case portrait(CGImage)
     case frames([CGImage], interval: Double)
     case atlas(CGImage, columns: Int, rows: Int, row: Int?, count: Int, interval: Double)

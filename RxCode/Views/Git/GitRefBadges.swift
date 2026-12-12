@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Pairs the local and remote decorations on a commit without losing their checkout targets.
 struct GitRefBadges: View {
+    @Environment(GitWorkflowStore.self) private var store: GitWorkflowStore?
     let refs: [GitRef]
     let snapshot: GitRepositorySnapshot
     var branchColor = ClaudeTheme.accent
@@ -32,14 +33,7 @@ struct GitRefBadges: View {
             let upstream = local?.upstreamRemote == "." ? nil : local?.upstream
             let matches = remoteRefs.filter { shortName(for: $0) == ref.name || $0.name == upstream }
             paired.formUnion(matches)
-            if matches.isEmpty, let local {
-                // A branch can have a remote even when their tips have diverged.
-                localRemotes[ref] = snapshot.remoteBranches(for: local).map {
-                    GitRef(kind: .remoteBranch, name: upstream ?? $0.refName)
-                }
-            } else {
-                localRemotes[ref] = matches
-            }
+            localRemotes[ref] = matches
         }
         let standalone = Dictionary(grouping: remoteRefs.filter { !paired.contains($0) }, by: shortName)
         return refs.compactMap { ref in
@@ -59,10 +53,18 @@ struct GitRefBadges: View {
                     GitRefBadge(ref: remote, title: nil, remoteChoices: entry.remotes,
                                 branchColor: branchColor, focusedBranch: focusedBranch, onCheckout: onCheckout)
                 }
-                GitRefBadge(ref: entry.ref, title: entry.title,
-                            remoteChoices: entry.ref.kind == .remoteBranch ? entry.remotes : [],
-                            showsLocalSymbol: entry.remotes.isEmpty,
-                            branchColor: branchColor, focusedBranch: focusedBranch, onCheckout: onCheckout)
+                let badge = GitRefBadge(
+                    ref: entry.ref, title: entry.title,
+                    remoteChoices: entry.ref.kind == .remoteBranch ? entry.remotes : [],
+                    showsLocalSymbol: entry.remotes.isEmpty,
+                    branchColor: branchColor, focusedBranch: focusedBranch, onCheckout: onCheckout
+                )
+                if entry.ref.kind == .localBranch, let store,
+                   let branch = snapshot.localBranches.first(where: { $0.name == entry.ref.name }) {
+                    badge.contextMenu { GitLocalBranchContextMenu(branch: branch, store: store) }
+                } else {
+                    badge
+                }
             }
         }
     }

@@ -6,27 +6,29 @@ import RxCodeSync
 import SwiftUI
 
 extension AppState {
-    func processStream(
+    func processStreamAttempt(
         streamId: UUID,
-        receiptMessageIDs: [UUID] = [],
+        receiptMessageIDs: [UUID],
         prompt: String,
         cwd: String,
         cliSessionId: String?,
         internalSessionKey: String,
         agentProvider: AgentProvider,
         model: String?,
-        effort: String? = nil,
+        effort: String?,
         hookSettingsPath: String?,
-        permissionMode: PermissionMode = .default,
-        hookSessionMode: PermissionMode? = nil,
+        permissionMode: PermissionMode,
+        hookSessionMode: PermissionMode?,
         projectId: UUID,
-        includeIDEMCP: Bool = true,
-        includePriorContext: Bool = true,
-        history: [ChatMessage] = [],
-        referencedProjectIDs: [UUID] = [],
-        assistantMessageID: UUID? = nil,
+        includeIDEMCP: Bool,
+        includePriorContext: Bool,
+        history: [ChatMessage],
+        referencedProjectIDs: [UUID],
+        assistantMessageID: UUID?,
+        canRetry: Bool,
+        isFallback: Bool,
         window: WindowState
-    ) async {
+    ) async -> Bool {
         // Mode used when registering a session with PermissionServer for hook auto-approve.
         // When plan toggle is on, `permissionMode` is `.plan` (for the CLI flag) but the
         // user's dropdown choice (e.g. `.auto`) should still drive the hook policy.
@@ -39,8 +41,13 @@ extension AppState {
         }
 
         var sessionKey = internalSessionKey
-        guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else { return }
-        defer { activeTurnBackends.removeValue(forKey: streamId) }
+        guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else { return false }
+        let attemptID = isFallback ? UUID() : streamId
+        if isFallback { fallbackAttemptIDs[streamId] = attemptID }
+        defer {
+            activeTurnBackends.removeValue(forKey: streamId)
+            fallbackAttemptIDs.removeValue(forKey: streamId)
+        }
         updateState(sessionKey) {
             $0.lastStreamEventDate = streamStart
             $0.pendingAssistantMessageID = assistantMessageID
@@ -93,15 +100,18 @@ extension AppState {
         )
 
         var analyticsModel = preflight.resolvedModel ?? model
+        var switchingModel = false
         defer {
-            let finalKey = sessionKey
-            let endedAt = Date()
-            let limits = codingAnalyticsLimits(provider: agentProvider, model: analyticsModel,
-                clientID: preflight.acpSpec?.id, phase: .end, now: endedAt)
-            Task { await CodingAnalyticsRecorder.shared.finish(turnID: streamId, threadID: finalKey, now: endedAt, usageLimits: limits) }
+            if !switchingModel {
+                let finalKey = sessionKey
+                let endedAt = Date()
+                let limits = codingAnalyticsLimits(provider: agentProvider, model: analyticsModel,
+                    clientID: preflight.acpSpec?.id, phase: .end, now: endedAt)
+                Task { await CodingAnalyticsRecorder.shared.finish(turnID: streamId, threadID: finalKey, now: endedAt, usageLimits: limits) }
+            }
         }
 
-        guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else { return }
+        guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else { return false }
         let stream: AsyncStream<StreamEvent>
         if let earlyStream = preflight.earlyStream {
             stream = earlyStream
@@ -116,8 +126,8 @@ extension AppState {
             let sendMode = agentProvider == .claudeCode && permissionMode == .plan
                 ? preflight.resolvedSendMode
                 : liveMode ?? preflight.resolvedSendMode
-            let request = BackendSendRequest(
-                streamId: streamId,
+            var request = BackendSendRequest(
+                streamId: attemptID,
                 prompt: preflight.resolvedPrompt,
                 cwd: cwd,
                 sessionId: cliSessionId,
@@ -137,15 +147,16 @@ extension AppState {
                 toolPolicy: preflight.toolPolicy,
                 inProcessTools: preflight.inProcessTools
             )
+            request.hasFallbackModel = canRetry
             let turnBackend = backend(for: agentProvider)
             activeTurnBackends[streamId] = turnBackend
             stream = await turnBackend.send(request)
             guard !Task.isCancelled, sessionStates[sessionKey]?.activeStreamId == streamId else {
-                await turnBackend.cancel(streamId: streamId)
-                return
+                await turnBackend.cancel(streamId: attemptID)
+                return false
             }
             if let latestMode = sessionStates[sessionKey]?.permissionMode, latestMode != sendMode {
-                let resolved = await turnBackend.updatePermissionMode(streamId: streamId, mode: latestMode)
+                let resolved = await turnBackend.updatePermissionMode(streamId: attemptID, mode: latestMode)
                 clearAutoResolvedPermissions(resolved)
             }
             let backendReturnedElapsed = Date().timeIntervalSince(streamStart)
@@ -184,6 +195,7 @@ extension AppState {
         // The CLI reads stdin in order, so the first replayed user frame is
         // this turn's own prompt; every later one is a steer being taken.
         var sawPromptReplay = false
+        var retryAllowed = canRetry
         logger.info("[Stream:UI] entering for-await session=\(sessionKey, privacy: .public) stream=\(streamId) cwd=\(cwd, privacy: .public)")
 
         do {
@@ -244,6 +256,10 @@ extension AppState {
                     continue
                 }
 
+                if retryAllowed, AgentFallback.startedWork(event) {
+                    retryAllowed = false
+                    if !isFallback { agentFallbackTurns.remove(streamId) }
+                }
                 defer { scheduleTurnCheckpoint(sessionID: sessionKey, streamID: streamId) }
                 switch event {
                 case .system(let systemEvent):
@@ -499,6 +515,18 @@ extension AppState {
                     )
                     usageSpanStart = Date()
 
+                    if retryAllowed, resultEvent.isError, !resultEvent.isTaskNotification,
+                       stateForSession(sessionKey).pendingSteers.isEmpty,
+                       stateForSession(sessionKey).liveBackgroundTaskIds.isEmpty {
+                        let stderr = await consumeAgentStderr(agentProvider: agentProvider, streamId: streamId)
+                        reportedError = reportedError ?? stderr
+                        if AgentFallback.isUnavailable(reportedError ?? "") {
+                            switchingModel = true
+                            await finalizeAgentStream(agentProvider: agentProvider, streamId: streamId)
+                            return true
+                        }
+                    }
+                    retryAllowed = false
                     sessionKey = await handleStreamResult(
                         resultEvent, sessionKey: sessionKey, streamId: streamId, agentProvider: agentProvider,
                         projectId: projectId, cwd: cwd, eventCount: eventCount, reportedError: reportedError,
@@ -647,6 +675,7 @@ extension AppState {
             streamPartialResponseDeliveredIds.remove(streamId)
             streamDebugLogPrefixes.removeValue(forKey: streamId)
         }
+        return false
     }
 
 }

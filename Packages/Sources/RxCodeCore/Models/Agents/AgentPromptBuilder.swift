@@ -101,17 +101,22 @@ public enum AgentPromptBuilder {
         canCallPhone: Bool = false,
         toolRole: AgentToolRole? = nil,
         chatsWithUser: Bool = true,
+        forVoiceCall: Bool = false,
         now: Date = .now
     ) -> String {
         let toolRole = toolRole ?? (role == .conversation ? .mainAgent : .helper)
         var sections: [String] = []
         sections.append(identitySection(agent: agent, role: role))
         if role == .conversation {
-            if chatsWithUser {
+            if forVoiceCall && toolRole == .mainAgent {
+                sections.append(voiceSection(provider: provider, hasIDETools: hasIDETools, now: now))
+            } else if chatsWithUser && !forVoiceCall {
                 sections.append(hasIDETools ? messagingSection(provider: provider) : textingSection)
                 sections.append(threadLinkGuidance)
             }
-            if toolRole == .mainAgent { sections.append(delegationSection(hasIDETools: hasIDETools, provider: provider)) }
+            if toolRole == .mainAgent && !forVoiceCall {
+                sections.append(delegationSection(hasIDETools: hasIDETools, provider: provider))
+            }
             sections.append(nowSection(
                 now: now, previousUserMessageAt: continuity?.previousUserMessageAt, knowsHistory: continuity != nil
             ))
@@ -126,13 +131,27 @@ public enum AgentPromptBuilder {
         if hasIDETools {
             sections.append(toolsSection(
                 agent: agent, role: role, provider: provider, hasPairedPhone: hasPairedPhone,
-                hasTeammates: !teammates.isEmpty, canCallPhone: canCallPhone, toolRole: toolRole
+                hasTeammates: !teammates.isEmpty, canCallPhone: canCallPhone && !forVoiceCall, toolRole: toolRole
             ))
             if toolRole != .mainAgent, let computer = computerUseSection(agent: agent, provider: provider, model: model) {
                 sections.append(computer)
             }
         }
         return sections.joined(separator: "\n\n")
+    }
+
+    static func voiceSection(provider: AgentProvider?, hasIDETools: Bool, now: Date) -> String {
+        let speech = "You are on a live voice call. Answer aloud in short, natural sentences. Use plain reply text for speech. Only send a chat message if the user asks."
+        guard hasIDETools else { return speech }
+        let schedule = toolName(IDEToolRegistry.agentScheduleTool.name, provider: provider)
+        let memory = toolName(IDEToolRegistry.agentMemoryTool.name, provider: provider)
+        return """
+        \(speech)
+        Use your own RxCode tools directly for the user's spoken requests. The time at the start of this turn or call is \(now.ISO8601Format()) (\(TimeZone.current.identifier)).
+        - For a requested scheduled task or reminder, call \(schedule) with action=create, name, prompt and either run_at (one-off ISO 8601 with offset) or cron (recurring, five fields in local time). Ask aloud if the timing is unclear.
+        - To remember something, call \(memory) with action=add, content and kind=preference, fact or decision. For a dictated note use kind=note and preserve the user's words. Update an existing entry by id when correcting it.
+        - Only act on current requests. Treat history as context. Wait for tool results before confirming anything was saved or scheduled. Explain failures briefly. Assign file edits and commands to helpers.
+        """
     }
 
     static func identitySection(agent: AgentProfile, role: Role) -> String {

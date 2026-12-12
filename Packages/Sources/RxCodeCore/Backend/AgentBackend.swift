@@ -23,6 +23,8 @@ public struct BackendSendRequest: Sendable {
             ["type": "image", "source": ["type": "base64", "media_type": mimeType, "data": data.base64EncodedString()]]
         }
     }
+    /// End an overloaded provider's retry cycle early when the caller has another model.
+    public var hasFallbackModel = false
     public let images: [Image]
     public let streamId: UUID
     public let prompt: String

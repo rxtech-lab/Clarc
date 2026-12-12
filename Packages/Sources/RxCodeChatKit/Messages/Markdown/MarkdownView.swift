@@ -71,6 +71,7 @@ public struct MarkdownContentView: View {
     let fadeNewText: Bool
     let expandsHorizontally: Bool
     let onOpenLink: MarkdownView.LinkHandler?
+    @Environment(\.cloudMentionNames) private var mentionNames
     private var usesConversationLayout = false
 
     func asConversationText(_ enabled: Bool) -> Self {
@@ -138,7 +139,13 @@ public struct MarkdownContentView: View {
 
     public var body: some View {
         Group {
-            if usesConversationLayout, let reply = Self.conversationText(from: text) {
+            if let inline = inlineMentionText {
+                MentionChipText(value: inline, outgoing: !usesConversationLayout)
+                    .font(.system(size: style.bodyFontSize))
+                    .foregroundStyle(style.bodyColor)
+                    .lineSpacing(style.lineSpacing)
+                    .textSelection(.enabled)
+            } else if usesConversationLayout, let reply = Self.conversationText(from: text) {
                 ChatTextContentView(attributed: reply, size: style.bodyFontSize, color: style.bodyColor,
                                     lineSpacing: style.lineSpacing)
             } else {
@@ -146,6 +153,18 @@ public struct MarkdownContentView: View {
             }
         }
         .tint(style.accentColor)
+    }
+
+    /// Keep block Markdown on its normal rendering path, including fenced code and images.
+    private var inlineMentionText: AttributedString? {
+        guard !mentionNames.isEmpty, text.contains("@"), !text.contains("!["),
+              !MCPServerMentions(names: mentionNames, chatMentions: true).ranges(in: text).isEmpty else { return nil }
+        if text.contains("\n") {
+            guard let parsed = try? AttributedString(markdown: text),
+                  parsed.runs.allSatisfy({ $0.presentationIntent?.components.allSatisfy { $0.kind == .paragraph } == true })
+            else { return nil }
+        }
+        return try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
     }
 
     /// Keep the words and links, without the typography or spacing of a document.
@@ -243,4 +262,55 @@ public struct MarkdownContentView: View {
     }
     .frame(width: 500, height: 600)
     .background(ClaudeTheme.background)
+}
+
+public extension EnvironmentValues {
+    @Entry var cloudMentionNames: [String] = []
+}
+
+/// Leave the original text intact for selection, copy, replies, and accessibility.
+struct MentionChipText: View {
+    @Environment(\.cloudMentionNames) private var names
+    let value: AttributedString
+    var outgoing = false
+
+    var body: some View {
+        rendered.textRenderer(ChipRenderer(outgoing: outgoing))
+    }
+
+    private var rendered: Text {
+        let string = String(value.characters)
+        let matches = MCPServerMentions(names: names, chatMentions: true).ranges(in: string)
+        var result = Text(verbatim: "")
+        var start = value.startIndex
+        for match in matches {
+            guard let range = Range(match, in: value),
+                  value[range].runs.allSatisfy({ $0.link == nil && $0.inlinePresentationIntent?.contains(.code) != true })
+            else { continue }
+            let prefix = Text(AttributedString(value[start..<range.lowerBound]))
+            let chip = Text(AttributedString(value[range])).fontWeight(.semibold).customAttribute(Chip())
+            result = Text("\(result)\(prefix)\(chip)")
+            start = range.upperBound
+        }
+        let end = Text(AttributedString(value[start...]))
+        return Text("\(result)\(end)")
+    }
+
+    private struct Chip: TextAttribute {}
+
+    private struct ChipRenderer: TextRenderer {
+        let outgoing: Bool
+        func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+            for line in layout {
+                for run in line {
+                    if run[Chip.self] != nil {
+                        let rect = run.typographicBounds.rect.insetBy(dx: -2, dy: 0)
+                        let color = outgoing ? Color.white.opacity(0.24) : Color.accentColor.opacity(0.16)
+                        context.fill(Path(roundedRect: rect, cornerRadius: 5), with: .color(color))
+                    }
+                    context.draw(run)
+                }
+            }
+        }
+    }
 }

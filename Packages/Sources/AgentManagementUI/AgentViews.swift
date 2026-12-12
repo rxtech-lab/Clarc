@@ -7,6 +7,7 @@ public struct AgentAvatarView: View {
     let size: CGFloat
     let tint: Color
     let animated: Bool
+    let previewFrame: Int?
     let status: Color?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
@@ -19,12 +20,13 @@ public struct AgentAvatarView: View {
     }
 
     public init(avatar: any AgentAvatar, activity: AvatarPose = .idle, size: CGFloat,
-                tint: Color = .accentColor, animated: Bool = true, status: Color? = nil) {
+                tint: Color = .accentColor, animated: Bool = true, status: Color? = nil, previewFrame: Int? = nil) {
         self.avatar = avatar
         self.pose = activity
         self.size = size
         self.tint = tint
         self.animated = animated
+        self.previewFrame = previewFrame
         self.status = status
     }
 
@@ -86,6 +88,8 @@ public struct AgentAvatarView: View {
 
     @ViewBuilder private func content(_ asset: AvatarAsset, animates: Bool) -> some View {
         switch asset {
+        case .live2D(let rig):
+            Live2DPreviewView(rig: rig, playing: animates, frame: previewFrame)
         case .portrait(let image):
             Image(decorative: image, scale: 1).resizable().scaledToFill()
         case .frames(let images, let interval):
@@ -109,13 +113,49 @@ public struct AgentAvatarView: View {
 
     @ViewBuilder private func animation<Frame: View>(_ duration: Double, count: Int, animates: Bool,
                                                      @ViewBuilder frame: @escaping (Int) -> Frame) -> some View {
-        if animates && !reduceMotion && phase == .active && count > 1 {
+        if let previewFrame, count > 0 {
+            frame(min(count - 1, max(0, previewFrame)))
+        } else if animates && !reduceMotion && phase == .active && count > 1 {
             let interval = max(0.04, duration)
             TimelineView(.periodic(from: .now, by: interval)) { tick in
                 frame(Int(tick.date.timeIntervalSince1970 / interval) % count)
             }
         } else {
             frame(0)
+        }
+    }
+}
+
+public struct Live2DPreviewView: View {
+    let rig: Live2DPreview
+    let playing: Bool
+    let frame: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
+
+    public init(rig: Live2DPreview, playing: Bool, frame: Int? = nil) {
+        self.rig = rig
+        self.playing = playing
+        self.frame = frame
+    }
+
+    public var body: some View {
+        if playing && !reduceMotion && phase == .active {
+            TimelineView(.animation(minimumInterval: 1 / 30)) { tick in
+                render(tick.date.timeIntervalSinceReferenceDate)
+            }
+        } else {
+            render(Double(frame ?? 0) / 30)
+        }
+    }
+
+    private func render(_ time: Double) -> some View {
+        Canvas { context, size in
+            context.withCGContext { cg in
+                cg.translateBy(x: 0, y: size.height)
+                cg.scaleBy(x: 1, y: -1)
+                rig.draw(in: cg, rect: CGRect(origin: .zero, size: size), seconds: time)
+            }
         }
     }
 }

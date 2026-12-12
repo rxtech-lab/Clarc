@@ -1,6 +1,6 @@
 # Project Hooks
 
-Hooks run a command automatically at key points in a chat session's lifecycle.
+Hooks run commands or built-in actions at key points in a chat session's lifecycle.
 Use them to inject context when a thread starts (for example, the current git
 status, open TODOs, or environment notes) and to run cleanup or notification
 commands when a turn finishes. Hooks are configured **per project**.
@@ -10,12 +10,24 @@ commands when a turn finishes. Hooks are configured **per project**.
 Open **Settings → General → Hooks**, choose a project, and click **Manage
 Hooks…**. The editor works like Run Configurations: a list of hooks on the left
 (grouped by trigger) and a detail form on the right. Each hook has a name, an
-**Enabled** toggle, a **trigger**, a shell **command**, an optional **working
+**Enabled** toggle, a **trigger**, and an **action**. Command hooks also have
+a shell **command**, an optional **working
 directory**, and reusable **environment presets** (manual key/value pairs or a
 loaded `.env` file).
 
 Commands run with `/bin/zsh -lc`, so your login `PATH` (bun, pnpm, pyenv, …) is
 available, just like the integrated terminal.
+
+## Clear Thread Temporary Files
+
+Choose **+ → Clear Thread Temporary Files** and click **Apply** to enable
+automatic cleanup for the project. After a successful turn with no queued
+messages or background tasks, RxCode moves the thread's managed scratch
+folders and all their contents to Trash. This includes files from earlier
+turns. Keep anything you want to save outside those folders.
+
+Cancelled and failed turns skip cleanup. Older temporary paths mentioned in
+shell commands remain available for manual review.
 
 ## Triggers
 

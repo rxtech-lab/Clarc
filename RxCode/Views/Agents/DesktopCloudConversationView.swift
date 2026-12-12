@@ -26,29 +26,17 @@ struct DesktopCloudConversationView: View {
     @State private var lastReadSeq: Int
     @State private var connection = Connection.connecting
     @State private var isAgentTyping = false
+    @State private var livePoses: [String: String] = [:]
     @State private var stopped = false
     @State private var followingLatest = true
     @State private var scrollToLatest = false
-    @State private var text = ""
-    @State private var attachments: [CloudMessageAttachment] = []
-    @State private var attachmentThumbnails: [String: NSImage] = [:]
-    @State private var mention: CloudAgentMention?
-    @State private var focused = false
-    @State private var marked = false
-    @State private var focusTrigger: UUID?
-    @State private var editor = EditorReference()
+    @State private var draft = DesktopCloudDraft()
     @State private var needsSetup = false
 
-    private final class EditorReference {
-        weak var view: NSTextView?
-    }
-    @State private var replyQuote: String?
-    @State private var replyToMessageID: String?
     @State private var pending: Outgoing?
     @State private var acceptedSequence: Int?
     @State private var activity: Activity?
     @State private var error: String?
-    @State private var isDragOver = false
     @Environment(\.openURL) private var openURL
     @State private var confirmsArchive = false
     @State private var confirmsClear = false
@@ -99,7 +87,7 @@ struct DesktopCloudConversationView: View {
         let id: String
         let text: String
         let attachmentIDs: [String]
-        let mentions: [String]
+        let mentions: CloudChatMentions
         let replyToMessageID: String?
         let replyQuote: String?
     }
@@ -116,12 +104,17 @@ struct DesktopCloudConversationView: View {
     private var conversation: CloudConversation { context.conversation }
     private var isGroup: Bool { conversation.kind == "group" }
     private var members: [CloudConversationMember] { conversation.members.filter { $0.memberType == "agent" } }
+    private var mentionMembers: [CloudConversationMember] {
+        conversation.mentionMembers(contacts: context.contacts)
+    }
     private var directContact: CloudAgentContact? {
         guard !isGroup, let member = members.first else { return nil }
         return context.contacts.first { $0.id == member.memberId }
     }
     private var canSend: Bool {
-        (isGroup || directContact?.allows(.chat) == true) && activity == nil && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+        (isGroup || directContact?.allows(.chat) == true)
+            && activity == nil
+            && (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty)
     }
 
     var body: some View {
@@ -134,9 +127,15 @@ struct DesktopCloudConversationView: View {
         VStack(spacing: 0) {
             header
             ClaudeThemeDivider()
-            transcript(projection: projection)
-            composer
+            DesktopCloudComposer(
+                draft: $draft, mentionMembers: mentionMembers, accountID: context.directory.accountID,
+                waitingForSync: acceptedSequence != nil, stopped: stopped, isBusy: activity != nil,
+                canSend: canSend, send: send, upload: upload
+            ) {
+                transcript(projection: projection)
+            }
         }
+        .environment(\.cloudMentionNames, CloudChatMentions.names(members: mentionMembers, messages: messages))
         .task(id: conversation.id) { await hydrateAndListen() }
         .task(id: activeSheet?.id ?? directContact?.updatedAt) {
             guard activeSheet == nil, let contact = directContact else { return }
@@ -175,6 +174,7 @@ struct DesktopCloudConversationView: View {
             let updated = context.directory.clearMessages(upToSeq: clearedSeq, in: conversation.id)
             messages = updated.messages
             lastReceivedSeq = updated.lastReceivedSeq
+            livePoses.removeAll()
             isAgentTyping = false
         }
         .overlay {
@@ -216,20 +216,22 @@ struct DesktopCloudConversationView: View {
                 } catch { self.error = error.localizedDescription }
             }
         }
-        return contact.managedAgent(api: context.api, operations: ops)
+        return contact.managedAgent(api: context.api, operations: ops, livePose: livePoses[contact.id])
     }
 
     @ViewBuilder private var header: some View {
         if let contact = directContact {
-            DesktopAgentHeader(agent: managed(contact), sidebarVisible: $sidebarVisible, subtitle: headerSubtitle,
+            DesktopAgentHeader(agent: managed(contact), sidebarVisible: $sidebarVisible,
+                               subtitle: headerSubtitle,
                                pose: isAgentTyping && !stopped ? .working : .idle, tint: ClaudeTheme.accent,
                                reconnecting: connection == .reconnecting) {
                 DesktopCloudTag()
             }
         } else {
             AgentPageHeader(sidebarVisible: $sidebarVisible) {
-                Button(action: context.onBack) { Label("Team", systemImage: "chevron.left") }
-                    .buttonStyle(.borderless)
+                if isGroup {
+                    CloudGroupActivityAvatars(contacts: context.contacts, poses: livePoses, api: context.api)
+                }
                 VStack(alignment: .leading) {
                     Text(conversation.desktopDisplayName).font(.headline).lineLimit(1)
                     if let headerSubtitle { Text(headerSubtitle).font(.caption).lineLimit(1) }
@@ -315,6 +317,7 @@ struct DesktopCloudConversationView: View {
                     }
                 }
                 .environment(\.isAgentConversation, true)
+                .cloudGroupAvatars(contacts: isGroup ? context.contacts : [], api: context.api)
                 .environment(\.showsTranscriptMessageSlider, false)
                 .environment(\.agentConversationActions, conversationActions(projection: projection))
                 .environment(\.openAgentAttachment, { info in
@@ -328,8 +331,6 @@ struct DesktopCloudConversationView: View {
                     let updated = context.directory.removeMessages([cloud.id], in: conversation.id)
                     messages = updated.messages
                 }
-                .frame(maxWidth: 820)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -358,8 +359,8 @@ struct DesktopCloudConversationView: View {
         AgentConversationActions(
             reply: { bubbleText in
                 withAnimation(.easeOut(duration: 0.2)) {
-                    replyQuote = AgentMessageMarkup.quote(bubbleText)
-                    replyToMessageID = CloudMessageTranscriptAdapter.findCloudMessageID(
+                    draft.replyQuote = AgentMessageMarkup.quote(bubbleText)
+                    draft.replyToMessageID = CloudMessageTranscriptAdapter.findCloudMessageID(
                         forText: bubbleText,
                         ownMessageID: nil,
                         messages: messages,
@@ -379,148 +380,10 @@ struct DesktopCloudConversationView: View {
         )
     }
 
-    // MARK: - Composer
-
-    private var composer: some View {
-        VStack(spacing: 0) {
-            if let replyQuote {
-                AgentReplyComposerPreview(quote: replyQuote) {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        self.replyQuote = nil
-                        self.replyToMessageID = nil
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 6)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            if acceptedSequence != nil || stopped {
-                HStack {
-                    Text(acceptedSequence != nil ? "Message sent. Waiting for sync…" : "Exchange stopped")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 4)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                if !attachments.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(attachments) { attachment in
-                                attachmentChip(attachment)
-                            }
-                        }
-                    }
-                }
-
-                DesktopChatInputField(
-                    text: $text, isFocused: $focused, hasMarkedText: $marked,
-                    focusTrigger: focusTrigger, placeholder: String(localized: "Type a message..."),
-                    onReturn: { if canSend { send() } },
-                    accessibilityIdentifier: "desktop-cloud-composer",
-                    onTextViewReady: { [editor] in editor.view = $0 },
-                    onAdd: { attachment, _ in
-                        if !attachment.path.isEmpty {
-                            upload([URL(fileURLWithPath: attachment.path)])
-                        } else if let data = attachment.imageData {
-                            upload([URL(fileURLWithPath: attachment.name)], imageData: data)
-                        }
-                        return nil
-                    }
-                )
-                .onChange(of: text) { old, new in
-                    guard isGroup, !members.isEmpty, !marked, mention == nil, new.count > old.count,
-                          let view = editor.view, !view.hasMarkedText() else { return }
-                    mention = CloudAgentMention(draft: new, cursor: view.selectedRange().location)
-                }
-                .sheet(item: $mention, onDismiss: { focusTrigger = UUID() }) { active in
-                    AgentMentionSheet(members: members, query: active.token.query) { member in
-                        guard text == active.draft else { return }
-                        let result = active.inserting(member)
-                        text = result.text
-                        DispatchQueue.main.async {
-                            editor.view?.setSelectedRange(NSRange(location: result.cursor, length: 0))
-                        }
-                    }
-                }
-
-                HStack(spacing: 10) {
-                    Button(action: attachFiles) {
-                        Image(systemName: "plus")
-                            .font(.system(size: ClaudeTheme.size(15)))
-                            .foregroundStyle(ClaudeTheme.textTertiary)
-                            .frame(width: 32, height: 32)
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(attachments.count >= 10)
-                    .help("Attach files or images (up to 10)")
-                    Spacer()
-                    ClaudeSendButton(isEnabled: canSend, action: send)
-                        .keyboardShortcut(.return, modifiers: .command)
-                }
-                .frame(height: 32)
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 16)
-            .padding(.bottom, 10)
-            .background(ClaudeTheme.inputBackground)
-            .clipShape(RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusPill))
-            .overlay(
-                RoundedRectangle(cornerRadius: ClaudeTheme.cornerRadiusPill)
-                    .strokeBorder(isDragOver ? ClaudeTheme.accent : ClaudeTheme.inputBorder, lineWidth: isDragOver ? 1.5 : 1)
-            )
-            .padding(.horizontal, 8)
-            .padding(.bottom, 12)
-            .onDrop(of: [.fileURL, .image], isTargeted: $isDragOver) { providers in
-                handleDrop(providers)
-                return true
-            }
-        }
-        .frame(maxWidth: 820)
-        .frame(maxWidth: .infinity)
-        .disabled(activity != nil)
-    }
-
-    private func attachmentChip(_ attachment: CloudMessageAttachment) -> some View {
-        HStack(spacing: 6) {
-            if let thumbnail = attachmentThumbnails[attachment.id] {
-                Image(nsImage: thumbnail)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Image(systemName: attachment.contentType.hasPrefix("image/") ? "photo" : "doc")
-                    .font(.caption)
-                    .foregroundStyle(ClaudeTheme.textSecondary)
-            }
-            Text(attachment.filename)
-                .font(.caption)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 160)
-            Button {
-                attachments.removeAll { $0.id == attachment.id }
-                attachmentThumbnails.removeValue(forKey: attachment.id)
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Remove \(attachment.filename)")
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(ClaudeTheme.surfaceSecondary, in: RoundedRectangle(cornerRadius: 8))
-    }
-
     // MARK: - Networking & Cache Sync
 
     private func hydrateAndListen() async {
+        livePoses.removeAll()
         if let cached = await context.directory.hydrateConversation(conversation.id), !Task.isCancelled {
             if cached.lastReceivedSeq >= lastReceivedSeq {
                 messages = cached.messages
@@ -542,7 +405,7 @@ struct DesktopCloudConversationView: View {
                 }
                 if let acceptedSequence, position >= acceptedSequence { self.acceptedSequence = nil }
                 if let pending, incoming.contains(where: { $0.clientMessageId == pending.id }) {
-                    if currentDraftMatches(pending) { clearComposer() }
+                    if currentDraftMatches(pending) { draft = DesktopCloudDraft() }
                     self.pending = nil
                 }
                 if followingLatest { triggerScrollToBottom() }
@@ -556,21 +419,27 @@ struct DesktopCloudConversationView: View {
                 let updated = context.directory.removeMessages(deletedIDs, in: conversation.id)
                 messages = updated.messages
             case .cleared(let upToSeq):
+                livePoses.removeAll()
                 let updated = context.directory.clearMessages(upToSeq: upToSeq, in: conversation.id)
                 messages = updated.messages
                 lastReceivedSeq = updated.lastReceivedSeq
                 isAgentTyping = false
+            case .agentPoses(let poses):
+                livePoses = poses
             case .typing(let active):
                 isAgentTyping = active
                 if active { stopped = false }
             case .connected:
                 connection = .connected
             case .reconnecting:
+                livePoses.removeAll()
                 connection = .reconnecting
             case .stopped:
+                livePoses.removeAll()
                 stopped = true
                 isAgentTyping = false
             case .revoked:
+                livePoses.removeAll()
                 context.onRevoke()
                 return
             }
@@ -588,15 +457,15 @@ struct DesktopCloudConversationView: View {
     // MARK: - Sending, Replies, Tapbacks, Attachments
 
     private func currentDraftMatches(_ outgoing: Outgoing) -> Bool {
-        outgoing.text == text.trimmingCharacters(in: .whitespacesAndNewlines)
-            && outgoing.attachmentIDs == attachments.map(\.id)
+        outgoing.text == draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            && outgoing.attachmentIDs == draft.attachments.map(\.id)
             && outgoing.mentions == mentionIDs
-            && outgoing.replyToMessageID == replyToMessageID
-            && outgoing.replyQuote == replyQuote
+            && outgoing.replyToMessageID == draft.replyToMessageID
+            && outgoing.replyQuote == draft.replyQuote
     }
 
-    private var mentionIDs: [String] {
-        isGroup ? members.filter { $0.isMentioned(in: text) }.map(\.memberId).sorted() : []
+    private var mentionIDs: CloudChatMentions {
+        CloudChatMentions(text: draft.text, members: mentionMembers, projects: draft.selectedProjects, accountID: context.directory.accountID)
     }
 
     private func send() {
@@ -607,11 +476,11 @@ struct DesktopCloudConversationView: View {
         } else {
             outgoing = Outgoing(
                 id: UUID().uuidString,
-                text: text.trimmingCharacters(in: .whitespacesAndNewlines),
-                attachmentIDs: attachments.map(\.id),
+                text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                attachmentIDs: draft.attachments.map(\.id),
                 mentions: mentionIDs,
-                replyToMessageID: replyToMessageID,
-                replyQuote: replyQuote
+                replyToMessageID: draft.replyToMessageID,
+                replyQuote: draft.replyQuote
             )
         }
         pending = outgoing
@@ -619,18 +488,12 @@ struct DesktopCloudConversationView: View {
         Task {
             defer { activity = nil }
             do {
-                var metadata: [String: JSONValue]? = nil
-                if let quote = outgoing.replyQuote {
-                    metadata = [
-                        "explicitReply": .bool(true),
-                        "replyQuote": .string(quote),
-                    ]
-                }
+                let metadata = CloudChatMentions.metadata(projects: outgoing.mentions.projects, replyQuote: outgoing.replyQuote)
                 let receipt = try await context.api.postMessage(
                     conversationId: conversation.id,
                     text: outgoing.text,
                     attachmentIds: outgoing.attachmentIDs,
-                    mentionedAgentIds: outgoing.mentions,
+                    mentionedAgentIds: outgoing.mentions.agentIDs,
                     clientMessageId: outgoing.id,
                     replyToMessageId: outgoing.replyToMessageID,
                     metadata: metadata
@@ -639,11 +502,11 @@ struct DesktopCloudConversationView: View {
                 messages = updated.messages
                 lastReceivedSeq = updated.lastReceivedSeq
                 if receipt.seq > lastReceivedSeq { acceptedSequence = receipt.seq }
-                if currentDraftMatches(outgoing) { clearComposer() }
+                if currentDraftMatches(outgoing) { draft = DesktopCloudDraft() }
                 pending = nil
                 stopped = false
                 followingLatest = true
-                if !isGroup || !outgoing.mentions.isEmpty || outgoing.replyToMessageID != nil {
+                if !isGroup || !outgoing.mentions.agentIDs.isEmpty || outgoing.replyToMessageID != nil {
                     isAgentTyping = true
                 }
                 triggerScrollToBottom()
@@ -687,81 +550,8 @@ struct DesktopCloudConversationView: View {
         }
     }
 
-    private func clearComposer() {
-        text = ""
-        attachments = []
-        attachmentThumbnails = [:]
-        mention = nil
-        replyQuote = nil
-        replyToMessageID = nil
-    }
-
-    private func attachFiles() {
-        guard activity == nil else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        if panel.runModal() == .OK {
-            upload(panel.urls)
-        }
-    }
-
-    private func handleDrop(_ providers: [NSItemProvider]) {
-        Task {
-            var urls: [URL] = []
-            for provider in providers {
-                if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                    if let url = await loadDroppedURL(provider) {
-                        urls.append(url)
-                    }
-                } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                    if let url = await loadDroppedImageTempURL(provider) {
-                        urls.append(url)
-                    }
-                }
-            }
-            if !urls.isEmpty {
-                upload(urls)
-            }
-        }
-    }
-
-    private func loadDroppedURL(_ provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                    continuation.resume(returning: url)
-                } else if let url = item as? URL {
-                    continuation.resume(returning: url)
-                } else {
-                    continuation.resume(returning: nil)
-                }
-            }
-        }
-    }
-
-    private func loadDroppedImageTempURL(_ provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.png.identifier) { data, _ in
-                guard let data, !data.isEmpty else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("image-\(UUID().uuidString.prefix(8)).png")
-                do {
-                    try data.write(to: url, options: .atomic)
-                    continuation.resume(returning: url)
-                } catch {
-                    continuation.resume(returning: nil)
-                }
-            }
-        }
-    }
-
     private func upload(_ urls: [URL], imageData: Data? = nil) {
-        let remaining = 10 - attachments.count
+        let remaining = 10 - draft.attachments.count
         guard urls.count <= remaining else {
             error = String(localized: "You can attach up to 10 files per message.")
             return
@@ -792,9 +582,9 @@ struct DesktopCloudConversationView: View {
                         )
                     }
                     if type.hasPrefix("image/"), let img = NSImage(data: data) {
-                        attachmentThumbnails[attachment.id] = img
+                        draft.attachmentThumbnails[attachment.id] = img
                     }
-                    attachments.append(attachment)
+                    draft.attachments.append(attachment)
                 }
             } catch {
                 self.error = error.localizedDescription

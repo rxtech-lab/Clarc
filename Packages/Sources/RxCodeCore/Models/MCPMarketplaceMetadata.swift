@@ -2,7 +2,7 @@ import Foundation
 
 /// Public marketplace metadata retained with the installed server.
 public struct MCPMarketplaceMetadata: Codable, Sendable, Equatable {
-    public struct OAuth: Codable, Sendable, Equatable {
+    public struct OAuth: Codable, Sendable, Hashable {
         public let mode: String?
         public let authorizationUrl: URL?
         public let tokenUrl: URL?
@@ -10,7 +10,7 @@ public struct MCPMarketplaceMetadata: Codable, Sendable, Equatable {
         public let scopes: [String]?
     }
 
-    public struct Field: Codable, Sendable, Equatable, Identifiable {
+    public struct Field: Codable, Sendable, Hashable, Identifiable {
         public enum Target: String, Codable, Sendable {
             case header, env, arg, query
         }

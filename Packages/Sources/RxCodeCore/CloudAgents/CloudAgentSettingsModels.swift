@@ -37,15 +37,6 @@ public struct CloudAgentEmailRecord: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-public struct CloudMCPMarketplaceEntry: Decodable, Identifiable, Hashable, Sendable {
-    public let id: String
-    public let slug: String
-    public let title: String
-    public let shortDescription: String?
-    public let transport: String
-    public let authType: String
-}
-
 public struct CloudMCPConnection: Decodable, Identifiable, Hashable, Sendable {
     public struct Tool: Decodable, Hashable, Sendable {
         public let name: String
@@ -78,12 +69,12 @@ public struct CloudMCPGrantRow: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public struct Grant: Decodable, Hashable, Sendable {
-        public let id: String
+        public let id: String?
         public let connectionId: String
         public let enabled: Bool
     }
 
-    public var id: String { grant.id }
+    public var id: String { grant.id ?? grant.connectionId }
     public let connection: Connection
     public let entry: Entry
     public let grant: Grant

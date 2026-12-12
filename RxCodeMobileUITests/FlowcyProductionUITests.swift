@@ -51,7 +51,7 @@ final class FlowcyProductionUITests: XCTestCase {
     @MainActor
     func testLocalAndCloudAgentLayoutAndLocalEmail() throws {
         continueAfterFailure = false
-        let profile = AgentProfile(name: "Planner")
+        let profile = AgentProfile(name: "Planner", petLookId: "dog-buddy")
         let id = "planner-\(UUID().uuidString)"
         let agent = AgentHubAgent(profile: profile, modelLabel: "Codex", primarySessionId: id)
         let session = SessionSummary(id: id, projectId: profile.id, title: profile.name, updatedAt: .now,
@@ -101,6 +101,32 @@ final class FlowcyProductionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["planner@agents.example"].waitForExistence(timeout: 5))
         capture("Planner Email")
         app.buttons["Done"].firstMatch.tap()
+        app.buttons["agent-actions-menu"].tap()
+        app.buttons["agent-editAgent"].tap()
+        XCTAssertTrue(app.navigationBars["Edit Agent"].waitForExistence(timeout: 5))
+        capture("Planner Agent Editor")
+        let address = app.descendants(matching: .any)["agent-editor-email"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, "planner@agents.example")
+        openAvatarStudio(in: app, name: "Local Avatar Studio")
+        let prompt = app.descendants(matching: .any)["avatar-prompt"].firstMatch
+        prompt.tap()
+        prompt.typeText("Blue scarf")
+        if app.buttons["Done"].firstMatch.exists { app.buttons["Done"].firstMatch.tap() }
+        app.swipeUp()
+        app.swipeUp()
+        app.buttons["avatar-generate"].tap()
+        let approve = app.buttons["avatar-approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 10))
+        approve.tap()
+        let save = app.buttons["Save & Use"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        save.tap()
+        XCTAssertTrue(app.navigationBars["Edit Agent"].waitForExistence(timeout: 5))
+        let avatarPicker = app.descendants(matching: .any)["agent-avatar-picker"].firstMatch
+        XCTAssertTrue(avatarPicker.waitForExistence(timeout: 5))
+        XCTAssertEqual(avatarPicker.value as? String, "Studio Draft")
+        app.buttons["Cancel"].firstMatch.tap()
         picker.tap()
         app.buttons["cloud-agent-nova"].tap()
         let cloud = app.textViews["flowcy-agent-composer"]
@@ -188,7 +214,7 @@ final class FlowcyProductionUITests: XCTestCase {
         capture("Switch Agent")
         nova.tap()
         XCTAssertTrue(app.textViews["flowcy-agent-composer"].waitForExistence(timeout: 10))
-        XCTAssertEqual(picker.value as? String, "Nova")
+        XCTAssertEqual(app.buttons["agent-actions-menu"].value as? String, "Nova")
         picker.tap()
         XCTAssertTrue(app.buttons[saved.name].waitForExistence(timeout: 5))
         XCTAssertTrue(nova.exists)
@@ -333,6 +359,8 @@ final class FlowcyProductionUITests: XCTestCase {
         XCTAssertTrue(actions.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["assistant-picker"].exists)
         XCTAssertFalse(app.buttons["Mention Agent"].exists)
+        XCTAssertEqual(actions.label, "Agent settings")
+        XCTAssertLessThan(app.buttons["assistant-picker"].frame.maxX, actions.frame.midX)
         capture("Cloud Direct Chat")
         actions.tap()
         let edit = app.buttons["agent-editAgent"]
@@ -346,6 +374,49 @@ final class FlowcyProductionUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Edit Agent"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.textFields["agent-editor-name"].value as? String, "Nova")
         capture("Cloud Agent Editor")
+        let address = app.descendants(matching: .any)["agent-editor-email"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, "nova@assistant.rxlab.app")
+        openAvatarStudio(in: app, name: "Cloud Avatar Studio")
+        app.buttons["avatar-refine"].tap()
+        XCTAssertTrue(app.buttons["Overall design"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Wave only"].exists)
+        capture("Refine Pose")
+        app.buttons["Cancel"].firstMatch.tap()
+        app.swipeUp()
+        app.buttons["Add Pose"].tap()
+        XCTAssertTrue(app.navigationBars["Add Pose"].waitForExistence(timeout: 5))
+        capture("Add Pose")
+        app.buttons["Cancel"].firstMatch.tap()
+        app.buttons["avatar-generate"].tap()
+        let approve = app.buttons["avatar-approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 10))
+        capture("Review Avatar Design")
+        approve.tap()
+        XCTAssertTrue(app.buttons["avatar-pose-wave"].waitForExistence(timeout: 10))
+        app.swipeUp()
+        app.buttons["Generation History"].tap()
+        XCTAssertTrue(app.staticTexts["Core poses"].waitForExistence(timeout: 5))
+        app.buttons["Restore…"].tap()
+        let confirm = app.buttons["Restore Avatar"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["Core poses"].waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func openAvatarStudio(in app: XCUIApplication, name: String) {
+        app.buttons["agent-avatar-studio"].tap()
+        XCTAssertTrue(app.navigationBars["Avatar Studio"].waitForExistence(timeout: 5))
+        let wave = app.buttons["avatar-pose-wave"]
+        XCTAssertTrue(wave.waitForExistence(timeout: 5))
+        wave.tap()
+        XCTAssertTrue(wave.isSelected)
+        app.buttons["Flip"].tap()
+        app.buttons["Pause"].tap()
+        XCTAssertTrue(app.sliders["Animation frame"].waitForExistence(timeout: 5))
+        capture(name)
+        app.buttons["Play"].tap()
     }
 
     @MainActor
@@ -367,7 +438,7 @@ final class FlowcyProductionUITests: XCTestCase {
         name.typeText("Atlas")
         app.buttons["Create"].tap()
         XCTAssertTrue(app.buttons["assistant-picker"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.buttons["assistant-picker"].value as? String, "Atlas")
+        XCTAssertEqual(app.buttons["agent-actions-menu"].value as? String, "Atlas")
         XCTAssertTrue(app.textViews["flowcy-agent-composer"].waitForExistence(timeout: 5))
         app.buttons["assistant-picker"].tap()
         let atlas = app.buttons["cloud-agent-created"]
@@ -378,7 +449,7 @@ final class FlowcyProductionUITests: XCTestCase {
         XCTAssertTrue(app.buttons["cloud-agent-nova"].waitForNonExistence(timeout: 5))
         atlas.tap()
         XCTAssertTrue(app.buttons["assistant-picker"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.buttons["assistant-picker"].value as? String, "Atlas")
+        XCTAssertEqual(app.buttons["agent-actions-menu"].value as? String, "Atlas")
     }
 
     @MainActor
@@ -401,143 +472,63 @@ final class FlowcyProductionUITests: XCTestCase {
         let nova = app.buttons["Nova"]
         XCTAssertTrue(nova.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Sage"].exists)
+        XCTAssertFalse(app.navigationBars["Mention Agent"].exists)
+        XCTAssertTrue(composer.isHittable)
         capture("Group Agent Suggestions")
         nova.tap()
         XCTAssertTrue(app.buttons["flowcy-agent-send"].waitForExistence(timeout: 5))
         XCTAssertEqual(composer.value as? String, "@nova ")
-        app.buttons["Mention Agent"].tap()
+        XCTAssertFalse(app.buttons["Mention Agent"].exists)
+        composer.typeText("@sa")
+        XCTAssertTrue(nova.waitForNonExistence(timeout: 5))
         let sage = app.buttons["Sage"]
         XCTAssertTrue(sage.waitForExistence(timeout: 5))
         sage.tap()
         XCTAssertTrue(sage.waitForNonExistence(timeout: 5))
         XCTAssertEqual(composer.value as? String, "@nova @sage ")
-    }
-
-    @MainActor
-    func testProjectCardsDragHideRestoreAndPersist() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-project-cards"]
-        app.launch()
-        let denyNotifications = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons
-            .matching(NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow"])).firstMatch
-        if denyNotifications.waitForExistence(timeout: 5) { denyNotifications.tap() }
-        let controls = app.buttons["tasks-project-cards"]
-        XCTAssertTrue(controls.waitForExistence(timeout: 15))
-        controls.tap()
-        XCTAssertTrue(app.buttons["tasks-project-visibility-A0000000-0000-0000-0000-000000000001"].waitForExistence(timeout: 10))
-        for name in ["Alpha Project", "Beta Project"] {
-            let show = app.buttons["Show " + name]
-            if show.exists { show.tap() }
-        }
-        app.buttons["Done"].tap()
-
-        let alpha = app.descendants(matching: .any)["tasks-dashboard-project-A0000000-0000-0000-0000-000000000001"].firstMatch
-        let beta = app.descendants(matching: .any)["tasks-dashboard-project-B0000000-0000-0000-0000-000000000002"].firstMatch
-        XCTAssertTrue(alpha.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(beta.exists)
-        let wide = app.descendants(matching: .any)["tasks-ipad-overview"].firstMatch.exists
-        let alphaFirst = wide ? alpha.frame.minX < beta.frame.minX : alpha.frame.minY < beta.frame.minY
-        let first = alphaFirst ? alpha : beta
-        let second = alphaFirst ? beta : alpha
-        // Move upward on iPhone so the drop stays inside the section as rows shift.
-        let source = (wide ? first : second).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let destination = (wide ? second : first).coordinate(withNormalizedOffset: CGVector(dx: wide ? 0.95 : 0.5, dy: wide ? 0.5 : 0.05))
-        source.press(forDuration: 1.2, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 2)
-        // The status overlay can expire while XCTest waits for the drag to settle.
-        // Verify the resulting order, then verify it again from persisted state.
-        let reordered = NSPredicate { _, _ in
-            guard first.exists, second.exists else { return false }
-            return wide ? first.frame.minX > second.frame.minX : first.frame.minY > second.frame.minY
-        }
-        let moved = XCTNSPredicateExpectation(predicate: reordered, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 10), .completed,
-                       "Dragging a project should swap the project order.")
-        // This sheet reads the saved model rather than the List's drag preview.
-        controls.tap()
-        let firstControl = app.buttons[alphaFirst ? "Hide Alpha Project" : "Hide Beta Project"]
-        let secondControl = app.buttons[alphaFirst ? "Hide Beta Project" : "Hide Alpha Project"]
-        let saved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            firstControl.exists && secondControl.exists && firstControl.frame.minY > secondControl.frame.minY
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 10), .completed,
-                       "The project controls should reflect the saved order after dragging.")
-        app.buttons["Done"].tap()
-        app.terminate()
-        app.launch()
-        let persisted = XCTNSPredicateExpectation(predicate: reordered, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [persisted], timeout: 15), .completed,
-                       "The reordered projects should keep their order after relaunching.")
-
-        controls.tap()
-        app.buttons["Hide Alpha Project"].tap()
-        app.buttons["Hide Beta Project"].tap()
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.staticTexts["All Project Cards Hidden"].waitForExistence(timeout: 5))
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(app.staticTexts["All Project Cards Hidden"].waitForExistence(timeout: 15))
-        controls.tap()
-        app.buttons["Show Alpha Project"].tap()
-        app.buttons["Show Beta Project"].tap()
-        app.buttons["Done"].tap()
-        XCTAssertTrue(alpha.waitForExistence(timeout: 5))
-        XCTAssertTrue(beta.exists)
-        alpha.tap()
-        XCTAssertTrue(app.buttons["task-board-add"].waitForExistence(timeout: 5))
-    }
-
-    @MainActor
-    func testCIAndReleaseProjectNavigation() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-uitest-cloud", "-uitest-flowcy", "-uitest-feature-navigation"]
-        app.launch()
-        app.buttons["Projects"].firstMatch.tap()
-        let project = app.buttons["flowcy-project-project"]
-        XCTAssertTrue(project.waitForExistence(timeout: 15))
+        composer.typeText("@cl")
+        let project = app.buttons["mention-project:quick-search-project"]
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        capture("Group Project Suggestions")
         project.tap()
-        XCTAssertTrue(app.scrollViews["flowcy-project-overview"].waitForExistence(timeout: 10))
+        XCTAssertTrue(project.waitForNonExistence(timeout: 5))
+        composer.typeText("review")
+        XCTAssertEqual(composer.value as? String, "@nova @sage @Cloud Workspace review")
+        capture("Group Mention Chips")
 
-        selectFeature("Dependency & CI Updates", in: app)
-        let history = app.buttons.matching(NSPredicate(format: "label CONTAINS 'CI History'")).firstMatch
-        XCTAssertTrue(history.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.alerts["Could Not Complete Request"].exists)
-        history.tap()
-        XCTAssertTrue(app.navigationBars["CI History"].waitForExistence(timeout: 5))
-        app.navigationBars["CI History"].buttons.element(boundBy: 0).tap()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Dependencies & Security'")).firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Scans Unavailable"].waitForExistence(timeout: 5))
-        app.navigationBars["Dependencies & Security"].buttons.element(boundBy: 0).tap()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Automation'")).firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Automation Unavailable"].waitForExistence(timeout: 5))
-        app.navigationBars["Automation"].buttons.element(boundBy: 0).tap()
-
-        selectFeature("Releases", in: app)
-        let workflow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Publish App'")).firstMatch
-        XCTAssertTrue(workflow.waitForExistence(timeout: 10))
-        workflow.tap()
-        XCTAssertTrue(app.navigationBars["release.yml"].waitForExistence(timeout: 5))
-        app.buttons["Release"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5))
-        app.buttons["Cancel"].tap()
-        XCTAssertTrue(app.navigationBars["release.yml"].waitForExistence(timeout: 5))
-        capture("Project CI and Release Navigation")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(agent.waitForExistence(timeout: 15))
+        agent.tap()
+        let direct = app.buttons["cloud-agent-nova"]
+        XCTAssertTrue(direct.waitForExistence(timeout: 10))
+        direct.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("@")
+        let member = app.buttons["mention-agent:nova"]
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["mention-agent:sage"].exists)
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        capture("Direct Mention Suggestions")
+        member.tap()
+        composer.typeText("@cl")
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        project.tap()
+        XCTAssertTrue(project.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, "@nova @Cloud Workspace ")
+        capture("Direct Mention Chips")
+        composer.typeText("status?")
+        app.buttons["flowcy-agent-send"].tap()
+        let sent = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "@nova @Cloud Workspace status?")
+        ).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 5))
+        capture("Direct Sent Mention Chips")
     }
 
     @MainActor
-    private func selectFeature(_ title: String, in app: XCUIApplication) {
-        let item = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
-        if !item.isHittable {
-            // Compact iPhone navigation returns to the feature list; wide layouts retain it.
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-        }
-        XCTAssertTrue(item.waitForExistence(timeout: 5))
-        item.tap()
-    }
-
-    @MainActor
-    private func capture(_ name: String) {
+    func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIApplication().screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

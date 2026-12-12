@@ -380,7 +380,8 @@ final class NotificationService: NSObject {
             await previous?.value
             let postToDevices = routing[.agentResponseComplete].contains(.pairedDevices)
             let postToDesktop = await canPostDesktopBanner(for: .agentResponseComplete)
-            let avatar = postToDevices && shouldDeliver() ? await notificationAvatar(for: agent) : nil
+            let needsAvatar = postToDevices || (postToDesktop && !NSApp.isActive)
+            let avatar = needsAvatar && shouldDeliver() ? await notificationAvatar(for: agent) : nil
             for reply in replies {
                 let payload = NotificationPayload(
                     kind: .responseComplete, title: agent.displayName, body: reply.text, sessionID: sessionId,
@@ -399,7 +400,9 @@ final class NotificationService: NSObject {
         }
     }
 
-    private func postDesktopResponse(_ payload: NotificationPayload, workspaceID: String?, body: String? = nil) async {
+    private func postDesktopResponse(
+        _ payload: NotificationPayload, workspaceID: String?, body: String? = nil, identifier: String? = nil
+    ) async {
         let content = UNMutableNotificationContent()
         content.title = payload.title
         content.body = body ?? payload.body
@@ -410,9 +413,15 @@ final class NotificationService: NSObject {
         if let sessionId = payload.sessionID { userInfo["sessionId"] = sessionId }
         content.userInfo = userInfo
 
+        let banner: UNNotificationContent
+        if let avatar = payload.agentAvatar, let agentID = payload.projectID?.uuidString {
+            banner = await avatar.applying(to: content, agentID: agentID, conversationID: payload.sessionID ?? agentID)
+        } else {
+            banner = content
+        }
         let request = UNNotificationRequest(
-            identifier: (payload.notificationID ?? UUID()).uuidString,
-            content: content,
+            identifier: identifier ?? (payload.notificationID ?? UUID()).uuidString,
+            content: banner,
             trigger: nil
         )
 
@@ -431,41 +440,17 @@ final class NotificationService: NSObject {
     ) async {
         guard !isRunningTests else { return }
         let cleanBody = stripMarkdown(body)
-        let avatar: NotificationAgentAvatar? = if let agent, reachableChannels(for: .agentMessage).contains(.pairedDevices) {
-            await notificationAvatar(for: agent)
-        } else {
-            nil
-        }
-        await fanoutToMobile(for: .agentMessage, .init(
-            kind: .generic,
-            title: title,
-            body: cleanBody,
-            sessionID: sessionId,
-            projectID: projectId,
-            agentAvatar: avatar
-        ))
-        guard await canPostDesktopBanner(for: .agentMessage) else { return }
-
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = cleanBody
-        content.sound = .default
-        var userInfo: [String: Any] = [:]
-        if let workspaceID { userInfo["workspaceId"] = workspaceID }
-        if let projectId { userInfo["projectId"] = projectId.uuidString }
-        if let sessionId { userInfo["sessionId"] = sessionId }
-        content.userInfo = userInfo
-
-        let request = UNNotificationRequest(
-            identifier: "agent-message-\(UUID().uuidString)",
-            content: content,
-            trigger: nil
+        let postToDesktop = await canPostDesktopBanner(for: .agentMessage)
+        let postToDevices = reachableChannels(for: .agentMessage).contains(.pairedDevices)
+        guard postToDesktop || postToDevices else { return }
+        let avatar: NotificationAgentAvatar? = if let agent { await notificationAvatar(for: agent) } else { nil }
+        let payload = NotificationPayload(
+            kind: .generic, title: title, body: cleanBody, sessionID: sessionId,
+            projectID: projectId, agentAvatar: avatar
         )
-
-        do {
-            try await UNUserNotificationCenter.current().add(request)
-        } catch {
-            logger.error("Failed to post agent message notification: \(error.localizedDescription)")
+        await fanoutToMobile(for: .agentMessage, payload)
+        if postToDesktop {
+            await postDesktopResponse(payload, workspaceID: workspaceID, identifier: "agent-message-\(UUID().uuidString)")
         }
     }
 
@@ -473,13 +458,10 @@ final class NotificationService: NSObject {
         let avatar = AgentManagementUI.AgentAvatarView(
             avatar: agent.managedAgent().avatar, size: 48, tint: Color(hex: agent.colorHex), animated: false
         )
-        guard let image = await avatar.stillImage() else { return nil }
-        for quality: Float in [65, 40, 20] {
-            if let data = WebPEncoder.encode(image, quality: quality), data.count <= 680 {
-                return NotificationAgentAvatar(name: String(agent.displayName.prefix(80)), webP: data)
-            }
-        }
-        return nil
+        guard let image = await avatar.stillImage(),
+              let data = WebPEncoder.encode(image, quality: 75) else { return nil }
+        // Each push transport fits the artwork to its own encrypted payload budget.
+        return NotificationAgentAvatar(name: String(agent.displayName.prefix(80)), webP: data)
     }
 
     /// Completion, permission, question and CI events are delivered by PetCompanionHook.

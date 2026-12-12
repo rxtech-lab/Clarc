@@ -19,7 +19,6 @@ struct FlowcyAgentView: View {
     @Environment(\.scenePhase) private var scenePhase
     let macAgents: [MobileAssistantPicker.Item]
     let desktopName: String?
-    let selectedID: UUID?
     let onSelectMac: (UUID) -> Void
     let onNewMac: () -> Void
     let onOpen: (Destination) -> Void
@@ -248,17 +247,12 @@ struct FlowcyAgentView: View {
         } label: {
             MobileAgentDirectoryRow(name: item.name, origin: "Local", subtitle: desktopName) {
                 item.avatar(size: 44)
-            } trailing: {
-                if selectedID == item.id {
-                    Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true)
-                }
-            } detail: { EmptyView() }
+            } trailing: { EmptyView() } detail: { EmptyView() }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(item.name)
         .accessibilityValue(desktopName ?? "")
-        .accessibilityAddTraits(selectedID == item.id ? .isSelected : [])
     }
 
     private func open(_ contact: CloudAgentContact) {

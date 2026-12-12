@@ -1,4 +1,6 @@
+import AgentManagementUI
 import AppKit
+import RxAgentManagement
 import RxAgentVoice
 import RxCodeChatKit
 import RxCodeCore
@@ -537,15 +539,45 @@ struct PetOverlayView: View {
 private struct PetVoiceSprite: View {
     let controller: PetController
 
+    @State private var preview: Live2DPreview?
+    @State private var loadedLook: String?
+
     var body: some View {
-        PetSpriteView(
-            character: controller.character,
-            state: controller.petState,
-            inputLevel: controller.inputLevel,
-            speechPlayback: controller.speechPlayback,
-            size: CGFloat(controller.configuration.petSize),
-            isVoiceActive: controller.isVoiceActive || controller.isStandaloneSpeaking,
-            isAnimationActive: controller.configuration.isEnabled
-        )
+        let agent = controller.agentProfile
+        let look = controller.look(for: agent)
+        let state = controller.petState
+        let names = AvatarPoseDecision.available(extras: look.customPoses)
+        let reaction = controller.reaction(for: agent, look: look)
+        let row = state.isWalking || state.motion != .automatic ? nil : reaction.flatMap { names.firstIndex(of: $0.pose) }
+        let pose = names[row ?? state.resolvedMotion.rowIndex]
+        let size = CGFloat(controller.configuration.petSize)
+        Group {
+            if loadedLook == look.id, let preview {
+                Live2DPreviewView(rig: preview, playing: controller.configuration.isEnabled)
+                    .frame(width: size, height: size)
+            } else {
+                PetSpriteView(
+                    character: controller.character,
+                    state: state,
+                    inputLevel: controller.inputLevel,
+                    speechPlayback: controller.speechPlayback,
+                    size: size,
+                    isVoiceActive: controller.isVoiceActive || controller.isStandaloneSpeaking,
+                    isAnimationActive: controller.configuration.isEnabled,
+                    previewRow: row
+                )
+            }
+        }
+        .task(id: "\(look.id)/\(pose)") {
+            guard let folder = look.live2DFolder else {
+                preview = nil
+                loadedLook = nil
+                return
+            }
+            let model = try? await Task.detached { try PetLookStore.previewModel(at: folder, pose: pose) }.value
+            guard !Task.isCancelled else { return }
+            loadedLook = look.id
+            preview = model
+        }
     }
 }

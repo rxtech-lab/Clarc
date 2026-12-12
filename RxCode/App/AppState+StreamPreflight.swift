@@ -111,7 +111,7 @@ extension AppState {
         cwd: String,
         cliSessionId: String?,
         sessionKey: String,
-        ideAllocationKey: String? = nil,
+        voiceCallKey: String? = nil,
         agentProvider: AgentProvider,
         model: String?,
         effort: String?,
@@ -241,12 +241,15 @@ extension AppState {
                 minScore: memoryMinScore
             )
             : []
+        let callTools = voiceCallKey != nil && toolRole == .mainAgent
+            ? AgentVoiceTools(app: self, agentID: projectId) : nil
+        let handler: (any IDEToolHandling)? = if let groupTools { groupTools } else { callTools }
         async let idePortAsync: UInt16? = useGroupBridge || (shouldIncludeIDEMCP && agentProvider != .localAgent)
             ? ideMCPServer.allocate(
-                sessionKey: ideAllocationKey ?? capturedSessionKey,
+                sessionKey: voiceCallKey ?? capturedSessionKey,
                 capabilities: agentProvider.staticCapabilities,
-                handler: groupTools,
-                toolSessionKey: ideAllocationKey == nil ? nil : capturedSessionKey
+                handler: handler,
+                toolSessionKey: voiceCallKey == nil ? nil : capturedSessionKey
             )
             : nil
         async let skillContextAsync = shouldIncludeIDEMCP ? marketplace.promptContext(for: agentProvider) : ""
@@ -279,7 +282,8 @@ extension AppState {
             model: model, hasIDETools: shouldIncludeIDEMCP,
             // A thread whose model or provider changed starts a fresh native
             // session; the agent then gets the recent messages replayed.
-            resumesNativeSession: cliSessionId != nil || agentProvider == .flowcy
+            resumesNativeSession: cliSessionId != nil || agentProvider == .flowcy,
+            forVoiceCall: voiceCallKey != nil
         )
 
         // The IDE-MCP port is provider-agnostic at allocation time — the
@@ -480,7 +484,7 @@ extension AppState {
             ideBridgeCommand: bridge.map { MCPBridgeCommand(command: $0.command, args: $0.args) },
             toolPolicy: toolPolicy,
             inProcessTools: groupTools == nil && agentProvider == .localAgent && shouldIncludeIDEMCP
-                ? await inProcessAgentTools(sessionKey: sessionKey, role: toolRole) : groupTools?.inProcess
+                ? await inProcessAgentTools(sessionKey: sessionKey, role: toolRole, handler: callTools) : groupTools?.inProcess
         )
     }
 }

@@ -15,6 +15,7 @@ extension CodexAppServer {
         isEphemeral: Bool = false,
         mcpConfigOverrides: [String],
         toolRole: AgentToolRole = .direct,
+        hasFallbackModel: Bool = false,
         permissionServer: PermissionServer,
         continuation: AsyncStream<StreamEvent>.Continuation
     ) async {
@@ -58,6 +59,7 @@ extension CodexAppServer {
             let ideInstructions = !isEphemeral && hasIDEBridge ? Self.ideToolsDeveloperInstructions : nil
             var turnStarted = false
             var turnCompleted = false
+            var maySwitch = hasFallbackModel
             var seenUserItems = Set<String>()
             var finalUsage: UsageInfo?
             // Thread-cumulative usage before this turn's first request, and the
@@ -198,6 +200,7 @@ extension CodexAppServer {
 
                 if let method = object["method"]?.stringValue {
                     if let requestId = Self.idString(object["id"]) {
+                        maySwitch = false
                         try await handleServerRequest(
                             requestId: requestId,
                             method: method,
@@ -212,6 +215,24 @@ extension CodexAppServer {
                         )
                     } else {
                         let params = object["params"]?.objectValue ?? [:]
+                        if method == "item/started" || method == "item/completed" {
+                            if params["item"]?["type"]?.stringValue != "userMessage" { maySwitch = false }
+                        } else if method.hasPrefix("item/") || method == "turn/plan/updated" {
+                            maySwitch = false
+                        }
+                        if method == "error" || method == "turn/failed" || method == "turn/completed" {
+                            let failure = Self.turnFailure(params)
+                            if maySwitch, let failure, AgentFallback.isUnavailable(failure) {
+                                continuation.yield(.user(UserMessage(toolUseId: nil, content: failure, isError: true)))
+                                break
+                            }
+                            if method == "turn/failed" || params["turn"]?["status"]?.stringValue == "failed" {
+                                if let failure {
+                                    continuation.yield(.user(UserMessage(toolUseId: nil, content: failure, isError: true)))
+                                }
+                                break
+                            }
+                        }
                         if method == "item/started" || method == "item/completed",
                            let item = params["item"]?.objectValue, item["type"]?.stringValue == "userMessage",
                            let id = item["id"]?.stringValue, seenUserItems.insert(id).inserted {
@@ -283,6 +304,7 @@ extension CodexAppServer {
 
             let sid = activeThreadId ?? ""
             let duration = Date().timeIntervalSince(startedAt) * 1000
+            await finalize(streamId: streamId)
             continuation.yield(.result(ResultEvent(
                 durationMs: duration,
                 totalCostUsd: nil,
@@ -295,6 +317,7 @@ extension CodexAppServer {
         } catch {
             await appendStderr("\n\(error.localizedDescription)", streamId: streamId)
             let sid = activeThreadId ?? ""
+            await finalize(streamId: streamId)
             continuation.yield(.result(ResultEvent(
                 durationMs: nil,
                 totalCostUsd: nil,
@@ -305,8 +328,16 @@ extension CodexAppServer {
                 contextWindow: nil
             )))
         }
-        await finalize(streamId: streamId)
         continuation.finish()
+    }
+
+    nonisolated static func turnFailure(_ params: [String: JSONValue]) -> String? {
+        let error = params["turn"]?["error"] ?? params["error"]
+        let detail = error?["additionalDetails"]?.stringValue
+        let message = error?["message"]?.stringValue ?? error?.stringValue ?? params["message"]?.stringValue
+        let code = error?["codexErrorInfo"]?.stringValue
+        let parts = [message, detail, code].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     func handleNotification(

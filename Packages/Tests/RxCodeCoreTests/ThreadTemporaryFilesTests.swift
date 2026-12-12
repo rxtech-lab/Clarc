@@ -63,6 +63,19 @@ struct ThreadTemporaryFilesTests {
         #expect(items.isEmpty)
     }
 
+    @Test func automaticCleanupExcludesLegacyReferencesAndRechecksIdleState() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let messages = transcript("ls /tmp/rx-legacy")
+        let folder = service.workspace(for: messages[0].id)
+        try directory(folder)
+        try directory(root.appending(component: "rx-legacy"))
+        let selection = await service.candidates(messages: messages, through: .now, managedOnly: true)
+        #expect(selection.map(\.url.path) == [folder.path])
+        let moved = await service.moveToTrash(selection, messages: messages, through: .now, canMove: { false })
+        #expect(moved.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+    }
+
     @Test func rejectsReplacedItemsAndCrossThreadSelections() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try directory(root)

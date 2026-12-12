@@ -9,6 +9,7 @@ extension AppState {
 
     func canSteer(sessionID: String, fallbackProvider: AgentProvider) -> Bool {
         let state = stateForSession(sessionID)
+        if let id = state.activeStreamId, agentFallbackTurns.contains(id) { return false }
         let backend = backend(for: state.agentProvider ?? fallbackProvider, streamID: state.activeStreamId)
         if backend is ACPService {
             return state.isStreaming && state.activeStreamId != nil && state.acpSteeringStreamId == state.activeStreamId
@@ -30,7 +31,7 @@ extension AppState {
     ) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let state = stateForSession(sessionID)
-        guard state.isStreaming, let streamId = state.activeStreamId,
+        guard state.isStreaming, let streamId = state.activeStreamId, !agentFallbackTurns.contains(streamId),
               !trimmed.isEmpty || !attachments.isEmpty else { return false }
         let resolved = preparedPrompt == nil ? AttachmentFactory.resolvingClipboardImages(attachments).resolved : attachments
         var message = ChatMessage(id: messageID, role: .user, content: text, attachments: resolved)

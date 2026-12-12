@@ -8,6 +8,15 @@ import SwiftUI
 extension AppState {
     // MARK: - Stream Completion (cross-project MCP)
 
+    /// Result of a finished stream. Used by `ide__send_to_thread` to surface
+    /// the assistant's reply back through the MCP tool call.
+    struct StreamCompletion: Sendable {
+        let sessionId: String
+        let assistantText: String
+        let error: String?
+        let isFinal: Bool
+    }
+
     /// Record that the stream `streamId` finished. If a caller is already
     /// waiting via `awaitStreamCompletion(...)`, the result is handed to it
     /// directly so it can return immediately; otherwise it's parked in

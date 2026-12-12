@@ -43,7 +43,7 @@ struct HookProfileDetailForm: View {
             }
 
             Section {
-                HookLifecycleDiagram(trigger: hook.trigger)
+                HookLifecycleDiagram(trigger: hook.trigger, action: hook.action)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
             } header: {
@@ -68,6 +68,8 @@ struct HookProfileDetailForm: View {
                 commitPushSection
             case .sendMessage:
                 sendMessageSection
+            case .clearThreadTemporaryFiles:
+                EmptyView()
             }
         }
         .formStyle(.grouped)
@@ -294,6 +296,8 @@ struct HookProfileDetailForm: View {
             return "Code Review runs after the session is finalized; a failing review sends the agent back to work and re-reviews."
         case .commitPush:
             return "Commit & Push runs after the session is finalized and saved."
+        case .clearThreadTemporaryFiles:
+            return "After a successful turn, RxCode automatically moves this thread’s scratch folders and their contents to Trash. Other temporary files stay in place for manual review."
         case .sendMessage:
             return "Send Message runs after the session is finalized. It fires once per session and resets when you send a new message."
         case .command:
@@ -317,6 +321,7 @@ struct HookProfileDetailForm: View {
 /// also shows its pass/fail branch (fail re-runs the agent).
 private struct HookLifecycleDiagram: View {
     let trigger: HookTrigger
+    let action: HookAction
 
     var body: some View {
         VStack(spacing: 8) {
@@ -348,12 +353,17 @@ private struct HookLifecycleDiagram: View {
                 node("Assistant reply", icon: "sparkles", role: .agent)
                 connector("streaming stops")
                 node("Thread saved", icon: "tray.and.arrow.down.fill", role: .neutral)
-                connector()
-                node("Hook runs", icon: "bolt.fill", role: .hook)
-                Text("Shown only — nothing is passed back to the session.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(ClaudeTheme.textTertiary)
-                    .padding(.top, 2)
+                if action == .clearThreadTemporaryFiles {
+                    connector("no queued messages or background tasks")
+                    node("Move scratch folders to Trash", icon: "trash", role: .hook)
+                } else {
+                    connector()
+                    node("Hook runs", icon: "bolt.fill", role: .hook)
+                    Text("Shown only — nothing is passed back to the session.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(ClaudeTheme.textTertiary)
+                        .padding(.top, 2)
+                }
             }
         }
         .frame(maxWidth: .infinity)

@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import RxCodeCore
 
 /// On-the-wire shape of a sealed APNs blob.
 ///
@@ -145,6 +146,15 @@ public enum APNsCrypto {
         if let avatar = payload.agentAvatar {
             let enriched = try encode(avatar: avatar)
             if enriched.utf8.count <= maximumEnvelopeBytes { return enriched }
+            // Transparent artwork can have a large lossless alpha channel even at low
+            // quality. Reduce dimensions and check the actual sealed size each time.
+            for (size, quality) in [(36, 60), (28, 50), (22, 40), (16, 30), (12, 20)] {
+                guard let data = WebPEncoder.encode(
+                    imageData: avatar.webP, quality: Float(quality), maxPixelSize: size
+                ), data.count < avatar.webP.count else { continue }
+                let smaller = try encode(avatar: NotificationAgentAvatar(name: avatar.name, webP: data))
+                if smaller.utf8.count <= maximumEnvelopeBytes { return smaller }
+            }
         }
         return try encode(avatar: nil)
     }

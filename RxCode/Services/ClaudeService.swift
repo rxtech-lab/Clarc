@@ -199,7 +199,8 @@ extension ClaudeCodeServer: AgentBackend {
             extraSystemPrompt: request.extraSystemPrompt,
             permissionMode: request.permissionMode,
             isEphemeral: request.isEphemeral,
-            toolPolicy: request.toolPolicy
+            toolPolicy: request.toolPolicy,
+            hasFallbackModel: request.hasFallbackModel
         )
     }
 }

@@ -438,16 +438,6 @@
         }
       }
     },
-    "%@ · ^[%lld tool](inflect: true)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ · ^[%2$lld tool](inflect: true)"
-          }
-        }
-      }
-    },
     "%@ · change in each limit between a task's start and finish." : {
       "localizations" : {
         "zh-Hans" : {
@@ -762,6 +752,9 @@
         }
       }
     },
+    "%@ is now using this Live2D avatar." : {
+
+    },
     "%@ is pushed but has no pull request. Create one with an agent-drafted title and description." : {
 
     },
@@ -837,9 +830,6 @@
           }
         }
       }
-    },
-    "%@ only" : {
-
     },
     "%@ Original notification text will be used until it is available." : {
 
@@ -1610,6 +1600,9 @@
         }
       }
     },
+    "%lld of 11 layers saved" : {
+
+    },
     "%lld open comments" : {
       "localizations" : {
         "en" : {
@@ -1748,6 +1741,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已测量 %lld 个任务"
+          }
+        }
+      }
+    },
+    "%lld threads · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld threads · %2$@"
           }
         }
       }
@@ -2168,6 +2171,9 @@
           }
         }
       }
+    },
+    "1 thread · %@" : {
+
     },
     "1 turn" : {
       "localizations" : {
@@ -4099,9 +4105,6 @@
     "All metrics" : {
 
     },
-    "All poses · 8" : {
-
-    },
     "All project cards are hidden. Restore them from Project Cards." : {
 
     },
@@ -4289,12 +4292,6 @@
 
     },
     "Allow the agent to control your Mac for the rest of this session?" : {
-
-    },
-    "Allow this agent to send email, update tasks and manage GitHub work using your Flowcy account." : {
-
-    },
-    "Allow this agent to use the server" : {
 
     },
     "Allow this agent to use your Flowcy account for actions including sending email, updating tasks and managing GitHub work." : {
@@ -4559,9 +4556,6 @@
           }
         }
       }
-    },
-    "API key" : {
-
     },
     "API Key" : {
       "localizations" : {
@@ -5608,6 +5602,9 @@
     "Available to Claude, Codex, ACP clients, and local chat agents through IDE media tools. Codex and downloaded image models can refine attached images. Flowcy currently generates images from text." : {
 
     },
+    "Avatar" : {
+
+    },
     "Avatar Studio…" : {
 
     },
@@ -5816,9 +5813,6 @@
           }
         }
       }
-    },
-    "Bearer token" : {
-
     },
     "Before Session Start" : {
       "extractionState" : "stale",
@@ -6315,6 +6309,9 @@
         }
       }
     },
+    "Build with" : {
+
+    },
     "Build your own project, thread, and briefing-card menu items in Settings → Context Menus. They sync to your phone automatically." : {
       "localizations" : {
         "ko" : {
@@ -6511,6 +6508,9 @@
     "Cancel this download?" : {
 
     },
+    "Cancel Upload" : {
+
+    },
     "Cancelled" : {
 
     },
@@ -6601,9 +6601,6 @@
         }
       }
     },
-    "Changes are applied on top of the current avatar." : {
-
-    },
     "Changes since %@" : {
 
     },
@@ -6616,6 +6613,9 @@
           }
         }
       }
+    },
+    "Character description" : {
+
     },
     "Chat" : {
       "localizations" : {
@@ -6791,6 +6791,9 @@
     "Checking setup…" : {
 
     },
+    "Checking threads…" : {
+
+    },
     "Checking which device runs this task…" : {
 
     },
@@ -6860,6 +6863,9 @@
     "Choose a client" : {
 
     },
+    "Choose a cloud agent" : {
+
+    },
     "Choose a collection to inspect." : {
 
     },
@@ -6873,7 +6879,7 @@
         }
       }
     },
-    "Choose a look, or ask your pet to create one in chat." : {
+    "Choose a look or design a Live2D avatar." : {
 
     },
     "Choose a model from the list to see its files and download one." : {
@@ -7177,9 +7183,6 @@
         }
       }
     },
-    "Choose which tools this agent can use." : {
-
-    },
     "Choose Window…" : {
 
     },
@@ -7410,6 +7413,9 @@
     "Clear All Messages…" : {
 
     },
+    "Clear All…" : {
+
+    },
     "Clear Cached Data" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7546,7 +7552,16 @@
     "Clear Task" : {
 
     },
+    "Clear temporary files for %@" : {
+
+    },
+    "Clear temporary files from one thread or all workspaces. Active threads are skipped. Chats and attachments stay in RxCode." : {
+
+    },
     "Clear Terminal" : {
+
+    },
+    "Clear…" : {
 
     },
     "Click + in the toolbar to add one." : {
@@ -8643,12 +8658,6 @@
     "Confirmed" : {
 
     },
-    "Connect" : {
-
-    },
-    "Connect a server to give this agent access to more tools." : {
-
-    },
     "Connect any MCP server to give every agent extra tools. You can also skip this and add servers later in Settings → MCP." : {
       "localizations" : {
         "ko" : {
@@ -8750,9 +8759,6 @@
           }
         }
       }
-    },
-    "Connect Server" : {
-
     },
     "Connect the mobile companion" : {
       "localizations" : {
@@ -8878,9 +8884,6 @@
     "Connection failed" : {
 
     },
-    "Connection label" : {
-
-    },
     "connection lost" : {
       "comment" : "Fallback MCP disconnect detail when no error message is available.",
       "localizations" : {
@@ -8904,13 +8907,7 @@
     "Connection settings…" : {
 
     },
-    "Connection status" : {
-
-    },
     "Connections (%lld)" : {
-
-    },
-    "Connections unavailable" : {
 
     },
     "Contains…" : {
@@ -9196,9 +9193,6 @@
     "Copy the selected text" : {
 
     },
-    "Core poses · 4" : {
-
-    },
     "Could Not Change Event" : {
 
     },
@@ -9471,6 +9465,9 @@
     "Create a design" : {
 
     },
+    "Create a Flowcy agent before publishing a look." : {
+
+    },
     "Create a new thread or continue an existing one with a templated message." : {
       "localizations" : {
         "ko" : {
@@ -9630,9 +9627,6 @@
           }
         }
       }
-    },
-    "Create New Pet…" : {
-
     },
     "Create new thread" : {
       "localizations" : {
@@ -9888,9 +9882,6 @@
     "Create tracking reference" : {
 
     },
-    "Create with Prompt…" : {
-
-    },
     "Create Workspace" : {
       "localizations" : {
         "ko" : {
@@ -10103,6 +10094,9 @@
           }
         }
       }
+    },
+    "Current avatar" : {
+
     },
     "Current branch" : {
       "localizations" : {
@@ -11435,9 +11429,6 @@
     "Describe the character, outfit and style" : {
 
     },
-    "Describe the look on the right, then generate to animate this pose." : {
-
-    },
     "Describe the refinement" : {
 
     },
@@ -11547,7 +11538,7 @@
         }
       }
     },
-    "Describe your changes" : {
+    "Describe your character to preview a front view." : {
 
     },
     "Description" : {
@@ -11561,6 +11552,9 @@
       }
     },
     "Design" : {
+
+    },
+    "Design Models" : {
 
     },
     "Design needs attention" : {
@@ -14575,6 +14569,9 @@
     "Flowcy Catalog" : {
 
     },
+    "Flowcy Cloud" : {
+
+    },
     "Flowcy Default" : {
 
     },
@@ -14595,9 +14592,6 @@
       }
     },
     "Flowcy Speech Voice" : {
-
-    },
-    "Flowcy Tools" : {
 
     },
     "Flowcy voice" : {
@@ -15059,16 +15053,13 @@
         }
       }
     },
-    "Generate a Live2D-style portrait" : {
+    "Generate a Live2D avatar" : {
 
     },
     "Generate a workspace daily report summarizing completed tasks, active threads, briefings, scheduled runs, and CI health from the past 24 hours." : {
 
     },
     "Generate and Create" : {
-
-    },
-    "Generate Avatar" : {
 
     },
     "Generate condition with AI" : {
@@ -16160,9 +16151,6 @@
     "Idle" : {
 
     },
-    "Idle, working, thinking and wave" : {
-
-    },
     "If active, the pet returns to RxBuddy. Your conversation continues." : {
 
     },
@@ -17148,6 +17136,9 @@
         }
       }
     },
+    "Items skipped: %lld. They may have changed, be in use, or be inaccessible." : {
+
+    },
     "Its %lld task(s) move to “%@”, and triggers that point here point there instead." : {
       "localizations" : {
         "en" : {
@@ -17940,6 +17931,9 @@
         }
       }
     },
+    "Live Generation" : {
+
+    },
     "Live preview" : {
 
     },
@@ -18049,13 +18043,13 @@
     "Loading Categories…" : {
 
     },
+    "Loading cloud agents…" : {
+
+    },
     "Loading Cloud Agents…" : {
 
     },
     "Loading commit files…" : {
-
-    },
-    "Loading connections…" : {
 
     },
     "Loading conversation…" : {
@@ -18296,6 +18290,9 @@
           }
         }
       }
+    },
+    "Local agent" : {
+
     },
     "Local Agent" : {
 
@@ -18839,6 +18836,9 @@
         }
       }
     },
+    "Manage Temporary Files…" : {
+
+    },
     "Manage the Auto Review Model…" : {
       "localizations" : {
         "ko" : {
@@ -19093,9 +19093,6 @@
     "MCP Authentication" : {
 
     },
-    "MCP Connections" : {
-
-    },
     "MCP error" : {
       "localizations" : {
         "ko" : {
@@ -19235,9 +19232,6 @@
       }
     },
     "Memory Type" : {
-
-    },
-    "Mention species, colors, outfit and art style for the best results." : {
 
     },
     "Menu bar" : {
@@ -19477,9 +19471,6 @@
         }
       }
     },
-    "Mode" : {
-
-    },
     "Model" : {
       "localizations" : {
         "ko" : {
@@ -19701,6 +19692,9 @@
           }
         }
       }
+    },
+    "Move temporary files to Trash?" : {
+
     },
     "Move this task to In Progress when every linked task reaches Pending Review or Done" : {
       "localizations" : {
@@ -20104,7 +20098,7 @@
         }
       }
     },
-    "New Look…" : {
+    "New Live2D avatar" : {
 
     },
     "New Memory" : {
@@ -20718,6 +20712,9 @@
         }
       }
     },
+    "No Cloud Agents" : {
+
+    },
     "No comments yet" : {
 
     },
@@ -21038,6 +21035,9 @@
     "No file changes" : {
 
     },
+    "No files were found for inactive threads." : {
+
+    },
     "No Flowcy Projects" : {
 
     },
@@ -21200,9 +21200,6 @@
 
     },
     "No Matching Voices" : {
-
-    },
-    "No MCP connections" : {
 
     },
     "No MCP Servers" : {
@@ -22032,6 +22029,9 @@
         }
       }
     },
+    "No Temporary Files" : {
+
+    },
     "No textual changes" : {
 
     },
@@ -22847,6 +22847,9 @@
 
     },
     "Open Implementation" : {
+
+    },
+    "Open in Avatar Studio…" : {
 
     },
     "Open in Default App" : {
@@ -24324,13 +24327,7 @@
     "Portrait" : {
 
     },
-    "Portrait prompt" : {
-
-    },
     "Pose" : {
-
-    },
-    "Poses" : {
 
     },
     "PR #%lld" : {
@@ -24512,6 +24509,9 @@
 
     },
     "Preview Comment" : {
+
+    },
+    "Preview Front View" : {
 
     },
     "Preview mode" : {
@@ -24960,7 +24960,25 @@
     "Publish this branch to its remote" : {
 
     },
+    "Publish to %@" : {
+
+    },
+    "Publish to Flowcy" : {
+
+    },
+    "Publish to Flowcy…" : {
+
+    },
+    "Publish…" : {
+
+    },
+    "Published to Flowcy" : {
+
+    },
     "Published v%lld." : {
+
+    },
+    "Publishes the model, 11 textures and 8 motions. Reference images and your design conversation stay out of the upload." : {
 
     },
     "Publishing branch…" : {
@@ -24970,6 +24988,9 @@
 
     },
     "Pull" : {
+
+    },
+    "Pull (Fast-forward Only)" : {
 
     },
     "Pull %lld commits from %@" : {
@@ -25001,6 +25022,9 @@
 
     },
     "Pull…" : {
+
+    },
+    "Pulling %@…" : {
 
     },
     "Pulling…" : {
@@ -25595,9 +25619,6 @@
 
     },
     "Refine" : {
-
-    },
-    "Refine Avatar" : {
 
     },
     "Refine the affected design" : {
@@ -26635,6 +26656,9 @@
         }
       }
     },
+    "Replace the cloud agent’s avatar?" : {
+
+    },
     "Replace the latest commit using the current staged changes." : {
 
     },
@@ -27268,9 +27292,6 @@
     "Revise Plan" : {
 
     },
-    "Revise with Prompt…" : {
-
-    },
     "Revise…" : {
 
     },
@@ -27388,6 +27409,7 @@
 
     },
     "Run commands automatically at session lifecycle points. Hooks are configured per project." : {
+      "extractionState" : "stale",
       "localizations" : {
         "ko" : {
           "stringUnit" : {
@@ -27402,6 +27424,9 @@
           }
         }
       }
+    },
+    "Run commands or built-in actions when a session starts or stops. Hooks are configured per project." : {
+
     },
     "Run Destination: %@" : {
 
@@ -28133,6 +28158,9 @@
 
     },
     "Saving…" : {
+
+    },
+    "Scan again" : {
 
     },
     "Scan frequency" : {
@@ -29016,9 +29044,6 @@
         }
       }
     },
-    "Select a server" : {
-
-    },
     "Select a simulator, Mac window, SwiftUI view, or document." : {
 
     },
@@ -29531,9 +29556,6 @@
           }
         }
       }
-    },
-    "Server" : {
-
     },
     "Server details" : {
 
@@ -30324,6 +30346,9 @@
     "Show linked chats (%lld)" : {
 
     },
+    "Show Live2D Model in Finder" : {
+
+    },
     "Show menu bar icon" : {
       "localizations" : {
         "ko" : {
@@ -30838,6 +30863,9 @@
           }
         }
       }
+    },
+    "Sign in to your Flowcy account in RxCode to publish this model." : {
+
     },
     "Sign in with %@" : {
 
@@ -31383,6 +31411,9 @@
 
     },
     "Some items could not be moved" : {
+
+    },
+    "Some items couldn’t be moved" : {
 
     },
     "Something Went Wrong" : {
@@ -33102,6 +33133,9 @@
     "The file is not a valid Chrome extension (.crx) or ZIP archive." : {
 
     },
+    "The finished Live2D model will become the avatar for @%@ on all devices. The local look will stay on this Mac." : {
+
+    },
     "The first line of the instructions tells teammates what this agent is good at, so they know when to ask it for help." : {
 
     },
@@ -34059,6 +34093,9 @@
     "This month" : {
 
     },
+    "This moves the listed files and entire folders for %@ to Trash. Other threads may use these files. Empty Trash in Finder to reclaim disk space." : {
+
+    },
     "This passage was added." : {
 
     },
@@ -34635,9 +34672,6 @@
         }
       }
     },
-    "Tools unavailable" : {
-
-    },
     "Top provider: %@ (%@)" : {
       "localizations" : {
         "zh-Hans" : {
@@ -34672,9 +34706,6 @@
 
     },
     "Transcription Model" : {
-
-    },
-    "Transparent background" : {
 
     },
     "Transport" : {
@@ -34873,6 +34904,9 @@
 
     },
     "Unable to Load Media Models" : {
+
+    },
+    "Unable to Publish" : {
 
     },
     "Unable to Save" : {
@@ -35223,6 +35257,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上传"
+          }
+        }
+      }
+    },
+    "Uploading %lld of %lld files…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Uploading %1$lld of %2$lld files…"
           }
         }
       }
@@ -35904,6 +35948,9 @@
           }
         }
       }
+    },
+    "Verifying and publishing the model…" : {
+
     },
     "Verifying completion" : {
       "localizations" : {

@@ -24,11 +24,12 @@ struct MobileInputBar: View {
     var projectSearchAccountID: String? = nil
     var selectedProjectMentions: Binding<[ProjectMentionSelection]>? = nil
     var messageHistory: (() -> [String])? = nil
-    var groupMembers: [CloudConversationMember] = []
+    var cloudMembers: [CloudConversationMember]? = nil
+    @Environment(MobileCloudState.self) private var cloud
+    @State private var projectResults: CloudMentionSearch.Results?
     var sendEnabled = true
     var fieldIdentifier = "chat-input"
     var sendIdentifier = "send-button"
-    @State private var mention: CloudAgentMention?
 
     @State private var borderAnimationProgress: CGFloat = 0
     @State private var shimmerOffset: CGFloat = -1
@@ -75,24 +76,10 @@ struct MobileInputBar: View {
                     selection: $textSelection,
                     selectedMentions: selectedProjectMentions ?? $fallbackSelectedMentions,
                     candidates: projectCandidates,
-                    cloudAccountID: projectSearchAccountID,
-                    isEnabled: groupMembers.isEmpty && isInputFocused && voiceSession.mode == .idle
+                    cloudAccountID: cloudMembers == nil ? projectSearchAccountID : nil,
+                    isEnabled: cloudMembers == nil && isInputFocused && voiceSession.mode == .idle
                 )
 
-            if !groupMembers.isEmpty && !voiceSession.isPresented {
-                MobileComposerSideButton(title: "Mention Agent", systemImage: "at") {
-                    MobileHaptics.buttonTap()
-                    let cursor = MobileProjectMentionHelper.cursorUTF16Offset(in: text, selection: textSelection)
-                    if let active = CloudAgentMention(draft: text, cursor: cursor) {
-                        mention = active
-                    } else {
-                        let index = String.Index(utf16Offset: cursor, in: text)
-                        let prefix = index == text.startIndex || text[text.index(before: index)].isWhitespace ? "@" : " @"
-                        let draft = text.replacingCharacters(in: index..<index, with: prefix)
-                        mention = CloudAgentMention(draft: draft, cursor: cursor + prefix.utf16.count)
-                    }
-                }
-            }
             if isStreaming {
                 stopButton
                     .transition(.scale.combined(with: .opacity))
@@ -110,18 +97,18 @@ struct MobileInputBar: View {
         .mobileKeyboardAvoidanceFallback(isActive: isInputFocused)
         .animation(.easeInOut(duration: 0.15), value: isStreaming)
         .animation(.spring(duration: 0.35, bounce: 0.15), value: voiceSession.mode)
-        .onChange(of: text) { old, new in
-            guard !groupMembers.isEmpty, isInputFocused, mention == nil,
-                  new.count > old.count, voiceSession.mode == .idle else { return }
-            let cursor = MobileProjectMentionHelper.cursorUTF16Offset(in: new, selection: textSelection)
-            mention = CloudAgentMention(draft: new, cursor: cursor)
+        .anchorPreference(key: MobileAgentMentionPreference.self, value: .bounds) { bounds in
+            agentSuggestions(at: bounds)
         }
-        .sheet(item: $mention, onDismiss: { isInputFocused = true }) { active in
-            AgentMentionSheet(members: groupMembers, query: active.token.query) { member in
-                MobileHaptics.buttonTap()
-                let result = active.inserting(member)
-                text = result.text
-                textSelection = TextSelection(insertionPoint: String.Index(utf16Offset: result.cursor, in: text))
+        .task(id: projectSearch) {
+            guard let search = projectSearch else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+                let matches = try await cloud.searchProjectMentions(search.query, accountID: search.accountID)
+                guard !Task.isCancelled, projectSearch == search else { return }
+                projectResults = .init(search, matches)
+            } catch {
+                // Member suggestions and cached account projects remain available.
             }
         }
         .mobileVoiceInput(session: voiceSession, text: $text)
@@ -142,6 +129,39 @@ struct MobileInputBar: View {
                 startBorderAnimation()
                 startShimmerAnimation()
             }
+        }
+    }
+
+    private var activeAgentMention: CloudAgentMention? {
+        guard let cloudMembers, isInputFocused, voiceSession.mode == .idle,
+              textSelection?.isInsertion != false, text.contains("@") else { return nil }
+        let cursor = MobileProjectMentionHelper.cursorUTF16Offset(in: text, selection: textSelection)
+        return CloudAgentMention(draft: text, cursor: cursor, members: cloudMembers, projects: selectedProjects)
+    }
+
+    private var projectSearch: CloudMentionSearch? {
+        guard cloudMembers != nil else { return nil }
+        return CloudMentionSearch(accountID: projectSearchAccountID, mention: activeAgentMention)
+    }
+
+    private var selectedProjects: [ProjectMentionSelection] {
+        selectedProjectMentions?.wrappedValue ?? fallbackSelectedMentions
+    }
+
+    private func agentSuggestions(at bounds: Anchor<CGRect>) -> MobileAgentMentionPreference.Suggestions? {
+        guard let active = activeAgentMention else { return nil }
+        let remote = projectResults?.matches(projectSearch) ?? []
+        let cached = ProjectMentionCandidate.from(cloudProjects: cloud.projects, scopeID: projectSearchAccountID)
+        let projects = remote.isEmpty ? ProjectMentionMatcher.matchingCandidates(for: active.token.query, in: cached) : remote
+        let matches = active.options(members: cloudMembers ?? [], projects: projects)
+        guard !matches.isEmpty else { return nil }
+        return .init(bounds: bounds, matches: matches) { option in
+            guard active == activeAgentMention else { return }
+            MobileHaptics.buttonTap()
+            let result = active.completing(option, projects: selectedProjects)
+            selectedProjectMentions?.wrappedValue = result.projects
+            text = result.text
+            textSelection = TextSelection(insertionPoint: String.Index(utf16Offset: result.cursor, in: result.text))
         }
     }
 
@@ -245,7 +265,8 @@ struct MobileInputBar: View {
             placeholder: placeholder,
             text: $text,
             selection: $textSelection,
-            mentions: selectedProjectMentions?.wrappedValue ?? fallbackSelectedMentions,
+            mentions: selectedProjects,
+            agentNames: cloudMembers?.flatMap { [$0.name, $0.mentionHandle] } ?? [],
             isFocused: $isInputFocused,
             accessibilityIdentifier: fieldIdentifier,
             historyAction: recall,
@@ -318,5 +339,19 @@ struct MobileInputBar: View {
         withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
             shimmerOffset = 2
         }
+    }
+}
+
+struct MobileAgentMentionPreference: PreferenceKey {
+    struct Suggestions {
+        let bounds: Anchor<CGRect>
+        let matches: [CloudMentionOption]
+        let select: (CloudMentionOption) -> Void
+    }
+
+    static var defaultValue: Suggestions? { nil }
+
+    static func reduce(value: inout Suggestions?, nextValue: () -> Suggestions?) {
+        value = nextValue() ?? value
     }
 }

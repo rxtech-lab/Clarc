@@ -262,7 +262,7 @@ extension AppState {
     }
 
     private func steerAgentBatch(_ batch: AgentMessageBatch, sessionID: String, agent: AgentProfile, summary: ChatSession.Summary) async -> Bool {
-        guard let turnID = stateForSession(sessionID).activeStreamId else { return false }
+        guard let turnID = stateForSession(sessionID).activeStreamId, !agentFallbackTurns.contains(turnID) else { return false }
         let provider = stateForSession(sessionID).agentProvider ?? summary.agentProvider
         let projectNote = Self.projectMentionContext(for: batch.referencedProjectIDs, projects: projects)
         let prompt = agentBatchPrompt(batch)

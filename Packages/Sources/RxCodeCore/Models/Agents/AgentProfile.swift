@@ -32,6 +32,15 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
     /// What new helpers run with. `nil` uses `agent`. Any provider works here,
     /// including ones that can't hold the conversation itself.
     public var helperAgent: TaskAgentConfig?
+    /// Nil means the editing client did not send this field. An empty list explicitly clears it.
+    public var fallbackModels: [AgentModel]?
+
+    public func orderedFallbacks(after provider: AgentProvider?, model: String?) -> [AgentModel] {
+        var seen = Set<String>()
+        return (fallbackModels ?? []).filter {
+            !$0.id.isEmpty && !($0.provider == provider && $0.id == model) && seen.insert($0.key).inserted
+        }
+    }
     public var computerUse: AgentComputerUseSettings
     /// Whether the agent may push messages to paired phones.
     public var notifiesPhone: Bool
@@ -141,7 +150,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case id, subagentProjectId, name, symbol, colorHex, petLookId, voiceMode, tone, personality, instructions, agent
         case computerUse, notifiesPhone, callsPhone, workingDirectory, primarySessionId, phoneMessages, createdAt, updatedAt
-        case hookSubscriptions, helperAgent, lastMessageClearID
+        case hookSubscriptions, helperAgent, fallbackModels, lastMessageClearID
     }
 
     /// Tolerates missing keys so records written by older or newer builds load.
@@ -165,6 +174,7 @@ public struct AgentProfile: Identifiable, Codable, Sendable, Hashable {
         lastMessageClearID = try c.decodeIfPresent(UUID.self, forKey: .lastMessageClearID)
         phoneMessages = try c.decodeIfPresent([PhoneMessage].self, forKey: .phoneMessages) ?? []
         hookSubscriptions = (try? c.decodeIfPresent([String].self, forKey: .hookSubscriptions)) ?? []
+        fallbackModels = try? c.decodeIfPresent([AgentModel].self, forKey: .fallbackModels)
         helperAgent = try? c.decodeIfPresent(TaskAgentConfig.self, forKey: .helperAgent)
         primarySessionId = try? c.decodeIfPresent(String.self, forKey: .primarySessionId)
         createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? .now

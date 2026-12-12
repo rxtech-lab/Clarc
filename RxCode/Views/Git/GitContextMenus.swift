@@ -181,6 +181,16 @@ struct GitLocalBranchContextMenu: View {
         }
         .disabled(branch.isCurrent)
         Divider()
+        if branch.isCurrent {
+            Button("Pull…") { store.sheet = .pull }
+        } else {
+            Button("Pull (Fast-forward Only)") {
+                store.perform("Pulling \(branch.name)…") {
+                    await GitWorkflow.pullWithoutCheckout(branch, at: store.root)
+                }
+            }
+            .disabled(!store.snapshot.canPullWithoutCheckout(branch))
+        }
         Button(branch.upstream == nil ? "Publish Branch…" : "Push…") {
             store.sheet = .push(.branch(branch))
         }

@@ -136,6 +136,7 @@ public struct CloudAgentClient: Sendable {
 
     public func generateAvatar(agentId: String, prompt: String? = nil) async throws -> CloudAgentContact {
         try await request(["agents", agentId, "avatar"], method: "POST", body: [
+            "format": .string("live2d"),
             "prompt": prompt.map(JSONValue.string),
         ], as: AvatarResponse.self).profile
     }
@@ -289,16 +290,24 @@ public struct CloudAgentClient: Sendable {
             "contentType": .string(contentType),
             "sizeBytes": .number(Double(data.count)),
         ], as: PresignResponse.self)
-        let uploadURL = try validateStorageURL(presigned.upload.url)
-        var upload = URLRequest(url: uploadURL)
-        upload.httpMethod = presigned.upload.method ?? "PUT"
+        try await uploadToStorage(presigned.upload.url, method: presigned.upload.method ?? "PUT",
+                                  headers: presigned.upload.headers ?? [:], contentType: contentType, data: data)
+        return presigned.attachment
+    }
+
+    /// Presigned requests go directly to storage without the account bearer token.
+    func uploadToStorage(_ url: URL, method: String = "PUT", headers: [String: String],
+                         contentType: String? = nil, data: Data) async throws {
+        var upload = URLRequest(url: try validateStorageURL(url))
+        upload.httpMethod = method
+        upload.httpShouldHandleCookies = false
         upload.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        for (header, value) in presigned.upload.headers ?? [:] {
+        for (header, value) in headers {
             upload.setValue(value, forHTTPHeaderField: header)
         }
+        try Task.checkCancellation()
         let (_, response) = try await session.upload(for: upload, from: data)
         try Self.validate(response, operation: "File upload")
-        return presigned.attachment
     }
 
     public func downloadAttachment(id: String) async throws -> Data {
@@ -354,7 +363,8 @@ public struct CloudAgentClient: Sendable {
         cloudPath: Bool = true,
         method: String = "GET",
         query: [URLQueryItem] = [],
-        body: [String: JSONValue?]? = nil
+        body: [String: JSONValue?]? = nil,
+        timeout: TimeInterval = 30
     ) async throws -> Data {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw CloudAgentClientError.invalidResponse
@@ -367,7 +377,7 @@ public struct CloudAgentClient: Sendable {
         components.queryItems = query.isEmpty ? nil : query
         guard let url = components.url else { throw CloudAgentClientError.invalidResponse }
 
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
         if let body {
             request.httpBody = try JSONEncoder().encode(body.compactMapValues { $0 })

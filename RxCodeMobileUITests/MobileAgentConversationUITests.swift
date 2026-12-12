@@ -375,7 +375,7 @@ final class MobileAgentConversationUITests: XCTestCase {
         first.tap()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", agents[0].profile.displayName), object: picker
+            predicate: NSPredicate(format: "value == %@", agents[0].profile.displayName), object: app.buttons["agent-actions-menu"]
         )
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
         picker.tap()
@@ -402,7 +402,7 @@ final class MobileAgentConversationUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 3), .completed, "The menu moved after an agent activity update.")
         last.tap()
         let selected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", finalAgent.profile.displayName), object: picker
+            predicate: NSPredicate(format: "value == %@", finalAgent.profile.displayName), object: app.buttons["agent-actions-menu"]
         )
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
     }

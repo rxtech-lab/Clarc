@@ -65,7 +65,7 @@ final class ThreadVoiceResponder: VoiceResponder {
         let streamID = UUID()
         let preflight = await app.resolveStreamPreflight(
             streamId: streamID, prompt: text, cwd: cwd, cliSessionId: nativeID, sessionKey: id,
-            ideAllocationKey: callKey, agentProvider: provider, model: state.model ?? summary.model,
+            voiceCallKey: callKey, agentProvider: provider, model: state.model ?? summary.model,
             effort: state.effort(fallingBackTo: summary.effort), permissionMode: sendMode, registerMode: mode,
             projectId: projectID, includeIDEMCP: true, includePriorContext: false, streamStart: .now
         )

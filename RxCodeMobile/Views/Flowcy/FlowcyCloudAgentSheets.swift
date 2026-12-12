@@ -24,11 +24,17 @@ struct FlowcyNewCloudAgentSheet: View {
         NavigationStack {
             Form {
                 if let editing {
-                    MobileAgentIdentitySection(name: $name) {
+                    let current = agent.cloudContacts.first { $0.id == editing.id } ?? editing
+                    MobileAgentIdentitySection(name: $name, email: editing.mailbox?.address) {
                         AgentManagementUI.AgentAvatarView(
-                            avatar: editing.managedAgent(api: agent.cloudTransport as? CloudAgentClient).avatar,
+                            avatar: current.managedAgent(api: agent.cloudTransport as? CloudAgentClient).avatar,
                             size: 76
                         )
+                    }
+                    if current.allows(.editAgent) {
+                        Section("Appearance") {
+                            MobileAvatarStudioButton(target: .cloud(current))
+                        }
                     }
                 }
                 Section {
@@ -58,10 +64,11 @@ struct FlowcyNewCloudAgentSheet: View {
                     }
                 }
                 if editing == nil {
-                    Section("Portrait") {
-                        Toggle("Generate Portrait", isOn: $generatesPortrait)
+                    Section("Avatar") {
+                        Toggle("Generate Live2D Avatar", isOn: $generatesPortrait)
+                            .onChange(of: generatesPortrait) { MobileHaptics.buttonTap() }
                         if generatesPortrait {
-                            TextField("Portrait description (optional)", text: $portraitPrompt, axis: .vertical)
+                            TextField("Character description (optional)", text: $portraitPrompt, axis: .vertical)
                                 .lineLimit(2...5)
                         }
                     }

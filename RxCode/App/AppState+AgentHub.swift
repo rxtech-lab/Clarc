@@ -520,8 +520,10 @@ extension AppState {
                 isEnabled: $0.isEnabled, nextRun: $0.nextRunDate()
             )
         }
+        // A resumed primary cannot see replies generated in another provider's session.
+        let needsRecap = agent.fallbackModels?.isEmpty == false && providerSessionIdMap(for: sessionKey).count > 1
         let continuity = owner.role == .conversation
-            ? agentContinuity(sessionKey: sessionKey, resumesNativeSession: resumesNativeSession)
+            ? agentContinuity(sessionKey: sessionKey, resumesNativeSession: resumesNativeSession && !needsRecap)
             : nil
         return AgentPromptBuilder.context(
             agent: agent,
@@ -537,9 +539,9 @@ extension AppState {
             hasPairedPhone: canDeliverAgentMessages,
             canCallPhone: !forVoiceCall && hasIDETools && !voiceCallTools(forSession: sessionKey).isEmpty,
             toolRole: agentToolRole(forSession: sessionKey),
-            // Teammate requests have no continuity; their reply goes to another
-            // agent. A voice call is spoken, not texted.
-            chatsWithUser: continuity != nil && !forVoiceCall
+            // Teammate requests have no continuity and go to another agent.
+            chatsWithUser: continuity != nil,
+            forVoiceCall: forVoiceCall
         )
     }
 

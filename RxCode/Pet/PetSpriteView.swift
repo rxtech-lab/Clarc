@@ -215,6 +215,7 @@ struct PetSpriteView: View {
     var isAnimationActive: Bool = true
     var previewFrameIndex: Int? = nil
     var previewMouthOpen: Bool? = nil
+    var previewRow: Int? = nil
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -452,16 +453,17 @@ struct PetSpriteView: View {
 
     @ViewBuilder
     private func spriteFrameView(motion: PetMotion, elapsed: TimeInterval, column: Int? = nil) -> some View {
+        let row = previewRow ?? motion.rowIndex
         if let atlas = PetSpriteCache.shared.atlas(for: character),
-           motion.rowIndex < atlas.frames.count,
-           !atlas.frames[motion.rowIndex].isEmpty {
+           atlas.frames.indices.contains(row),
+           !atlas.frames[row].isEmpty {
             let col = min(max(0, previewFrameIndex ?? column ?? PetSpriteCache.shared.frameIndex(
-                for: character, motion: motion, at: elapsed, looping: isSpeaking && gesture == nil)), atlas.frames[motion.rowIndex].count - 1)
-            let frameImage = atlas.frames[motion.rowIndex][col]
+                for: character, motion: motion, at: elapsed, looping: isSpeaking && gesture == nil)), atlas.frames[row].count - 1)
+            let frameImage = atlas.frames[row][col]
 
             ZStack {
-                PetSpeechFrameView(resting: frameImage, closed: atlas.closedFrames[motion.rowIndex][col],
-                                   open: atlas.openFrames[motion.rowIndex][col], signal: speechPlayback,
+                PetSpeechFrameView(resting: frameImage, closed: atlas.closedFrames[row][col],
+                                   open: atlas.openFrames[row][col], signal: speechPlayback,
                                    previewOpen: previewMouthOpen)
                     .frame(width: size, height: size)
                     .shadow(color: .black.opacity(0.28), radius: 8, y: 4)

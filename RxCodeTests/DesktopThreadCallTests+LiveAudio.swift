@@ -65,6 +65,13 @@ extension DesktopThreadCallTests {
         let launch = try await app.prepareAgentVoiceLaunch(projectID: project.id, thread: id, agent: profile, transport: .websocket)
         XCTAssertTrue(launch.realtimeContext.contains("Harbor"))
         XCTAssertTrue(launch.realtimeContext.contains(profile.instructions))
+        XCTAssertTrue(launch.realtimeContext.contains("delegate the request"))
+        XCTAssertTrue(launch.threadInstructions?.contains("ide__agent_schedule with action=create") == true)
+        XCTAssertTrue(launch.threadInstructions?.contains("kind=note") == true)
+        XCTAssertTrue(launch.configOverrides.contains("mcp_servers.rxcode-ide.required=true"))
+        XCTAssertTrue(launch.isReadOnly)
+        let bridge = IDEMCPServer.bridgeCommand(forPort: try XCTUnwrap(launch.idePort))
+        try await checkAgentVoiceTools(app: app, agentID: profile.id, command: bridge.command, args: bridge.args)
         XCTAssertEqual(launch.recentConversation.map(\.text), ["Remember the blue bicycle."])
         XCTAssertEqual(app.stateForSession(id).messages.map(\.content), ["Remember the blue bicycle."])
         let requests = await backend.receivedRequests

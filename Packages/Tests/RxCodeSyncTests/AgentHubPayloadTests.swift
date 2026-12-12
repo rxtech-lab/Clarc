@@ -16,6 +16,88 @@ struct AgentHubPayloadTests {
         return (String(decoding: data, as: UTF8.self), try decoder.decode(Payload.self, from: data))
     }
 
+    @Test func avatarDesignAndApprovalAreSeparatePairedCommands() throws {
+        var request = AgentRequestPayload(operation: .avatarStudio, agentID: UUID())
+        request.avatarSessionID = UUID()
+        let images = [Data([1, 2]), Data([3, 4])]
+        request.avatarCommand = .design(prompt: "Smile", referenceID: "cat", images: images,
+                                        poses: ["custom-dancing"], single: "custom-dancing")
+        guard case .agentRequest(let decoded) = try roundTrip(.agentRequest(request)).decoded,
+              case .design(_, _, let received, let poses, let single) = decoded.avatarCommand else {
+            Issue.record("Missing design request")
+            return
+        }
+        #expect(received == images)
+        #expect(poses == ["custom-dancing"])
+        #expect(single == "custom-dancing")
+        var result = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true)
+        result.avatarDesign = AvatarDesign(id: "plan", image: images[0], prompt: "Smile", poses: poses)
+        guard case .agentResult(let preview) = try roundTrip(.agentResult(result)).decoded else {
+            Issue.record("Missing design")
+            return
+        }
+        #expect(preview.avatarDesign?.image == images[0])
+        #expect(preview.avatarLookID == nil)
+        request.avatarCommand = .approve(id: "plan")
+        guard case .agentRequest(let approval) = try roundTrip(.agentRequest(request)).decoded,
+              case .approve(let id) = approval.avatarCommand else {
+            Issue.record("Missing approval")
+            return
+        }
+        #expect(id == preview.avatarDesign?.id)
+    }
+
+    @Test func avatarStudioPreservesDraftSessionAndPreview() throws {
+        var request = AgentRequestPayload(operation: .avatarStudio, agentID: UUID())
+        request.avatarSessionID = UUID()
+        request.avatarDesignerKey = "codex:test"
+        request.avatarImageKey = "local:sample"
+        request.avatarCommand = .design(prompt: "Blue scarf", referenceID: "dog-buddy",
+                                        images: [Data([42])], poses: ["custom-dance"], single: "wave")
+        guard case .agentRequest(let decoded) = try roundTrip(.agentRequest(request)).decoded,
+              case .design(let prompt, let reference, let images, let poses, let single) = decoded.avatarCommand else {
+            Issue.record("Missing avatar generation request")
+            return
+        }
+        #expect(decoded.operation == .avatarStudio)
+        #expect(decoded.agentID == request.agentID)
+        #expect(decoded.avatarSessionID == request.avatarSessionID)
+        #expect(decoded.avatarDesignerKey == request.avatarDesignerKey)
+        #expect(decoded.avatarImageKey == request.avatarImageKey)
+        #expect(prompt == "Blue scarf")
+        #expect(reference == "dog-buddy")
+        #expect(images == [Data([42])])
+        #expect(poses == ["custom-dance"])
+        #expect(single == "wave")
+
+        var review = AgentResultPayload(clientRequestID: request.clientRequestID, ok: true)
+        review.avatarDesign = AvatarDesign(id: "review", image: images[0], prompt: prompt, poses: poses)
+        guard case .agentResult(let proposal) = try roundTrip(.agentResult(review)).decoded,
+              let design = proposal.avatarDesign else {
+            Issue.record("Missing avatar design")
+            return
+        }
+        request.avatarCommand = .approve(id: design.id)
+        guard case .agentRequest(let approval) = try roundTrip(.agentRequest(request)).decoded,
+              case .approve(let id) = approval.avatarCommand else {
+            Issue.record("Missing avatar approval")
+            return
+        }
+        #expect(id == "review")
+
+        var result = AgentResultPayload(clientRequestID: decoded.clientRequestID, ok: true)
+        result.avatarLookID = UUID().uuidString
+        result.avatarSpritePNG = Data([1, 2, 3])
+        guard case .agentResult(let preview) = try roundTrip(.agentResult(result)).decoded else {
+            Issue.record("Missing avatar preview")
+            return
+        }
+        #expect(preview.clientRequestID == request.clientRequestID)
+        #expect(preview.avatarLookID == result.avatarLookID)
+        #expect(preview.avatarSpritePNG == result.avatarSpritePNG)
+        #expect(preview.avatarProgress == nil)
+    }
+
     @Test func mobileGroupCommandKeepsComposerAndMemberIDs() throws {
         let groupID = UUID()
         let messageID = UUID()
@@ -79,11 +161,15 @@ struct AgentHubPayloadTests {
         let profile = AgentProfile(name: "Atlas", petLookId: "custom")
         let sprite = Data([1, 2, 3])
         let activity = AgentActivitySnapshot(activity: .celebrating, expiresAt: Date(timeIntervalSince1970: 100))
-        let agent = AgentHubAgent(profile: profile, modelLabel: "", petSpritePNG: sprite, petActivity: activity)
+        let reaction = PetReaction(pose: "custom-review", expiresAt: Date(timeIntervalSince1970: 500))
+        let agent = AgentHubAgent(profile: profile, modelLabel: "", petSpritePNG: sprite, petActivity: activity,
+                                  petModelID: "custom", petReaction: reaction, petCustomPoses: ["custom-review"])
         let data = try JSONEncoder().encode(agent)
         let restored = try JSONDecoder().decode(AgentHubAgent.self, from: data)
         #expect(restored.petSpritePNG == sprite)
         #expect(restored.petActivity == activity)
+        #expect(restored.petModelID == "custom" && restored.petReaction == reaction)
+        #expect(restored.petCustomPoses == ["custom-review"])
         var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         for value in [nil, Data(repeating: 0, count: AgentHubAgent.maximumAvatarBytes + 1).base64EncodedString()] {
             fields["petSpritePNG"] = value

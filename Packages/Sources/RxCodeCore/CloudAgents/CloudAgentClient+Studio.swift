@@ -68,12 +68,57 @@ public struct CloudAvatarStatus: Decodable, Sendable {
         public let error: String?
         public let prompt: String?
         public let refinement: String?
+        public let designPlan: [String]?
+        public let transparent: Bool?
+        public let poses: [String]?
+        public let livePoses: [String: CloudStickerSprite]?
+        public let approvedKey: String?
+        public let format: String?
+        public let completedLayers: Int?
+        public let totalLayers: Int?
     }
 
     public let agent: CloudAgentContact
     public let activeGeneration: Run?
     public let history: [Run]
     public let stickerPack: CloudStickerPack?
+
+    public var review: Run? {
+        guard !isRunning, let latest = history.first else { return nil }
+        let run: Run
+        if latest.format == "live2d", latest.status == "failed", let key = latest.approvedKey, !key.isEmpty {
+            // A failed rig can only retry the exact design it was approved to use.
+            let earlier = history.drop(while: { $0.format == "live2d" && $0.status == "failed" && $0.approvedKey == key })
+            guard let design = earlier.first, design.format == "live2d", design.storageKey == key else { return nil }
+            run = design
+        } else {
+            run = latest
+        }
+        guard run.status == "succeeded", run.designPlan?.isEmpty == false, run.storageKey?.isEmpty == false else { return nil }
+        return run
+    }
+
+    public var studioSprites: [String: CloudStickerSprite] {
+        var result = agent.avatarSticker?.poses ?? [:]
+        result.merge(stickerPack?.poses ?? [:]) { _, new in new }
+        result.merge(activeGeneration?.livePoses ?? [:]) { _, new in new }
+        return result
+    }
+
+    public var progressLabel: String {
+        let stage = (activeGeneration?.stage ?? agent.avatarStatus).replacingOccurrences(of: "_", with: " ").capitalized
+        guard let run = activeGeneration else { return stage }
+        if run.format == "live2d" {
+            if run.designPlan != nil { return "Front view · " + stage }
+            if run.stage == "separating", let count = run.totalLayers, count > 0 {
+                return "Separating layers · \(run.completedLayers ?? 0) of \(count)"
+            }
+            return "Live2D · " + stage
+        }
+        if run.designPlan != nil { return "Design preview · " + stage }
+        guard let count = run.poses?.count, count > 0 else { return run.title + " · " + stage }
+        return "\(stage) · \(run.livePoses?.count ?? 0) of \(count) poses ready"
+    }
 
     public var isRunning: Bool {
         activeGeneration?.status == "pending" || ["queued", "generating"].contains(agent.avatarStatus)
@@ -99,6 +144,32 @@ extension CloudAgentClient {
 
     public func avatarStatus(agentId: String) async throws -> CloudAvatarStatus {
         try await request(["agents", agentId, "avatar", "status"], as: CloudAvatarStatus.self)
+    }
+
+    public func designAvatar(agentId: String, poses: [String], prompt: String?, refinement: String?,
+                             transparent: Bool, references: [Data], revise: String? = nil, live2D: Bool = true) async throws -> CloudAgentContact {
+        guard references.count <= 4 else { throw CloudAgentClientError.invalidResponse }
+        var ids: [JSONValue] = []
+        for (index, image) in references.enumerated() {
+            let ref = try await uploadAttachment(conversationId: nil, filename: "reference-\(index + 1).jpg",
+                                                 contentType: "image/jpeg", data: image)
+            ids.append(.string(ref.id))
+        }
+        return try await request(["agents", agentId, "avatar", "design"], method: "POST", body: [
+            "prompt": prompt.map(JSONValue.string), "refinement": refinement.map(JSONValue.string),
+            "format": live2D ? .string("live2d") : nil, "revise": revise.map(JSONValue.string),
+            "poses": .array(poses.map(JSONValue.string)),
+            "transparent": .bool(transparent), "referenceIds": .array(ids)
+        ], as: AvatarResponse.self).profile
+    }
+
+    public func approveAvatar(agentId: String, designID: String) async throws -> CloudAgentContact {
+        try await request(["agents", agentId, "avatar", "design"], method: "POST",
+                          body: ["approve": .string(designID)], as: AvatarResponse.self).profile
+    }
+
+    public func avatarPreview(agentId: String, key: String) async throws -> Data {
+        try await authenticatedData(["agents", agentId, "avatar"], query: [URLQueryItem(name: "key", value: key)])
     }
 
     public func createStickerPack(agentId: String, poses: [String], prompt: String?,

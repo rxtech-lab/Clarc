@@ -27,7 +27,7 @@ extension AppState {
 
     /// The agent tools of a turn, for a model running in this process. Local models
     /// get this short list rather than everything RxCode offers.
-    func inProcessAgentTools(sessionKey: String, role: AgentToolRole) async -> BackendSendRequest.InProcessTools {
+    func inProcessAgentTools(sessionKey: String, role: AgentToolRole, handler: (any IDEToolHandling)? = nil) async -> BackendSendRequest.InProcessTools {
         let lookups = ["ide__get_projects", "ide__get_threads", "ide__get_thread_messages", "ide__get_tasks"]
         var tools = agentMemoryDatabaseTools(forSession: sessionKey)
         if role != .mainAgent {
@@ -39,6 +39,7 @@ extension AppState {
         }
         let managed = await managedMCPTools(sessionKey: sessionKey)
         return .init(tools: tools.filter { AgentToolRoles.denial(of: $0.name, role: role) == nil } + managed) { [weak self] name, arguments in
+            if let handler { return try await handler.ideHandleToolCall(name: name, arguments: arguments, sessionKey: sessionKey) }
             guard let self else { throw CancellationError() }
             return try await ideHandleToolCall(name: name, arguments: arguments, sessionKey: sessionKey)
         }

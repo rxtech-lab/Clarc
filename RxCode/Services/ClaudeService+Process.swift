@@ -28,7 +28,8 @@ extension ClaudeCodeServer {
         extraSystemPrompt: String? = nil,
         permissionMode: PermissionMode = .default,
         isEphemeral: Bool = false,
-        toolPolicy: BackendToolPolicy = .unrestricted
+        toolPolicy: BackendToolPolicy = .unrestricted,
+        hasFallbackModel: Bool = false
     ) -> AsyncStream<StreamEvent> {
         let stdin = Pipe()
         let stdout = Pipe()
@@ -140,6 +141,20 @@ extension ClaudeCodeServer {
                            let sid = (json["session_id"] as? String) ?? (json["sessionId"] as? String) {
                             capturedSessionId = sid
                             Task { await self.recordSessionId(streamId: streamId, sessionId: sid) }
+                        }
+                        // Claude can send an API rejection as an assistant frame. Preserve
+                        // the error for the retry decision without displaying it as a reply.
+                        if hasFallbackModel, type == "assistant", let code = json["error"] as? String,
+                           AgentFallback.isUnavailable(code) {
+                            continuation.yield(.user(UserMessage(toolUseId: nil, content: code, isError: true)))
+                            continue
+                        }
+                        if hasFallbackModel, type == "result", json["is_error"] as? Bool == true {
+                            let errors = (json["errors"] as? [String]) ?? []
+                            let detail = (errors + [json["result"] as? String ?? ""]).joined(separator: " ")
+                            if AgentFallback.isUnavailable(detail) {
+                                continuation.yield(.user(UserMessage(toolUseId: nil, content: detail, isError: true)))
+                            }
                         }
                         // The init event reports the mode the CLI really runs in. It
                         // falls back to Manual when auto mode is unavailable.

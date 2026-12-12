@@ -144,6 +144,7 @@ struct HookConfigurationsView: View {
         case .codeReview: return "checkmark.seal.fill"
         case .commitPush: return "arrow.up.circle.fill"
         case .sendMessage: return "paperplane.fill"
+        case .clearThreadTemporaryFiles: return "trash"
         case .command:
             switch hook.type {
             case .xcode: return "hammer.fill"
@@ -180,6 +181,11 @@ struct HookConfigurationsView: View {
             } label: {
                 Label("Send Message", systemImage: "paperplane.fill")
             }
+            Button {
+                addHook(action: .clearThreadTemporaryFiles, trigger: .afterSessionStop)
+            } label: {
+                Label(HookAction.clearThreadTemporaryFiles.displayName, systemImage: "trash")
+            }
         } label: {
             Image(systemName: "plus")
         }
@@ -192,16 +198,9 @@ struct HookConfigurationsView: View {
     // MARK: - Actions
 
     private func addHook(action: HookAction, trigger: HookTrigger) {
-        let defaultName: String
-        switch action {
-        case .command: defaultName = "New Hook"
-        case .codeReview: defaultName = "Code Review"
-        case .commitPush: defaultName = "Commit & Push"
-        case .sendMessage: defaultName = "Send Message"
-        }
         let new = HookProfile(
             projectId: project.id,
-            name: defaultName,
+            name: action == .command ? "New Hook" : action.displayName,
             trigger: action.fixedTrigger ?? trigger,
             action: action,
             codeReview: action == .codeReview ? CodeReviewConfig() : nil,

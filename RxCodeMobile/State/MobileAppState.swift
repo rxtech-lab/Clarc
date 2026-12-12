@@ -181,6 +181,9 @@ final class MobileAppState: ObservableObject {
     }
     @Published var ciStatusByProject: [UUID: ProjectCIStatus] = [:]
     @Published var agentHub = AgentHubSnapshot()
+    var petReactions = PetReactions()
+    @Published var petModels: [String: MobilePetModel] = [:]
+    var petTransfers: [String: Task<Void, Never>] = [:]
     var agentHubSequence: UInt64?
     var receivedLiveAgentHub = false
     let agentHistoryCache: MobileAgentHistoryCache

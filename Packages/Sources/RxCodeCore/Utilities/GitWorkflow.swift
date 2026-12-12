@@ -37,6 +37,13 @@ public struct GitRepositorySnapshot: Equatable, Sendable {
         localBranches.first { $0.isCurrent }
     }
 
+    public func canPullWithoutCheckout(_ branch: GitLocalBranch) -> Bool {
+        guard !branch.isCurrent, !branch.isRemoteUpstreamGone,
+              let remote = branch.upstreamRemote, remote != ".", remotes.contains(remote),
+              branch.upstreamRef?.hasPrefix("refs/heads/") == true else { return false }
+        return !worktrees.contains { $0.branch == branch.name }
+    }
+
     public func pushDestinations(for branch: GitLocalBranch) -> [GitPushDestination] {
         var destinations = remoteBranches.map {
             GitPushDestination(remote: $0.remote, ref: "refs/heads/\($0.name)", isNew: false)
@@ -269,6 +276,34 @@ public enum GitWorkflow {
         case .rebase: "--rebase"
         }
         return await GitHelper.runWithError(["pull", flag], at: root, environment: nonInteractive)
+    }
+
+    /// Fetch into the selected local ref without touching HEAD, the index or the working tree.
+    public static func pullWithoutCheckout(_ branch: GitLocalBranch, at root: String) async -> String? {
+        guard !branch.isCurrent, let remote = branch.upstreamRemote, remote != ".",
+              let source = branch.upstreamRef, source.hasPrefix("refs/heads/"),
+              await GitHelper.run(["remote", "get-url", "--", remote], at: root) != nil else {
+            return String(localized: "Select a branch with a remote upstream that is not checked out.")
+        }
+        let fetch = ["fetch", "--no-write-fetch-head", "--no-tags", "--no-prune", "--"]
+        if let failure = await GitHelper.runWithError(fetch + [remote, source], at: root) {
+            return failure
+        }
+
+        // Recheck the branch after the network request, including any newly opened worktrees.
+        let snapshot = await GitRepositoryLoader.snapshot(at: root)
+        guard let local = snapshot.localBranches.first(where: { $0.name == branch.name }),
+              local.tip == branch.tip, local.upstreamRemote == remote, local.upstreamRef == source,
+              snapshot.canPullWithoutCheckout(local),
+              let upstream = snapshot.remoteBranches.first(where: { $0.refName == local.upstream }) else {
+            return String(localized: "The branch or its upstream changed, or the branch is checked out in a worktree. Refresh and try again.")
+        }
+        guard local.behind > 0 else { return nil }
+        guard local.ahead == 0 else {
+            return String(localized: "“\(local.name)” and “\(upstream.refName)” have diverged. Check out the branch to merge or rebase.")
+        }
+        // A local, unforced fetch lets Git enforce both fast-forward and worktree protection.
+        return await GitHelper.runWithError(fetch + [".", "\(upstream.tip):\(local.refName)"], at: root)
     }
 
     public static func push(

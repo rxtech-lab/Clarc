@@ -51,6 +51,84 @@ final class DesktopThreadCallTests: XCTestCase {
         XCTAssertTrue(saves.isEmpty)
     }
 
+    func testAgentSpeechUsesConversationToolsAndSpokenReplies() async throws {
+        let (app, project, id, backend) = fixture()
+        app.agentProfiles = [AgentProfile(id: project.id, name: "Atlas", voiceMode: .localPipeline, workingDirectory: project.path)]
+        await backend.enqueueScript([.systemInit(sessionId: "voice"), .assistantText("Done."), .result(sessionId: "voice")],
+                                    forCwd: project.path)
+        let responder = ThreadVoiceResponder(app: app, projectID: project.id, threadID: id, provider: .codex)
+        let stream = try await responder.respond(to: "Remember my preference.")
+        await expect(stream, toSay: "Done.", responder: responder)
+        let requests = await backend.receivedRequests
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.toolPolicy.role, .mainAgent)
+        XCTAssertTrue(request.prompt.contains("live voice call"))
+        XCTAssertFalse(request.prompt.contains("plain reply text is private"))
+        let bridge = try XCTUnwrap(request.ideBridgeCommand)
+        try await checkAgentVoiceTools(app: app, agentID: project.id, command: bridge.command, args: bridge.args)
+        await responder.close()
+    }
+
+    func testLocalModelVoiceToolsCreateOneOffTaskAndRejectStaleCalls() async throws {
+        let (app, project, id, _) = fixture()
+        app.agentProfiles = [AgentProfile(id: project.id, name: "Atlas", voiceMode: .localPipeline, workingDirectory: project.path)]
+        app.allSessionSummaries[0].agentProvider = .localAgent
+        let preflight = await app.resolveStreamPreflight(
+            streamId: UUID(), prompt: "Remind me tomorrow", cwd: project.path, cliSessionId: nil, sessionKey: id,
+            voiceCallKey: UUID().uuidString, agentProvider: .localAgent, model: nil, effort: nil, permissionMode: .default,
+            registerMode: .default, projectId: project.id, includeIDEMCP: true, includePriorContext: false, streamStart: .now
+        )
+        let tools = try XCTUnwrap(preflight.inProcessTools)
+        XCTAssertTrue(tools.tools.contains { $0.name == "ide__agent_memory" })
+        XCTAssertTrue(tools.tools.contains { $0.name == "ide__agent_schedule" })
+        let due = Date.now.addingTimeInterval(86400).ISO8601Format()
+        _ = try await tools.call("ide__agent_schedule", .object([
+            "action": .string("create"), "name": .string("Tomorrow"), "prompt": .string("Review notes."),
+            "run_at": .string(due)
+        ]))
+        XCTAssertEqual(app.agentSchedules(project.id).first?.dueAt?.ISO8601Format(), due)
+        app.allSessionSummaries[0].isArchived = true
+        do {
+            _ = try await tools.call("ide__agent_memory", .object(["action": .string("add"), "content": .string("Stale")]))
+            XCTFail("Stale in-process voice tools must stop working.")
+        } catch IDEToolError.notSupported {
+            XCTAssertTrue(app.agentMemory(project.id).isEmpty)
+        }
+    }
+
+    /// Use the same stdio bridge as a provider, including discovery and result delivery.
+    func checkAgentVoiceTools(app: AppState, agentID: UUID, command: String, args: [String]) async throws {
+        let connection = MCPAppConnection(detail: .init(name: "rxcode-ide", scope: .user, transport: .stdio,
+                                                        url: nil, command: command, args: args, env: [:]))
+        let names = try await connection.nativeToolDescriptors().compactMap { $0["name"]?.stringValue }
+        XCTAssertTrue(names.contains("ide__agent_schedule"))
+        XCTAssertTrue(names.contains("ide__agent_memory"))
+        XCTAssertFalse(names.contains("ide__agent_run_background_task"))
+        for (kind, content) in [("preference", "Use metric units."), ("note", "Bring the blue folder.")] {
+            let result = try await connection.callNativeTool("ide__agent_memory", arguments: [
+                "action": .string("add"), "kind": .string(kind), "content": .string(content)
+            ], forModel: true)
+            XCTAssertTrue(result["content"]?.arrayValue?.first?["text"]?.stringValue?.contains("saved") == true)
+            XCTAssertTrue(app.agentMemory(agentID).contains { $0.kind.rawValue == kind && $0.content == content })
+        }
+        let created = try await connection.callNativeTool("ide__agent_schedule", arguments: [
+            "action": .string("create"), "name": .string("Daily brief"), "prompt": .string("Summarize open tasks."),
+            "cron": .string("0 9 * * *")
+        ], forModel: true)
+        XCTAssertTrue(created["content"]?.arrayValue?.first?["text"]?.stringValue?.contains("created") == true)
+        XCTAssertEqual(app.agentSchedules(agentID).map(\.cronExpression), ["0 9 * * *"])
+        app.allSessionSummaries[0].isArchived = true
+        defer { app.allSessionSummaries[0].isArchived = false }
+        do {
+            _ = try await connection.callNativeTool("ide__agent_memory", arguments: [
+                "action": .string("add"), "content": .string("Stale call")
+            ])
+            XCTFail("An archived conversation must reject further voice actions.")
+        } catch {
+            XCTAssertEqual(app.agentMemory(agentID).count, 2)
+        }
+    }
+
     private func expect(_ stream: AsyncStream<AgentEvent>, toSay reply: String, responder: ThreadVoiceResponder) async {
         let finished = expectation(description: "The bound turn returns its own final reply")
         let task = Task {

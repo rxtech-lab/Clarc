@@ -228,6 +228,7 @@ private struct GitWorkflowView: View {
             // Attach the toolbar to the detail column (as the main window does) so the
             // flexible spacer pushes the action items to the trailing edge.
             workspacePane
+                .environment(store)
                 .toolbar { toolbar }
         }
         .navigationSplitViewStyle(.balanced)
